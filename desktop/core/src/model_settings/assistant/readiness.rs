@@ -1,5 +1,6 @@
 //! Explicit, per-operation readiness. Never turn a local observation into a grant.
 use super::*;
+mod drift;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize, Clone)]
@@ -7,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct Check {
     pub operation: String,
     pub tool: String,
+    inventory: Option<drift::Inventory>,
 }
 
 fn hook(
@@ -145,11 +147,13 @@ pub(super) fn inspect(
     );
     let (state, reason, next, instances) = hook(&rows, project, tool, now);
     let mut plan = None;
+    let mut legacy = None;
     let mut source = "dispatch_event";
     let mut hook_state = (state, reason, next);
     if op == "hook" && tool == "cursor" && client == "verified" {
         source = "cursor_plan";
         if let Some((digest, changed)) = crate::tools::mobile::cursor_preview() {
+            legacy = Some(changed);
             if changed {
                 plan = Some(digest);
                 hook_state = (
@@ -165,7 +169,7 @@ pub(super) fn inspect(
     add("HOOK_WORKING", source, hook_state);
     let (status, action) = next_action(op, &checks);
     Ok(
-        json!({"state":status,"next":action,"checks":checks,"instances":instances,"cursorPlan":plan,
+        json!({"differences":drift::compare(&scope,q,now,&instances,legacy),"state":status,"next":action,"checks":checks,"instances":instances,"cursorPlan":plan,
         "expires":now+60,"handoff":handoff(&checks,now)}),
     )
 }

@@ -156,3 +156,15 @@ it("requires a fresh user action and never resends when a receipt appears", asyn
   expect(invoke).toHaveBeenCalledTimes(5);
   w.unmount();
 });
+
+it("shows only the current tool observations and rechecks the same scope",async()=>{
+ const state={state:"unsupported",projects};
+ const checked={...state,readiness:{state:"ready",checks:[],instances:[],next:"",differences:[{kind:"path",instance:"",at:10,baseline:5,previous:"已定位",current:"已定位",changed:true,check:"TOOL_APPROVED"}]}};
+ invoke.mockReset().mockResolvedValueOnce({state:"listed",projects}).mockResolvedValueOnce(state).mockResolvedValue(checked);
+ const w=mount(ProjectBrowser,{props});await w.get("button").trigger("click");await flushPromises();
+ await w.get("select").setValue("alpha");await flushPromises();
+ const click=async(label:string)=>{await w.findAll("button").find(b=>b.text()===label)!.trigger("click");await flushPromises()};
+ await click("检查本机");expect(w.text()).toContain("已变化");await click("复检此工具");
+ expect(invoke.mock.calls.at(-1)?.[1].query).toMatchObject({project:"alpha",check:{operation:"manual",tool:"codex"}});
+ w.unmount();
+});
