@@ -386,3 +386,16 @@ it("reviews a non-cached increase and drills through to its original response",a
   expect(v.get(".tm-row").text()).toContain("测试范围");
   v.unmount();
 });
+
+it("respects verification requirements before suggesting focused tests",async()=>{
+ const events=["a","b"].map((id,i)=>({id,turn:i+1,result:"failed"}));
+ const repeats={turns:2,testTurns:2,tokens:240,sequences:[{events,kind:"full",afterChange:true,sameError:true,failures:2}]};
+ api(q=>q.action==="read"?{...report,repeats}:[]);
+ const v=open(); await flushPromises();const panel=v.get(".repeat-review");
+ expect(panel.text()).toContain("相同错误码");
+ expect(panel.text()).not.toContain("可先运行");
+ await panel.get("select").setValue("local");expect(panel.text()).toContain("可先运行");
+ await panel.get("select").setValue("required");expect(panel.text()).not.toContain("可先运行");
+ await panel.get("button").trigger("click");expect(v.findAll(".tm-row")).toHaveLength(1);
+ v.unmount();
+});

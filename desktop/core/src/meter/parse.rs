@@ -10,7 +10,7 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 const IO_ERROR: &str = "无法完整读取所选记录，请检查文件后重试";
@@ -111,6 +111,7 @@ pub(super) fn turn_count(usage: &Value) -> Option<Value> {
 struct Row {
     usage_basis: String,
     known_turn: bool,
+    operations: Vec<Value>,
     id: String,
     turn: u64,
     at: String,
@@ -137,6 +138,9 @@ struct Progress {
     #[serde(default)]
     last_event: Option<String>,
     progress_at: Option<i64>,
+    operations: Vec<Value>,
+    change: u64,
+    observed: BTreeSet<String>,
     activity_at: Option<i64>,
     turns: HashMap<String, u64>,
     turn: u64,
@@ -235,6 +239,7 @@ impl Snapshot {
             }
             let s = &mut self.state;
             s.turn = next;
+            s.operations.clear();
             s.tools.clear();
             s.failures = 0;
             s.calls.clear();
@@ -276,12 +281,29 @@ impl Snapshot {
             if matches!(kind, "event_msg" | "response_item") {
                 state.activity_at = state.activity_at.max(Some(at));
             }
-            if kind == "event_msg" && ty == "patch_apply_end" && p["success"] == true
+            if kind == "event_msg"
+                && ty == "patch_apply_end"
+                && p["success"] == true
                 && p["changes"].as_object().is_some_and(|m| !m.is_empty())
                 && identifier(&p["call_id"]).is_some()
             {
                 state.progress_at = state.progress_at.max(Some(at));
             }
+        }
+        if kind == "event_msg" && ty == "patch_apply_end" && p["success"] == true {
+            self.state.change += 1;
+        }
+        if kind == "event_msg"
+            && ty == "exec_command_end"
+            && let Some(session) = self.session.as_deref()
+            && let Some(call) = identifier(&p["call_id"])
+            && let Some(op) = super::repeats::operation(session, p, self.state.change)
+            && self
+                .state
+                .observed
+                .insert(hash(&format!("{session}:{call}")))
+        {
+            self.state.operations.push(op);
         }
         let turn = identifier(&p["turn_id"]);
         match (kind, ty) {
@@ -460,8 +482,10 @@ impl Snapshot {
                 (_, false, false) => "opening",
                 (_, false, true) => "cumulative",
                 _ => "response",
-            }.into(),
+            }
+            .into(),
             known_turn: s.named_turn,
+            operations: std::mem::take(&mut s.operations),
             id: id.clone(),
             turn: s.turn,
             at: at.into(),

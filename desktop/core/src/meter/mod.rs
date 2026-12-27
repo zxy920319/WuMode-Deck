@@ -1,10 +1,11 @@
 mod analysis;
 pub(crate) mod budget;
-mod trends;
-mod turns;
 mod parse;
+mod repeats;
 mod store;
 mod tracking;
+mod trends;
+mod turns;
 pub use tracking::Tracking;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -63,7 +64,17 @@ fn view(s: &Value) -> Value {
     for k in METRICS {
         totals[k] = json!(sum(rows, k))
     }
-    json!({"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":rows,"totals":totals,
+    let public = rows
+        .iter()
+        .cloned()
+        .map(|mut row| {
+            if let Some(fields) = row.as_object_mut() {
+                fields.remove("operations");
+            }
+            row
+        })
+        .collect::<Vec<_>>();
+    json!({"repeats":repeats::review(rows),"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":public,"totals":totals,
            "complete":s["complete"]==true && totals.as_object().unwrap().values().all(Value::is_number),
            "warnings":s["warnings"],"preview":analysis::preview(rows)})
 }
