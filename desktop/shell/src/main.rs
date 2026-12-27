@@ -59,6 +59,49 @@ mod vault;
 mod waza;
 mod worktree_patrol;
 
+// Keep the existing flat camelCase wire format. Decode only the declared
+// input fields, while Tauri continues injecting the window and managed state.
+struct FlatArgs<T>(T);
+impl<'de, R: tauri::Runtime, T: serde::de::DeserializeOwned> tauri::ipc::CommandArg<'de, R>
+    for FlatArgs<T>
+{
+    fn from_command(cmd: tauri::ipc::CommandItem<'de, R>) -> Result<Self, tauri::ipc::InvokeError> {
+        let tauri::ipc::InvokeBody::Json(body) = cmd.message.payload() else {
+            return Err(tauri::ipc::InvokeError::from("expected JSON arguments"));
+        };
+        T::deserialize(body)
+            .map(Self)
+            .map_err(|e| tauri::Error::InvalidArgs(cmd.name, cmd.key, e).into())
+    }
+}
+
+#[test]
+fn desktop_commands_accept_existing_flat_arguments() {
+    use crate::cleanup::batch;
+    use serde_json::{from_value, json};
+    let query = from_value::<SpaceQuery>(json!({
+        "id":1, "prefix":"", "filter":"", "modelsOnly":true, "offset":0
+    }))
+    .unwrap();
+    assert!(query.models_only && query.archive.is_none() && query.duplicate_min.is_none());
+    from_value::<choices::Suggestions>(json!({
+        "id":1, "indices":[], "ids":[], "minimum":0, "hash":false, "reconcile":false
+    }))
+    .unwrap();
+    from_value::<batch::SourceFilters>(json!({
+        "id":null,"position":null,"projects":true,"agents":false,
+        "custom":false,"trees":true,"pick":false
+    }))
+    .unwrap();
+    from_value::<batch::LocalSelection>(json!({
+        "revision":1,"indices":[0],"allowUnmerged":false,
+        "lowFiles":[3,[11,12]],"progress":"channel"
+    }))
+    .unwrap();
+    // Missing permission switches must never acquire a default.
+    assert!(from_value::<batch::LocalSelection>(json!({"revision":1,"indices":[0]})).is_err());
+}
+
 #[derive(Default)]
 struct Job {
     inventory_maintenance: Option<Maintenance>,
@@ -1261,9 +1304,9 @@ async fn directory_changes(
     .await
     .map_err(|_| ())?
 }
-#[tauri::command]
-async fn space_map(
-    state: State<'_, Arc<Desktop>>,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceQuery {
     id: i64,
     prefix: String,
     filter: String,
@@ -1271,7 +1314,21 @@ async fn space_map(
     duplicate_min: Option<u64>,
     archive: Option<bool>,
     offset: u32,
+}
+#[tauri::command]
+async fn space_map(
+    state: State<'_, Arc<Desktop>>,
+    args: FlatArgs<SpaceQuery>,
 ) -> Result<Vec<wumode_core::SpaceEntry>, String> {
+    let SpaceQuery {
+        id,
+        prefix,
+        filter,
+        models_only,
+        duplicate_min,
+        archive,
+        offset,
+    } = args.0;
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         wumode_core::space_query(
@@ -1416,8 +1473,7 @@ fn begin_selected(
         image,
         grant,
         reconcile,
-        choice,
-        remaining,
+        ScanSelection { choice, remaining },
         false,
         |_| {},
     )
@@ -1435,19 +1491,27 @@ fn monitor_begin_scan(
         image,
         grant,
         reconcile,
-        None,
-        Vec::new(),
+        ScanSelection {
+            choice: None,
+            remaining: Vec::new(),
+        },
         false,
         observed,
     )
+}
+struct ScanSelection {
+    choice: Option<[u8; 16]>,
+    remaining: Vec<([u8; 16], Grant)>,
 }
 fn run_selected(
     state: Arc<Desktop>,
     image: Image,
     mut grant: Grant,
     reconcile: bool,
-    choice: Option<[u8; 16]>,
-    mut remaining: Vec<([u8; 16], Grant)>,
+    ScanSelection {
+        choice,
+        mut remaining,
+    }: ScanSelection,
     patrolling: bool,
     mut observed: impl FnMut(&Summary) + Send + 'static,
 ) -> Result<bool, String> {

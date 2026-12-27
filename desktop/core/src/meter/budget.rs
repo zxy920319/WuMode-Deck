@@ -57,10 +57,9 @@ pub(crate) fn usage(bytes: &[u8]) -> Value {
         if matches!(
             ev["type"].as_str(),
             Some("turn.started" | "turn.completed" | "thread.started")
-        ) {
-            if let Some(s) = ev["model"].as_str() {
-                names.insert(super::parse::model(s));
-            }
+        ) && let Some(s) = ev["model"].as_str()
+        {
+            names.insert(super::parse::model(s));
         }
     }
     if names.len() == 1 && !names.contains("未知") {

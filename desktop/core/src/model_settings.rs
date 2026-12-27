@@ -244,10 +244,10 @@ pub fn catalog(dir: &Path, remove: Option<Preference>) -> Result<Vec<Preference>
     let mut stmt = c.prepare("SELECT preference FROM ai_catalog ORDER BY rowid DESC")?;
     let mut list = Vec::new();
     for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        if let Ok(p) = serde_json::from_str::<Preference>(&row?) {
-            if p.catalog_entry() {
-                list.push(p)
-            }
+        if let Ok(p) = serde_json::from_str::<Preference>(&row?)
+            && p.catalog_entry()
+        {
+            list.push(p)
         }
     }
     Ok(list)
@@ -389,13 +389,13 @@ pub fn update(
     }
     if preference.is_some() {
         for value in [previous, raw].into_iter().flatten() {
-            if let Ok(p) = serde_json::from_str::<Preference>(&value) {
-                if p.catalog_entry() {
-                    c.execute(
-                        "INSERT OR IGNORE INTO ai_catalog(preference) VALUES(?1)",
-                        [serde_json::to_string(&p)?],
-                    )?;
-                }
+            if let Ok(p) = serde_json::from_str::<Preference>(&value)
+                && p.catalog_entry()
+            {
+                c.execute(
+                    "INSERT OR IGNORE INTO ai_catalog(preference) VALUES(?1)",
+                    [serde_json::to_string(&p)?],
+                )?;
             }
         }
     } else if let Some(previous) = previous {

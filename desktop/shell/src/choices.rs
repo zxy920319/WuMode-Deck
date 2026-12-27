@@ -532,7 +532,6 @@ pub async fn agent_usage(
 }
 #[tauri::command]
 pub async fn group_detail(
-    details: State<'_, Arc<DetailIndex>>,
     state: State<'_, Arc<Desktop>>,
     index: State<'_, Arc<Index>>,
     window: tauri::WebviewWindow,
@@ -541,7 +540,7 @@ pub async fn group_detail(
     offset: u32,
     git: bool,
 ) -> Result<serde_json::Value, String> {
-    let details = details.inner().clone();
+    let details = window.state::<Arc<DetailIndex>>().inner().clone();
     let d = state.inner().clone();
     let cache = index.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
@@ -666,11 +665,9 @@ pub async fn use_groups(
     .map_err(|_| "操作中断")?
 }
 
-#[tauri::command]
-pub async fn scan_suggestions(
-    state: State<'_, Arc<Desktop>>,
-    index: State<'_, Arc<Index>>,
-    window: tauri::WebviewWindow,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestions {
     id: i64,
     indices: Vec<usize>,
     ids: Vec<[u8; 16]>,
@@ -678,7 +675,23 @@ pub async fn scan_suggestions(
     hash: bool,
     reconcile: bool,
     problem: Option<usize>,
+}
+#[tauri::command]
+pub async fn scan_suggestions(
+    state: State<'_, Arc<Desktop>>,
+    index: State<'_, Arc<Index>>,
+    window: tauri::WebviewWindow,
+    args: FlatArgs<Suggestions>,
 ) -> Result<bool, String> {
+    let Suggestions {
+        id,
+        indices,
+        ids,
+        minimum,
+        hash,
+        reconcile,
+        problem,
+    } = args.0;
     let d = state.inner().clone();
     let cache = index.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {

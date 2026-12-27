@@ -207,7 +207,8 @@ fn local(port: u16, name: String) -> Saved {
         credential: Credential::Anonymous,
     })
 }
-fn list(dir: &Path) -> crate::Result<(Vec<Route>, HashSet<(u16, String)>)> {
+type LiveModels = HashSet<(u16, String)>;
+fn list(dir: &Path) -> crate::Result<(Vec<Route>, LiveModels)> {
     let mut routes = bound(dir)?;
     let mut live = HashSet::new();
     std::thread::scope(|s| {

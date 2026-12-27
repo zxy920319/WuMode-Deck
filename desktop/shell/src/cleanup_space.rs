@@ -36,9 +36,9 @@ impl Space {
         let mut volumes = BTreeMap::new();
         for path in paths {
             let key = volume(path)?;
-            if !volumes.contains_key(&key) {
-                let before = free(&key)?;
-                volumes.insert(key, before);
+            if let std::collections::btree_map::Entry::Vacant(slot) = volumes.entry(key) {
+                let before = free(slot.key())?;
+                slot.insert(before);
             }
         }
         (!volumes.is_empty()).then_some(Self(volumes))

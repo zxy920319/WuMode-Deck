@@ -203,11 +203,11 @@ pub(super) fn read_snapshot(
 
     let s = &d.docker;
     let _lock = s.operation.try_lock().map_err(|_| ())?;
-    let valid = || s.valid(&d, &window, id);
+    let valid = || s.valid(d, window, id);
     if !valid()
         || (prompt
             && !cleanup::confirm_action(
-                &window,
+                window,
                 "仅本次通过已核验的 Docker 工具读取本机容器、镜像、卷与容量？不连接远端，不读取个人配置，不清理资源。",
                 "读取本机 Docker",
             ))

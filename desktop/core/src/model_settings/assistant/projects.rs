@@ -45,23 +45,22 @@ fn safe_summary(v: Value, p: &str) -> Result<Summary> {
     {
         return Err("unsupported".into());
     }
-    if let Some(r) = &s.repository {
-        if r.provider != "github"
+    if let Some(r) = &s.repository
+        && (r.provider != "github"
             || r.id == 0
             || r.binding_revision == 0
             || crate::review::PullRequest::parse(&format!(
                 "https://github.com/{}/pull/1",
                 r.full_name
             ))
-            .is_err()
-        {
-            return Err("unsupported".into());
-        }
+            .is_err())
+    {
+        return Err("unsupported".into());
     }
     Ok(s)
 }
 fn error(e: Box<dyn std::error::Error + Send + Sync>) -> Value {
-    let code = if connection_failure(&e) == "unconfirmed" {
+    let code = if connection_failure(e.as_ref()) == "unconfirmed" {
         "denied"
     } else if e
         .downcast_ref::<std::io::Error>()

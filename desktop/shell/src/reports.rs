@@ -454,8 +454,10 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
                 image,
                 grant,
                 false,
-                Some(id),
-                Vec::new(),
+                ScanSelection {
+                    choice: Some(id),
+                    remaining: Vec::new(),
+                },
                 true,
                 |_| {},
             )?;

@@ -116,7 +116,7 @@ mod tests {
         };
         let first = read(original.clone(), "sessions")?;
         let token = first["events"][0]["token"].as_str().unwrap().to_string();
-        assert!(viewed(d.path(), 3, &[token.clone()]).is_err());
+        assert!(viewed(d.path(), 3, std::slice::from_ref(&token)).is_err());
         assert!(viewed(d.path(), 1, &[token.clone(), "bad".into()]).is_err());
         for mask in [1, 1, 8] {
             viewed(d.path(), mask, std::slice::from_ref(&token))?;

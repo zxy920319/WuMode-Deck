@@ -375,7 +375,7 @@ fn file_summary(preview: &Preview, rows: &[&Candidate]) -> String {
 type FileProgress = Option<tauri::ipc::Channel<(usize, usize)>>;
 fn file_progress(progress: &FileProgress, done: usize, total: usize) {
     if let Some(channel) = progress
-        && (done % 10 == 0 || done == total)
+        && (done.is_multiple_of(10) || done == total)
     {
         let _ = channel.send((done, total));
     }

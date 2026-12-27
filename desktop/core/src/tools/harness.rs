@@ -412,7 +412,7 @@ pub(super) fn checkout_turn(
         single_process: false,
         image: package.executable(),
         env,
-        args: &args,
+        args,
         input: input.as_bytes(),
         cwd: root,
         timeout: Duration::from_secs(600),
@@ -475,12 +475,11 @@ fn checkout_answer(bytes: &[u8]) -> Result<(String, String, serde_json::Value)> 
         }
         crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
         let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("thread_id") {
-            if let Some(expected) = session.as_deref() {
-                if id.as_str() != Some(expected) {
-                    return Err("session changed".into());
-                }
-            }
+        if let Some(id) = v.get("thread_id")
+            && let Some(expected) = session.as_deref()
+            && id.as_str() != Some(expected)
+        {
+            return Err("session changed".into());
         }
         match v["type"].as_str() {
             Some("thread.started") if session.is_none() => {
@@ -701,12 +700,11 @@ fn dsh_checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
         }
         crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
         let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("sessionId") {
-            if let Some(expected) = session.as_deref() {
-                if id.as_str() != Some(expected) {
-                    return Err("session changed".into());
-                }
-            }
+        if let Some(id) = v.get("sessionId")
+            && let Some(expected) = session.as_deref()
+            && id.as_str() != Some(expected)
+        {
+            return Err("session changed".into());
         }
         match v["type"].as_str() {
             Some("session") if session.is_none() => {
@@ -993,12 +991,11 @@ fn agy_checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
         }
         crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
         let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("conversation_id") {
-            if let Some(expected) = session.as_deref() {
-                if id.as_str() != Some(expected) {
-                    return Err("session changed".into());
-                }
-            }
+        if let Some(id) = v.get("conversation_id")
+            && let Some(expected) = session.as_deref()
+            && id.as_str() != Some(expected)
+        {
+            return Err("session changed".into());
         }
         match v["event"].as_str() {
             Some("init") if session.is_none() => {

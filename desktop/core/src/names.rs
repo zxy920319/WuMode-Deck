@@ -134,10 +134,10 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
             }
             // Once the new database exists, its WAL/SHM/journal is owned by
             // the new application. Never re-attach a retained legacy sidecar.
-            if let Some(base) = sqlite_sidecar_base(&name) {
-                if to.join(base).try_exists()? {
-                    continue;
-                }
+            if let Some(base) = sqlite_sidecar_base(&name)
+                && to.join(base).try_exists()?
+            {
+                continue;
             }
             if !dest.try_exists()? {
                 fs::copy(entry.path(), dest)?;

@@ -218,7 +218,7 @@ pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
                         Some(("agents", &parent[..end], "工具目录"))
                     }
                     "target" | "dist" | ".next" | ".nuxt" | ".turbo"
-                        if path.len() > 0 && projects.contains(path) =>
+                        if !path.is_empty() && projects.contains(path) =>
                     {
                         Some(("cache", &parent[..end], "构建产物"))
                     }

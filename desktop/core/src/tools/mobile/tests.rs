@@ -68,7 +68,7 @@ fn mobile_binding() -> Result<()> {
         let response = b.query(&thread, "context", json!({"ticket_key":ticket}))?;
         let c = &response["context"];
         assert_eq!(c["repository"]["canonical_url"], b.remote);
-        assert!(prompt(c)?.len() > 0);
+        assert!(!prompt(c)?.is_empty());
     }
     Ok(())
 }

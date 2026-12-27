@@ -273,7 +273,7 @@ fn inspect_mode(d: &Desktop, config: &Config, execute: bool, scheduled: bool) ->
         if scopes.iter().any(|parent| scope.starts_with(parent)) {
             continue;
         }
-        let (repos, skipped) = match patrol::discover(&scope, live) {
+        let (repos, skipped) = match patrol::discover(scope, live) {
             Ok(v) => v,
             Err(e) => {
                 lines.push(e);
@@ -281,7 +281,7 @@ fn inspect_mode(d: &Desktop, config: &Config, execute: bool, scheduled: bool) ->
             }
         };
         if skipped > 0 {
-            lines.push(format!("{} · 跳过 {skipped} 个不可读目录", label(&scope)));
+            lines.push(format!("{} · 跳过 {skipped} 个不可读目录", label(scope)));
         }
         for repo in repos {
             if !live() {
@@ -300,7 +300,18 @@ fn inspect_mode(d: &Desktop, config: &Config, execute: bool, scheduled: bool) ->
                 }
             };
             lines.push(format!("{} → {}", label(&repo), policy.target));
-            match patrol::run_scoped(&d.dir, &policy, scope, execute, GH_PIN, &roots, true, live) {
+            match patrol::run_scoped(
+                &d.dir,
+                &policy,
+                scope,
+                patrol::PatrolOptions {
+                    execute,
+                    pin: GH_PIN,
+                    roots: &roots,
+                    assess: true,
+                },
+                live,
+            ) {
                 Ok(rows) => {
                     seen.push(repo);
                     lines.extend(rows)
@@ -1053,9 +1064,8 @@ pub async fn worktree_manager(
                 let mut pins=vec![];
                 for choice in saved::list(state).map_err(err)? {
                     let mut path=PathBuf::new();
-                    if let Ok(pin)=saved::authorize(state,choice.id,false,|root|{path=root.into();true}){
-                        if let Ok(dir)=path.canonicalize(){roots.push(dir);pins.push(pin);}
-                    }
+                    if let Ok(pin)=saved::authorize(state,choice.id,false,|root|{path=root.into();true})
+                        && let Ok(dir)=path.canonicalize(){roots.push(dir);pins.push(pin);}
                 }
                 return projects::sample(state,first()?,&roots,visible).map_err(err);
             }
@@ -1646,7 +1656,7 @@ fn manual_cleanup_revalidates_and_never_widens_selection() -> wumode_core::Resul
     }
     saved::remember(&state, &repo)?;
     let d = Arc::new(Desktop::local(state.clone()));
-    review::workspace::scan(&state, &[repo.clone()], false, || true)?;
+    review::workspace::scan(&state, std::slice::from_ref(&repo), false, || true)?;
     let panel = review::panel(&state)?;
     let tokens = panel["items"]
         .as_array()

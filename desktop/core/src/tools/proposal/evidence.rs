@@ -42,9 +42,10 @@ pub(crate) fn require_done(
 ) -> Result<()> {
     read_trace(key, Some((binding, branch, target)), live).map(|_| ())
 }
+type CompletionTarget<'a> = ((&'a str, &'a str, &'a str, &'a str), &'a str, &'a str);
 fn read_trace(
     key: &str,
-    done: Option<((&str, &str, &str, &str), &str, &str)>,
+    done: Option<CompletionTarget<'_>>,
     live: &dyn Fn() -> bool,
 ) -> Result<(Value, Value)> {
     let project = evidence_project(key)?;
@@ -80,7 +81,7 @@ fn read_trace(
             cwd: cwd.path(),
             timeout: Duration::from_secs(18),
         }
-        .execute(|_| Ok(()), &live)?;
+        .execute(|_| Ok(()), live)?;
         if !live() || out.code != 0 || out.diagnostics != 0 || out.stdout.len() > 524288 {
             return Err("hub unavailable".into());
         }

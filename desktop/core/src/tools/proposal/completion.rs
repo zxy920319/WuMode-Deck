@@ -318,10 +318,7 @@ fn validate(p: &Packet, t: Target, ctx: &Value) -> Result<Value> {
                         && [&m.head, &m.result]
                             .iter()
                             .all(|v| v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-                }) =>
-        {
-            ()
-        }
+                }) => {}
         Some("general") if p.merges.is_empty() => (),
         _ => return Err("missing merge or unsupported task".into()),
     }

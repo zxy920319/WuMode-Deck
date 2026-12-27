@@ -301,16 +301,14 @@ fn copied(repo: &Path, p: &Path, inv: &Inventory) -> R<Vec<String>> {
         if display.starts_with("target/")
             && p.join("Cargo.toml").is_file()
             && p.join("target/.rustc_info.json").is_file()
-        {
-            if display.starts_with("target/debug/")
+            && (display.starts_with("target/debug/")
                 || display.starts_with("target/release/")
                 || matches!(
                     display.as_str(),
                     "target/CACHEDIR.TAG" | "target/.rustc_info.json"
-                )
-            {
-                continue;
-            }
+                ))
+        {
+            continue;
         }
         if rel.components().any(|s| {
             matches!(
@@ -394,10 +392,10 @@ fn proof(repo: &Path, p: &Path, k: &str, inv: &Inventory) -> R<Vec<String>> {
             // Require a project test launch reference or the specific timestamped
             // measurement harness. Do not select ordinary browsing profiles.
             let mut dirs = vec![repo.join("scripts"), p.parent().unwrap().to_owned()];
-            if let Some(q) = p.parent().and_then(Path::parent) {
-                if q.starts_with(repo) {
-                    dirs.push(q.to_owned())
-                }
+            if let Some(q) = p.parent().and_then(Path::parent)
+                && q.starts_with(repo)
+            {
+                dirs.push(q.to_owned())
             }
             !inv.files.iter().any(|f| {
                 matches!(

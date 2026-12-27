@@ -528,7 +528,7 @@ impl Link {
         )?)?)
     }
 }
-fn connection_failure(e: &Box<dyn std::error::Error + Send + Sync>) -> &'static str {
+fn connection_failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
     if e.downcast_ref::<std::io::Error>()
         .and_then(|e| e.get_ref())
         .is_some_and(|e| e.is::<model_http::AssistantDenied>())
@@ -550,7 +550,13 @@ fn discovery_failure_does_not_infer_revocation() {
         (std::io::ErrorKind::PermissionDenied.into(), "unavailable"),
     ] {
         let result: Result<()> = Err(error.into());
-        assert_eq!(result.as_ref().err().map(connection_failure), Some(phase));
+        assert_eq!(
+            result
+                .as_ref()
+                .err()
+                .map(|e| connection_failure(e.as_ref())),
+            Some(phase)
+        );
     }
 }
 
@@ -600,7 +606,10 @@ impl Receiver {
             projects: n,
             model: m,
             review_problem: *self.review_problem.lock().unwrap(),
-            failure: result.as_ref().err().map(connection_failure),
+            failure: result
+                .as_ref()
+                .err()
+                .map(|e| connection_failure(e.as_ref())),
             at,
         });
         result.map(|_| ())

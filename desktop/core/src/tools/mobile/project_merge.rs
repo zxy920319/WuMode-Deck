@@ -41,11 +41,19 @@ fn approved(rows: &Value, head: &str) -> bool {
         })
 }
 
+pub(super) struct MergeRequest<'a> {
+    pub binding: &'a Binding,
+    pub info: &'a Value,
+    pub current: &'a Value,
+    pub locator: &'a PullRequest,
+}
 pub(super) fn attempt(
-    b: &Binding,
-    info: &Value,
-    current: &Value,
-    locator: &PullRequest,
+    MergeRequest {
+        binding: b,
+        info,
+        current,
+        locator,
+    }: MergeRequest<'_>,
     get: &impl Fn(&str, &str) -> Result<String>,
     authorized: impl Fn() -> Result<bool>,
     reserve: impl FnOnce() -> Result<bool>,
@@ -207,10 +215,12 @@ mod tests {
             let reserved = std::cell::Cell::new(false);
             let mut merged = false;
             attempt(
-                &binding,
-                &info,
-                &current,
-                &locator,
+                MergeRequest {
+                    binding: &binding,
+                    info: &info,
+                    current: &current,
+                    locator: &locator,
+                },
                 &get,
                 || Ok(case != "revoked" || !reserved.get()),
                 || {

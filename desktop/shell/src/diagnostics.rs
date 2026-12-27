@@ -105,9 +105,8 @@ fn inspect(
     let finding = if tool == Tool::Codebuddy {
         // This route has no pinned package, so candidate selection and
         // recheck do not apply; every action only probes the fixed command.
-        if !confirm(&format!(
-            "检查本机 CodeBuddy 命令行与无头开关？不会启动对话或读取登录信息。"
-        )) {
+        if !confirm("检查本机 CodeBuddy 命令行与无头开关？不会启动对话或读取登录信息。")
+        {
             return Ok(None);
         }
         let ready = wumode_core::tools::harness::codebuddy_available().unwrap_or(false);

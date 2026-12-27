@@ -29,10 +29,9 @@ impl Batch {
             && self.generation == d.app_generation.load(std::sync::atomic::Ordering::Acquire)
     }
 }
-#[tauri::command]
-pub async fn quick_sources(
-    state: State<'_, Arc<Desktop>>,
-    window: tauri::WebviewWindow,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceFilters {
     id: Option<i64>,
     position: Option<usize>,
     projects: bool,
@@ -41,7 +40,23 @@ pub async fn quick_sources(
     trees: bool,
     pick: bool,
     docker: Option<bool>,
+}
+#[tauri::command]
+pub async fn quick_sources(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    args: FlatArgs<SourceFilters>,
 ) -> Result<Option<serde_json::Value>, ()> {
+    let SourceFilters {
+        id,
+        position,
+        projects,
+        agents,
+        custom,
+        trees,
+        pick,
+        docker,
+    } = args.0;
     let d = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut s = d.cleanup.try_lock().map_err(|_| ())?;
@@ -138,9 +153,8 @@ pub async fn quick_sources(
  for project in roots.iter().chain(&repos){
  if !live(){return Err(())}
  if !project.join("target").is_dir(){continue}
- if let Ok(key)=project.canonicalize(){
- if !visited.insert(key.to_string_lossy().to_lowercase()){continue}
- }
+ if let Ok(key)=project.canonicalize()
+ && !visited.insert(key.to_string_lossy().to_lowercase()){continue}
  match wumode_core::review::BuildTarget::preview(project,&d.dir,&responsive){
  Ok(rows)=>targets.extend(rows),Err(_)=>partial=true
  }
@@ -305,46 +319,41 @@ pub async fn quick_tree(
     .map_err(|_| "interrupted")?
 }
 
-#[tauri::command]
-pub async fn quick_local_trees(
-    state: State<'_, Arc<Desktop>>,
-    window: tauri::WebviewWindow,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSelection {
     revision: u64,
     indices: Vec<usize>,
     allow_unmerged: bool,
     permanent: Option<bool>,
     targets: Option<Vec<usize>>,
     low_files: Option<(u64, Vec<i64>)>,
+}
+#[tauri::command]
+pub async fn quick_local_trees(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    args: FlatArgs<LocalSelection>,
     progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Option<Outcome<bool>>, ()> {
     let progress: FileProgress = progress.map(|id| id.channel_on(window.as_ref().clone()));
     let d = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        apply_local(
-            d,
-            window,
-            revision,
-            indices,
-            allow_unmerged,
-            permanent,
-            targets,
-            low_files,
-            progress,
-        )
-    })
-    .await
-    .map_err(|_| ())?
+    tauri::async_runtime::spawn_blocking(move || apply_local(d, window, args.0, progress))
+        .await
+        .map_err(|_| ())?
 }
 
 fn apply_local(
     d: Arc<Desktop>,
     window: tauri::WebviewWindow,
-    revision: u64,
-    indices: Vec<usize>,
-    allow_unmerged: bool,
-    permanent: Option<bool>,
-    targets: Option<Vec<usize>>,
-    low_files: Option<(u64, Vec<i64>)>,
+    LocalSelection {
+        revision,
+        indices,
+        allow_unmerged,
+        permanent,
+        targets,
+        low_files,
+    }: LocalSelection,
     progress: FileProgress,
 ) -> Result<Option<Outcome<bool>>, ()> {
     let s = d.cleanup.try_lock().map_err(|_| ())?;
@@ -489,7 +498,7 @@ fn apply_local(
                 .apply_batch(&d.dir, &image, row, confirmed_at)
                 .and_then(|id| {
                     api::Disposal::review(&d.dir, preview.root(), id, api::Mode::LowRisk)?
-                        .confirmed(&image, &file_live)?;
+                        .confirmed(&image, file_live)?;
                     Ok(())
                 })
                 .is_ok(),

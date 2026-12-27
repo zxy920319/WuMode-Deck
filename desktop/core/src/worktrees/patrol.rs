@@ -474,20 +474,34 @@ fn available(dir: &Path) -> Option<i64> {
     } != 0)
         .then_some(free as i64)
 }
-fn candidate(
+struct Candidate<'a> {
     pin: Option<[u8; 32]>,
-    state: &Path,
-    p: &Policy,
-    scope: &Path,
-    repo_scope: &Path,
+    state: &'a Path,
+    policy: &'a Policy,
+    scope: &'a Path,
+    repo_scope: &'a Path,
     keep_branch: bool,
-    prior: &Value,
-    scan: &Value,
-    row: &Value,
-    grace: Duration,
+    prior: &'a Value,
+    scan: &'a Value,
+    row: &'a Value,
     execute: bool,
+}
+fn candidate(
+    Candidate {
+        pin,
+        state,
+        policy: p,
+        scope,
+        repo_scope,
+        keep_branch,
+        prior,
+        scan,
+        row,
+        execute,
+    }: Candidate<'_>,
     live: &impl Fn() -> bool,
 ) -> R<(u64, String)> {
+    let grace = Duration::from_secs(600);
     let raw = row["path"].as_str().ok_or("目录未知")?;
     let dir = checked_dir(Path::new(raw))?;
     if !dir.starts_with(checked_dir(scope)?)
@@ -711,19 +725,33 @@ pub fn run_checked(
     pin: Option<[u8; 32]>,
     live: impl Fn() -> bool,
 ) -> crate::Result<Vec<String>> {
-    run_scoped(state, p, scope, execute, pin, &[], false, live)
+    run_scoped(
+        state,
+        p,
+        scope,
+        PatrolOptions {
+            execute,
+            pin,
+            roots: &[],
+            assess: false,
+        },
+        live,
+    )
+}
+pub struct PatrolOptions<'a> {
+    pub execute: bool,
+    pub pin: Option<[u8; 32]>,
+    pub roots: &'a [PathBuf],
+    pub assess: bool,
 }
 pub fn run_scoped(
     state: &Path,
     p: &Policy,
     scope: &Path,
-    execute: bool,
-    pin: Option<[u8; 32]>,
-    roots: &[PathBuf],
-    assess: bool,
+    options: PatrolOptions<'_>,
     live: impl Fn() -> bool,
 ) -> crate::Result<Vec<String>> {
-    journal::batch(|| run_inner(state, p, scope, execute, pin, roots, assess, live, None))
+    journal::batch(|| run_inner(state, p, scope, options, live, None))
 }
 
 // A linked checkout on a second saved root has two independent grants.
@@ -783,17 +811,18 @@ fn external_candidate(
         return Err("外部检出已变化或正在使用".into());
     }
     candidate(
-        None,
-        state,
-        p,
-        &root,
-        repo_scope,
-        true,
-        &Value::Null,
-        &scan,
-        row,
-        Duration::from_secs(600),
-        selected.is_some(),
+        Candidate {
+            pin: None,
+            state,
+            policy: p,
+            scope: &root,
+            repo_scope,
+            keep_branch: true,
+            prior: &Value::Null,
+            scan: &scan,
+            row,
+            execute: selected.is_some(),
+        },
         live,
     )?;
     Ok(item)
@@ -837,20 +866,35 @@ pub fn selected_git(
     if item["eligible"] != true || item["kind"].is_string() || item["pending"] == true {
         return Err("非可清理工作树".into());
     }
-    run_inner(state, p, scope, true, pin, &[], true, live, Some(item))?;
+    run_inner(
+        state,
+        p,
+        scope,
+        PatrolOptions {
+            execute: true,
+            pin,
+            roots: &[],
+            assess: true,
+        },
+        live,
+        Some(item),
+    )?;
     Ok(())
 }
 fn run_inner(
     state: &Path,
     p: &Policy,
     scope: &Path,
-    execute: bool,
-    pin: Option<[u8; 32]>,
-    roots: &[PathBuf],
-    assess: bool,
+    options: PatrolOptions<'_>,
     live: impl Fn() -> bool,
     selected: Option<&Value>,
 ) -> crate::Result<Vec<String>> {
+    let PatrolOptions {
+        execute,
+        pin,
+        roots,
+        assess,
+    } = options;
     use rusqlite::OptionalExtension;
     p.validate(scope)?;
     let db = control(state)?;
@@ -976,17 +1020,18 @@ fn run_inner(
                 return Err("文件或登记已变化".into());
             }
             candidate(
-                pin,
-                state,
-                p,
-                scope,
-                scope,
-                true,
-                &prior,
-                scan,
-                row,
-                Duration::from_secs(600),
-                true,
+                Candidate {
+                    pin,
+                    state,
+                    policy: p,
+                    scope,
+                    repo_scope: scope,
+                    keep_branch: true,
+                    prior: &prior,
+                    scan,
+                    row,
+                    execute: true,
+                },
                 &live,
             )?;
             return Ok(vec![]);
@@ -1000,17 +1045,18 @@ fn run_inner(
                     && delivery::origin(&p.repo).ok().flatten().is_some())
         {
             match candidate(
-                pin,
-                state,
-                p,
-                scope,
-                scope,
-                false,
-                &prior,
-                scan,
-                row,
-                Duration::from_secs(600),
-                execute,
+                Candidate {
+                    pin,
+                    state,
+                    policy: p,
+                    scope,
+                    repo_scope: scope,
+                    keep_branch: false,
+                    prior: &prior,
+                    scan,
+                    row,
+                    execute,
+                },
                 &live,
             ) {
                 Ok(_) if !execute => "可回收".into(),

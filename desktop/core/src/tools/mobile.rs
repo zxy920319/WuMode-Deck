@@ -1601,8 +1601,10 @@ impl Binding {
         {
             let _ = change("report", &v, json!({"execution_id":e,"summary":fail}));
         }
-        if result.is_err() && !pending {
-            let detail = result.as_ref().unwrap_err().to_string();
+        if let Err(error) = &result
+            && !pending
+        {
+            let detail = error.to_string();
             let reason = match detail.as_str() {
                 "ticket changed"
                 | "stale"

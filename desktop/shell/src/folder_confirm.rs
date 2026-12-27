@@ -46,7 +46,7 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
     words.push(10);
     words.extend(wide("Microsoft YaHei UI"));
     let mut item = |class: u16, id: i32, rect: [u16; 4], flags: u32, text: &str| {
-        if words.len() % 2 != 0 {
+        if !words.len().is_multiple_of(2) {
             words.push(0)
         }
         let style = WS_CHILD | WS_VISIBLE | flags;
@@ -96,7 +96,9 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
     );
     words.push(0);
     words
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
         .collect()
 }

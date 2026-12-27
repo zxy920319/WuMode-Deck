@@ -290,13 +290,14 @@ pub(super) fn check(
         Ok(remote)
     })
     .map_err(|_| "远端尚未确认合入、存在新改动或连接不可用")?;
-    if let Some((_, merge, _)) = &remote.pr {
-        if row["reason"] != "not-integrated" && merge != tip {
-            PullRequest::with_api(pin, live, |get| {
-                unchanged(get, &repo, merge, &remote.tip, &paths)
-            })
-            .map_err(|_| "PR 合入后内容已变化")?;
-        }
+    if let Some((_, merge, _)) = &remote.pr
+        && row["reason"] != "not-integrated"
+        && merge != tip
+    {
+        PullRequest::with_api(pin, live, |get| {
+            unchanged(get, &repo, merge, &remote.tip, &paths)
+        })
+        .map_err(|_| "PR 合入后内容已变化")?;
     }
     let digest = if managed {
         let pr = remote.pr.as_ref().ok_or("Hub 交付缺少已合并 PR")?;

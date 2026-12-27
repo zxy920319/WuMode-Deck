@@ -394,11 +394,9 @@ pub fn snapshot(dir: &Path, live: impl Fn() -> bool) -> Result<Snapshot> {
     })
 }
 
+type ProjectSample = (Vec<(PathBuf, serde_json::Value)>, bool, usize);
 // A report does not carry any process control capabilities or command lines.
-pub(crate) fn project_sample(
-    dir: &Path,
-    live: &impl Fn() -> bool,
-) -> Result<(Vec<(PathBuf, serde_json::Value)>, bool, usize)> {
+pub(crate) fn project_sample(dir: &Path, live: &impl Fn() -> bool) -> Result<ProjectSample> {
     let snap = snapshot(dir, live)?;
     let total = snap.rows.len();
     let mut rows = Vec::new();

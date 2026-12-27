@@ -391,7 +391,6 @@ pub async fn space_panel(
 }
 #[tauri::command]
 pub async fn explain_space(
-    details: State<'_, Arc<crate::choices::DetailIndex>>,
     index: State<'_, Arc<crate::choices::Index>>,
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -404,7 +403,10 @@ pub async fn explain_space(
     if window.label() != "main" {
         return Err("changed");
     }
-    let details = details.inner().clone();
+    let details = window
+        .state::<Arc<crate::choices::DetailIndex>>()
+        .inner()
+        .clone();
     let catalog = index.inner().clone();
     let generation = d.explain.rotate();
     tauri::async_runtime::spawn_blocking(move || {
@@ -442,7 +444,7 @@ pub async fn explain_space(
         };
         let data=if path.starts_with(':'){Some(resource().ok_or("changed")?)}else{None};
         let valid=||active() && (data.is_none()||resource()==data);
-        model_settings::space::explain_selected(&d.dir, id, &path, folder, &choice, data.clone(),valid, |preview| {
+        model_settings::space::explain_selected(&d.dir, model_settings::space::Item {scan:id,path:&path,folder}, &choice, data.clone(),valid, |preview| {
             rfd::MessageDialog::new().set_parent(&window)
                 .set_title(crate::language::text("核对本次空间地图分析与发送内容"))
                 .set_description(crate::language::text(preview))
