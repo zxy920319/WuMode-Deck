@@ -7,7 +7,11 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 pub mod relocation;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -71,11 +75,8 @@ fn pair_with(
     if !trusted_origin(origin) {
         return Err("origin");
     }
-    let mut pins = Pins::default();
-    pins.file(image, CLIENT_SHA256).map_err(|_| "client")?;
     let cwd = tempfile::tempdir().map_err(|_| "directory")?;
-    pins.dir(cwd.path()).map_err(|_| "directory")?;
-    let env = environment(home).map_err(|_| "client")?;
+    let client = Client::pinned(home, image.to_owned(), cwd.path())?;
     let secret = crate::model_settings::assistant::random::<32>().map_err(|_| "client")?;
     let challenge = format!("{:x}", Sha256::digest(secret));
     let mut start = Some(begin);
@@ -84,17 +85,9 @@ fn pair_with(
         if std::time::Instant::now() >= deadline {
             return Err("timeout");
         }
-        let out = Run {
-            image,
-            cwd: cwd.path(),
-            env: env.clone(),
-            args: &["connect", origin, "--deck-poll"],
-            input: &secret,
-            single_process: false,
-            timeout: Duration::from_secs(25),
-        }
-        .execute(|_| Ok(()), || true)
-        .map_err(|_| "exchange")?;
+        let out = client
+            .run(&["connect", origin, "--deck-poll"], &secret, 25)
+            .map_err(|_| "exchange")?;
         if out.code != 0 || out.diagnostics != 0 {
             return Err("exchange");
         }
@@ -123,34 +116,59 @@ fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
 }
 
 fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
-    let out = run_pinned(home, thread, cwd, args, b"")?;
-    parse_reply(out)
+    Client::new(home, thread, cwd)?.invoke(args)
 }
 
-fn run_pinned(
-    home: &Path,
-    thread: &str,
-    cwd: &Path,
-    args: &[&str],
-    input: &[u8],
-) -> Result<super::process::Output> {
-    let image = crate::names::cli_image(home);
-    let mut pins = Pins::default();
-    pins.file(&image, CLIENT_SHA256).map_err(|_| "client")?;
-    pins.dir(cwd).map_err(|_| "directory")?;
-    let mut env = environment(home).map_err(|_| "client")?;
-    env.insert("CODEX_THREAD_ID".into(), thread.into());
-    Run {
-        image: &image,
-        cwd,
-        env,
-        args,
-        input,
-        single_process: false,
-        timeout: Duration::from_secs(45),
+// Keep the verified image and directory pinned for one operation. Each
+// command still starts the CLI and checks live credentials independently.
+pub(super) struct Client<'a> {
+    _pins: Pins,
+    image: PathBuf,
+    cwd: &'a Path,
+    env: BTreeMap<String, String>,
+}
+
+impl<'a> Client<'a> {
+    pub(super) fn new(home: &Path, thread: &str, cwd: &'a Path) -> Result<Self> {
+        let mut client = Self::pinned(home, crate::names::cli_image(home), cwd)?;
+        client.env.insert("CODEX_THREAD_ID".into(), thread.into());
+        Ok(client)
     }
-    .execute(|_| Ok(()), || true)
-    .map_err(|_| "unavailable")
+
+    fn pinned(home: &Path, image: PathBuf, cwd: &'a Path) -> Result<Self> {
+        let mut pins = Pins::default();
+        pins.file(&image, CLIENT_SHA256).map_err(|_| "client")?;
+        pins.dir(cwd).map_err(|_| "directory")?;
+        Ok(Self {
+            _pins: pins,
+            image,
+            cwd,
+            env: environment(home).map_err(|_| "client")?,
+        })
+    }
+
+    pub(super) fn run(
+        &self,
+        args: &[&str],
+        input: &[u8],
+        seconds: u64,
+    ) -> Result<super::process::Output> {
+        Run {
+            image: &self.image,
+            cwd: self.cwd,
+            env: self.env.clone(),
+            args,
+            input,
+            single_process: false,
+            timeout: Duration::from_secs(seconds),
+        }
+        .execute(|_| Ok(()), || true)
+        .map_err(|_| "unavailable")
+    }
+
+    fn invoke(&self, args: &[&str]) -> Result<Value> {
+        parse_reply(self.run(args, b"", 45)?)
+    }
 }
 
 fn parse_reply(out: super::process::Output) -> Result<Value> {
@@ -202,13 +220,8 @@ pub(crate) fn context_preview(t: crate::delegation::Target, budget: usize) -> Re
     let input=serde_json::to_vec(&serde_json::json!({"ticket_id":uuid(t.ticket),"mode":"preview",
         "purpose":"recovery","format":"json","audience":"self","memory":"off","include_shared":false,
         "budget_units":budget})).map_err(|_|"invalid")?;
-    let out = run_pinned(
-        &home,
-        &thread,
-        tmp.path(),
-        &row.args("compile-context"),
-        &input,
-    )?;
+    let out =
+        Client::new(&home, &thread, tmp.path())?.run(&row.args("compile-context"), &input, 45)?;
     match out.code {
         0 | 7 if out.diagnostics == 0 && out.stdout.len() <= 2 << 20 => {
             if !find()?.same(&row) {
@@ -258,17 +271,12 @@ fn parse_routes(value: Value) -> Result<Vec<Project>> {
 
 pub fn list(thread: &str) -> Result<Vec<Project>> {
     let dir = tempfile::tempdir().map_err(|_| "directory")?;
-    let rows = parse_routes(invoke(
-        thread,
-        dir.path(),
-        &["projects", "--access-read-only"],
-    )?)?;
+    let client = Client::new(&profile().map_err(|_| "client")?, thread, dir.path())?;
+    let rows = parse_routes(client.invoke(&["projects", "--access-read-only"])?)?;
     if rows.is_empty() {
-        return Err(empty_reason(&invoke(
-            thread,
-            dir.path(),
-            &["projects", "--diagnostics"],
-        )?));
+        return Err(empty_reason(
+            &client.invoke(&["projects", "--diagnostics"])?,
+        ));
     }
     Ok(rows)
 }
@@ -340,9 +348,8 @@ impl Project {
 
     pub fn verify(&self, thread: &str, sync: bool) -> Result<String> {
         let tmp = tempfile::tempdir().map_err(|_| "directory")?;
-        self.inspect(thread, sync, |op| {
-            invoke(thread, tmp.path(), &self.args(op))
-        })
+        let client = Client::new(&profile().map_err(|_| "client")?, thread, tmp.path())?;
+        self.inspect(thread, sync, |op| client.invoke(&self.args(op)))
     }
     fn inspect(
         &self,

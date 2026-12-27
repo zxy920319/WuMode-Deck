@@ -1,9 +1,9 @@
 //! Read-only Codex diagnostics. Never authorizes execution or replaces the
 //! original task-bound bridge. No profile discovery, sync or pairing on read.
-use super::{CLIENT_SHA256, Pins, Run, profile, valid};
+use super::{profile, valid};
+use crate::tools::onboarding::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -178,32 +178,20 @@ impl Probe {
     }
 
     fn live_at(&self, home: &std::path::Path) -> Check<Snapshot> {
-        let image = crate::names::cli_image(home);
-        let mut pins = Pins::default();
-        pins.file(&image, CLIENT_SHA256)
-            .map_err(|_| Connection::ClientUnavailable)?;
         let cwd = tempfile::tempdir().map_err(|_| Connection::Unavailable)?;
-        pins.dir(cwd.path()).map_err(|_| Connection::Unavailable)?;
-        let mut env =
-            super::super::process::environment(home).map_err(|_| Connection::Unavailable)?;
-        env.insert("CODEX_THREAD_ID".into(), self.thread.clone());
+        let client = Client::new(home, &self.thread, cwd.path()).map_err(|error| match error {
+            "client" => Connection::ClientUnavailable,
+            _ => Connection::Unavailable,
+        })?;
         self.inspect(|op, input| {
             let mut args = Vec::new();
             if self.target.use_device_flag {
                 args.extend(["--device", self.target.device_id.as_str()]);
             }
             args.extend(["--project", self.target.project_id.as_str(), op]);
-            let out = Run {
-                single_process: false,
-                image: &image,
-                cwd: cwd.path(),
-                env: env.clone(),
-                args: &args,
-                input,
-                timeout: Duration::from_secs(30),
-            }
-            .execute(|_| Ok(()), || true)
-            .map_err(|_| Connection::Unavailable)?;
+            let out = client
+                .run(&args, input, 30)
+                .map_err(|_| Connection::Unavailable)?;
             decode(out.code, out.diagnostics, &out.stdout)
         })
     }
