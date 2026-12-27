@@ -197,6 +197,17 @@ it("does not restore access from a late status reply", async () => {
   expect(v.find("[data-revoke-monitor]").exists()).toBe(false);
   v.unmount();
 });
+it.each([null, [4, {}], [5, {}], undefined])("reads back the original monitor after a lost reply (%j)", async monitor => {
+  call.mockResolvedValueOnce(active).mockRejectedValueOnce("lost")
+    .mockResolvedValueOnce({ ...active, monitor });
+  const v = mount(Access);
+  await vi.advanceTimersByTimeAsync(1);
+  await v.get("[data-revoke-monitor]").trigger("click");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["access_status","revoke_monitor","access_status"]);
+  expect(v.text()).toContain(monitor === null || monitor?.[0] === 5 ? "原授权已结束" : "无法确认撤销");
+  v.unmount();
+});
 
 it("separates receiver failure from project access and keeps both AI paths discoverable", async () => {
   call.mockResolvedValue({ ...active, receiver_check: "client" });

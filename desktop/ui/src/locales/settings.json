@@ -204,6 +204,8 @@
   "Hub 工作区授权": "Hub workspace authorization",
   "Hub 工单审核使用": "Hub ticket review uses",
   "Hub 工单审核使用 {0}": "Hub ticket review uses {0}",
+  "未确认断开，已暂停调度。请只读核对绑定或到 Hub 查看。": "Disconnect unconfirmed. Dispatch is blocked. Check the binding or review it in Hub.",
+  "回查时仍处于绑定状态。请核对后决定是否再次断开。": "The binding was still active at the last check. Review it before disconnecting again.",
   "Hub 已确认撤销本次绑定": "Hub confirmed revoking this binding",
   "Hub 已确认这台电脑。重启后可能需要约 30 秒，WuMode 会自动重试，无需重新配对。": "The Hub has confirmed this computer. It may take about 30 seconds after restart. WuMode retries automatically, no re-pairing needed.",
   "Hub 已连接": "Hub connected",

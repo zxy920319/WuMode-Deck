@@ -109,31 +109,6 @@ let epoch = 0,
   timer = 0;
 const label = (v: boolean | null) =>
   v === true ? "允许" : v === false ? "拒绝" : "未核实";
-async function recheck() {
-  if (masked.value || busy.value || !status.value?.can_recheck) return;
-  const token = ++epoch;
-  clearTimeout(timer);
-  busy.value = true;
-  message.value = "";
-  messageTone.value = "warning";
-  status.value = {
-    ...status.value,
-    can_recheck: false,
-    pairing: null,
-    check: "checking",
-  };
-  try {
-    if (!(await bounded(invoke<boolean>("recheck_binding"))))
-      message.value = "无法开始复核。";
-  } catch {
-    message.value = "复核未确认。";
-  } finally {
-    if (token === epoch) {
-      busy.value = false;
-      void update();
-    }
-  }
-}
 async function bounded<T>(request: Promise<T>) {
   let deadline = 0;
   try {
@@ -177,32 +152,45 @@ async function update() {
     unavailable.value = true;
   }
   timer = window.setTimeout(update, 2000);
+  return status.value;
 }
-async function revoke(action: "cancel" | "revoke_monitor", generation: number) {
-  if (busy.value) return;
+async function change(action: "cancel" | "revoke_monitor" | "recheck_binding", generation?: number) {
+  const recheck = action === "recheck_binding";
+  if (busy.value || (recheck && (masked.value || !status.value?.can_recheck))) return;
+  const token = ++epoch;
+  clearTimeout(timer);
   busy.value = true;
   message.value = "";
-  clearTimeout(timer);
-  const token = ++epoch;
+  messageTone.value = "warning";
+  let lost = false;
+  if (recheck && status.value)
+    status.value = { ...status.value, can_recheck: false, pairing: null, check: "checking" };
   try {
-    const stopped = await bounded(invoke<boolean>(action, { generation }));
+    const ok = await bounded(recheck ? invoke<boolean>(action) : invoke<boolean>(action, { generation }));
     if (token !== epoch) return;
-    messageTone.value = !stopped || action === "cancel" ? "info" : "success";
-    message.value = stopped
-      ? action === "cancel"
-        ? "已请求取消扫描。"
-        : "已停止监控。"
-      : "原授权已结束，未影响新任务。";
-    emit("refresh");
-  } catch {
-    if (token === epoch) {
-      messageTone.value = "warning";
-      message.value = "无法确认撤销，请从托盘核对并停止。";
+    if (recheck) {
+      if (!ok) message.value = "无法开始复核。";
+    } else {
+      messageTone.value = ok && action === "revoke_monitor" ? "success" : "info";
+      message.value = !ok ? "原授权已结束，未影响新任务。" :
+        action === "cancel" ? "已请求取消扫描。" : "已停止监控。";
+      emit("refresh");
     }
+  } catch {
+    if (token !== epoch) return;
+    lost = !recheck;
+    message.value = recheck ? "复核未确认。" : "无法确认撤销，请从托盘核对并停止。";
   } finally {
     if (token === epoch) {
       busy.value = false;
-      void update();
+      const current = await update();
+      const observed = action === "cancel" ? current?.scan : current?.monitor && current.monitor[0];
+      if (lost && current && current === status.value && !busy.value &&
+          (observed === null || (Number.isSafeInteger(observed) && observed !== generation))) {
+        messageTone.value = "info";
+        message.value = "原授权已结束，未影响新任务。";
+        emit("refresh");
+      }
     }
   }
 }
@@ -315,7 +303,7 @@ onUnmounted(() => {
                 class="outline"
                 data-cancel-scan
                 :disabled="busy"
-                @click="revoke('cancel', status.scan)"
+                @click="change('cancel', status.scan)"
               >
                 {{ ui.cancelScan }}
               </button>
@@ -337,7 +325,7 @@ onUnmounted(() => {
                 class="outline"
                 data-revoke-monitor
                 :disabled="busy"
-                @click="revoke('revoke_monitor', status.monitor[0])"
+                @click="change('revoke_monitor', status.monitor[0])"
               >
                 {{ ui.stopMonitor }}
               </button>
@@ -423,7 +411,7 @@ onUnmounted(() => {
             v-if="!masked && status.can_recheck"
             data-recheck
             :disabled="busy"
-            @click="recheck"
+            @click="change('recheck_binding')"
           >{{ tr(' 重新核对原绑定 ') }}</button>
           <button
             v-if="!offline && bindingFloor === Infinity"

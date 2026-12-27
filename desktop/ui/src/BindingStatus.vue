@@ -13,6 +13,8 @@ const label = {
   confirmed: "上次核对时 Hub 已确认绑定",
   unconfirmed: "上次未能确认绑定，可能离线或授权已变化",
   revoked: "Hub 已确认撤销本次绑定",
+  disconnect_pending: "未确认断开，已暂停调度。请只读核对绑定或到 Hub 查看。",
+  still_bound: "回查时仍处于绑定状态。请核对后决定是否再次断开。",
 };
 async function probe() {
   const target = plan.value;
