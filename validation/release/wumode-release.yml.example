@@ -1,0 +1,43 @@
+name: WuMode sandbox
+run-name: WuMode ${{ inputs.release }}
+on:
+  workflow_dispatch:
+    inputs:
+      release: {required: true, type: string}
+      version: {required: true, type: string}
+      commit: {required: true, type: string}
+      environment: {required: true, type: string}
+      kind: {required: true, type: string}
+permissions: {}
+concurrency:
+  group: wumode-sandbox
+  cancel-in-progress: false
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/main' && inputs.environment == 'sandbox' && inputs.kind == 'service' && github.sha == inputs.commit
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: WuMode deploy
+        id: deploy
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir site
+          echo previous > site/version
+          cp -r site backup
+          printf '%s %s\n' "$VERSION" "$COMMIT" > site/version
+          echo healthy > site/health
+      - name: WuMode verified ${{ inputs.environment }} ${{ inputs.version }} ${{ inputs.commit }}
+        run: |
+          cd "$RUNNER_TEMP/site"
+          test "$(cat version)" = "$VERSION $COMMIT"
+          test "$(cat health)" = healthy
+      - name: WuMode restored ${{ inputs.environment }} ${{ inputs.release }}
+        if: failure() && steps.deploy.outcome == 'success'
+        run: |
+          cd "$RUNNER_TEMP"
+          mv site rejected
+          mv backup site
+          test "$(cat site/version)" = previous
