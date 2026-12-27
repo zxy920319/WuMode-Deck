@@ -344,6 +344,7 @@ impl Binding {
                 continue;
             }
             let o = Offer {
+                transfer: None,
                 request,
                 ticket,
                 snapshot,
@@ -639,6 +640,7 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         authorization: None,
     };
     let o = Offer {
+        transfer: None,
         ticket: id()?,
         snapshot: id()?,
         request: id()?,

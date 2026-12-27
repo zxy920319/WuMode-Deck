@@ -609,9 +609,10 @@ impl Receiver {
                 };
                 (
                     "register",
-                    json!({"generation":v["generation"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}}),
+                    json!({"generation":v["generation"],"transferVersion":v["transferVersion"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}}),
                 )
             };
+            let transfer = data.as_object_mut().ok_or("lease")?.remove("transferVersion") == Some(json!(1));
             data["provider"] = json!(provider);
             let binding = l
                 .development
@@ -628,6 +629,9 @@ impl Receiver {
                     json!(binding.iter().map(|b| b.approved()).collect::<Vec<_>>())
             }
             if let Some(b) = binding {
+                if transfer {
+                    data["transferClient"] = json!(b.transfer_client());
+                }
                 data["delivery"] = json!(b.allow_delivery);
                 data["computer"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
             }
@@ -651,6 +655,9 @@ impl Receiver {
                 count += 1;
                 let lease = json!({"leaseId":v["leaseId"],"generation":v["generation"]});
                 let mut renewal = lease.clone();
+                if transfer {
+                    renewal["transferVersion"] = json!(1);
+                }
                 renewal["version"] = json!(version);
                 if supports {
                     renewal["automationVersion"] = json!(1);
@@ -701,6 +708,9 @@ impl Receiver {
                                 true
                             };
                             let progress = |mut data: Value| {
+                                if !transfer && let Some(result) = data["result"].as_object_mut() {
+                                    result.remove("checkpoint");
+                                }
                                 if !active() {
                                     return Err("withdrawn".into());
                                 }
