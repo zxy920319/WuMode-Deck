@@ -110,6 +110,7 @@ pub struct View {
     projects: Vec<Project>,
     selected: Option<Project>,
     folder: Option<Folder>,
+    access: Option<Report>,
 }
 
 impl Catalog {
@@ -123,13 +124,14 @@ impl Catalog {
         }
         self.projects.get(index).cloned().ok_or("changed")
     }
-    fn publish(&mut self) -> View {
+    fn publish(&mut self, access: Option<Report>) -> View {
         self.revision += 1;
         View {
             revision: self.revision,
             projects: self.projects.clone(),
             selected: self.selected.clone(),
             folder: self.folder.clone(),
+            access,
         }
     }
 }
@@ -192,6 +194,20 @@ fn execute(
             .project_catalog
             .get(revision, index)
     };
+    let verify = |row: &mut Project| -> onboarding::Result<Report> {
+        ready(&d, &window)?;
+        let probe = d
+            .job
+            .lock()
+            .map_err(|_| "unavailable")?
+            .workspace_access
+            .begin(Target::from(&*row))
+            .ok_or("changed")?;
+        let report = probe.select(row)?;
+        ready(&d, &window)?;
+        let _ = onboarding::relocation::observed(&d.dir, row);
+        Ok(report)
+    };
     match request {
         Request::List | Request::Sync { .. } => {
             let (previous, cached, folder) = {
@@ -239,31 +255,29 @@ fn execute(
                 }
             }
 
-            let mut selected = previous.clone();
-            if let Some(row) = projects
-                .iter_mut()
-                .find(|p| previous.as_ref().is_some_and(|old| old.same(p)))
-            {
-                row.name = Some(row.verify(&thread, false)?);
-                let _ = onboarding::relocation::observed(&d.dir, row);
-                selected = Some(row.clone());
-            } else if previous.is_none() && projects.len() == 1 {
-                let p = &mut projects[0];
-                p.name = Some(p.verify(&thread, false)?);
-                let _ = onboarding::relocation::observed(&d.dir, p);
-                selected = Some(p.clone())
-            }
-            // Labels are only hints. Recheck the selected route before use.
-            for p in projects.iter_mut().filter(|p| p.name.is_none()) {
+            let selected = projects.iter().position(|p| match &previous {
+                Some(old) => old.same(p),
+                None => projects.len() == 1,
+            });
+            // Look up optional labels first. The selected route gets its own
+            // fresh overview and access check immediately before publication.
+            let mut missing = Vec::new();
+            for (index, p) in projects.iter_mut().enumerate() {
+                if Some(index) == selected {
+                    continue;
+                }
                 p.name = cached
                     .iter()
                     .find(|old| old.same(p))
                     .and_then(|old| old.name.clone());
+                if p.name.is_none() {
+                    missing.push(p);
+                }
             }
-            for chunk in projects.chunks_mut(4) {
+            for chunk in missing.chunks_mut(4) {
                 ready(&d, &window)?;
                 std::thread::scope(|scope| {
-                    for p in chunk.iter_mut().filter(|p| p.name.is_none()) {
+                    for p in chunk {
                         scope.spawn(|| {
                             p.name = p.label(&thread).ok();
                         });
@@ -280,24 +294,26 @@ fn execute(
                 folder.binding = onboarding::binding(&thread, path).ok()?;
                 Some(folder)
             });
+            let report = selected.map(|i| verify(&mut projects[i])).transpose()?;
             ready(&d, &window)?;
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
+            let access = report
+                .map(|r| j.workspace_access.finish(r).ok_or("changed"))
+                .transpose()?;
             j.project_catalog.folder = folder;
+            j.project_catalog.selected = selected.map(|i| projects[i].clone()).or(previous);
             j.project_catalog.projects = projects;
-            j.project_catalog.selected = selected;
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(access))
         }
         Request::Select { revision, index } => {
             let mut p = get(revision, index)?;
-            p.name = Some(p.verify(&thread, false)?);
-            ready(&d, &window)?;
-            let _ = onboarding::relocation::observed(&d.dir, &p);
+            let report = verify(&mut p)?;
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.project_catalog.get(revision, index)?;
-            j.workspace_access.invalidate();
+            let access = j.workspace_access.finish(report).ok_or("changed")?;
             j.project_catalog.projects[index] = p.clone();
             j.project_catalog.selected = Some(p);
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(Some(access)))
         }
         Request::Folder => {
             let path = rfd::FileDialog::new()
@@ -325,7 +341,7 @@ fn execute(
                 path: label.to_owned(),
                 binding,
             });
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(None))
         }
         Request::Bind {
             revision,
@@ -373,7 +389,7 @@ fn execute(
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.workspace_access.invalidate();
             j.project_catalog.folder = Some(Folder { binding, ..folder });
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(None))
         }
     }
 }
@@ -455,12 +471,12 @@ mod tests {
             access_pending: false,
             name: None,
         });
-        let rev = c.publish().revision;
+        let rev = c.publish(None).revision;
         assert!(c.known_hub("https://hub.example"));
         assert!(!c.known_hub("https://other.example"));
         assert!(c.get(rev, 0).is_ok());
         assert_eq!(c.get(rev, 1), Err("changed"));
-        c.publish();
+        c.publish(None);
         assert_eq!(c.get(rev, 0), Err("changed"));
     }
     #[test]

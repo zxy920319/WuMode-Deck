@@ -724,7 +724,7 @@ mod tests {
                         .into_iter()
                         .find(|row| row.same(expected))
                         .ok_or("missing route")?;
-                    row.name = Some(row.inspect(&thread, false, |op| run(&row.args(op)))?);
+                    row.name = Some(row.inspect(&thread, false, |op| run(&row.args(op)))?.0);
                     Ok(row)
                 },
             )

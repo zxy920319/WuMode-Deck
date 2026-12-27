@@ -2,6 +2,7 @@
 import { tr, displayMessage } from "./messages";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import type { Report } from "./useWorkspaceAccess";
 import { FolderKanban } from "@lucide/vue";
 import {
   problems,
@@ -18,7 +19,7 @@ const props = withDefaults(
   }>(),
   { autoload: true },
 );
-const emit = defineEmits<{ selected: [HubSelection | null]; refresh: [] }>();
+const emit = defineEmits<{ selected: [HubSelection | null, Report?]; refresh: [] }>();
 const view = ref<Catalog>({
   revision: 0,
   projects: [],
@@ -99,7 +100,7 @@ async function request(
   message.value = "";
   failed.value = false;
   try {
-    const result = await invoke<Catalog>("hub_projects", { request: args });
+    const { access, ...result } = await invoke<Catalog & { access?: Report }>("hub_projects", { request: args });
     if (seq !== generation) return false;
     view.value = result;
     if (kind === "list" || kind === "sync") index.value = current.value;
@@ -117,7 +118,7 @@ async function request(
       message.value = "已切换工作目标，目录绑定未变。";
     retry.value =
       kind !== "sync" && kind !== "select" && retry.value && pending.value;
-    emit("selected", selection(result));
+    emit("selected", selection(result), access);
     return true;
   } catch (error) {
     if (seq !== generation || error === "cancelled") return false;

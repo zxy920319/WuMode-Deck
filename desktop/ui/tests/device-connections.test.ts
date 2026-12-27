@@ -85,6 +85,22 @@ it("reads local settings when the status arrives after mount, and only sends the
   );
   v.unmount();
 });
+it("uses the current selection report once, then revalidates on reconnect", async () => {
+  const catalog = { ...view, access: report() };
+  const v = open(() => report("revoked"), "verified", catalog);
+  await flushPromises();
+  expect(v.get(".access-state").text()).toBe("已授权");
+  expect(invoke.mock.calls.map(([op]) => op)).not.toContain("workspace_access");
+  await v.setProps({ offline: true });
+  expect(v.get(".access-state").text()).toBe("待核实");
+  // A later catalog without a verified row must use the original live probe.
+  Reflect.deleteProperty(catalog, "access");
+  await v.setProps({ offline: false });
+  await flushPromises();
+  expect(v.get(".access-state").text()).toBe("已撤销");
+  expect(invoke.mock.calls.filter(([op]) => op === "workspace_access")).toHaveLength(1);
+  v.unmount();
+});
 it("never keeps an online grant after disconnect, then reflects revocation without clearing the folder or local permissions", async () => {
   let current = report();
   const v = open(() => current);

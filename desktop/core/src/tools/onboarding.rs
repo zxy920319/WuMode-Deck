@@ -299,29 +299,18 @@ impl Project {
         args
     }
 
-    fn identity(&self, reply: &Value) -> bool {
-        reply["device_id"] == self.device_id
-            && reply["context"]["project_id"] == self.project_id
-            && reply["context"]["workspace_id"] == self.workspace_id
-    }
-
     fn check(&self, thread: &str, status: &Value, caps: &Value) -> Result<()> {
-        if !self.identity(status)
-            || !self.identity(caps)
-            || status["native_id"] != thread
-            || status["agent"] != "codex"
+        let target = super::bridge::workspace::Target::from(self);
+        if !target.status_matches(thread, status)
+            || !target.caps_match(caps, &status["session_id"])
             || status["authorization"] != "authorized"
-            || !status["session_id"].as_str().is_some_and(valid)
-            || caps["session_id"] != status["session_id"]
             || status["context"]["business_access"] != self.business_access
             || status["context"]["access_pending"] != self.access_pending
         {
             return Err("changed");
         }
-        if !caps["context"]["actor_id"].as_str().is_some_and(valid) {
-            return Err("changed");
-        }
-        if caps["context"]["protocol_version"] != 1
+        if caps["status"] == "unsupported"
+            || caps["context"]["protocol_version"] != 1
             || status["context"]["capabilities_version"] != 1
         {
             return Err("unsupported");
@@ -347,6 +336,10 @@ impl Project {
     }
 
     pub fn verify(&self, thread: &str, sync: bool) -> Result<String> {
+        self.verified(thread, sync).map(|(name, _)| name)
+    }
+
+    pub(super) fn verified(&self, thread: &str, sync: bool) -> Result<(String, Value)> {
         let tmp = tempfile::tempdir().map_err(|_| "directory")?;
         let client = Client::new(&profile().map_err(|_| "client")?, thread, tmp.path())?;
         self.inspect(thread, sync, |op| client.invoke(&self.args(op)))
@@ -356,7 +349,7 @@ impl Project {
         thread: &str,
         sync: bool,
         mut read: impl FnMut(&str) -> Result<Value>,
-    ) -> Result<String> {
+    ) -> Result<(String, Value)> {
         let caps = read("capabilities")?;
         let status = read("status")?;
         self.check(thread, &status, &caps)?;
@@ -373,7 +366,7 @@ impl Project {
                 return Err("changed");
             }
         }
-        Ok(name)
+        Ok((name, status))
     }
 
     fn apply_args<'a>(&'a self, old: Option<&'a Binding>, unlink: bool) -> Result<Vec<&'a str>> {
@@ -534,7 +527,7 @@ mod tests {
                 Ok(reply(op))
             });
             assert_eq!(
-                result,
+                result.map(|(name, _)| name),
                 if fail {
                     Err("offline")
                 } else {
