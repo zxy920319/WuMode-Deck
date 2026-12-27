@@ -67,7 +67,7 @@ export const problems: Record<string, string> = {
   unsupported: "Client 暂不支持此操作，请核对版本。",
   busy: "另一项操作正在进行，请稍后重试。",
   empty: "工作区暂无项目。请先在 Hub 或 Client 创建项目。",
-  unconfigured: "本机暂无可核对的项目连接。请先检查 Client 连接。",
+  unconfigured: "本机暂无可核对的项目连接。请选择「连接 Hub」。",
   restricted: "当前访问受限。请到 Hub 核对原授权范围。",
   inactive: "凭据失效，请到 Hub 核对是否过期或已撤销。",
   directory: "目录不可用，请重新选择本机目录。",

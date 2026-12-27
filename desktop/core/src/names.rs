@@ -353,6 +353,14 @@ pub fn existing_parked(path: &Path) -> PathBuf {
 }
 
 pub fn cli_image(home: &Path) -> PathBuf {
+    // Side-by-side Deck packages can carry their own pinned CLI. All callers
+    // still verify the build digest before launch, including project refresh.
+    if let Some(bundled) = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("cli").join(CLI_EXE)))
+        .filter(|path| path.is_file())
+    {
+        return bundled;
+    }
     let bin = home.join(".local").join("bin");
     let current = bin.join(CLI_EXE);
     if current.is_file() {

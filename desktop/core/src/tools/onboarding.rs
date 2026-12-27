@@ -47,6 +47,75 @@ fn clean(raw: &Value) -> Result<&str> {
         .ok_or("invalid")
 }
 
+// Keep the verifier in native memory and the pinned Client stdin only.
+// A poll finishes atomically even if the user cancels while installing a grant.
+pub fn pair(
+    origin: &str,
+    begin: impl FnOnce(&str) -> Result<()>,
+    live: impl Fn() -> bool,
+) -> Result<String> {
+    let home = profile().map_err(|_| "client")?;
+    let image = crate::names::cli_image(&home);
+    pair_with(&home, &image, origin, begin, live)
+}
+
+fn pair_with(
+    home: &Path,
+    image: &Path,
+    origin: &str,
+    begin: impl FnOnce(&str) -> Result<()>,
+    live: impl Fn() -> bool,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    if !trusted_origin(origin) {
+        return Err("origin");
+    }
+    let mut pins = Pins::default();
+    pins.file(image, CLIENT_SHA256).map_err(|_| "client")?;
+    let cwd = tempfile::tempdir().map_err(|_| "directory")?;
+    pins.dir(cwd.path()).map_err(|_| "directory")?;
+    let env = environment(home).map_err(|_| "client")?;
+    let secret = crate::model_settings::assistant::random::<32>().map_err(|_| "client")?;
+    let challenge = format!("{:x}", Sha256::digest(secret));
+    let mut start = Some(begin);
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while live() {
+        if std::time::Instant::now() >= deadline {
+            return Err("timeout");
+        }
+        let out = Run {
+            image,
+            cwd: cwd.path(),
+            env: env.clone(),
+            args: &["connect", origin, "--deck-poll"],
+            input: &secret,
+            single_process: false,
+            timeout: Duration::from_secs(25),
+        }
+        .execute(|_| Ok(()), || true)
+        .map_err(|_| "exchange")?;
+        if out.code != 0 || out.diagnostics != 0 {
+            return Err("exchange");
+        }
+        let reply: Value = serde_json::from_slice(&out.stdout).map_err(|_| "client")?;
+        if reply["pending"] != true {
+            return reply["device_id"]
+                .as_str()
+                .filter(|v| valid(v))
+                .map(str::to_owned)
+                .ok_or("exchange");
+        }
+        if !live() {
+            break;
+        }
+        if let Some(open) = start.take() {
+            open(&challenge)?;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err("cancelled")
+}
+
 fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
     let home = profile().map_err(|_| "client")?;
     let image = crate::names::cli_image(&home);
@@ -303,6 +372,25 @@ mod tests {
     const WORK: &str = "22222222-2222-4222-8222-222222222222";
     const DEVICE: &str = "33333333-3333-4333-8333-333333333333";
     const SESSION: &str = "44444444-4444-4444-8444-444444444444";
+    #[test]
+    #[ignore = "requires a pinned Client and an HTTPS test Hub"]
+    fn native_pairing_preflight() {
+        let home = profile().unwrap();
+        let image = std::path::PathBuf::from(std::env::var_os("PAIR_TEST_CLIENT").unwrap());
+        let origin = std::env::var("PAIR_TEST_ORIGIN").unwrap();
+        let result = pair_with(
+            &home,
+            &image,
+            &origin,
+            |challenge| {
+                assert_eq!(challenge.len(), 64);
+                assert!(challenge.bytes().all(|c| c.is_ascii_hexdigit()));
+                Err("stop_before_browser")
+            },
+            || true,
+        );
+        assert_eq!(result, Err("stop_before_browser"));
+    }
     fn row() -> Value {
         json!({"project_id":PROJECT,"workspace_id":WORK,"device_id":DEVICE,"origin":"https://hub.example","business_access":true,"access_pending":true,"use_device_flag":true,"name":"unverified"})
     }
