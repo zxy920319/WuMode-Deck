@@ -1102,5 +1102,7 @@
   "受托任务临时缓存": "Delegated task cache",
   "登记的缓存已变化，保留": "Registered cache changed and was kept",
   "任务进行中或中断，保留": "Active or interrupted task, kept",
-  "仅清理本次结束时登记的编译缓存，保留交付与诊断文件": "Remove only compiled caches recorded when this task ended. Keep deliverables and diagnostics."
+  "仅清理本次结束时登记的编译缓存，保留交付与诊断文件": "Remove only compiled caches recorded when this task ended. Keep deliverables and diagnostics.",
+  "旧构建 {} · 保留相同程序 {}": "Retired build {} · Keep identical program {}",
+  "构建目录用途已变化": "Build folder usage has changed"
 }
