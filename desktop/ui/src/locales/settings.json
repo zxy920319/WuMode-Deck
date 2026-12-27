@@ -1,4 +1,10 @@
 {
+  "保险库绑定冲突，已保留原配置。": "Vault bindings conflict. The existing configuration was preserved.",
+  "兼容连接尚未同步，请仅重试保险库。": "Compatibility sync is pending. Retry Vault only.",
+  "原授权可用，本次只读核对。": "Existing grant verified. Read-only check.",
+  "只读核对保险库": "Check Vault access",
+  "仅重试保险库": "Retry Vault only",
+  "只使用保险库已有授权。不会新增目录、盘点或清理文件。": "Uses the existing Vault grant only. No directories are added and no files are scanned or cleaned.",
   "更改 Hub 地址": "Change Hub address",
   "重新核对连接": "Recheck connection",
   "重新配对": "Pair again",

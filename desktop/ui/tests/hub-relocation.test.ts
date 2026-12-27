@@ -60,3 +60,35 @@ it("separates the receipt and permission from the CLI result",async()=>{
   expect(view.emitted("refresh")).toHaveLength(1);
   view.unmount();
 });
+
+it("checks Vault independently without overwriting receiver and project results",async()=>{
+  const view=mount(HubRelocation,{props:{disabled:false}});
+  const moved={...route,previous:"https://original.invalid"};
+  invoke.mockResolvedValueOnce([moved]);
+  await view.get("button").trigger("click");
+  await flushPromises();
+  const tap=async(s:string)=>{
+    await view.findAll("button").find(b=>b.text().includes(s))!.trigger("click");
+    await flushPromises();
+  };
+  invoke.mockResolvedValueOnce({origin:route.project.origin,hub:"verified",project:"verified",remembered:true})
+    .mockResolvedValueOnce([moved])
+    .mockResolvedValueOnce({receiver:"registered",permission:"not_configured"});
+  await tap("重新核对连接");
+  expect(view.text()).toContain("已登记");
+  for (const [kind,label,state,text] of [
+    ["vault_check","只读核对保险库","verified_preview","原授权可用"],
+    ["vault","仅重试保险库","unauthorized","授权已失效"],
+    ["vault","仅重试保险库","applied","已换址"]
+  ]) {
+    invoke.mockClear();
+    invoke.mockResolvedValueOnce({origin:route.project.origin,hub:"verified",remembered:true,products:{vault:state}});
+    await tap(label);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("hub_relocation",{request:{kind:"run",key:route.key,action:{kind}}});
+    expect(view.text()).toContain(text);
+    expect(view.text()).toContain("已登记");
+    expect(view.text()).toContain("项目连接");
+  }
+  expect(view.emitted("refresh")).toHaveLength(1);
+  view.unmount();
+});
