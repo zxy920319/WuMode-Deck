@@ -45,7 +45,7 @@ pub fn monitor_lease() -> Option<(String, Broker)> {
     }
     Some((h.device.clone(), h.monitor.clone()?))
 }
-fn random<const N: usize>() -> Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0; N];
     if unsafe {
         BCryptGenRandom(

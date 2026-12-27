@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { computed, nextTick, ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ExternalLink,
   FolderOpen,
@@ -26,6 +26,92 @@ const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const assistant = ref<InstanceType<typeof AssistantLink>>();
 const picker = ref<InstanceType<typeof HubProjectPicker>>();
 const guide = ref<HTMLDialogElement>();
+const address = ref("");
+const fingerprint = ref("");
+const pairing = ref(false);
+const stopping = ref(false);
+const paired = ref("");
+const loaded = ref(false);
+const notice = ref("");
+const pairErrors: Record<string, string> = {
+  origin: "请输入完整的 HTTPS Hub 地址，例如 https://hub.example.com:9443。",
+  browser: "无法打开浏览器。请检查默认浏览器后重试。",
+  client: "请更新本机 WuMode CLI 至与 Deck 匹配的版本。",
+  timeout: "等待授权超时。请先核对 Hub 的设备列表。",
+  cancelled: "已停止等待。请关闭浏览器中的授权页。",
+  busy: "已有连接请求，请稍后再试。",
+};
+async function stopPairing() {
+  if (!pairing.value || stopping.value || paired.value) return;
+  stopping.value = true;
+  try {
+    await invoke("cancel_pairing");
+  } catch {
+    stopping.value = false;
+  }
+}
+onBeforeUnmount(() => void stopPairing());
+async function pair() {
+  if (pairing.value) return;
+  notice.value = "";
+  fingerprint.value = "";
+  pairing.value = true;
+  try {
+    if (!paired.value) {
+      const raw = address.value.trim();
+      let url: URL;
+      try {
+        url = new URL(raw);
+      } catch {
+        throw "origin";
+      }
+      if (
+        !/^https:\/\//i.test(raw) ||
+        url.username ||
+        url.password ||
+        /[\\?#]/.test(raw) ||
+        !["/", "/owner", "/owner/"].includes(url.pathname)
+      )
+        throw "origin";
+      address.value = url.origin;
+      const progress = new Channel<string>();
+      progress.onmessage = (value) => {
+        fingerprint.value = value;
+      };
+      paired.value = await invoke<string>("pair_hub", {
+        origin: url.origin,
+        progress,
+      });
+    }
+    fingerprint.value = "";
+    loaded.value = !!(await picker.value?.refreshPaired(
+      address.value,
+      paired.value,
+    ));
+    if (loaded.value) {
+      notice.value = "连接成功。请选择要使用的项目。";
+    } else {
+      notice.value =
+        "设备已授权，暂未读取到新设备的项目。请刷新列表，无需重新配对。";
+    }
+  } catch (error) {
+    notice.value =
+      pairErrors[String(error)] ||
+      "连接未完成。请检查 Hub 地址和网络，重试前先核对设备列表。";
+  } finally {
+    pairing.value = false;
+    stopping.value = false;
+    fingerprint.value = "";
+  }
+}
+function connectHub() {
+  notice.value = "";
+  paired.value = "";
+  loaded.value = false;
+  address.value =
+    access.value === "revoked" ? selection.value?.origin || "" : "";
+  guide.value?.showModal();
+}
 const local = ref<HTMLElement>();
 const toggle = ref<HTMLButtonElement>();
 const expanded = ref(false);
@@ -72,8 +158,8 @@ const receiver = computed(() => {
 async function manage() {
   const origin = selection.value?.origin;
   openFailed.value = false;
-  if (!origin) {
-    guide.value?.showModal();
+  if (!origin || access.value === "revoked") {
+    connectHub();
     return;
   }
   opening.value = true;
@@ -133,10 +219,10 @@ defineExpose({ sync });
     </div>
     <button
       :class="authorized ? 'outline' : 'primary'"
-      :disabled="opening"
+      :disabled="opening || (!selection && !enabled)"
       @click="manage"
     >
-      <ExternalLink aria-hidden="true" />{{ selection ? access === "revoked" ? tr('去 Hub 添加设备') : tr('去 Hub 管理') : tr('如何连接') }}
+      <ExternalLink aria-hidden="true" />{{ selection && access !== 'revoked' ? tr('去 Hub 管理') : tr('连接 Hub') }}
     </button>
   </div>
   <p v-if="openFailed" class="wu-warn" role="alert">{{ tr(' 无法打开浏览器。请核对连接后，在对应 Hub 的「访问管理 → 设备授权」中查看。 ') }}</p>
@@ -151,6 +237,7 @@ defineExpose({ sync });
         </p>
         <p v-if="action" class="wu-warn">{{ displayMessage(action) }}</p>
       </div>
+      <button v-if="selection && access !== 'revoked'" class="wu-link" :disabled="!enabled" @click="connectHub">{{ tr('连接 Hub') }}</button>
       <button
         v-if="connection === 'client_unavailable'"
         class="wu-link"
@@ -167,6 +254,7 @@ defineExpose({ sync });
     <HubProjectPicker
       v-if="props.check"
       ref="picker"
+      :autoload="!pairing"
       :enabled="enabled"
       :current-access="
         authorized
@@ -246,19 +334,67 @@ defineExpose({ sync });
     ref="guide"
     class="wu-dialog connect-guide"
     aria-labelledby="connect-heading"
+    @cancel="pairing && $event.preventDefault()"
   >
     <header>
-      <h2 id="connect-heading">{{ tr('连接这台电脑上的 Codex') }}</h2>
-      <button :aria-label="tr('关闭连接说明')" @click="guide?.close()"><X /></button>
+      <h2 id="connect-heading">{{ tr("连接 Hub") }}</h2>
+      <button :disabled="pairing" :aria-label="tr('关闭')" @click="guide?.close()"><X /></button>
     </header>
-    <ol>
-      <li>{{ tr('在目标 Hub 打开「访问管理 → 设备授权 → 添加设备」。') }}</li>
-      <li>{{ tr('在这台电脑的项目目录中运行 Hub 提供的 Client 连接命令。') }}</li>
-      <li>{{ tr(' 打开 Client 给出的链接。核对设备、Agent 和终端指纹，一致后再授权。 ') }}</li>
-    </ol>
-    <p>{{ tr('已有连接请先刷新项目列表。撤销后重新连接需核对新指纹。') }}</p>
-    <form method="dialog" class="wu-actions">
-      <button class="primary">{{ tr('知道了') }}</button>
+    <form @submit.prevent="pair">
+      <label
+        >{{ tr("Hub 地址") }}
+        <input
+          v-model="address"
+          type="url"
+          required
+          autofocus
+          :disabled="pairing || !!paired"
+          placeholder="https://hub.example.com:9443"
+        />
+      </label>
+      <p v-if="fingerprint" role="status">
+        {{ tr("请在浏览器中核对 Codex 指纹，一致后再授权。") }}
+        <strong>{{ fingerprint }}</strong>
+      </p>
+      <p v-else role="status">
+        {{
+          pairing
+            ? paired
+              ? tr("正在读取项目列表…")
+              : tr("正在连接 Hub…")
+            : notice
+              ? tr(notice)
+              : tr("浏览器将自动打开授权页。连接后再选择项目和本机目录。")
+        }}
+      </p>
+      <div class="wu-actions">
+        <button
+          v-if="pairing && !paired"
+          type="button"
+          class="outline"
+          :disabled="stopping"
+          @click="stopPairing"
+        >
+          {{ tr("停止等待") }}
+        </button>
+        <button v-if="paired && !pairing" type="button" class="outline" @click="guide?.close()">
+          {{ tr("关闭") }}
+        </button>
+        <button
+          v-if="loaded"
+          type="button"
+          class="primary"
+          @click="
+            guide?.close();
+            picker?.choose();
+          "
+        >
+          {{ tr("选择项目") }}
+        </button>
+        <button v-else type="submit" class="primary" :disabled="pairing || !address.trim()">
+          {{ paired ? tr("刷新列表") : tr("连接 Hub") }}
+        </button>
+      </div>
     </form>
   </dialog>
 </template>
@@ -327,8 +463,22 @@ defineExpose({ sync });
   align-items: center;
   justify-content: space-between;
 }
-.connect-guide li {
-  padding: 5px 0;
+.connect-guide input {
+  display:block;
+  box-sizing:border-box;
+  width:100%;
+  margin-top:8px;
+  padding:10px;
+  font:inherit;
+  color:inherit;
+  background:transparent;
+  border:1px solid var(--wu-muted);
+  border-radius:8px;
+}
+.connect-guide strong {
+  display:block;
+  font:600 24px/2 monospace;
+  letter-spacing:0.1em;
 }
 .connect-guide .wu-actions {
   justify-content: flex-end;

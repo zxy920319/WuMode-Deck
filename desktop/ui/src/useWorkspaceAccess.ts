@@ -111,7 +111,7 @@ export function useWorkspaceAccess(
       case "legacy":
         return "仅原有项目范围和期限有效。在 Hub 开启工作区授权后才会替换旧限制。";
       case "revoked":
-        return "请从本机 Client 重新添加设备，并在 Hub 核对新指纹。已完成的操作保留，请另行核实本机进程。";
+        return "请选择「连接 Hub」，并在浏览器中核对新指纹。已完成的操作保留，请另行核实本机进程。";
       case "expired":
         return "授权已到期，请到 Hub 核对设备授权。";
       default:

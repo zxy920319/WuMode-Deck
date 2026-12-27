@@ -186,7 +186,20 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", returned);
   window.removeEventListener("online", returned);
 });
-defineExpose({ open, refresh, busy, failed });
+async function refreshPaired(origin: string, device: string) {
+  return (
+    (await refresh()) &&
+    rows.value.some((p) => p.origin === origin && p.device_id === device)
+  );
+}
+defineExpose({
+  open,
+  refresh,
+  refreshPaired,
+  choose: () => show(false),
+  busy,
+  failed,
+});
 </script>
 <template>
   <div class="wu-row project-picker">

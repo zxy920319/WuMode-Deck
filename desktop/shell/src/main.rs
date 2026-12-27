@@ -2132,6 +2132,8 @@ fn main() {
             local_models,
             project_browser::project_browser,
             assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history,
+            project_link::pair_hub,
+            project_link::cancel_pairing,
             project_link::hub_projects,
             project_link::workspace_access,
             show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, ai_catalog, model_settings_read,

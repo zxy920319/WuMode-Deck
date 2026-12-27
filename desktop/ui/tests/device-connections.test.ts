@@ -4,7 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import DeviceConnections from "../src/DeviceConnections.vue";
 import { selection } from "../src/hubProjects";
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke,
+  Channel: class {
+    onmessage?: (value: string) => void;
+  },
+}));
 HTMLDialogElement.prototype.close = function () {
   this.open = false;
 };
@@ -159,5 +164,48 @@ it("removes a stale sync action on revocation, then rechecks when connectivity r
       .filter(([op]) => op === "hub_projects")
       .every(([, args]) => args.request.kind === "list"),
   ).toBe(true);
+  v.unmount();
+});
+
+it("pairs from an HTTPS origin, then requires the new device in the refreshed list", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const v = open(() => report());
+  await flushPromises();
+  await v.get(".workspace-rows .wu-link").trigger("click");
+  const dialog = v.get(".connect-guide");
+  await dialog.get("input").setValue("https://user:pw@demo.invalid");
+  await dialog.get("form").trigger("submit");
+  expect(dialog.text()).toContain("HTTPS");
+  let finish!: (id: string) => void;
+  let newDevice = false;
+  invoke.mockImplementation(async (op, args) => {
+    if (op === "pair_hub") {
+      expect(args.origin).toBe(project.origin);
+      args.progress.onmessage("1234abcd5678");
+      return new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    }
+    if (op === "hub_projects")
+      return {
+        ...view,
+        projects: newDevice ? [{ ...project, device_id: "new" }] : [project],
+      };
+    if (op === "workspace_access") return report();
+    return null;
+  });
+  await dialog.get("input").setValue(project.origin + "/owner/");
+  await dialog.get("form").trigger("submit");
+  expect(dialog.text()).toContain("1234abcd5678");
+  finish("new");
+  await flushPromises();
+  expect(dialog.text()).toContain("无需重新配对");
+  newDevice = true;
+  await dialog.get("form").trigger("submit");
+  await flushPromises();
+  expect(dialog.text()).toContain("连接成功");
+  expect(invoke.mock.calls.filter(([op]) => op === "pair_hub")).toHaveLength(1);
   v.unmount();
 });

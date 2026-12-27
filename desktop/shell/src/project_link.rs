@@ -38,6 +38,51 @@ pub async fn workspace_access(
 }
 
 use onboarding::{Binding, Project};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+// One active pairing per application. Cancellation stops future polls.
+static PAIRING: AtomicU8 = AtomicU8::new(0);
+#[tauri::command]
+pub fn cancel_pairing(window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        let _ = PAIRING.compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub async fn pair_hub(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    origin: String,
+    progress: tauri::ipc::Channel<String>,
+) -> onboarding::Result<String> {
+    let d = state.inner().clone();
+    ready(&d, &window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        PAIRING
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| "busy")?;
+        let result = onboarding::pair(
+            &origin,
+            |challenge| {
+                ready(&d, &window)?;
+                progress
+                    .send(challenge[..12].to_string())
+                    .map_err(|_| "cancelled")?;
+                overview::open_verified(&format!("{origin}/owner/#connect={challenge}"))
+                    .map_err(|_| "browser")
+            },
+            || {
+                PAIRING.load(Ordering::SeqCst) == 1
+                    && d.job.lock().is_ok_and(|j| !j.quitting && !j.paused)
+            },
+        );
+        PAIRING.store(0, Ordering::SeqCst);
+        result
+    })
+    .await
+    .map_err(|_| "unavailable")?
+}
 
 #[derive(Default)]
 pub(super) struct Catalog {
@@ -312,8 +357,7 @@ fn execute(
                 folder.path, p.project_id, p.origin
             );
             ready(&d, &window)?;
-            if !cleanup::confirm_action(&window, &text, "确认项目目录变更")
-            {
+            if !cleanup::confirm_action(&window, &text, "确认项目目录变更") {
                 return Err("cancelled");
             }
             ready(&d, &window)?;
