@@ -232,6 +232,7 @@ pub fn run(
         .ok_or("changed")?;
     let thread = thread()?;
     let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+    let client = Client::local(&thread, tmp.path())?;
     let p = r.project.clone();
     execute(
         dir,
@@ -241,7 +242,7 @@ pub fn run(
         |args| {
             let mut cmd = p.args("hub");
             cmd.extend_from_slice(args);
-            invoke(&thread, tmp.path(), &cmd)
+            client.invoke(&cmd)
         },
         |project| verified(&thread, project),
     )

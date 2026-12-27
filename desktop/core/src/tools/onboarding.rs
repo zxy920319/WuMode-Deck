@@ -110,11 +110,7 @@ fn pair_with(
     Err("cancelled")
 }
 
-fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
-    let home = profile().map_err(|_| "client")?;
-    invoke_at(&home, thread, cwd, args)
-}
-
+#[cfg(test)]
 fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
     Client::new(home, thread, cwd)?.invoke(args)
 }
@@ -166,6 +162,37 @@ impl<'a> Client<'a> {
         .map_err(|_| "unavailable")
     }
 
+    fn local(thread: &str, cwd: &'a Path) -> Result<Self> {
+        Self::new(&profile().map_err(|_| "client")?, thread, cwd)
+    }
+
+    fn projects(&self) -> Result<Vec<Project>> {
+        let rows = parse_routes(self.invoke(&["projects", "--access-read-only"])?)?;
+        if rows.is_empty() {
+            return Err(empty_reason(&self.invoke(&["projects", "--diagnostics"])?));
+        }
+        Ok(rows)
+    }
+
+    fn binding(&self) -> Result<Option<Binding>> {
+        let result = self.invoke(&["init", "--show-binding"])?;
+        match result["status"].as_str() {
+            Some("unbound") => Ok(None),
+            Some("bound") => {
+                let project_id = clean(&result["project_id"])?;
+                let origin = clean(&result["hub_url"])?;
+                if !valid(project_id) || !trusted_origin(origin) {
+                    return Err("invalid");
+                }
+                Ok(Some(Binding {
+                    project_id: project_id.into(),
+                    origin: origin.into(),
+                }))
+            }
+            _ => Err("changed"),
+        }
+    }
+
     fn invoke(&self, args: &[&str]) -> Result<Value> {
         parse_reply(self.run(args, b"", 45)?)
     }
@@ -202,8 +229,11 @@ pub fn thread() -> Result<String> {
 pub(crate) fn context_preview(t: crate::delegation::Target, budget: usize) -> Result<Vec<u8>> {
     use super::proposal::uuid;
     let thread = thread()?;
+    let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+    let client = Client::local(&thread, tmp.path())?;
     let find = || {
-        list(&thread)?
+        client
+            .projects()?
             .into_iter()
             .find(|row| {
                 row.device_id == uuid(t.device)
@@ -215,13 +245,10 @@ pub(crate) fn context_preview(t: crate::delegation::Target, budget: usize) -> Re
             .ok_or("restricted")
     };
     let row = find()?;
-    let tmp = tempfile::tempdir().map_err(|_| "directory")?;
-    let home = profile().map_err(|_| "client")?;
     let input=serde_json::to_vec(&serde_json::json!({"ticket_id":uuid(t.ticket),"mode":"preview",
         "purpose":"recovery","format":"json","audience":"self","memory":"off","include_shared":false,
         "budget_units":budget})).map_err(|_|"invalid")?;
-    let out =
-        Client::new(&home, &thread, tmp.path())?.run(&row.args("compile-context"), &input, 45)?;
+    let out = client.run(&row.args("compile-context"), &input, 45)?;
     match out.code {
         0 | 7 if out.diagnostics == 0 && out.stdout.len() <= 2 << 20 => {
             if !find()?.same(&row) {
@@ -271,14 +298,7 @@ fn parse_routes(value: Value) -> Result<Vec<Project>> {
 
 pub fn list(thread: &str) -> Result<Vec<Project>> {
     let dir = tempfile::tempdir().map_err(|_| "directory")?;
-    let client = Client::new(&profile().map_err(|_| "client")?, thread, dir.path())?;
-    let rows = parse_routes(client.invoke(&["projects", "--access-read-only"])?)?;
-    if rows.is_empty() {
-        return Err(empty_reason(
-            &client.invoke(&["projects", "--diagnostics"])?,
-        ));
-    }
-    Ok(rows)
+    Client::local(thread, dir.path())?.projects()
 }
 
 impl Project {
@@ -332,7 +352,8 @@ impl Project {
     /// Resolve a label for display only. Selection still requires verify().
     pub fn label(&self, thread: &str) -> Result<String> {
         let tmp = tempfile::tempdir().map_err(|_| "directory")?;
-        self.name_for(&invoke(thread, tmp.path(), &self.args("overview"))?)
+        let client = Client::local(thread, tmp.path())?;
+        self.name_for(&client.invoke(&self.args("overview"))?)
     }
 
     pub fn verify(&self, thread: &str, sync: bool) -> Result<String> {
@@ -341,7 +362,7 @@ impl Project {
 
     pub(super) fn verified(&self, thread: &str, sync: bool) -> Result<(String, Value)> {
         let tmp = tempfile::tempdir().map_err(|_| "directory")?;
-        let client = Client::new(&profile().map_err(|_| "client")?, thread, tmp.path())?;
+        let client = Client::local(thread, tmp.path())?;
         self.inspect(thread, sync, |op| client.invoke(&self.args(op)))
     }
     fn inspect(
@@ -392,11 +413,22 @@ impl Project {
         old: Option<&Binding>,
         unlink: bool,
     ) -> Result<Option<Binding>> {
-        if binding(thread, cwd)?.as_ref() != old {
+        let client = Client::local(thread, cwd)?;
+        self.apply_checked(old, unlink, || client.binding(), |args| client.invoke(args))
+    }
+
+    fn apply_checked(
+        &self,
+        old: Option<&Binding>,
+        unlink: bool,
+        mut read: impl FnMut() -> Result<Option<Binding>>,
+        write: impl FnOnce(&[&str]) -> Result<Value>,
+    ) -> Result<Option<Binding>> {
+        if read()?.as_ref() != old {
             return Err("changed");
         }
-        let reply = invoke(thread, cwd, &self.apply_args(old, unlink)?)?;
-        let current = binding(thread, cwd).map_err(|_| "unconfirmed")?;
+        let reply = write(&self.apply_args(old, unlink)?)?;
+        let current = read().map_err(|_| "unconfirmed")?;
         if unlink {
             if reply["status"] != "unlinked" || current.is_some() {
                 return Err("unconfirmed");
@@ -415,22 +447,7 @@ impl Project {
 }
 
 pub fn binding(thread: &str, cwd: &Path) -> Result<Option<Binding>> {
-    let result = invoke(thread, cwd, &["init", "--show-binding"])?;
-    match result["status"].as_str() {
-        Some("unbound") => Ok(None),
-        Some("bound") => {
-            let project_id = clean(&result["project_id"])?;
-            let origin = clean(&result["hub_url"])?;
-            if !valid(project_id) || !trusted_origin(origin) {
-                return Err("invalid");
-            }
-            Ok(Some(Binding {
-                project_id: project_id.into(),
-                origin: origin.into(),
-            }))
-        }
-        _ => Err("changed"),
-    }
+    Client::local(thread, cwd)?.binding()
 }
 
 #[cfg(test)]
@@ -583,6 +600,42 @@ mod tests {
         };
         assert!(p.inspect("chat", false, read).is_ok());
         assert_eq!(p.inspect("chat", true, read), Err("changed"));
+    }
+    #[test]
+    fn binding_checks_both_sides_of_the_only_write() {
+        let p = project();
+        let bound = Binding {
+            origin: p.origin.clone(),
+            project_id: PROJECT.into(),
+        };
+        assert_eq!(
+            p.apply_checked(
+                None,
+                false,
+                || Ok(Some(bound.clone())),
+                |_| panic!("stale binding")
+            ),
+            Err("changed")
+        );
+        for last in [Err("offline"), Ok(None), Ok(Some(bound.clone()))] {
+            let expected = if last == Ok(Some(bound.clone())) {
+                last.clone()
+            } else {
+                Err("unconfirmed")
+            };
+            let mut reads = [Ok(None), last].into_iter();
+            let result = p.apply_checked(
+                None,
+                false,
+                || reads.next().unwrap(),
+                |args| {
+                    assert_eq!(args, p.apply_args(None, false)?);
+                    Ok(json!({"status":"ready","project_id":PROJECT,"hub_url":p.origin}))
+                },
+            );
+            assert_eq!(result, expected);
+            assert_eq!(reads.len(), 0);
+        }
     }
     #[test]
     fn confirmed_local_changes_require_exact_old_binding() {
