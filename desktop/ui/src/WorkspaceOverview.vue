@@ -459,7 +459,7 @@ onUnmounted(() => {
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button class="ws-link" @click="jump(view,focusRef)"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
-        <TokenMeter :session="meterSession || undefined" @changed="load('sessions')" />
+        <TokenMeter :run="data.sessions?.items.find(r=>r.ref===focusRef && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>

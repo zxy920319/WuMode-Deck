@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ExecutionBudget from "./ExecutionBudget.vue";
 import { tr, displayMessage, language } from "./messages";
+import RunExpectations, { type BoundRun,type Rules } from "./RunExpectations.vue";
 import RepeatReview, { type Repeats } from "./RepeatReview.vue";
 import TurnReview, { type Review } from "./TurnReview.vue";
 import CacheTrend from "./CacheTrend.vue";
@@ -71,7 +72,8 @@ type Item = {
   model: string;
   total: number | null;
 };
-const props = defineProps<{ session?: string }>();
+const props = defineProps<{ session?: string; run?: BoundRun }>();
+const rules=ref<Rules>();
 const emit = defineEmits<{ changed: [session: string] }>();
 const data = ref<Report | null>(null),
   sessions = ref<Item[]>([]),
@@ -486,7 +488,8 @@ const analyze = () => {
           </div>
         </dl>
       </div>
-      <RepeatReview v-if="data.repeats" :key="data.session" :review="data.repeats" :subset="subset" @focus="focusResponses" />
+      <RunExpectations v-if="run && session===data.session" :run="run" @update="rules=$event"/>
+      <RepeatReview :restricted="!!run && session===data.session && (!rules?.rules.allowsLocal || rules.effective.test?.value==='full')" v-if="data.repeats" :key="data.session" :review="data.repeats" :subset="subset" @focus="focusResponses" />
       <TurnReview v-if="data.turnReview" :review="data.turnReview" :subset="subset" @focus="focusResponses" />
       <CacheTrend :key="data.session" :session="data.session" :version="data.version" :models="[...new Set(rows.map(r => r.model))]" @focus="focusResponses" />
       <p class="tm-meta">

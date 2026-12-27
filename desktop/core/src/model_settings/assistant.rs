@@ -367,6 +367,10 @@ fn instances_hide_everything_after_local_revocation() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn policy_binding(dir:&Path)->Result<(Binding,String)>{
+    let link=load(dir)?.ok_or("no link")?;
+    Ok((link.development.ok_or("no access")?,link.device))
+}
 pub(crate) fn budget_binding(dir: &Path) -> Result<Option<Binding>> {
     Ok(load(dir)?.and_then(|l| l.development))
 }

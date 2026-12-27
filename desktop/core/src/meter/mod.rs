@@ -163,6 +163,10 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
     if !id.is_empty() && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(INVALID.into());
     }
+    if matches!(action, "expectations" | "set_expectations") {
+        return crate::tools::mobile::expectations::execute(dir, q)
+            .map_err(|_| "请核对当前工单、执行和授权后重新读取。".into());
+    }
     if action == "compare" {
         return crate::overview::sessions::comparison::query(dir, q);
     }

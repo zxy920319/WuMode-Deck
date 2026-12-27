@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RunExpectations from "./RunExpectations.vue";
 import UsageCompare from "./UsageCompare.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -292,6 +293,7 @@ function linked(r: Row, source: "pulls" | "trees") {
             {{ r.tickets?.length ? tr('关联工单 {0}', (r.ticketLabels || r.tickets).join("、")) : tr('暂无已核实的工单关联') }}
           </p>
           <p v-if="r.branch">{{ tr('分支 {0}', r.branch) }}</p>
+          <RunExpectations v-if="r.request && r.execution && r.tickets.length===1" :run="r"/>
           <div v-if="r.usage" class="measure">
             <b
               >{{ tr('本机用量 · {0}{1}', r.usage.model || tr('模型未知'), r.usage.partial ? tr(' · 部分计量') : "") }}</b
