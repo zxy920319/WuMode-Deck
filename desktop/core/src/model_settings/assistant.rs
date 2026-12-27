@@ -111,6 +111,7 @@ use crate::monitor::mqtt::{self, Broker};
 struct Heartbeat {
     development_project: Option<String>,
     monitor: Option<Broker>,
+    no_lease_reply: bool,
     device: String,
     projects: usize,
     model: String,
@@ -119,13 +120,27 @@ struct Heartbeat {
     at: std::time::Instant,
 }
 static STATUS: Mutex<Option<Heartbeat>> = Mutex::new(None);
-pub fn monitor_lease() -> Option<(String, Broker)> {
-    let status = STATUS.lock().ok()?;
-    let h = status.as_ref()?;
-    if h.at.elapsed() >= Duration::from_secs(30) || h.projects == 0 || h.failure.is_some() {
-        return None;
+// An interrupted refresh invalidates credentials, but does not mean the user
+// removed a configured source. Keep that distinction out of the MQTT client.
+pub enum MonitorLease {
+    Disabled,
+    Interrupted(String),
+    Active(String, Broker),
+}
+pub fn monitor_lease() -> MonitorLease {
+    let Ok(status) = STATUS.lock() else {
+        return MonitorLease::Disabled;
+    };
+    let Some(h) = status.as_ref() else {
+        return MonitorLease::Disabled;
+    };
+    if h.at.elapsed() >= Duration::from_secs(30) || h.no_lease_reply || h.failure.is_some() {
+        return MonitorLease::Interrupted(h.device.clone());
     }
-    Some((h.device.clone(), h.monitor.clone()?))
+    match &h.monitor {
+        Some(b) if h.projects > 0 => MonitorLease::Active(h.device.clone(), b.clone()),
+        _ => MonitorLease::Disabled,
+    }
 }
 pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0; N];
@@ -567,7 +582,8 @@ impl Receiver {
         let at = std::time::Instant::now();
         self.monitor = None;
         let result = self.refresh(dir, &l, active);
-        let (n, m, development_project) = result.as_ref().cloned().unwrap_or_default();
+        let (n, m, development_project, no_lease_reply) =
+            result.as_ref().cloned().unwrap_or_default();
         let mut status = STATUS.lock().unwrap();
         if !load(dir)?.is_some_and(|current| current.device == l.device) {
             return Ok(());
@@ -575,6 +591,7 @@ impl Receiver {
         *status = Some(Heartbeat {
             development_project,
             monitor: self.monitor.take(),
+            no_lease_reply,
             device: l.device,
             projects: n,
             model: m,
@@ -589,7 +606,7 @@ impl Receiver {
         dir: &Path,
         l: &Link,
         active: impl Fn() -> bool,
-    ) -> Result<(usize, String, Option<String>)> {
+    ) -> Result<(usize, String, Option<String>, bool)> {
         let projects: Vec<String> =
             serde_json::from_value(l.call(&self.instance, &l.root, "projects", json!({}))?)?;
         self.leases.retain(|p, _| projects.contains(p));
@@ -603,6 +620,7 @@ impl Receiver {
             .map_or(("local", String::new()), ReviewModel::advertise);
         let mut count = 0;
         let mut development_project = None;
+        let has_projects = !projects.is_empty();
         for p in projects {
             if !active() || !load(dir)?.is_some_and(|s| s.device == l.device) {
                 break;
@@ -829,7 +847,7 @@ impl Receiver {
                 }
             }
         }
-        Ok((count, name, development_project))
+        Ok((count, name, development_project, has_projects && count == 0))
     }
 }
 fn now() -> u64 {

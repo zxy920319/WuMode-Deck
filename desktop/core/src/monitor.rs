@@ -8,6 +8,7 @@ pub mod mqtt;
 pub mod ollama;
 mod performance;
 mod services;
+pub mod supervisor;
 pub mod timeline;
 pub mod tree;
 use counters::{Network, Volume};
@@ -91,6 +92,7 @@ pub struct Local {
     timeline: timeline::Timeline,
     archive: Option<archive::Archive>,
     host_source: Option<archive::Source>,
+    sync: Option<supervisor::Evidence>,
     host_lease: Option<(String, mqtt::Broker)>,
     host_epoch: u64,
     host_checked: bool,
@@ -151,6 +153,7 @@ impl Local {
         self.cached = None;
         self.history.clear();
         self.timeline = Default::default();
+        self.sync = None;
         self.host_source = None;
         self.host_epoch += 1;
         self.host_session = None;

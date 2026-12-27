@@ -146,6 +146,9 @@ impl Local {
         &mut self,
         lease: Option<(String, super::mqtt::Broker)>,
     ) -> Option<(u64, super::mqtt::Broker, tokio::sync::oneshot::Receiver<()>)> {
+        if lease.is_none() {
+            self.sync = None;
+        }
         if self.host_lease != lease {
             // A refreshed password does not change the source or its history.
             let rotation = matches!((&self.host_lease,&lease),(Some((d,a)),Some((e,b))) if d==e && a.address==b.address && a.username==b.username && a.topic==b.topic);
@@ -176,7 +179,11 @@ impl Local {
             key.update(field.as_bytes());
             key.update([0]);
         }
-        self.host_source = Some(key.finalize().into());
+        let source = key.finalize().into();
+        self.host_source = Some(source);
+        if active.is_some() && self.sync.as_ref().is_none_or(|s| s.source != source) {
+            self.sync = Some(super::supervisor::Evidence::new(device, source));
+        }
         if self.timeline.latest.is_none() {
             self.timeline.state = "checking";
         }
@@ -213,7 +220,7 @@ impl Local {
             }
         }
     }
-    pub fn update_host(&mut self, g: u64, result: super::mqtt::Update) {
+    fn update_host(&mut self, g: u64, result: super::mqtt::Update) {
         if self.active() != Some(g) {
             return;
         }
@@ -225,10 +232,18 @@ impl Local {
                 }
                 p.gap = t.state != "ok";
                 t.latest = Some(p);
+                if let Some(sync) = &mut self.sync {
+                    sync.accept(p.at);
+                }
                 t.state = "ok";
                 append(&mut t.hub, p, self.archive.as_ref().zip(self.host_source))
             }
             Err(state) => {
+                if matches!(state, "offline" | "invalid" | "denied")
+                    && let Some(sync) = &mut self.sync
+                {
+                    sync.fail();
+                }
                 t.state = state;
                 if state == "denied" {
                     t.latest = None;
