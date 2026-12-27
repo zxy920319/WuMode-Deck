@@ -187,6 +187,11 @@ impl Monitor {
 
 type Check<T> = std::result::Result<T, Connection>;
 impl Probe {
+    pub(crate) fn can_sync(status: &Value) -> bool {
+        Self::snapshot(status, Action::Available)
+            .is_ok_and(|s| s.access == Access::Workspace && s.access_pending == Some(true))
+    }
+
     // Both the label and the display state come from this same live route.
     // verified() checks the actor, session, scope and board.overview first.
     pub fn select(&self, project: &mut Project) -> onboarding::Result<Report> {

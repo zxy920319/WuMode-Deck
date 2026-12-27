@@ -93,11 +93,14 @@ async function pair() {
       });
     }
     fingerprint.value = "";
-    loaded.value = !!(await picker.value?.refreshPaired(
+    const result = await picker.value?.refreshPaired(
       address.value,
       paired.value,
-    ));
-    if (loaded.value) {
+    );
+    loaded.value = !!result;
+    if (result === "ready" && authorized.value && !action.value) {
+      guide.value?.close();
+    } else if (loaded.value) {
       notice.value = "连接成功。请选择要使用的项目。";
     } else {
       notice.value =
@@ -386,7 +389,7 @@ defineExpose({ sync });
               : tr("正在连接 Hub…")
             : notice
               ? tr(notice)
-              : tr("浏览器将自动打开授权页。连接后再选择项目和本机目录。")
+              : tr("将在浏览器中核对设备。已有项目和目录绑定会保留。")
         }}
       </p>
       <p v-if="stopFailed && pairing && !paired" role="alert">

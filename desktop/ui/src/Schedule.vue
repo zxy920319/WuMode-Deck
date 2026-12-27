@@ -68,7 +68,7 @@ async function act(pair: boolean, restore = false) {
       </p>
       <p v-if="task.origin">
         {{ task.origin }} ·
-        {{ task.paired_locally ? tr('本机配对已就绪，仍需在 Hub 核对指纹和设备') : tr('等待本机确认') }}
+        {{ task.paired_locally ? tr('已匹配本机配对。首次连接请在 Hub 核对指纹和设备。') : tr('等待本机确认') }}
       </p>
       <p v-else>{{ tr('使用本次执行已有的独立配对，连接时由 Hub 核验。') }}</p>
       <button
@@ -78,13 +78,13 @@ async function act(pair: boolean, restore = false) {
         @click="act(true)"
       >{{ tr(' 创建本机配对 ') }}</button>
       <button
-        v-if="task.origin && !task.paired_locally"
+        v-if="task.origin"
         data-restore-binding
         :disabled="pending || store.state.pairing || store.state.paused"
         @click="act(true, true)"
-      >{{ tr(' 核对已有配对 ') }}</button>
+      >{{ task.paired_locally ? tr('核对配对指纹') : tr(' 核对已有配对 ') }}</button>
       <button
-        v-else
+        v-if="!task.origin || task.paired_locally"
         data-dispatch
         class="primary"
         :disabled="pending || store.state.pairing || store.state.paused"

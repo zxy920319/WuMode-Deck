@@ -180,7 +180,7 @@
   "请在浏览器中核对 Codex 指纹，一致后再授权。": "Compare the Codex fingerprint in your browser. Approve only if it matches.",
   "正在读取项目列表…": "Loading projects…",
   "正在连接 Hub…": "Connecting to Hub…",
-  "浏览器将自动打开授权页。连接后再选择项目和本机目录。": "The approval page will open automatically. Choose a project and local folder after connecting.",
+  "将在浏览器中核对设备。已有项目和目录绑定会保留。": "Verify this device in your browser. Existing project and folder bindings are preserved.",
   "未能确认已停止等待。请重试并核对浏览器中的授权状态。": "Couldn't confirm that waiting stopped. Try again and check the approval status in your browser.",
   "停止等待": "Stop waiting",
   "请选择「连接 Hub」，并在浏览器中核对新指纹。已完成的操作保留，请另行核实本机进程。": "Choose Connect Hub and verify the new fingerprint in your browser. Completed actions are preserved. Check local processes separately.",

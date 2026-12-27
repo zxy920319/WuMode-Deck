@@ -1929,7 +1929,9 @@ it.each(["cancel", "confirmed", "unknown"])(
           : "未确认断开",
     );
     expect(v.find("[data-dispatch]").exists()).toBe(mode === "cancel");
-    expect(v.find("[data-restore-binding]").exists()).toBe(mode === "unknown");
+    const verify = v.find("[data-restore-binding]");
+    expect(verify.exists()).toBe(mode !== "confirmed");
+    if (verify.exists()) expect(verify.text()).toBe(mode === "unknown" ? "核对已有配对" : "核对配对指纹");
     v.unmount();
   },
 );

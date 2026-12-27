@@ -105,7 +105,7 @@ async function request(
     view.value = result;
     if (kind === "list" || kind === "sync") index.value = current.value;
     if (kind === "sync")
-      message.value = "同步完成。请选择要使用的项目，原目录绑定未变。";
+      message.value = "同步完成，已使用此项目。原目录绑定未变。";
     if (kind === "bind")
       message.value = unlink
         ? "已解除本机目录绑定，Hub 授权保留。"
@@ -161,9 +161,13 @@ function open() {
   show(true);
 }
 async function apply(unlink = false) {
-  if (!chosen.value || (binding.value && !folder.value)) return;
-  if (await request(binding.value ? "bind" : "select", unlink))
-    dialog.value?.close();
+  const project = chosen.value;
+  if (!project || (binding.value && !folder.value)) return;
+  const sync = !binding.value && project.business_access && project.access_pending;
+  if (!(await request(binding.value ? "bind" : "select", unlink))) return;
+  if (sync && pending.value && !document.hidden && dialog.value?.open &&
+      sameRoute(project, view.value.selected) && !(await request("sync"))) return;
+  dialog.value?.close();
 }
 function returned() {
   if (!document.hidden && props.autoload && props.enabled && !dialog.value?.open && !busy.value)
@@ -197,10 +201,12 @@ onBeforeUnmount(() => {
   window.removeEventListener("online", returned);
 });
 async function refreshPaired(origin: string, device: string) {
-  return (
-    (await refresh()) &&
-    rows.value.some((p) => p.origin === origin && p.device_id === device)
-  );
+  if (!(await refresh())) return;
+  const matches = rows.value.filter(p => p.origin === origin && p.device_id === device);
+  if (matches.length === 1 && sameRoute(matches[0], view.value.selected) &&
+      !matches[0].access_pending && matches[0].business_access && props.currentAccess === "ready")
+    return "ready";
+  if (matches.length) return "choose";
 }
 defineExpose({
   open,
@@ -314,7 +320,8 @@ defineExpose({
           :disabled="busy || !chosen || (binding && !folder)"
           @click="apply(false)"
         >
-          {{ binding ? (bound ? tr('确认改绑') : tr('绑定此目录')) : tr('使用此项目') }}
+          {{ binding ? (bound ? tr('确认改绑') : tr('绑定此目录')) :
+             chosen?.business_access && chosen.access_pending ? tr('同步并使用此项目') : tr('使用此项目') }}
         </button>
       </div>
     </dialog>

@@ -103,6 +103,7 @@ it("retains the original binding through a failed sync and rechecks before offer
   expect(v.text()).toContain("同步未完成");
   await click("重试同步");
   expect(v.text()).toContain("同步完成");
+  expect(v.text()).not.toContain("请选择要使用的项目");
   expect(invoke.mock.calls.slice(1)).toEqual(
     Array(2).fill([
       "hub_projects",
@@ -115,6 +116,21 @@ it("retains the original binding through a failed sync and rechecks before offer
   });
   await click("选择项目");
   expect(v.findAll("input")).toHaveLength(2);
+});
+it("only syncs the explicitly selected pending project and never repeats a lost write", async () => {
+  const next = { ...b, access_pending: true };
+  const pending = { ...list, projects: [a, next] };
+  invoke.mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...pending, selected: next, revision: 2 })
+    .mockRejectedValueOnce("offline");
+  const { v, click } = await page();
+  await click("选择项目");
+  await v.findAll("input")[1].setValue();
+  await click("同步并使用此项目");
+  expect(invoke.mock.calls.map(([, arg]) => arg.request)).toEqual([
+    {kind:"list"}, {kind:"select", index:1, revision:1}, {kind:"sync", index:1, revision:2},
+  ]);
+  expect(v.text()).toContain("同步未完成");
 });
 it("refreshes on return after normal pickup without initiating a second sync", async () => {
   invoke

@@ -47,6 +47,9 @@ async function probe() {
     </p>
     <p v-else-if="plan?.paired_locally">{{ tr('仅已核对本机配对，Hub 状态未知。') }}</p>
     <p v-else>{{ tr('尚未核对本次 Hub 绑定。') }}</p>
+    <p v-if="plan?.origin && plan.paired_locally">
+      {{ plan.origin }} · {{ tr('仅向此 Hub 发送本次计划的身份、能力与摘要以核对绑定。不发送任务正文，不申请租约或派发。') }}
+    </p>
     <button
       class="outline"
       v-if="plan?.origin && plan.paired_locally"

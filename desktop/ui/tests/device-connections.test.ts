@@ -208,6 +208,21 @@ it("removes a stale sync action on revocation, then rechecks when connectivity r
   v.unmount();
 });
 
+it.each(["workspace", "expired", "revoked", "legacy"])("finishes pairing only for one verified ready target (%s)", async access => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  const v = open(() => report());
+  await flushPromises();
+  invoke.mockClear();
+  invoke.mockImplementation(async op => op === "pair_hub" ? project.device_id : { ...view, access: report(access) });
+  await v.get(".workspace-rows .wu-link").trigger("click");
+  const dialog = v.get<HTMLDialogElement>(".connect-guide");
+  await dialog.get("input").setValue(project.origin);
+  await dialog.get("form").trigger("submit");
+  await flushPromises();
+  expect(dialog.element.open).toBe(access !== "workspace");
+  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["pair_hub", "hub_projects"]);
+  v.unmount();
+});
 it("pairs from an HTTPS origin, then requires the new device in the refreshed list", async () => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;

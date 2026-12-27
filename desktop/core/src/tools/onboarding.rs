@@ -380,7 +380,7 @@ impl Project {
         }
         let name = self.name_for(&view)?;
         if sync {
-            if !self.business_access || !self.access_pending {
+            if !super::bridge::workspace::Probe::can_sync(&status) {
                 return Err("changed");
             }
             if read("sync-access")?["device_id"] != self.device_id {
@@ -486,7 +486,7 @@ mod tests {
     fn reply(op: &str) -> Value {
         let mut r = json!({"device_id":DEVICE,"session_id":SESSION,"authorization":"authorized","agent":"codex","native_id":"chat","context":{"workspace_id":WORK,"project_id":PROJECT,"capabilities_version":1,"business_access":true,"access_pending":true}});
         match op {
-            "status" => {}
+            "status" => r["context"]["expires_at"] = "9999-12-31T00:00:00Z".into(),
             "capabilities" => {
                 let c = &mut r["context"];
                 c["actor_id"] = SESSION.into();
@@ -584,6 +584,20 @@ mod tests {
                     })
                     .is_err()
             );
+        }
+    }
+    #[test]
+    fn sync_needs_a_current_workspace_grant_even_after_selection() {
+        for end in [json!("2000-01-01T00:00:00Z"), json!("bad"), Value::Null] {
+            let result = project().inspect("chat", true, |op| {
+                assert_ne!(op, "sync-access");
+                let mut v = reply(op);
+                if op == "status" {
+                    v["context"]["expires_at"] = end.clone();
+                }
+                Ok(v)
+            });
+            assert_eq!(result, Err("changed"));
         }
     }
     #[test]

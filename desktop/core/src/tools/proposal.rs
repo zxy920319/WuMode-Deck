@@ -308,13 +308,25 @@ impl Schedule {
             bytes: bytes.into(),
         })
     }
+    /// Local slot match only. The Hub still validates the full plan on dispatch.
+    pub fn check_existing(&mut self, live: impl Fn() -> bool) {
+        if self.origin.is_some() {
+            self.paired_locally = matches!(self.pair(true, || true, live), Ok(Some(_)));
+        }
+    }
+
     pub fn pair(
         &self,
         restore: bool,
         confirm: impl FnOnce() -> bool,
         live: impl Fn() -> bool,
     ) -> Result<Option<String>> {
-        if self.ready() || !live() || !confirm() || !live() {
+        if self.origin.is_none()
+            || (!restore && self.paired_locally)
+            || !live()
+            || !confirm()
+            || !live()
+        {
             return Ok(None);
         }
         let op = if restore { "check-binding" } else { "init" };
@@ -1243,6 +1255,9 @@ mod tests {
             serde_json::to_string(&sample())?
         );
         let plan = Schedule::parse(input.as_bytes())?;
+        let mut known = plan.clone();
+        known.check_existing(|| true);
+        assert!(!known.ready());
         assert!(plan.pair(false, || false, || true)?.is_none());
         let active = std::cell::Cell::new(true);
         assert!(
@@ -1261,8 +1276,20 @@ mod tests {
         assert_eq!(fingerprint.len(), 64);
         assert!(plan.pair(false, || true, || true).is_err());
         assert_eq!(plan.pair(true, || true, || true)?.unwrap(), fingerprint);
+        known.check_existing(|| true);
+        assert!(known.ready());
+        assert!(
+            known
+                .pair(false, || panic!("duplicate pairing"), || true)?
+                .is_none()
+        );
+        assert_eq!(known.pair(true, || true, || true)?.unwrap(), fingerprint);
+        known.check_existing(|| false);
+        assert!(!known.ready());
         let mut wrong = plan.clone();
         wrong.origin = Some("https://other.invalid".into());
+        wrong.check_existing(|| true);
+        assert!(!wrong.ready());
         assert!(wrong.pair(true, || true, || true).is_err());
         assert_eq!(plan.pair(true, || true, || true)?.unwrap(), fingerprint);
         assert!(!serde_json::to_string(&plan)?.contains(&fingerprint));

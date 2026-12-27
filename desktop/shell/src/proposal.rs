@@ -328,11 +328,18 @@ impl Controls for Desktop {
 pub fn load_schedule(d: Arc<Desktop>) {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let schedule = std::io::stdin()
+        let mut schedule = std::io::stdin()
             .take(6402)
             .read_to_end(&mut bytes)
             .ok()
             .and_then(|_| wumode_core::tools::proposal::Schedule::parse(&bytes).ok());
+        if let Some(plan) = &mut schedule {
+            plan.check_existing(|| {
+                d.job
+                    .lock()
+                    .is_ok_and(|j| !j.quitting && !j.paused && !j.draining() && !j.client_revoked)
+            });
+        }
         let mut job = d.job.lock().unwrap();
         job.binding_event = None;
         job.schedule_error = schedule.is_none();
@@ -535,32 +542,56 @@ async fn check_binding(
     };
     let d = state.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let detail=if revoke {"仅撤销尚未派发的本次授权。断开后须新建执行。本机加密记录保留，不影响运行中的任务。"}else{"仅向此 Hub 发送本次计划的身份、能力与摘要以核对绑定。不发送任务正文，不申请租约或派发。"};
+        let detail =
+            "仅撤销尚未派发的本次授权。断开后须新建执行。本机加密记录保留，不影响运行中的任务。";
         let message = format!(
             "Hub  {}\n项目  {}\n设备  {}\n执行  {}\n{detail}",
-            schedule.origin.as_deref().unwrap_or_default(), schedule.project, schedule.device, schedule.execution
+            schedule.origin.as_deref().unwrap_or_default(),
+            schedule.project,
+            schedule.device,
+            schedule.execution
         );
         let live = || {
-            if !window.is_visible().unwrap_or(false) {return false;}
+            if !window.is_visible().unwrap_or(false) {
+                return false;
+            }
             let job = d.job.lock().unwrap();
-            job.pairing_busy && !job.quitting && !job.paused && job.schedule.as_ref().is_some_and(|s|s.request==schedule.request)
+            job.pairing_busy
+                && !job.quitting
+                && !job.paused
+                && job
+                    .schedule
+                    .as_ref()
+                    .is_some_and(|s| s.request == schedule.request)
         };
-        if rfd::MessageDialog::new().set_parent(&window)
-            .set_title(crate::language::text(if revoke {"断开本次配对？"} else {"只读核对 Hub 绑定？"}))
-            .set_description(crate::language::text(message))
-            .set_buttons(rfd::MessageButtons::OkCancel)
-            .show() != rfd::MessageDialogResult::Ok || !live()
+        if revoke
+            && rfd::MessageDialog::new()
+                .set_parent(&window)
+                .set_title(crate::language::text("断开本次配对？"))
+                .set_description(crate::language::text(message))
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                != rfd::MessageDialogResult::Ok
+            || !live()
         {
             return Ok(false);
         }
         if revoke {
-            schedule.disconnect(live).map_err(|_| "未确认断开，请到 Hub 核对授权状态。".to_owned())?;
-        }else{
-            schedule.probe(live).map_err(|_|"未确认 Hub 绑定。".to_owned())?;
-            if !live(){return Ok(false)}
+            schedule
+                .disconnect(live)
+                .map_err(|_| "未确认断开，请到 Hub 核对授权状态。".to_owned())?;
+        } else {
+            schedule
+                .probe(live)
+                .map_err(|_| "未确认 Hub 绑定。".to_owned())?;
+            if !live() {
+                return Ok(false);
+            }
         }
         Ok(true)
-    }).await.unwrap_or_else(|_| Err("操作中断，请到 Hub 核对授权状态。".into()));
+    })
+    .await
+    .unwrap_or_else(|_| Err("操作中断，请到 Hub 核对授权状态。".into()));
     let mut job = state.job.lock().unwrap();
     job.pairing_busy = false;
     if job.schedule.as_ref().is_some_and(|s| s.request == request) {
@@ -606,7 +637,7 @@ pub async fn pair_local(
             return Ok(false);
         }
         let s = job.schedule.clone().unwrap();
-        if s.ready() {
+        if s.origin.is_none() || (s.paired_locally && restore != Some(true)) {
             return Ok(false);
         }
         job.pairing_busy = true;
@@ -616,11 +647,7 @@ pub async fn pair_local(
     let d = state.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let restore = restore == Some(true);
-        let detail = if restore {
-            "仅通过 Client 核对本机已有配对。连接时须由 Hub 复核设备，不恢复旧授权。"
-        } else {
-            "仅为本次执行创建独立的本机配对。已有绑定不会被替换。"
-        };
+        let detail = "仅为本次执行创建独立的本机配对。已有绑定不会被替换。";
         let message = format!(
             "Hub  {}\n项目  {}\n设备  {}\n执行  {}\n{detail}",
             schedule.origin.as_deref().unwrap_or_default(),
@@ -645,13 +672,14 @@ pub async fn pair_local(
             .pair(
                 restore,
                 || {
-                    rfd::MessageDialog::new()
-                        .set_parent(&window)
-                        .set_title(crate::language::text("核对本机配对"))
-                        .set_description(crate::language::text(message))
-                        .set_buttons(rfd::MessageButtons::OkCancel)
-                        .show()
-                        == rfd::MessageDialogResult::Ok
+                    restore
+                        || rfd::MessageDialog::new()
+                            .set_parent(&window)
+                            .set_title(crate::language::text("核对本机配对"))
+                            .set_description(crate::language::text(message))
+                            .set_buttons(rfd::MessageButtons::OkCancel)
+                            .show()
+                            == rfd::MessageDialogResult::Ok
                 },
                 live,
             )
