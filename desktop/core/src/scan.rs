@@ -84,7 +84,7 @@ impl AgentUsage {
         }
         let mut list = Entries::open(dir)?;
         while let Some(item) = list.next() {
-            if *budget == 0 || (*budget % 256 == 0 && !live()) {
+            if *budget == 0 || ((*budget).is_multiple_of(256) && !live()) {
                 self.incomplete = true;
                 break;
             }
@@ -1233,10 +1233,6 @@ fn run_scan(
         } else {
             Some(launch()?)
         };
-        let mut idx = inventory(dir)?;
-        // Take the writer slot before reading a baseline. Otherwise a cleanup
-        // commit between the first read and write can cause SQLITE_BUSY_SNAPSHOT.
-        let tx = idx.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut summary = Summary {
             id,
             status: "running".into(),
@@ -1246,7 +1242,15 @@ fn run_scan(
             content_check: grant.hash && !grant.quick,
             ..Default::default()
         };
+        // Report the launch before waiting on a competing inventory writer.
+        // The owner can revoke the grant while the database is busy.
         progress(&summary, worker.as_ref());
+        grant.check()?;
+        let mut idx = inventory(dir)?;
+        // Take the writer slot before reading a baseline. Otherwise a cleanup
+        // commit between the first read and write can cause SQLITE_BUSY_SNAPSHOT.
+        let tx = idx.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        grant.check()?;
         if grant.quick {
             // A partial inventory may seed a directory cache, never a comparison.
             let seed = if grant.journal || grant.mft.is_some() {
