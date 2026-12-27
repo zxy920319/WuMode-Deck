@@ -303,6 +303,14 @@ impl Snapshot {
                 && identifier(&p["call_id"]).is_some()
             {
                 state.progress_at = state.progress_at.max(Some(at));
+                if let Some(session) = self.session.as_deref()
+                    && let Some(id) = identifier(&p["call_id"])
+                {
+                    let event = hash(&format!("{session}:patch:{id}"));
+                    if state.observed.insert(event.clone()) {
+                        state.operations.extend(super::structure::patches(session,p,at,&event));
+                    }
+                }
             }
         }
         if kind == "event_msg" && ty == "patch_apply_end" && p["success"] == true {

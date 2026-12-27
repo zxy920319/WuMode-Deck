@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-pub(super) fn millis(at: &Value) -> Option<i64> {
+pub(crate) fn millis(at: &Value) -> Option<i64> {
     let t = OffsetDateTime::parse(at.as_str()?, &Rfc3339).ok()?;
     i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
 }

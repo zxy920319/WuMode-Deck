@@ -55,7 +55,7 @@ pub(super) fn preview(reason: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-pub(super) fn hide_expected(c: &rusqlite::Connection, rows: &mut Vec<Value>) -> crate::Result<()> {
+pub(crate) fn hide_expected(c: &rusqlite::Connection, rows: &mut Vec<Value>) -> crate::Result<()> {
     let mut stmt = c.prepare(
         "SELECT EXISTS(SELECT 1 FROM workspace_handoffs WHERE token=? AND action='expected')",
     )?;
@@ -89,7 +89,7 @@ fn select<'a>(data: &'a Value, q: &Value, now: u64) -> Option<(&'a Value, &'a Va
     }
     Some((d, r))
 }
-pub(super) fn record(
+pub(crate) fn record(
     c: &rusqlite::Connection,
     token: &str,
     action: &str,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopeReview from "./ScopeReview.vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ref, watch, onBeforeUnmount } from "vue";
 import { tr } from "./messages";
@@ -74,10 +75,12 @@ function visibility() {
   if (document.hidden) clear();
 }
 document.addEventListener("visibilitychange", visibility);
+window.addEventListener("offline", clear);
 watch(() => props.run, clear);
 onBeforeUnmount(() => {
   clear();
   document.removeEventListener("visibilitychange", visibility);
+  window.removeEventListener("offline", clear);
 });
 function edit() {
   const l = data.value?.levels.find((l) => l.level === level.value);
@@ -148,6 +151,13 @@ async function load(save = false) {
         {{ tr(labels[k]) }} · {{ tr(labels[v.value]) }} ·
         {{ tr(labels[v.source]) }} · {{ String(v.revision).slice(0, 8) }}
       </p>
+      <ScopeReview
+        :run="run"
+        @denied="
+          clear();
+          failed = true;
+        "
+      />
       <details>
         <summary>
           {{ tr("查看要求原文") }} · {{ data.snapshot.slice(0, 8) }}
