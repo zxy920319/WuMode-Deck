@@ -1135,5 +1135,22 @@
   "计量不完整": "Incomplete usage",
   "不足三个可比轮次": "Fewer than three comparable turns",
   "基线为零": "Zero baseline",
-  "第 {0} 轮": "Turn {0}"
+  "第 {0} 轮": "Turn {0}",
+  "重复操作核对": "Repeated operations",
+  "全程测试相关轮次 {0}/{1} · 相关响应合计 {2} Token": "Test-related turns {0}/{1} · {2} tokens across related responses",
+  "同一目标和参数，按响应去重。用量不能分摊给单个操作。可打开明细修正活动。": "Matching targets and arguments, counted once per response. Usage cannot be attributed to individual operations. Open details to correct an activity.",
+  "当前范围缺少可比较的操作序列。仅凭命令类别或失败数无法判断。": "No comparable sequence here. Command types or failure counts alone are insufficient.",
+  "重复读取": "Repeated reads",
+  "重复构建": "Repeated builds",
+  "重复测试": "Repeated tests",
+  "重复全量测试": "Repeated full tests",
+  "本次验证要求": "Verification context",
+  "尚未核实": "Unverified",
+  "已核实为小改动且允许局部验证": "Verified small change with targeted tests allowed",
+  "规定全测、稳定性验证或交付回归": "Required full tests, stability tests or release regression",
+  "相同错误码": "Same error code",
+  "错误原因未核实": "Unverified cause",
+  "重试后成功": "Succeeded after retry",
+  "建议核对阻塞和已试方法": "Review blockers and previous attempts",
+  "可先运行相关测试，交付前再做完整验证。": "Consider targeted tests first and full verification before delivery."
 }

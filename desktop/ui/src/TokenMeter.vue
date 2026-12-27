@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import RepeatReview, { type Repeats } from "./RepeatReview.vue";
 import TurnReview, { type Review } from "./TurnReview.vue";
 import CacheTrend from "./CacheTrend.vue";
 import { computed, ref, onBeforeUnmount, watch } from "vue";
@@ -43,6 +44,7 @@ type Tracking = {
 };
 type Report = {
   turnReview?: Review;
+  repeats?: Repeats;
   tracking?: Tracking;
   session: string;
   version: number;
@@ -459,6 +461,7 @@ const analyze = () => {
           </div>
         </dl>
       </div>
+      <RepeatReview v-if="data.repeats" :key="data.session" :review="data.repeats" :subset="subset" @focus="focusResponses" />
       <TurnReview v-if="data.turnReview" :review="data.turnReview" :subset="subset" @focus="focusResponses" />
       <CacheTrend :key="data.session" :session="data.session" :version="data.version" :models="[...new Set(rows.map(r => r.model))]" @focus="focusResponses" />
       <p class="tm-meta">
