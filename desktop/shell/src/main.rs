@@ -58,6 +58,7 @@ mod vault;
 #[derive(Default)]
 struct Job {
     inventory_maintenance: Option<Maintenance>,
+    maintenance_batches: u64,
     duplicate: Option<duplicates::Run>,
     client_revoked: bool,
     binding_epoch: u64,
@@ -112,11 +113,35 @@ struct Desktop {
     dir: PathBuf,
     job: Mutex<Job>,
 }
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Maintenance {
+    Waiting,
     Running,
+    Complete,
     Deferred,
+}
+
+impl Job {
+    fn maintenance(&mut self, phase: Maintenance) {
+        if self.inventory_maintenance != Some(phase) {
+            self.inventory_maintenance = Some(phase);
+            self.sequence += 1;
+        }
+    }
+}
+
+#[test]
+fn maintenance_publishes_changes_without_reloading_history_per_batch() {
+    let mut job = Job::default();
+    for phase in [Maintenance::Waiting, Maintenance::Running, Maintenance::Waiting,
+                  Maintenance::Running, Maintenance::Complete, Maintenance::Deferred] {
+        let before = job.sequence;
+        job.maintenance(phase);
+        job.maintenance(phase);
+        assert_eq!(job.sequence, before + 1);
+        assert_eq!(job.inventory_maintenance, Some(phase));
+    }
 }
 
 impl Desktop {
@@ -124,7 +149,7 @@ impl Desktop {
         if !cleanup.pending() {
             return;
         }
-        self.job.lock().unwrap().inventory_maintenance = Some(Maintenance::Running);
+        self.job.lock().unwrap().maintenance(Maintenance::Waiting);
         let state = Arc::downgrade(self);
         let worker = std::thread::Builder::new()
             .name("inventory-maintenance".into())
@@ -133,17 +158,23 @@ impl Desktop {
                     // Never hold the desktop mutex during SQLite I/O. Give
                     // foreground scans priority and let shutdown interrupt us.
                     let pause = {
-                        let job = desktop.job.lock().unwrap();
+                        let mut job = desktop.job.lock().unwrap();
                         if job.quitting {
                             return;
                         }
-                        job.grant.is_some() || job.paused || job.draining()
+                        let pause = job.grant.is_some() || job.paused || job.draining();
+                        job.maintenance(if pause { Maintenance::Waiting } else { Maintenance::Running });
+                        pause
                     };
                     if pause {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         continue;
                     }
-                    match cleanup.step() {
+                    let step = cleanup.step();
+                    if step.is_ok() {
+                        desktop.job.lock().unwrap().maintenance_batches += 1;
+                    }
+                    match step {
                         Ok(true) => std::thread::sleep(std::time::Duration::from_millis(2)),
                         result => {
                             desktop.finish_maintenance(result.is_err());
@@ -159,8 +190,7 @@ impl Desktop {
 
     fn finish_maintenance(&self, deferred: bool) {
         let mut job = self.job.lock().unwrap();
-        job.inventory_maintenance = deferred.then_some(Maintenance::Deferred);
-        job.sequence += 1;
+        job.maintenance(if deferred { Maintenance::Deferred } else { Maintenance::Complete });
     }
 
     fn local(dir: PathBuf) -> Self {
@@ -1034,6 +1064,7 @@ fn end_subscription(state: &Desktop, expected: Option<u64>, notify: bool) -> Res
 }
 #[derive(Serialize)]
 struct View {
+    maintenance_batches: u64,
     inventory_maintenance: Option<Maintenance>,
     scan_generation: Option<u64>,
     capacity_notice: Option<String>,
@@ -1076,6 +1107,7 @@ fn snapshot(state: State<Arc<Desktop>>) -> View {
     let (batch, sequence) = proposal::batch::snapshot(&job);
     View {
         inventory_maintenance: job.inventory_maintenance,
+        maintenance_batches: job.maintenance_batches,
         scan_generation: job.active_scan(),
         remaining_roots: job.pending_roots.len(),
         model_batch: (job.grant.is_none() && job.model_lists.len() > 1).then_some(job.scan_job.id),

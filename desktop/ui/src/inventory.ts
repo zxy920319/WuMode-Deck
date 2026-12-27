@@ -82,7 +82,8 @@ interface Snapshot {
   startup_check?:
     "checking" | "matched" | "expired" | "mismatch" | "unavailable" | null;
   capacity_notice?: string | null;
-  inventory_maintenance?: "running" | "deferred" | null;
+  inventory_maintenance?: "waiting" | "running" | "complete" | "deferred" | null;
+  maintenance_batches?: number;
   patrol_enabled?: boolean;
   patrol_growth?: {scan:number; previous:number; elapsed:number; bytes:number; level:number}[];
   patrol_trends?:string[];
@@ -264,8 +265,10 @@ export const useInventory = defineStore("inventory", () => {
         if (previous.busy && !next.busy) selected.value = null;
         state.value = next;
       }
-      else if (previous.proposal || next.proposal)
-        state.value.proposal = next.proposal;
+      else {
+        state.value.maintenance_batches = next.maintenance_batches;
+        if (previous.proposal || next.proposal) state.value.proposal = next.proposal;
+      }
       const needsHistory = changed && (previous.sequence < 0 || !next.busy);
       if (readingHistory) {
         retryHistory ||= needsHistory;
