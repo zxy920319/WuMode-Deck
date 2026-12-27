@@ -45,6 +45,9 @@ fn bound(dir: &Path, r: Request, id: &str) -> Result<()> {
     let k = r.intent()?;
     let db = reader(dir)?;
     let row = observe(&db, k.execution)?;
+    if row.local["review"]["category"] != "ready" {
+        return Err("review required".into());
+    }
     if row.request != r
         || row.local["state"] != "observed"
         || row.local["phase"] != "proposed"

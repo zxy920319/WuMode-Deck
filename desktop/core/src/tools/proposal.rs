@@ -111,6 +111,7 @@ fn read_saved(db: &Ledger, id: [u8; 16]) -> Result<Saved> {
 
 #[derive(Serialize)]
 pub struct TaskRow {
+    review: serde_json::Value,
     completion: completion::Choice,
     cursor: [u8; 16],
     project: String,
@@ -187,6 +188,7 @@ pub fn recent(dir: &Path) -> Result<Vec<TaskRow>> {
             let change = cap == Capability::CodexFilterChange;
             let checks = if change { db.checks(&k).ok() } else { None };
             Ok(TaskRow {
+                review: crate::coordinator::context_view::summary(&db, cursor),
                 completion: completion::choice(&choices, &req)?,
                 change,
                 checks,
