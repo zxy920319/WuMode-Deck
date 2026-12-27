@@ -1,4 +1,5 @@
 {
+  "仅重试保险库同步？": "Retry Vault sync only?",
   "保存当前 Hub 身份以备离线换址？": "Remember the current Hub identity for offline moves?",
   "仅重试 Memory 同步？": "Retry Memory sync only?",
   "仅重试 Deck 接单连接？": "Retry the Deck receiver connection only?",

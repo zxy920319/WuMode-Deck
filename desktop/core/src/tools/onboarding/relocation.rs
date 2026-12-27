@@ -125,6 +125,8 @@ pub enum Action {
     Apply { target: String },
     Memory,
     Deck,
+    VaultCheck,
+    Vault,
 }
 
 fn diagnose(origin: &str) -> &'static str {
@@ -266,6 +268,9 @@ fn execute(
         moved: None,
     };
     if origin != p.origin {
+        if matches!(action, Action::Vault | Action::VaultCheck) {
+            return Err("changed");
+        }
         if !remembered || r.pending.as_deref() != Some(origin) {
             return Err("changed");
         }
@@ -317,6 +322,12 @@ fn execute(
             None,
             matches!(action, Action::Apply { .. }),
         ),
+        Action::VaultCheck | Action::Vault => (
+            r.previous.as_deref().ok_or("changed")?,
+            origin,
+            Some("vault"),
+            matches!(action, Action::Vault),
+        ),
         Action::Memory | Action::Deck => (
             r.previous.as_deref().ok_or("changed")?,
             origin,
@@ -340,6 +351,27 @@ fn execute(
     let probe = cli(&args).map_err(|e| if e == "probe" { diagnose(target) } else { e })?;
     let preview = products(&p, source, target, false, &probe)?;
     out.view["hub"] = json!("verified");
+    // Product checks use the Vault slot's own grant. Neither vault prepare
+    // nor the project-level management command is a substitute for it.
+    if only == Some("vault") {
+        let check = |v: &Value| -> Result<Value> {
+            if v["cli"] != "unchanged" || v["memory"] != "not_selected" {
+                return Err("changed");
+            }
+            Ok(json!({"vault":v["vault"]}))
+        };
+        out.view["products"] = check(&preview)?;
+        if apply && preview["vault"] == "verified_preview" {
+            if !confirm(&format!(
+                "仅重试保险库同步？\n{source} → {target}\n{identity}"
+            )) {
+                return Err("cancelled");
+            }
+            args.push("--confirm");
+            out.view["products"] = check(&products(&p, source, target, true, &cli(&args)?)?)?;
+        }
+        return Ok(out);
+    }
     out.view["products"] = preview;
     out.view["target"] = json!(target);
     if !apply {
@@ -544,6 +576,82 @@ mod tests {
     }
 
     #[test]
+    fn vault_retry_does_not_confirm_or_switch_profiles_when_access_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project();
+        observed(dir.path(), &p).unwrap();
+        let mut r = routes(dir.path()).unwrap().remove(0);
+        r.previous = Some("https://original.invalid".into());
+        for state in [
+            "not_configured",
+            "unauthorized",
+            "different_binding",
+            "compatibility_conflict",
+            "unsafe_path",
+            "verification_unavailable",
+        ] {
+            let result = execute(
+                dir.path(),
+                &mut r,
+                Action::Vault,
+                |_| panic!("no new grant"),
+                |args| {
+                    if args == ["location"] {
+                        return Ok(local(&p));
+                    }
+                    assert_eq!(
+                        args,
+                        ["products", "https://original.invalid", &p.origin, "vault"]
+                    );
+                    let mut reply = preview(&p, &p.origin);
+                    reply["source"] = json!("https://original.invalid");
+                    reply["products"] = json!({
+                        "cli":"unchanged", "memory":"not_selected",
+                        "vault":state, "deck":"refresh_required"
+                    });
+                    Ok(reply)
+                },
+                |_| panic!("unexpected project refresh"),
+            )
+            .unwrap();
+            assert_eq!(result.view["products"], json!({"vault":state}));
+            assert!(result.moved.is_none() && result.refreshed.is_none());
+        }
+    }
+
+    fn check_roots(dir: &Path, id: [u8; 16], scope: &[u8]) -> crate::Result<()> {
+        use crate::scan::saved;
+        let root = dir.parent().unwrap().join("repo").canonicalize()?;
+        assert_eq!(saved::list(dir)?.len(), 1);
+        assert_eq!(saved::path(dir, id)?, root);
+        let expected = dir.parent().unwrap().join("repo");
+        let outside = dir.parent().unwrap().join("outside");
+        let grant = saved::authorize(dir, id, false, |path| Path::new(path) == expected)?;
+        assert_eq!(grant.scope()?, scope);
+        assert_eq!(grant.ranges(), vec![expected.to_string_lossy()]);
+        assert!(saved::authorize(dir, id, false, |path| Path::new(path) == outside).is_err());
+        assert!(!grant.allows_hashing());
+        assert!(grant.capacity()?.2 > 0);
+        grant.revoke();
+        assert!(grant.capacity().is_err());
+        let mut unknown = id;
+        unknown[0] ^= 1;
+        assert!(saved::authorize(dir, unknown, false, |_| panic!("unknown root")).is_err());
+        assert!(saved::authorize(dir, id, false, |_| false).is_err());
+        assert_eq!(std::fs::read(root.join("tracked"))?, b"same");
+        assert_eq!(
+            std::fs::read(dir.parent().unwrap().join("outside/marker"))?,
+            b"outside"
+        );
+        assert_eq!(
+            db(dir)?.query_row("SELECT count(*) FROM scans", [], |row| row
+                .get::<_, usize>(0))?,
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires isolated CLI build, synthetic DPAPI slot and loopback TLS Hub"]
     fn loopback_move() -> crate::Result<()> {
         use std::{
@@ -573,6 +681,21 @@ mod tests {
         )?;
         let dir = home.join("deck");
         fs::create_dir(&dir)?;
+        assert!(valid(&p.device_id));
+        let vault_dir = home.join("AppData/Roaming/WuMode/products/vault");
+        fs::create_dir_all(&vault_dir)?;
+        let vault = vault_dir.join(format!("{}.dpapi", p.device_id));
+        let fixture_bytes =
+            |name: &str| serde_json::from_value::<Vec<u8>>(fixture[name].clone()).unwrap();
+        fs::write(&vault, fixture_bytes("existing"))?;
+        let repo = home.join("repo");
+        fs::create_dir_all(repo.join(".git"))?;
+        fs::write(repo.join("tracked"), b"same")?;
+        fs::create_dir(home.join("outside"))?;
+        fs::write(home.join("outside/marker"), b"outside")?;
+        let choice = crate::scan::saved::remember(&dir, &repo)?;
+        let scope = crate::scan::saved::saved_scope(&dir, choice)?;
+        check_roots(&dir, choice, &scope)?;
         assistant::setup(
             &dir,
             &p.project_id,
@@ -613,8 +736,42 @@ mod tests {
         let out = attempt(apply(), true)?;
         assert_eq!(out.view["products"]["deck"], "applied");
         assert_eq!(out.view["project"], "verified");
+        assert_eq!(out.view["products"]["vault"], "verification_unavailable");
+        assert_eq!(fs::read(&vault)?, fixture_bytes("existing"));
         assistant::receive(&dir)?;
-        assert_eq!(health(&dir, &r.key)?["receiver"], "registered");
+        let cli = fs::read(slot.join("codex-device.dpapi"))?;
+        let link = || {
+            db(&dir)
+                .unwrap()
+                .query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })
+                .unwrap()
+        };
+        let before = link();
+        assert_eq!(
+            attempt(Action::VaultCheck, false)?.view["products"]["vault"],
+            "verified_preview"
+        );
+        assert!(matches!(attempt(Action::Vault, false), Err("cancelled")));
+        assert_eq!(fs::read(&vault)?, fixture_bytes("existing"));
+        assert_eq!(
+            attempt(Action::Vault, true)?.view["products"],
+            json!({"vault":"applied"})
+        );
+        assert_eq!(
+            attempt(Action::Vault, true)?.view["products"],
+            json!({"vault":"unchanged"})
+        );
+        let moved = fs::read(&vault)?;
+        assert_ne!(moved, fixture_bytes("existing"));
+        assert_eq!(link(), before);
+        assert_eq!(fs::read(slot.join("codex-device.dpapi"))?, cli);
+        check_roots(&dir, choice, &scope)?;
+        assert_eq!(
+            health(&dir, &routes(&dir)?[0].key)?["receiver"],
+            "registered"
+        );
         let mut child = Command::new(std::env::current_exe()?)
             .args(["--ignored", "loopback_restart", "--nocapture"])
             .stdin(Stdio::piped())
@@ -623,19 +780,67 @@ mod tests {
             .stdin
             .take()
             .unwrap()
-            .write_all(&serde_json::to_vec(&(dir, target))?)?;
+            .write_all(&serde_json::to_vec(&(&dir, target, choice, &scope))?)?;
         assert!(child.wait()?.success());
+        assert_eq!(fs::read(&vault)?, moved);
+        for state in ["expired", "revoked"] {
+            fs::write(&vault, fixture_bytes(state))?;
+            assert_eq!(
+                attempt(Action::Vault, true)?.view["products"]["vault"],
+                "unauthorized"
+            );
+            assert_eq!(fs::read(&vault)?, fixture_bytes(state));
+        }
+        fs::remove_file(&vault)?;
+        assert_eq!(
+            attempt(Action::Vault, true)?.view["products"]["vault"],
+            "not_configured"
+        );
+        assert!(!vault.exists());
+        assert_eq!(link(), before);
+        assert_eq!(fs::read(slot.join("codex-device.dpapi"))?, cli);
+        check_roots(&dir, choice, &scope)?;
+        crate::scan::saved::forget(&dir, choice)?;
+        assert_eq!(
+            attempt(Action::Vault, true)?.view["products"]["vault"],
+            "not_configured"
+        );
+        assert!(crate::scan::saved::list(&dir)?.is_empty());
+        assert!(
+            crate::scan::saved::authorize(&dir, choice, false, |_| panic!("forgotten root"))
+                .is_err()
+        );
         Ok(())
     }
 
     #[test]
     #[ignore = "child of loopback_move, isolated profile only"]
     fn loopback_restart() -> crate::Result<()> {
-        let (dir, target): (std::path::PathBuf, String) =
+        let (dir, target, choice, scope): (std::path::PathBuf, String, [u8; 16], Vec<u8>) =
             serde_json::from_reader(std::io::stdin().lock())?;
         assert!(dir.starts_with(std::env::temp_dir()) && dir.ends_with("deck"));
-        let r = routes(&dir)?.remove(0);
+        let mut r = routes(&dir)?.remove(0);
         assert_eq!(r.project.origin, target);
+        let tmp = tempfile::tempdir()?;
+        let p = r.project.clone();
+        let thread = thread()?;
+        let checked = execute(
+            &dir,
+            &mut r,
+            Action::VaultCheck,
+            |_| panic!(),
+            |args| {
+                let mut cmd = p.args("hub");
+                cmd.extend_from_slice(args);
+                invoke_at(dir.parent().unwrap(), &thread, tmp.path(), &cmd)
+            },
+            |_| panic!(),
+        )?;
+        assert_eq!(
+            checked.view["products"],
+            json!({"vault":"verified_preview"})
+        );
+        check_roots(&dir, choice, &scope)?;
         assistant::restart(&dir, &target)?;
         assert_eq!(health(&dir, &r.key)?["receiver"], "registered");
         Ok(())

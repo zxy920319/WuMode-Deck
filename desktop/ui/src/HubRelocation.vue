@@ -20,7 +20,7 @@ interface Report {
   project?: string;
   products?: Record<string, string>;
 }
-type Action = "check" | "remember" | "preview" | "apply" | "memory" | "deck";
+type Action = "check" | "remember" | "preview" | "apply" | "memory" | "deck" | "vault_check" | "vault";
 const props = defineProps<{ disabled: boolean }>();
 const emit = defineEmits<{ pair: []; advanced: []; refresh: [] }>();
 const open = ref(false), busy = ref(false), routes = ref<Route[]>([]);
@@ -44,6 +44,9 @@ const states: Record<string, string> = {
   pending: "有待同步写入，请先核对原任务记录。", changed: "连接已变化，请重新核对。",
   busy: "有任务正在运行，请稍后重试。", assistant: "未能验证接单设备，请检查原设备授权。",
   cancelled: "已取消，未更改连接。", probe: "无法验证目标，请检查网络、证书与 Hub 版本。",
+  compatibility_conflict: "保险库绑定冲突，已保留原配置。",
+  retry_compatibility: "兼容连接尚未同步，请仅重试保险库。",
+  vault_verified: "原授权可用，本次只读核对。",
 };
 function describe(state: string) {
   return tr(Object.hasOwn(states, state) ? states[state] : "未通过，请重新核对连接。");
@@ -93,7 +96,11 @@ async function run(kind: Action) {
   const address = target.value.trim().replace(/\/$/, "");
   if (kind === "apply" && (!preview.value || preview.value !== address)) return;
   const move = kind === "preview" || kind === "apply";
-  reset();
+  const vault = kind === "vault_check" || kind === "vault";
+  if (vault) {
+    error.value = "";
+    if (report.value?.products) delete report.value.products.vault;
+  } else reset();
   const seq = generation;
   busy.value = true;
   try {
@@ -101,6 +108,15 @@ async function run(kind: Action) {
       key: key.value, action: { kind, ...(move ? { target: address } : {}) },
     });
     if (seq !== generation) return;
+    if (vault) {
+      const state = result.products?.vault;
+      report.value = {
+        ...result, ...report.value, hub: result.hub,
+        products: { ...report.value?.products,
+          vault: kind === "vault_check" && state === "verified_preview" ? "vault_verified" : state || "unavailable" },
+      };
+      return;
+    }
     report.value = result;
     if (kind === "preview" && result.target === address && result.hub === "verified") {
       preview.value = address;
@@ -164,7 +180,10 @@ async function run(kind: Action) {
         <div v-else-if="route.previous" class="controls">
           <button class="wu-link" :disabled="busy || disabled" @click="run('deck')">{{ tr("仅重试 Deck") }}</button>
           <button class="wu-link" :disabled="busy || disabled" @click="run('memory')">{{ tr("仅重试 Memory") }}</button>
+          <button class="wu-link" :disabled="busy || disabled" @click="run('vault_check')">{{ tr("只读核对保险库") }}</button>
+          <button class="wu-link" :disabled="busy || disabled" @click="run('vault')">{{ tr("仅重试保险库") }}</button>
         </div>
+        <p v-if="route.previous && !preview">{{ tr("只使用保险库已有授权。不会新增目录、盘点或清理文件。") }}</p>
       </template>
       <p v-else-if="!busy && !error">{{ tr("先在连接正常时选中项目并保存 Hub 身份。没有可信记录时，请重新配对。") }}</p>
       <p v-if="busy" role="status">{{ tr("正在核对连接…") }}</p>

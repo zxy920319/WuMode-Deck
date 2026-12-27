@@ -26,7 +26,7 @@ func TestDeckRestore(t *testing.T) {
 	native := uuid.NewString()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	pin := hubAnchor{Key: pub, Project: uuid.New(), Device: uuid.New(), Workspace: uuid.New(), Grant: uuid.New()}
-	var taken, reports, leases atomic.Int32
+	var taken, reports, leases, vaultChecks atomic.Int32
 	endpoint := func(mode string) *httptest.Server {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			setVersionHeader(w.Header(), remote.Version)
@@ -42,6 +42,32 @@ func TestDeckRestore(t *testing.T) {
 				message := append([]byte("wumode/origin/v1\x00https://"+r.Host+"\x00"), input.Challenge...)
 				json.NewEncoder(w).Encode(map[string]any{"signature": ed25519.Sign(priv, message)})
 				return
+			}
+			if r.URL.Path == remote.Prefix+"vault-check" {
+				var selection struct{ Device, Project uuid.UUID }
+				if err := json.NewDecoder(r.Body).Decode(&selection); err != nil || selection.Device != pin.Device || selection.Project != pin.Project || mode != "target" {
+					t.Error("Vault scope mismatch")
+				}
+				switch r.Header.Get("Authorization") {
+				case "Bearer vault-expired":
+					w.WriteHeader(401)
+				case "Bearer vault-revoked":
+					w.WriteHeader(403)
+				case "Bearer vault-existing":
+					vaultChecks.Add(1)
+					if leases.Load() == 0 {
+						w.WriteHeader(503)
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]string{"scope": "vault:manage"})
+				default:
+					t.Error("another product credential reached Vault")
+					w.WriteHeader(403)
+				}
+				return
+			}
+			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer vault-") {
+				t.Error("Vault credential used outside product check")
 			}
 			if strings.HasPrefix(r.URL.Path, "/assistant/v1/") {
 				if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 64) || mode != "target" {
@@ -133,13 +159,41 @@ func TestDeckRestore(t *testing.T) {
 		body = append(body, int(v))
 	}
 	input, _ := json.Marshal(map[string]any{"model": model.URL, "target": next.URL, "profile": body, "project": map[string]any{"project_id": pin.Project, "workspace_id": pin.Workspace, "device_id": pin.Device, "origin": original.URL, "business_access": true, "access_pending": false, "use_device_flag": false}})
+	var fixture map[string]any
+	if err = json.Unmarshal(input, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"existing", "expired", "revoked"} {
+		v := p
+		v.Native = pin.Device.String()
+		v.Project = uuid.Nil
+		v.Token = "vault-" + name
+		file := filepath.Join(dir, "vault-"+name+".dpapi")
+		if err = save(file, v); err != nil {
+			t.Fatal(err)
+		}
+		raw, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var data []int
+		for _, b := range raw {
+			data = append(data, int(b))
+		}
+		fixture[name] = data
+	}
+	input, err = json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(os.Getenv("RUST_TEST"), "--ignored", "loopback_move", "--nocapture")
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.Env = append(os.Environ(), "WUMODE_FIXTURE_DER="+der)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	t.Log("registrations", leases.Load(), "takes", taken.Load(), "results", reports.Load())
-	if err != nil || leases.Load() != 2 || reports.Load() != 1 || taken.Load() != 2 {
+	t.Log("Vault checks", vaultChecks.Load())
+	if err != nil || leases.Load() != 2 || reports.Load() != 1 || taken.Load() != 2 || vaultChecks.Load() < 4 {
 		t.Fatal("restore failed", err)
 	}
 }
