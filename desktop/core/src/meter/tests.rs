@@ -172,3 +172,63 @@ fn repeat_replay_correction_and_forget() -> TestResult<()> {
     );
     Ok(())
 }
+
+/// Opt in with an explicitly authorized, currently appending native file.
+/// Never print paths, IDs, transcript content or unfiltered objects.
+#[test]
+#[ignore]
+fn authorized_live_meter() -> TestResult<()> {
+    let path = std::env::var_os("DECK_SELECTED_METER").ok_or("selection required")?;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let (mut tracking, initial) = Tracking::start(dir, Path::new(&path))?;
+    let size = |v: &Value| v["rows"].as_array().unwrap().len();
+    println!("baseline rows={}", size(&initial));
+    for _ in 0..90 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        tracking.tick(dir)?;
+        if tracking.status()["responses"].as_u64().unwrap_or(0) > 0 {
+            break;
+        }
+    }
+    drop(tracking);
+    let query = json!({"action":"read","session":initial["session"]});
+    let report = execute(dir, &query, None)?;
+    let rows = report["rows"].as_array().unwrap();
+    let known = rows.iter().filter(|r| r["total"].is_u64()).count();
+    let tools = rows
+        .iter()
+        .flat_map(|r| r["tools"].as_array().into_iter().flatten())
+        .count();
+    println!(
+        "read after stop rows={} known={known} tool_categories={tools} warnings={}",
+        rows.len(),
+        report["warnings"].as_array().map_or(0, Vec::len)
+    );
+    assert_eq!(
+        report["sourceInfo"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["known"].as_u64())
+            .sum::<u64>(),
+        known as u64
+    );
+    println!(
+        "single={} cumulative={} version_known={}",
+        report["sourceInfo"]["responses"],
+        report["sourceInfo"]["cumulative"],
+        report["sourceInfo"]["version"].is_string()
+    );
+    assert!(known > 0 && rows.len() > size(&initial));
+    assert!(rows[size(&initial)..].iter().any(|r| r["total"].is_u64()));
+    assert!(report["rows"] == execute(dir, &query, None)?["rows"]);
+    execute(
+        dir,
+        &json!({"action":"forget","session":report["session"],"version":report["version"]}),
+        None,
+    )?;
+    assert!(execute(dir, &query, None)?.is_null());
+    tmp.close()?;
+    Ok(())
+}

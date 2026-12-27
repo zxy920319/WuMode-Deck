@@ -43,7 +43,17 @@ type Tracking = {
   testTokens: number | null;
   failedTurns: number[];
 };
+type SourceInfo = { version?:string;at?:string;responses:number;cumulative:number;timed:number;models:{model:string;rows:number;known:number;total:number|null}[] };
+type Capability = {tool:string;version?:string;status:string;checked:number};
+const capabilities=ref<Capability[]>([]);
+const inspecting=ref(false);
+async function inspectSources(){
+  capabilities.value=[]; inspecting.value=true;
+  try {capabilities.value=await request<Capability[]>("sources");}
+  catch {error.value="无法核对来源";}finally{inspecting.value=false;}
+}
 type Report = {
+  sourceInfo?: SourceInfo;
   turnReview?: Review;
   repeats?: Repeats;
   tracking?: Tracking;
@@ -412,6 +422,19 @@ const analyze = () => {
         <button v-else :disabled="!!busy" @click="stopTracking">{{ tr(' 停止跟踪 ') }}</button>
       </div>
     </div>
+    <details class="tm-sources">
+      <summary>{{tr('计量来源与限制')}}</summary>
+      <p>{{tr('本机命令只用于核对安装。活动、心跳和时长不提供 Token，也不授予暂停权限。请到工具实例核对受管执行。')}}</p>
+      <button type="button" :disabled="inspecting" @click="inspectSources">{{tr('核对本机工具')}}</button>
+      <p v-for="s in capabilities" :key="s.tool">{{s.tool}} · {{s.version || tr('版本未知')}} · {{tr(s.status)}} · {{new Date(s.checked*1000).toLocaleString(language())}}</p>
+      <p>{{tr('已验证的适配器为 Codex JSONL。仅回放过缓存另列的口径，其他工具的原生字段和更新时机未核实。')}}</p>
+      <template v-if="data?.sourceInfo">
+        <b>Codex {{data.sourceInfo.version || tr('版本未知')}} · token_count · {{live ? tr('跟踪中') : tr('已保存快照')}}</b>
+        <p>{{tr('仅所选文件。新增原生事件后更新，输入已含缓存读取。缓存写入、父子包含关系和控制能力未核实。')}}</p>
+        <p>{{tr('单次计数 {0} · 累计位置 {1} · 有时间戳 {2}',data.sourceInfo.responses,data.sourceInfo.cumulative,data.sourceInfo.timed)}} · {{data.sourceInfo.at ? stamp(data.sourceInfo.at) : '—'}}</p>
+        <p v-for="m in data.sourceInfo.models" :key="m.model">{{m.model}} · {{m.known}} / {{m.rows}} · {{fmt(m.total)}} Token</p>
+      </template>
+    </details>
     <ExecutionBudget />
     <p v-if="error" class="tm-error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="tracking?.disconnected" class="tm-warning">{{ tr(' 跟踪已中断，仅显示上次保存的记录。请核对来源并重新选择文件。 ') }}</p>

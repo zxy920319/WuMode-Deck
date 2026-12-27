@@ -189,3 +189,23 @@ fn oversized_input_is_skipped_without_losing_the_next_native_record() {
     assert_eq!(out["rows"][0]["net"], 40);
     assert_eq!(out, parse(&buf, Some(&out)));
 }
+
+#[test]
+fn post_model_request_does_not_replace_native_counters() {
+    let native = event(Some("a"), Value::Null, usage(1));
+    let stream = start("parent")
+        + &line("PostModelRequest", Value::Null)
+        + &native
+        + &line(
+            "PostModelRequest",
+            json!({"request_id":"a","usage":usage(1)}),
+        )
+        + &native
+        + &start("child")
+        + &event(Some("a"), usage(1), usage(1));
+    let report = parse(&stream, None);
+    assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(report["rows"][0]["total"], 120);
+    assert_eq!(report["rows"][0]["usage_basis"], "opening");
+    assert_eq!(report["_state"]["mixed"], true);
+}

@@ -399,3 +399,14 @@ it("respects verification requirements before suggesting focused tests",async()=
  await panel.get("button").trigger("click");expect(v.findAll(".tm-row")).toHaveLength(1);
  v.unmount();
 });
+
+it("checks candidates only on request without importing a source",async()=>{
+ setLanguage("zh");
+ api(q=>q.action==="sources"?[{tool:"dsh",checked:1,status:"未授权计量"}]:q.action==="list"?[]:null);
+ const v=open();await flushPromises();
+ expect(asked().some(q=>q.action==="sources")).toBe(false);
+ await button(v,"核对本机工具").trigger("click");await flushPromises();
+ expect(v.text()).toContain("未授权计量");
+ expect(asked().at(-1)).toEqual({action:"sources"});
+ v.unmount();
+});
