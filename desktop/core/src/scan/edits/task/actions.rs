@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::{Tool, harness};
 use std::os::windows::process::CommandExt;
 use std::process::Stdio;
 
@@ -34,10 +35,89 @@ impl TaskTree {
         confirm: impl Fn(&str) -> bool,
         live: impl Fn() -> bool,
     ) -> Result<String> {
+        self.agent_edit(Tool::Codex, state, prompt, confirm, live)
+    }
+
+    pub fn dsh(
+        &self,
+        state: &Path,
+        prompt: &str,
+        confirm: impl Fn(&str) -> bool,
+        live: impl Fn() -> bool,
+    ) -> Result<String> {
+        self.agent_edit(Tool::Dsh, state, prompt, confirm, live)
+    }
+
+    pub fn agy(
+        &self,
+        state: &Path,
+        prompt: &str,
+        confirm: impl Fn(&str) -> bool,
+        live: impl Fn() -> bool,
+    ) -> Result<String> {
+        self.agent_edit(Tool::Agy, state, prompt, confirm, live)
+    }
+
+    pub fn grok(
+        &self,
+        state: &Path,
+        prompt: &str,
+        confirm: impl Fn(&str) -> bool,
+        live: impl Fn() -> bool,
+    ) -> Result<String> {
+        self.agent_edit(Tool::Grok, state, prompt, confirm, live)
+    }
+
+    pub fn codebuddy(
+        &self,
+        state: &Path,
+        prompt: &str,
+        confirm: impl Fn(&str) -> bool,
+        live: impl Fn() -> bool,
+    ) -> Result<String> {
+        self.agent_edit(Tool::Codebuddy, state, prompt, confirm, live)
+    }
+
+    fn agent_edit(
+        &self,
+        tool: Tool,
+        state: &Path,
+        prompt: &str,
+        confirm: impl Fn(&str) -> bool,
+        live: impl Fn() -> bool,
+    ) -> Result<String> {
         self.check(&live)?;
         let valid = || live() && Instant::now() < self.until;
+        let (account, disclosure, run): (_, _, fn(&Path, &str, _, _) -> Result<_>) = match tool {
+            Tool::Codex => (
+                "Codex 使用原生登录",
+                "模型发送任务及相关代码，可能消耗额度",
+                harness::edit_checkout,
+            ),
+            Tool::Dsh => (
+                "DeepSeek Harness 使用本机已登录的 DSH 账号",
+                " DeepSeek 发送任务及相关代码，可能消耗账号额度",
+                harness::dsh_edit_checkout,
+            ),
+            Tool::Agy => (
+                "Antigravity 使用本机已登录账号",
+                " Google 发送任务及相关代码，可能消耗账号额度",
+                harness::agy_edit_checkout,
+            ),
+            Tool::Grok => (
+                "Grok 使用本机已登录账号",
+                " xAI 发送任务及相关代码，可能消耗账号额度",
+                harness::grok_edit_checkout,
+            ),
+            Tool::Codebuddy => (
+                "CodeBuddy 使用本机已登录账号",
+                "腾讯发送任务及相关代码，可能消耗账号额度",
+                harness::codebuddy_edit_checkout,
+            ),
+            _ => return Err("unsupported checkout agent".into()),
+        };
         if !confirm(&format!(
-            "允许 Codex 使用原生登录在独立工作树内执行命令、修改文件？\n{}\n{}\n会向模型发送任务及相关代码，可能消耗额度。仅限可信仓库。\n{}",
+            "允许 {account}在独立工作树内执行命令、修改文件？\n{}\n{}\n会向{disclosure}。仅限可信仓库。\n{}",
             self.root.display(),
             self.branch,
             prompt
@@ -48,11 +128,12 @@ impl TaskTree {
         let record = intent(
             state,
             &self.branch,
-            "codex_start",
+            &format!("{}_start", tool.name()),
             serde_json::json!([self.root, prompt]),
         )?;
-        let initially_clean = git(&self.root, &["status", "--porcelain"])?.is_empty();
-        let (session, answer) = crate::tools::harness::edit_checkout(
+        let initially_clean =
+            tool == Tool::Codex && git(&self.root, &["status", "--porcelain"])?.is_empty();
+        let (session, answer) = run(
             &self.root,
             prompt,
             |launch| record_launch(&record, launch),
@@ -91,6 +172,11 @@ impl TaskTree {
                 mode = "已确认，桌面写入了 Codex 的新增文件提案";
             }
         }
+        let mode = if tool == Tool::Codex {
+            format!("{mode}\n")
+        } else {
+            String::new()
+        };
         let changes = git(&self.root, &["status", "--short", "--untracked-files=all"])?;
         let summary = if changes.is_empty() {
             "未发现 Git 变更".to_string()
@@ -107,258 +193,14 @@ impl TaskTree {
             .unwrap_or_default()
         };
         let message = format!(
-            "Session {session}\n{}\n{mode}\n{summary}\n{}\n\n{answer}",
+            "Session {session}\n{}\n{mode}{summary}\n{}\n\n{answer}",
             self.root.display(),
             diff.chars().take(4000).collect::<String>()
         );
         verified(intent(
             state,
             &self.branch,
-            "codex_result",
-            serde_json::json!(message),
-        )?)?;
-        verified(record)?;
-        Ok(message)
-    }
-
-    pub fn dsh(
-        &self,
-        state: &Path,
-        prompt: &str,
-        confirm: impl Fn(&str) -> bool,
-        live: impl Fn() -> bool,
-    ) -> Result<String> {
-        self.check(&live)?;
-        let valid = || live() && Instant::now() < self.until;
-        if !confirm(&format!(
-            "允许 DeepSeek Harness 使用本机已登录的 DSH 账号在独立工作树内执行命令、修改文件？\n{}\n{}\n会向 DeepSeek 发送任务及相关代码，可能消耗账号额度。仅限可信仓库。\n{}",
-            self.root.display(),
-            self.branch,
-            prompt
-        )) {
-            return Ok("已取消调用".into());
-        }
-        self.check(&valid)?;
-        let record = intent(
-            state,
-            &self.branch,
-            "dsh_start",
-            serde_json::json!([self.root, prompt]),
-        )?;
-        let (session, answer) = crate::tools::harness::dsh_edit_checkout(
-            &self.root,
-            prompt,
-            |launch| record_launch(&record, launch),
-            valid,
-        )?;
-        let changes = git(&self.root, &["status", "--short", "--untracked-files=all"])?;
-        let summary = if changes.is_empty() {
-            "未发现 Git 变更".to_string()
-        } else {
-            changes.lines().take(100).collect::<Vec<_>>().join("\n")
-        };
-        let diff = if changes.is_empty() {
-            String::new()
-        } else {
-            git(
-                &self.root,
-                &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
-            )
-            .unwrap_or_default()
-        };
-        let message = format!(
-            "Session {session}\n{}\n{}\n{}\n\n{answer}",
-            self.root.display(),
-            summary,
-            diff.chars().take(4000).collect::<String>()
-        );
-        verified(intent(
-            state,
-            &self.branch,
-            "dsh_result",
-            serde_json::json!(message),
-        )?)?;
-        verified(record)?;
-        Ok(message)
-    }
-
-    pub fn agy(
-        &self,
-        state: &Path,
-        prompt: &str,
-        confirm: impl Fn(&str) -> bool,
-        live: impl Fn() -> bool,
-    ) -> Result<String> {
-        self.check(&live)?;
-        let valid = || live() && Instant::now() < self.until;
-        if !confirm(&format!(
-            "允许 Antigravity 使用本机已登录账号在独立工作树内执行命令、修改文件？\n{}\n{}\n会向 Google 发送任务及相关代码，可能消耗账号额度。仅限可信仓库。\n{}",
-            self.root.display(),
-            self.branch,
-            prompt
-        )) {
-            return Ok("已取消调用".into());
-        }
-        self.check(&valid)?;
-        let record = intent(
-            state,
-            &self.branch,
-            "agy_start",
-            serde_json::json!([self.root, prompt]),
-        )?;
-        let (session, answer) = crate::tools::harness::agy_edit_checkout(
-            &self.root,
-            prompt,
-            |launch| record_launch(&record, launch),
-            valid,
-        )?;
-        let changes = git(&self.root, &["status", "--short", "--untracked-files=all"])?;
-        let summary = if changes.is_empty() {
-            "未发现 Git 变更".to_string()
-        } else {
-            changes.lines().take(100).collect::<Vec<_>>().join("\n")
-        };
-        let diff = if changes.is_empty() {
-            String::new()
-        } else {
-            git(
-                &self.root,
-                &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
-            )
-            .unwrap_or_default()
-        };
-        let message = format!(
-            "Session {session}\n{}\n{}\n{}\n\n{answer}",
-            self.root.display(),
-            summary,
-            diff.chars().take(4000).collect::<String>()
-        );
-        verified(intent(
-            state,
-            &self.branch,
-            "agy_result",
-            serde_json::json!(message),
-        )?)?;
-        verified(record)?;
-        Ok(message)
-    }
-
-    pub fn grok(
-        &self,
-        state: &Path,
-        prompt: &str,
-        confirm: impl Fn(&str) -> bool,
-        live: impl Fn() -> bool,
-    ) -> Result<String> {
-        self.check(&live)?;
-        let valid = || live() && Instant::now() < self.until;
-        if !confirm(&format!(
-            "允许 Grok 使用本机已登录账号在独立工作树内执行命令、修改文件？\n{}\n{}\n会向 xAI 发送任务及相关代码，可能消耗账号额度。仅限可信仓库。\n{}",
-            self.root.display(),
-            self.branch,
-            prompt
-        )) {
-            return Ok("已取消调用".into());
-        }
-        self.check(&valid)?;
-        let record = intent(
-            state,
-            &self.branch,
-            "grok_start",
-            serde_json::json!([self.root, prompt]),
-        )?;
-        let (session, answer) = crate::tools::harness::grok_edit_checkout(
-            &self.root,
-            prompt,
-            |launch| record_launch(&record, launch),
-            valid,
-        )?;
-        let changes = git(&self.root, &["status", "--short", "--untracked-files=all"])?;
-        let summary = if changes.is_empty() {
-            "未发现 Git 变更".to_string()
-        } else {
-            changes.lines().take(100).collect::<Vec<_>>().join("\n")
-        };
-        let diff = if changes.is_empty() {
-            String::new()
-        } else {
-            git(
-                &self.root,
-                &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
-            )
-            .unwrap_or_default()
-        };
-        let message = format!(
-            "Session {session}\n{}\n{}\n{}\n\n{answer}",
-            self.root.display(),
-            summary,
-            diff.chars().take(4000).collect::<String>()
-        );
-        verified(intent(
-            state,
-            &self.branch,
-            "grok_result",
-            serde_json::json!(message),
-        )?)?;
-        verified(record)?;
-        Ok(message)
-    }
-
-    pub fn codebuddy(
-        &self,
-        state: &Path,
-        prompt: &str,
-        confirm: impl Fn(&str) -> bool,
-        live: impl Fn() -> bool,
-    ) -> Result<String> {
-        self.check(&live)?;
-        let valid = || live() && Instant::now() < self.until;
-        if !confirm(&format!(
-            "允许 CodeBuddy 使用本机已登录账号在独立工作树内执行命令、修改文件？\n{}\n{}\n会向腾讯发送任务及相关代码，可能消耗账号额度。仅限可信仓库。\n{}",
-            self.root.display(),
-            self.branch,
-            prompt
-        )) {
-            return Ok("已取消调用".into());
-        }
-        self.check(&valid)?;
-        let record = intent(
-            state,
-            &self.branch,
-            "codebuddy_start",
-            serde_json::json!([self.root, prompt]),
-        )?;
-        let (session, answer) = crate::tools::harness::codebuddy_edit_checkout(
-            &self.root,
-            prompt,
-            |launch| record_launch(&record, launch),
-            valid,
-        )?;
-        let changes = git(&self.root, &["status", "--short", "--untracked-files=all"])?;
-        let summary = if changes.is_empty() {
-            "未发现 Git 变更".to_string()
-        } else {
-            changes.lines().take(100).collect::<Vec<_>>().join("\n")
-        };
-        let diff = if changes.is_empty() {
-            String::new()
-        } else {
-            git(
-                &self.root,
-                &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
-            )
-            .unwrap_or_default()
-        };
-        let message = format!(
-            "Session {session}\n{}\n{}\n{}\n\n{answer}",
-            self.root.display(),
-            summary,
-            diff.chars().take(4000).collect::<String>()
-        );
-        verified(intent(
-            state,
-            &self.branch,
-            "codebuddy_result",
+            &format!("{}_result", tool.name()),
             serde_json::json!(message),
         )?)?;
         verified(record)?;

@@ -597,6 +597,46 @@ fn task_tree_roundtrip() -> Result<()> {
     assert_eq!(fs::read_dir(&parent)?.count(), 0);
     let mut t = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
     let path = t.root.join("src/demo.rs");
+    let audit_count = || -> Result<i64> {
+        control(&state)?
+            .query_row("SELECT count(*) FROM local_tree_log", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(Into::into)
+    };
+    let before: i64 = audit_count()?;
+    for (agent, account, recipient) in [
+        ("codex", "Codex", "模型"),
+        ("dsh", "DeepSeek Harness", " DeepSeek "),
+        ("agy", "Antigravity", " Google "),
+        ("grok", "Grok", " xAI "),
+        ("codebuddy", "CodeBuddy", "腾讯"),
+    ] {
+        let authorized = std::cell::Cell::new(true);
+        let invoke = |accept| {
+            let confirm = |message: &str| {
+                assert!(message.starts_with(&format!("允许 {account} ")));
+                assert!(message.contains(&format!("会向{recipient}发送任务")));
+                assert!(message.contains(&t.branch) && message.ends_with("\nfixture"));
+                authorized.set(false);
+                accept
+            };
+            let live = || authorized.get();
+            match agent {
+                "codex" => t.codex(&state, "fixture", confirm, live),
+                "dsh" => t.dsh(&state, "fixture", confirm, live),
+                "agy" => t.agy(&state, "fixture", confirm, live),
+                "grok" => t.grok(&state, "fixture", confirm, live),
+                "codebuddy" => t.codebuddy(&state, "fixture", confirm, live),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(invoke(false)?, "已取消调用");
+        authorized.set(true);
+        assert!(invoke(true).is_err());
+        assert!(!authorized.get());
+    }
+    assert_eq!(audit_count()?, before);
     if crate::names::env_var("WUMODE_TEST_CHECKOUT", "WITCHUP_TEST_CHECKOUT").as_deref()
         == Ok("disposable-edit")
     {
