@@ -140,6 +140,10 @@ export function useWorkspaceAccess(
   }
   async function check() {
     invalidate();
+    if (document.hidden) {
+      report.value = null;
+      return;
+    }
     if (!enabled.value || !selection.value || disposed) return;
     const current = epoch;
     checking.value = true;
@@ -163,7 +167,7 @@ export function useWorkspaceAccess(
     if (disposed || !enabled.value) return;
     selection.value = next;
     report.value = null;
-    if (!verified || !next) return void check();
+    if (!verified || !next || document.hidden) return void check();
     invalidate();
     report.value = verified;
     scheduleExpiry();

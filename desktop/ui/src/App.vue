@@ -61,9 +61,11 @@ const canReceive = ref(false);
 const monitorLink = ref("checking");
 const projectScope = ref("正在检查…");
 const pendingDevice = ref<"pendingCheck" | "recovering" | "checking" | "awaiting" | "">("");
-let connectionTimer = 0,
-  disposed = false;
+let connectionTimer = 0, deviceRead = 0;
 async function checkDevice() {
+  const current = ++deviceRead;
+  clearTimeout(connectionTimer);
+  if (document.hidden) return;
   try {
     const link = await invoke<{
       projects: number;
@@ -77,9 +79,10 @@ async function checkDevice() {
       forget: null,
       open: false,
     });
+    if (current !== deviceRead) return;
     connected.value = !!link?.projects;
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
-    if (connected.value && !disposed) void development.refresh();
+    if (connected.value) void development.refresh();
     monitorLink.value = !link
       ? "unbound"
       : link.projects
@@ -110,15 +113,16 @@ async function checkDevice() {
             ? "checking"
             : "awaiting";
   } catch {
+    if (current !== deviceRead) return;
     connected.value = undefined;
     monitorLink.value = "unavailable";
     projectScope.value = "暂时无法读取项目范围。";
   }
-  if (!disposed) connectionTimer = window.setTimeout(checkDevice, 8000);
+  connectionTimer = window.setTimeout(checkDevice, 8000);
 }
 onMounted(checkDevice);
 onUnmounted(() => {
-  disposed = true;
+  ++deviceRead;
   clearTimeout(connectionTimer);
 });
 function navigateRail(e: MouseEvent) {
@@ -715,6 +719,7 @@ function keys(e: KeyboardEvent) {
 }
 function visibilityChanged() {
   store.invalidateSnapshot();
+  void checkDevice();
   if (!document.hidden) void store.refresh(true);
 }
 const visibleGrowth = computed(() => store.stale ? [] : store.state.patrol_growth ?? []);

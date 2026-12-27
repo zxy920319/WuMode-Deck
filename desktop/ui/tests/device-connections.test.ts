@@ -85,6 +85,31 @@ it("reads local settings when the status arrives after mount, and only sends the
   );
   v.unmount();
 });
+it("revalidates after sleep without opening local settings or repeating pairing", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const catalog = { ...view, access: report() };
+  const v = open(() => report(), "verified", catalog);
+  try {
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("已授权");
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("待核实");
+    catalog.access = report("revoked");
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("已撤销");
+    const calls = invoke.mock.calls.map(([op]) => op);
+    expect(calls.filter(op => op === "hub_projects")).toHaveLength(2);
+    expect(calls).not.toContain("pair_hub");
+    expect(calls).not.toContain("model_settings_read");
+  } finally {
+    hidden.mockRestore();
+    v.unmount();
+  }
+});
 it("uses the current selection report once, then revalidates on reconnect", async () => {
   const catalog = { ...view, access: report() };
   const v = open(() => report("revoked"), "verified", catalog);

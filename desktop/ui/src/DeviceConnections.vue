@@ -343,6 +343,7 @@ defineExpose({ sync });
     <AssistantLink
       v-if="props.check"
       ref="assistant"
+      :collapsed="!expanded"
       :check="props.check"
       :paused="paused"
       @tasks="emit('tasks')"

@@ -164,6 +164,7 @@ function checkExpiry() {
 async function update() {
   const token = ++epoch;
   clearTimeout(timer);
+  if (document.hidden) return;
   try {
     const next = await bounded(invoke<Status>("access_status"));
     if (token !== epoch) return;
@@ -205,14 +206,21 @@ async function revoke(action: "cancel" | "revoke_monitor", generation: number) {
     }
   }
 }
+function visibilityChanged() {
+  checkExpiry();
+  if (document.hidden && status.value?.check === "matched")
+    status.value = { ...status.value, check: "checking", pairing: null, can_recheck: false };
+  // An in-flight revocation owns its response and will refresh on completion.
+  if (!busy.value) void update();
+}
 onMounted(() => {
   select(tab.value);
-  document.addEventListener("visibilitychange", checkExpiry);
+  document.addEventListener("visibilitychange", visibilityChanged);
 
   void update();
 });
 onUnmounted(() => {
-  document.removeEventListener("visibilitychange", checkExpiry);
+  document.removeEventListener("visibilitychange", visibilityChanged);
   clearTimeout(expiryTimer);
   ++epoch;
   clearTimeout(timer);

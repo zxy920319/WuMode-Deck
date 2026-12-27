@@ -66,6 +66,31 @@ it("drops a timed grant even during a stalled refresh and rejects a late copy", 
     v.unmount();
   }
 });
+it("stops hidden polling, masks old authority and checks immediately on restore", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  call.mockResolvedValueOnce(active).mockResolvedValueOnce({
+    ...active, check: "mismatch", pairing: null,
+  });
+  const v = mount(Access);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(v.text()).toContain("device-a");
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(call.mock.calls.filter(([op]) => op === "access_status")).toHaveLength(1);
+    expect(v.text()).not.toContain("device-a");
+    expect(v.find("[data-revoke-monitor]").exists()).toBe(true);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(v.text()).toContain("绑定冲突");
+    expect(v.text()).not.toContain("device-a");
+  } finally {
+    v.unmount();
+    hidden.mockRestore();
+  }
+});
 it("masks cached grants across reconnect while allowing local revocation", async () => {
   call
     .mockResolvedValueOnce(active)

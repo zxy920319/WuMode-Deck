@@ -166,8 +166,12 @@ async function apply(unlink = false) {
     dialog.value?.close();
 }
 function returned() {
-  if (props.autoload && props.enabled && !dialog.value?.open && !busy.value)
+  if (!document.hidden && props.autoload && props.enabled && !dialog.value?.open && !busy.value)
     void refresh();
+}
+function visibilityChanged() {
+  if (document.hidden || dialog.value?.open) emit("refresh");
+  else returned();
 }
 watch(
   () => props.enabled,
@@ -181,12 +185,14 @@ watch(
   },
 );
 onMounted(() => {
+  document.addEventListener("visibilitychange", visibilityChanged);
   window.addEventListener("focus", returned);
   window.addEventListener("online", returned);
   returned();
 });
 onBeforeUnmount(() => {
   generation++;
+  document.removeEventListener("visibilitychange", visibilityChanged);
   window.removeEventListener("focus", returned);
   window.removeEventListener("online", returned);
 });
