@@ -866,20 +866,7 @@ pub fn approve_proposal(
     request: String,
     proof: String,
 ) -> bool {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return false;
-    }
-    let mut j = state.job.lock().unwrap();
-    if j.paused
-        || j.quitting
-        || !j.card.as_mut().is_some_and(|c| {
-            c.preview.as_ref().is_some_and(|p| p.accepts(&proof)) && c.approve(&request)
-        })
-    {
-        return false;
-    }
-    j.sequence += 1;
-    true
+    approve_card(&state, &window, &request, &proof, Card::approve)
 }
 #[tauri::command]
 pub fn apply_filter_change(
@@ -888,6 +875,15 @@ pub fn apply_filter_change(
     request: String,
     proof: String,
 ) -> bool {
+    approve_card(&state, &window, &request, &proof, Card::approve_change)
+}
+fn approve_card(
+    state: &Desktop,
+    window: &tauri::WebviewWindow,
+    request: &str,
+    proof: &str,
+    decide: fn(&mut Card, &str) -> bool,
+) -> bool {
     if window.label() != "main" || !window.is_visible().unwrap_or(false) {
         return false;
     }
@@ -895,7 +891,7 @@ pub fn apply_filter_change(
     if j.paused
         || j.quitting
         || !j.card.as_mut().is_some_and(|c| {
-            c.preview.as_ref().is_some_and(|p| p.accepts(&proof)) && c.approve_change(&request)
+            c.preview.as_ref().is_some_and(|p| p.accepts(proof)) && decide(c, request)
         })
     {
         return false;
