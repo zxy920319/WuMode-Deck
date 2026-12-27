@@ -161,7 +161,7 @@ fn legacy_presence() -> serde_json::Value {
     })
 }
 pub fn optional_versions() -> serde_json::Value {
-    use crate::tools::{harness::pinned_version, package::Package, Tool};
+    use crate::tools::{Tool, harness::pinned_version, package::Package};
     let client = profile().ok().map(|home| {
         inspect(
             &home,

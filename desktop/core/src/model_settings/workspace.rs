@@ -392,8 +392,8 @@ mod tests {
         };
         super::super::update(dir.path(), Use::Explain, 0, Some(p))?;
         let id = bound(dir.path())?.remove(0).id;
-        let content = json!({"decision":"demo","evidence":"test","limits":"none","next":"wait"})
-            .to_string();
+        let content =
+            json!({"decision":"demo","evidence":"test","limits":"none","next":"wait"}).to_string();
         let body = json!({"choices":[{"message":{"content":content}}]});
         let server = super::super::tests::reply_once(listener, body.to_string());
         let mut reviewed = String::new();

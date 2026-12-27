@@ -23,7 +23,10 @@ fn appdata_message(rows: &[Value], tokens: &[String]) -> Result<String, String> 
     let mut paths = Vec::new();
     let mut size = 0;
     for token in tokens {
-        let row = rows.iter().find(|r| r["token"] == *token).ok_or("预览已变化，请复扫")?;
+        let row = rows
+            .iter()
+            .find(|r| r["token"] == *token)
+            .ok_or("预览已变化，请复扫")?;
         let path = row["path"].as_str().ok_or("路径无效")?;
         if paths.contains(&path) {
             return Err("重复选择".into());
@@ -33,7 +36,9 @@ fn appdata_message(rows: &[Value], tokens: &[String]) -> Result<String, String> 
     }
     let message = format!(
         "处理所选 {} 项，预计释放 {:.2} GiB。盘点库只整理空闲页，其他所选产物将永久删除。\n\n{}",
-        paths.len(), size as f64 / 1073741824., paths.join("\n")
+        paths.len(),
+        size as f64 / 1073741824.,
+        paths.join("\n")
     );
     if paths.is_empty() || message.encode_utf16().count() > 1800 {
         return Err("请选择较少的项目，分批核对路径".into());
@@ -929,9 +934,17 @@ fn run(d: &Desktop, w: &tauri::WebviewWindow, action: &str) -> Result<Value, Str
 }
 
 fn pending_count(panel: &Value) -> Result<usize, String> {
-    let tokens = panel["items"].as_array().ok_or("缺少工作区记录")?.iter()
+    let tokens = panel["items"]
+        .as_array()
+        .ok_or("缺少工作区记录")?
+        .iter()
         .filter(|item| item["pending"] == true)
-        .map(|item| item["token"].as_str().filter(|s| !s.is_empty()).ok_or("缺少工作区标识"))
+        .map(|item| {
+            item["token"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少工作区标识")
+        })
         .collect::<Result<std::collections::HashSet<_>, _>>()?;
     Ok(tokens.len())
 }
@@ -1280,8 +1293,10 @@ fn confirmation_intents_are_scoped_single_use_and_expire() {
 
 #[test]
 fn appdata_confirmation_is_bound_to_the_selected_paths() {
-    let rows = [json!({"token":"a","path":"first","estimate":1024}),
-                json!({"token":"b","path":"second","estimate":1024})];
+    let rows = [
+        json!({"token":"a","path":"first","estimate":1024}),
+        json!({"token":"b","path":"second","estimate":1024}),
+    ];
     let message = appdata_message(&rows, &["a".into()]).unwrap();
     assert!(message.contains("first") && !message.contains("second"));
     assert!(appdata_message(&rows, &["a".into(), "a".into()]).is_err());
@@ -1296,7 +1311,11 @@ fn artifact_confirmation_lists_only_the_manifest_and_retention() {
     assert_eq!(item["outputs"], row["releaseFiles"]);
     assert_eq!(item["retention"], row["reason"]);
     assert_eq!(item["files"], 1);
-    assert!(selection_message(&[row], false).unwrap().contains("历史产物 1 组"));
+    assert!(
+        selection_message(&[row], false)
+            .unwrap()
+            .contains("历史产物 1 组")
+    );
 }
 
 #[test]

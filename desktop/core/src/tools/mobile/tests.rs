@@ -198,12 +198,12 @@ fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
         );
         let mut next = offer();
         if pause_only {
-            assert_eq!(history(&state,None)?[0]["phase"],"pending");
-            let mut other=b.clone();
-            other.grant=id()?;
+            assert_eq!(history(&state, None)?[0]["phase"], "pending");
+            let mut other = b.clone();
+            other.grant = id()?;
             other.resend(&state, |_| panic!("different grant"))?;
-            b.resend(&state,|_|Ok(json!({"ok":false})))?;
-            assert_eq!(history(&state,None)?[0]["phase"],"pending");
+            b.resend(&state, |_| Ok(json!({"ok":false})))?;
+            assert_eq!(history(&state, None)?[0]["phase"], "pending");
         }
         b.resend(&state, send)?;
         let pause = phases.borrow().last().unwrap().clone();
@@ -211,11 +211,11 @@ fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
         next.sequence = pause["sequence"].as_i64().unwrap();
         assert_eq!(pause["execution"], execution);
         if pause_only {
-            assert_eq!(pause["dispatch"],request);
-            assert!(next.sequence>0);
-            b.resend(&state, |_|panic!("duplicate receipt"))?;
-            assert_eq!(history(&state,None)?[0]["phase"],"paused");
-            assert_eq!(phases.borrow().len(),1);
+            assert_eq!(pause["dispatch"], request);
+            assert!(next.sequence > 0);
+            b.resend(&state, |_| panic!("duplicate receipt"))?;
+            assert_eq!(history(&state, None)?[0]["phase"], "paused");
+            assert_eq!(phases.borrow().len(), 1);
             return Ok(());
         }
         b.execute_with(&state, next, || true, send, || Ok(()), query)?;

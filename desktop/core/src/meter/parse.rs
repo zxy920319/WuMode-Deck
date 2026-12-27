@@ -308,7 +308,9 @@ impl Snapshot {
                 {
                     let event = hash(&format!("{session}:patch:{id}"));
                     if state.observed.insert(event.clone()) {
-                        state.operations.extend(super::structure::patches(session,p,at,&event));
+                        state
+                            .operations
+                            .extend(super::structure::patches(session, p, at, &event));
                     }
                 }
             }

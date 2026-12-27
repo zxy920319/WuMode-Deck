@@ -51,7 +51,11 @@ fn read_trace(
     let device = crate::compat_option_env!("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE")
         .filter(|d| uuid_text(d))
         .ok_or("missing device")?;
-    let pin = crate::compat_option_env!("WUMODE_EVIDENCE_CLIENT_SHA256", "WITCHUP_EVIDENCE_CLIENT_SHA256").ok_or("missing client")?;
+    let pin = crate::compat_option_env!(
+        "WUMODE_EVIDENCE_CLIENT_SHA256",
+        "WITCHUP_EVIDENCE_CLIENT_SHA256"
+    )
+    .ok_or("missing client")?;
     let home = profile()?;
     let image = crate::names::cli_image(&home);
     let mut pins = Pins::default();

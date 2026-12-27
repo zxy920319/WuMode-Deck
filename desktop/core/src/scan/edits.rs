@@ -358,7 +358,9 @@ fn execute(
         }
         file.rewind()?;
         #[cfg(test)]
-        if crate::names::env_var("WUMODE_EDIT_FIXTURE", "WITCHUP_EDIT_FIXTURE").as_deref() == Ok("torn") {
+        if crate::names::env_var("WUMODE_EDIT_FIXTURE", "WITCHUP_EDIT_FIXTURE").as_deref()
+            == Ok("torn")
+        {
             file.write_all(&wanted.as_bytes()[..2])?;
             file.sync_all()?;
             std::process::exit(59);

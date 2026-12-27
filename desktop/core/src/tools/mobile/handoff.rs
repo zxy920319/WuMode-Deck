@@ -90,8 +90,9 @@ impl Binding {
             && v["execution_id"].is_null()
             && receipt.is_null()
             && !merged
-            && field(&v, "snapshot_id")
-                .is_ok_and(|s| uuid(s) && Offer::check_target(self, &v, ticket, s, None, None).is_ok());
+            && field(&v, "snapshot_id").is_ok_and(|s| {
+                uuid(s) && Offer::check_target(self, &v, ticket, s, None, None).is_ok()
+            });
         if self.status(&thread)? != self.grant || self.advertised() != Some(agent) {
             return Err("changed".into());
         }

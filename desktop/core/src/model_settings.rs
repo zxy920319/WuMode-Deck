@@ -306,7 +306,9 @@ impl Drop for Activity {
 
 fn affected(dir: &Path, purpose: Use, active: &[usize; 2]) -> Result<bool> {
     Ok(match purpose {
-        Use::Default => active[0] > 0 || (active[1] > 0 && read(dir, Use::TicketReview)?.preference.is_none()),
+        Use::Default => {
+            active[0] > 0 || (active[1] > 0 && read(dir, Use::TicketReview)?.preference.is_none())
+        }
         Use::Explain => active[0] > 0,
         // A space or workspace analysis can explicitly select the review profile.
         Use::TicketReview => active[1] > 0 || active[0] > 0,
@@ -339,7 +341,12 @@ fn active_analysis_requires_consent_before_changing_a_revision() -> Result<()> {
     assert!(change_impact(dir.path(), Use::Default)?);
     assert!(update_reviewed(dir.path(), Use::Default, 0, None, false)?.is_none());
     assert_eq!(read(dir.path(), Use::Default)?.revision, 0);
-    assert_eq!(update_reviewed(dir.path(), Use::Default, 0, None, true)?.unwrap().revision, 1);
+    assert_eq!(
+        update_reviewed(dir.path(), Use::Default, 0, None, true)?
+            .unwrap()
+            .revision,
+        1
+    );
     assert!(update_reviewed(dir.path(), Use::Default, 0, None, true).is_err());
     Ok(())
 }

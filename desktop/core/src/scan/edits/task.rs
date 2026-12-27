@@ -302,7 +302,7 @@ impl TaskTree {
         if nested {
             let location = parent.canonicalize()?;
             if location != repo.canonicalize()?.join(".wumode").join("worktrees")
-            && location != repo.canonicalize()?.join(".witchup").join("worktrees")
+                && location != repo.canonicalize()?.join(".witchup").join("worktrees")
                 || state.canonicalize()?.starts_with(&location)
                 || cleanup::exclusions(state)?
                     .iter()
@@ -597,7 +597,9 @@ fn task_tree_roundtrip() -> Result<()> {
     assert_eq!(fs::read_dir(&parent)?.count(), 0);
     let mut t = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
     let path = t.root.join("src/demo.rs");
-    if crate::names::env_var("WUMODE_TEST_CHECKOUT", "WITCHUP_TEST_CHECKOUT").as_deref() == Ok("disposable-edit") {
+    if crate::names::env_var("WUMODE_TEST_CHECKOUT", "WITCHUP_TEST_CHECKOUT").as_deref()
+        == Ok("disposable-edit")
+    {
         let model = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
         let result = model.codex(
             &state,
@@ -702,7 +704,12 @@ fn task_tree_roundtrip() -> Result<()> {
     fs::write(deps.root.join("package-lock.json"), "{}")?;
     let response = deps.install(|_| false, || true)?;
     assert!(response.contains("取消") || response.contains("缺少"));
-    if crate::names::env_var_os("WUMODE_TEST_OFFLINE_INSTALL", "WITCHUP_TEST_OFFLINE_INSTALL").is_some() {
+    if crate::names::env_var_os(
+        "WUMODE_TEST_OFFLINE_INSTALL",
+        "WITCHUP_TEST_OFFLINE_INSTALL",
+    )
+    .is_some()
+    {
         fs::write(
             deps.root.join("package.json"),
             r#"{"name":"fixture","version":"1.0.0"}"#,

@@ -2,12 +2,12 @@
 //! All executable paths come from the local inventory, never from model text.
 use super::*;
 use std::collections::{BTreeSet, HashSet};
-#[path = "budget.rs"]
-pub mod budget;
-#[path = "artifacts.rs"]
-mod artifacts;
 #[path = "appdata.rs"]
 pub mod appdata;
+#[path = "artifacts.rs"]
+mod artifacts;
+#[path = "budget.rs"]
+pub mod budget;
 #[path = "projects.rs"]
 pub mod projects;
 #[path = "rust_cache.rs"]

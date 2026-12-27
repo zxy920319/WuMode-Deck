@@ -83,7 +83,12 @@ fn marker() -> Result<String> {
 
 #[test]
 fn excluded_markers_stay_out_of_scanner_dump() -> Result<()> {
-    if wumode_core::names::env_var_os("WUMODE_SYNTHETIC_DUMP_CHILD", "WITCHUP_SYNTHETIC_DUMP_CHILD").is_some() {
+    if wumode_core::names::env_var_os(
+        "WUMODE_SYNTHETIC_DUMP_CHILD",
+        "WITCHUP_SYNTHETIC_DUMP_CHILD",
+    )
+    .is_some()
+    {
         return inspect_fixture();
     }
     let fixture = tempfile::Builder::new()

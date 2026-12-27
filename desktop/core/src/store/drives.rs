@@ -46,7 +46,9 @@ pub(super) fn retained(rows: &[Summary]) -> Vec<i64> {
 fn drive_view(rows: &[Summary]) -> Option<(i64, BTreeMap<char, Part<'_>>)> {
     let all = parts(rows);
     let anchor = all.values().map(|p| p.scan.id).max()?;
-    all.values().any(|p| p.scan.id != anchor).then_some((-anchor, all))
+    all.values()
+        .any(|p| p.scan.id != anchor)
+        .then_some((-anchor, all))
 }
 
 fn view(rows: &[Summary]) -> Option<(i64, BTreeMap<char, Part<'_>>)> {
@@ -226,8 +228,11 @@ fn rescan_replaces_one_drive_and_keeps_real_history() -> Result<()> {
     recover(dir)?;
     let merged = combined(dir, &history(dir)?)?.unwrap();
     assert_eq!((merged.id, merged.files, merged.bytes), (-4, 2, 24));
-    assert_eq!(original(dir,-4,r"D盘\code\package.json")?,(3,r"D盘-2\code\package.json".to_owned()));
-    assert_eq!(original(dir,-4,r"C盘\new")?,(4,"new".to_owned()));
+    assert_eq!(
+        original(dir, -4, r"D盘\code\package.json")?,
+        (3, r"D盘-2\code\package.json".to_owned())
+    );
+    assert_eq!(original(dir, -4, r"C盘\new")?, (4, "new".to_owned()));
     let mut scoped = history(dir)?;
     let mut folder = scoped.iter().find(|r| r.id == 4).unwrap().clone();
     folder.id = 6;

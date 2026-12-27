@@ -241,12 +241,7 @@ pub async fn quick_outputs(
         for i in &indices {
             let path = &b.outputs[*i].path;
             if chunk.encode_utf16().count() + path.encode_utf16().count() > 1550 {
-                if !live()
-                    || !confirm_action(
-                        &window,
-                        &chunk,
-                        "确认隔离 · 仅在全部确认后执行",
-                    )
+                if !live() || !confirm_action(&window, &chunk, "确认隔离 · 仅在全部确认后执行")
                 {
                     return Ok(None);
                 }

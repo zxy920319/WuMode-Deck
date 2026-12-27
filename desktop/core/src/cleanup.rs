@@ -837,11 +837,15 @@ mod recovery_tests {
         let run = crate::scan(&db, &worker()?, &grant, |_| {})?;
         let all = Preview::inspect(&db, &root, run.id)?;
         assert_eq!(all.rows.len(), 2);
-        for scope in [("A",true),(r"A\sample.tmp",false)] {
+        for scope in [("A", true), (r"A\sample.tmp", false)] {
             let one = Preview::inspect_scope(&db, &root, run.id, Some(scope))?;
             assert_eq!(one.rows.len(), 1);
             assert_eq!(one.rows[0].relative, r"A\sample.tmp");
-            let other = all.rows.iter().find(|r| r.relative.starts_with("A2")).unwrap();
+            let other = all
+                .rows
+                .iter()
+                .find(|r| r.relative.starts_with("A2"))
+                .unwrap();
             assert!(one.selected_files(&[other.entry], false).is_none());
         }
         assert!(records(&db)?.holds.is_empty());

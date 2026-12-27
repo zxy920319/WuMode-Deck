@@ -99,19 +99,36 @@ pub fn remember_typed(dir: &Path, paths: &[PathBuf], categories: &[&str]) -> Res
     let mut ids = Vec::new();
     let mut existing = rows(&tx)?;
     for (i, path) in paths.iter().enumerate() {
-        ids.push(insert_choice(dir, path, &tx, &mut existing, categories.get(i).copied())?);
+        ids.push(insert_choice(
+            dir,
+            path,
+            &tx,
+            &mut existing,
+            categories.get(i).copied(),
+        )?);
     }
     tx.commit()?;
     Ok(ids)
 }
-fn insert_choice(dir: &Path, chosen: &Path, tx: &Connection, existing: &mut Vec<Choice>, category: Option<&str>) -> Result<[u8; 16]> {
-    let grant = skill_roots::grant(dir,chosen,false)?;
+fn insert_choice(
+    dir: &Path,
+    chosen: &Path,
+    tx: &Connection,
+    existing: &mut Vec<Choice>,
+    category: Option<&str>,
+) -> Result<[u8; 16]> {
+    let grant = skill_roots::grant(dir, chosen, false)?;
     let display = label(&grant.root)?;
     let record = Record {
         path: grant.root.clone(),
         scope: grant.scope()?,
         category: match std::fs::symlink_metadata(grant.root.join(".git")) {
-            _ if chosen.file_name().is_some_and(|s|s.eq_ignore_ascii_case("skills")) => Some("Skills 目录".into()),
+            _ if chosen
+                .file_name()
+                .is_some_and(|s| s.eq_ignore_ascii_case("skills")) =>
+            {
+                Some("Skills 目录".into())
+            }
             Ok(m) if m.is_dir() => Some("Git 仓库".into()),
             Ok(m) if m.is_file() => Some("Git 工作树或子模块".into()),
             _ => category.filter(|s| !s.is_empty()).map(str::to_owned),
@@ -142,20 +159,27 @@ fn insert_choice(dir: &Path, chosen: &Path, tx: &Connection, existing: &mut Vec<
         "INSERT INTO scan_choices(id,sealed) VALUES(?,?)",
         params![id, sealed],
     )?;
-    existing.push(Choice { id, label: Some(display), category: record.category });
+    existing.push(Choice {
+        id,
+        label: Some(display),
+        category: record.category,
+    });
     Ok(id)
 }
 
-pub(crate) fn saved_scope(dir:&Path,id:[u8;16])->Result<Vec<u8>> {
-    let sealed:Vec<u8>=db(dir)?.query_row("SELECT sealed FROM scan_choices WHERE id=?",[id],|row|row.get(0))?;
-    Ok(decode(id,&sealed)?.scope)
+pub(crate) fn saved_scope(dir: &Path, id: [u8; 16]) -> Result<Vec<u8>> {
+    let sealed: Vec<u8> =
+        db(dir)?.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
+            row.get(0)
+        })?;
+    Ok(decode(id, &sealed)?.scope)
 }
 
 /// Resolve a directory the native picker already remembered. This is only an
 /// input to fixed operations; the recorded choice grants no access by itself.
 pub fn path(dir: &Path, id: [u8; 16]) -> Result<PathBuf> {
-    let sealed: Vec<u8> = db(dir)?
-        .query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
+    let sealed: Vec<u8> =
+        db(dir)?.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
             row.get(0)
         })?;
     Ok(decode(id, &sealed)?.path)
@@ -192,7 +216,7 @@ pub fn authorize(
     if !current()? {
         return Err("removed choice".into());
     }
-    let grant = skill_roots::grant(dir,&item.path,hash)?;
+    let grant = skill_roots::grant(dir, &item.path, hash)?;
     if grant.root != item.path || grant.scope()? != item.scope || !current()? {
         grant.revoke();
         return Err("root changed".into());
@@ -208,7 +232,8 @@ pub fn batch(
     hash: bool,
     mut confirm: impl FnMut(&str) -> bool,
 ) -> Result<Vec<Grant>> {
-    if !(1..=MAX_CHOICES).contains(&ids.len()) || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+    if !(1..=MAX_CHOICES).contains(&ids.len())
+        || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
     {
         return Err("invalid selection".into());
     }
@@ -298,12 +323,24 @@ mod tests {
         let state = tempfile::tempdir()?;
         let root = tempfile::tempdir()?;
         let paths: Vec<_> = (0..40).map(|i| root.path().join(i.to_string())).collect();
-        for p in &paths { std::fs::create_dir_all(p.join(".git"))?; }
+        for p in &paths {
+            std::fs::create_dir_all(p.join(".git"))?;
+        }
         let ids = remember_all(state.path(), &paths)?;
         assert_eq!(list(state.path())?.len(), 40);
-        assert!(list(state.path())?.iter().all(|c| c.category.as_deref() == Some("Git 仓库")));
+        assert!(
+            list(state.path())?
+                .iter()
+                .all(|c| c.category.as_deref() == Some("Git 仓库"))
+        );
         let mut count = 0;
-        assert!(batch(state.path(), &ids, false, |_| { count += 1; count < 35 }).is_err());
+        assert!(
+            batch(state.path(), &ids, false, |_| {
+                count += 1;
+                count < 35
+            })
+            .is_err()
+        );
         assert_eq!(count, 35);
         assert_eq!(batch(state.path(), &ids, false, |_| true)?.len(), 40);
         Ok(())

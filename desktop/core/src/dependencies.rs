@@ -15,8 +15,8 @@ pub use tree_hold::{BuildTarget, CheckoutRemoval, TreeHold};
 mod compact_hold;
 #[path = "shared_store.rs"]
 mod shared_store;
-use shared_store::Store as SharedStore;
 pub use compact_hold::SpaceChange;
+use shared_store::Store as SharedStore;
 fn check_scope(dir: &Path, root: &Path, main: &Path) -> Result<()> {
     check_paths(dir, root, main, false)
 }

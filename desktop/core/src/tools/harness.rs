@@ -50,9 +50,9 @@ fn rejects_partial_or_ambiguous_results() {
 pub mod codebuddy;
 pub mod codex;
 pub mod diagnostic;
-pub mod usage;
 pub mod dsh;
 pub mod native;
+pub mod usage;
 pub use codebuddy::codebuddy_available;
 pub(crate) use codebuddy::{codebuddy_edit_checkout, codebuddy_json, codebuddy_turn};
 
@@ -644,7 +644,10 @@ pub(super) fn dsh_turn(
     args.push("-");
     let mut env = environment(&super::package::profile()?)?;
     for k in ["TMP", "TEMP"] {
-        env.insert(k.into(), scratch.path().to_str().ok_or("invalid temp")?.into());
+        env.insert(
+            k.into(),
+            scratch.path().to_str().ok_or("invalid temp")?.into(),
+        );
     }
     env.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
     for key in [

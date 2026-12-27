@@ -37,8 +37,10 @@ mod estimate;
 pub use estimate::Estimate;
 #[path = "dependencies.rs"]
 mod dependencies;
+pub use dependencies::{
+    BuildTarget, CheckoutRemoval, DependencyPlan, LocalDelivery, SpaceChange, TreeHold,
+};
 pub use dependencies::{registrations, tree_usage};
-pub use dependencies::{BuildTarget, CheckoutRemoval, DependencyPlan, LocalDelivery, SpaceChange, TreeHold};
 struct Identity(u64, [u8; 16]);
 pub(crate) fn checkout_identity(f: &File) -> Result<[u8; 32]> {
     let Identity(volume, file) = identity(f)?;
@@ -134,8 +136,8 @@ fn private_selection_path(path: &Path) -> bool {
         if private(&name) {
             let last = components.peek().is_none();
             let normalized = name.trim_end_matches([' ', '.']).to_ascii_lowercase();
-            let parked = normalized.ends_with(".wumode-parked")
-                || normalized.ends_with(".witchup-parked");
+            let parked =
+                normalized.ends_with(".wumode-parked") || normalized.ends_with(".witchup-parked");
             if !(last && parked) {
                 return true;
             }

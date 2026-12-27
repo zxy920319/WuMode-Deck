@@ -93,9 +93,7 @@ pub async fn quick_docker(
         }
         let mut results = vec![];
         let confirm = |msg: &str| {
-            valid()
-                && cleanup::confirm_action(&window, msg, "确认本机 Docker 操作")
-                && valid()
+            valid() && cleanup::confirm_action(&window, msg, "确认本机 Docker 操作") && valid()
         };
         if let Some(n) = days {
             let outcome = view
@@ -153,11 +151,7 @@ pub async fn docker_action(
                 let status = view
                     .protect(&d.dir, index, locked, |message| {
                         valid()
-                            && cleanup::confirm_action(
-                                &window,
-                                message,
-                                "Docker 保护",
-                            )
+                            && cleanup::confirm_action(&window, message, "Docker 保护")
                             && valid()
                     })
                     .map_err(|_| ())?;

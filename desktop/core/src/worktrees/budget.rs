@@ -63,7 +63,10 @@ pub fn configure(
         REVISION.fetch_add(1, Ordering::SeqCst);
         c.execute("DELETE FROM tree_review WHERE k=?", [k])?;
     }
-    c.execute("DELETE FROM tree_review WHERE k=?",[format!("notified:{project}")])?;
+    c.execute(
+        "DELETE FROM tree_review WHERE k=?",
+        [format!("notified:{project}")],
+    )?;
     REVISION.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
@@ -138,14 +141,16 @@ fn patrol_inner(
     let revision = REVISION.load(Ordering::SeqCst);
     let active = || revision == REVISION.load(Ordering::SeqCst) && live();
     let data = panel(state)?;
-    let mut notes = appdata::tool_alerts(state,&active)
+    let mut notes = appdata::tool_alerts(state, &active)
         .unwrap_or_else(|e| vec![format!("工具缓存预算检查失败 · {e}")]);
-    let c=db(state)?;
+    let c = db(state)?;
     for g in summary(state, &data)? {
-        if !active(){break}
-        let marker=format!("notified:{}",g["id"].as_str().ok_or("预算编号缺失")?);
+        if !active() {
+            break;
+        }
+        let marker = format!("notified:{}", g["id"].as_str().ok_or("预算编号缺失")?);
         if g["alert"] != true {
-            c.execute("DELETE FROM tree_review WHERE k=?",[marker])?;
+            c.execute("DELETE FROM tree_review WHERE k=?", [marker])?;
             continue;
         }
         let l: Limits = serde_json::from_value(g["limits"].clone())?;
@@ -157,9 +162,9 @@ fn patrol_inner(
         else {
             continue;
         };
-        if load(&c,&marker)?.first()!=Some(&g["limits"]){
+        if load(&c, &marker)?.first() != Some(&g["limits"]) {
             notes.push(format!("缓存预算提醒 · {}", display(repo)));
-            save(&c,&marker,&g["limits"])?;
+            save(&c, &marker, &g["limits"])?;
         }
         if !l.automatic {
             continue;

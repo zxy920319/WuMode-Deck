@@ -91,7 +91,9 @@ impl Plan {
     }
     pub(super) fn remove(&mut self, id: Id) {
         self.config.roots.retain(|r| r.id != id);
-        if self.config.roots.is_empty() { self.config.recycle = false; }
+        if self.config.roots.is_empty() {
+            self.config.recycle = false;
+        }
         self.growth.remove(&id);
         self.trend.remove(&id);
         self.retry.remove(&id);
@@ -173,8 +175,10 @@ impl Plan {
     }
 }
 
-fn worktree_due(next:&mut i64, now:i64, run:impl FnOnce()->bool){
-    if now>=*next && run(){*next=now.saturating_add(3600)}
+fn worktree_due(next: &mut i64, now: i64, run: impl FnOnce() -> bool) {
+    if now >= *next && run() {
+        *next = now.saturating_add(3600)
+    }
 }
 pub fn timer(app: AppHandle, d: Arc<Desktop>) {
     {
@@ -195,7 +199,7 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
         let mut idle = native::Idle::default();
         let mut displayed = None;
         let mut next_worktree = 0i64;
-        let mut tree_notice=None;
+        let mut tree_notice = None;
         let mut badge = false;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(15));
@@ -214,8 +218,11 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
             }
             if on {
                 tick_ready(&d, directories && idle.ready());
-                worktree_due(&mut next_worktree,now(),||crate::worktree_patrol::schedule(&d,&mut tree_notice));
-                crate::worktree_patrol::NEXT.store(next_worktree,std::sync::atomic::Ordering::Relaxed);
+                worktree_due(&mut next_worktree, now(), || {
+                    crate::worktree_patrol::schedule(&d, &mut tree_notice)
+                });
+                crate::worktree_patrol::NEXT
+                    .store(next_worktree, std::sync::atomic::Ordering::Relaxed);
             }
             let (active, level, summary) = {
                 let mut j = d.job.lock().unwrap();
@@ -260,11 +267,16 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
             if !active {
                 displayed = None;
             }
-            if on && !native::quiet() && let Some(message)=tree_notice.take(){
-                if let Ok(t)=native::toast(&app, 1, &message){displayed=Some(t)}
-                let mut j=d.job.lock().unwrap();
-                j.patrol.message=Some(message);
-                j.sequence+=1;
+            if on
+                && !native::quiet()
+                && let Some(message) = tree_notice.take()
+            {
+                if let Ok(t) = native::toast(&app, 1, &message) {
+                    displayed = Some(t)
+                }
+                let mut j = d.job.lock().unwrap();
+                j.patrol.message = Some(message);
+                j.sequence += 1;
             }
             if level >= 2 {
                 match native::toast(&app, level, &summary) {
@@ -673,12 +685,7 @@ fn run(
             let mut page = String::new();
             for line in note.lines() {
                 if page.encode_utf16().count() + line.encode_utf16().count() > 1750 {
-                    if !visible()
-                        || !cleanup::confirm_action(
-                            w,
-                            &page,
-                            "核对巡检范围 · 继续确认",
-                        )
+                    if !visible() || !cleanup::confirm_action(w, &page, "核对巡检范围 · 继续确认")
                     {
                         return Err("已取消，自动巡检仍处于关闭状态".into());
                     }
@@ -687,9 +694,7 @@ fn run(
                 page.push_str(line);
                 page.push('\n');
             }
-            if visible()
-                && cleanup::confirm_action(w, &page, "开启自动巡检？")
-                && visible()
+            if visible() && cleanup::confirm_action(w, &page, "开启自动巡检？") && visible()
             {
                 for r in &config.roots {
                     saved::authorize(&d.dir, r.id, false, |_| true)
@@ -711,7 +716,8 @@ fn run(
             }
         }
         Action::Export { scan } => {
-            if let Some(folder) = rfd::FileDialog::new().set_parent(w)
+            if let Some(folder) = rfd::FileDialog::new()
+                .set_parent(w)
                 .set_title(crate::language::text("保存汇总报告并定位"))
                 .pick_folder()
                 && visible()
@@ -749,7 +755,9 @@ fn run(
 #[test]
 #[ignore = "interactive Explorer selection of one generated report"]
 fn interactive_report_selection() -> wumode_core::Result<()> {
-    if wumode_core::names::env_var("WUMODE_SHELL_FIXTURE", "WITCHUP_SHELL_FIXTURE").as_deref() != Ok("temporary-report-and-settings") {
+    if wumode_core::names::env_var("WUMODE_SHELL_FIXTURE", "WITCHUP_SHELL_FIXTURE").as_deref()
+        != Ok("temporary-report-and-settings")
+    {
         return Err("explicit selection required".into());
     }
     let temp = tempfile::Builder::new()
@@ -766,18 +774,18 @@ fn interactive_report_selection() -> wumode_core::Result<()> {
 #[cfg(test)]
 mod patrol_tests {
     #[test]
-    fn worktree_startup_hourly_pause_retry_and_restart(){
-        let mut next=0;
-        worktree_due(&mut next,100,||true);
-        assert_eq!(next,3700);
-        worktree_due(&mut next,3699,||panic!("duplicate"));
-        worktree_due(&mut next,3700,||false);
-        assert_eq!(next,3700);
-        worktree_due(&mut next,3715,||true);
-        assert_eq!(next,7315);
-        next=0;
-        worktree_due(&mut next,3720,||true);
-        assert_eq!(next,7320);
+    fn worktree_startup_hourly_pause_retry_and_restart() {
+        let mut next = 0;
+        worktree_due(&mut next, 100, || true);
+        assert_eq!(next, 3700);
+        worktree_due(&mut next, 3699, || panic!("duplicate"));
+        worktree_due(&mut next, 3700, || false);
+        assert_eq!(next, 3700);
+        worktree_due(&mut next, 3715, || true);
+        assert_eq!(next, 7315);
+        next = 0;
+        worktree_due(&mut next, 3720, || true);
+        assert_eq!(next, 7320);
     }
     use super::*;
     #[test]

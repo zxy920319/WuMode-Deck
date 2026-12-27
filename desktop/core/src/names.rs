@@ -219,11 +219,7 @@ pub fn project_marker(repo: &Path) -> PathBuf {
         current
     } else {
         let legacy = repo.join(LEGACY_PROJECT_DIR).join("project.yaml");
-        if legacy.is_file() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_file() { legacy } else { current }
     }
 }
 
@@ -266,11 +262,7 @@ pub fn vault_hold_path(root: &Path) -> PathBuf {
         current
     } else {
         let legacy = root.join(LEGACY_VAULT_HOLD);
-        if legacy.is_dir() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_dir() { legacy } else { current }
     }
 }
 
@@ -344,18 +336,15 @@ pub fn existing_parked(path: &Path) -> PathBuf {
         let mut held = path.as_os_str().to_os_string();
         held.push(LEGACY_PARKED_SUFFIX);
         let legacy = PathBuf::from(held);
-        if legacy.exists() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.exists() { legacy } else { current }
     }
 }
 
 pub fn cli_image(home: &Path) -> PathBuf {
     // Side-by-side Deck packages can carry their own pinned CLI. All callers
     // still verify the build digest before launch, including project refresh.
-    if let Some(bundled) = std::env::current_exe().ok()
+    if let Some(bundled) = std::env::current_exe()
+        .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("cli").join(CLI_EXE)))
         .filter(|path| path.is_file())
     {
@@ -367,11 +356,7 @@ pub fn cli_image(home: &Path) -> PathBuf {
         current
     } else {
         let legacy = bin.join(LEGACY_CLI_EXE);
-        if legacy.is_file() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_file() { legacy } else { current }
     }
 }
 
@@ -381,11 +366,7 @@ pub fn client_image(dir: &Path) -> PathBuf {
         current
     } else {
         let legacy = dir.join(LEGACY_CLIENT_EXE);
-        if legacy.is_file() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_file() { legacy } else { current }
     }
 }
 
@@ -403,11 +384,7 @@ pub fn skill_file(home: &Path) -> PathBuf {
             .join("skills")
             .join(LEGACY_SKILL_DIR)
             .join("SKILL.md");
-        if legacy.is_file() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_file() { legacy } else { current }
     }
 }
 
@@ -437,11 +414,7 @@ pub fn preview_dir(parent: &Path) -> PathBuf {
         current
     } else {
         let legacy = parent.join(LEGACY_PREVIEW_ID);
-        if legacy.is_dir() {
-            legacy
-        } else {
-            current
-        }
+        if legacy.is_dir() { legacy } else { current }
     }
 }
 
@@ -453,12 +426,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let legacy = rusqlite::Connection::open(dir.path().join(LEGACY_DB_NAME)).unwrap();
         legacy
-            .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(v TEXT); INSERT INTO t VALUES ('legacy');")
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; CREATE TABLE t(v TEXT); INSERT INTO t VALUES ('legacy');",
+            )
             .unwrap();
         migrate_db(dir.path()).unwrap();
         let current = rusqlite::Connection::open(dir.path().join(DB_NAME)).unwrap();
-        current.execute("INSERT INTO t VALUES ('current')", []).unwrap();
-        current.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        current
+            .execute("INSERT INTO t VALUES ('current')", [])
+            .unwrap();
+        current
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
         drop(current);
         migrate_db(dir.path()).unwrap();
         let count: i64 = rusqlite::Connection::open(dir.path().join(DB_NAME))

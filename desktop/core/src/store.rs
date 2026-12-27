@@ -1,6 +1,6 @@
 mod changes;
-pub use changes::{directory_changes,growing_files};
 use crate::Result;
+pub use changes::{directory_changes, growing_files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::Path;
@@ -192,10 +192,10 @@ pub(crate) fn range_key(id: i64) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     Sha256::digest(format!("scan-ranges-v1-{id}")).into()
 }
-pub(crate) fn remember_drives(c:&Connection,id:i64,ranges:&[String])->Result<()>{
+pub(crate) fn remember_drives(c: &Connection, id: i64, ranges: &[String]) -> Result<()> {
     for label in ranges {
-        let path=label.split_once(" · ").map_or(label.as_str(),|(_,p)|p);
-        if path.len()==3 && path.ends_with(":\\") && path.as_bytes()[0].is_ascii_alphabetic(){
+        let path = label.split_once(" · ").map_or(label.as_str(), |(_, p)| p);
+        if path.len() == 3 && path.ends_with(":\\") && path.as_bytes()[0].is_ascii_alphabetic() {
             c.execute("INSERT INTO drive_heads VALUES(?,?) ON CONFLICT(drive) DO UPDATE SET id=excluded.id WHERE excluded.id>drive_heads.id",params![path.to_ascii_uppercase(),id])?;
         }
     }
@@ -203,7 +203,7 @@ pub(crate) fn remember_drives(c:&Connection,id:i64,ranges:&[String])->Result<()>
 }
 mod drives;
 pub use drives::combined;
-pub(crate) use drives::{browse,ranges,original};
+pub(crate) use drives::{browse, original, ranges};
 pub fn history(dir: &Path) -> Result<Vec<Summary>> {
     let c = control(dir)?;
     let idx = inventory(dir)?;
@@ -262,7 +262,7 @@ pub fn history(dir: &Path) -> Result<Vec<Summary>> {
                     .unwrap_or_default(),
                 started: r.get(9)?,
                 change: change_at(r)?,
-                skill_totals: crate::skill_roots::history(&c,r.get(0)?)?,
+                skill_totals: crate::skill_roots::history(&c, r.get(0)?)?,
                 usn_checked: r.get(16)?,
                 reused: r.get(17)?,
             })
@@ -304,9 +304,14 @@ pub fn recover_for_startup(dir: &Path) -> Result<InventoryCleanup> {
         [last],
         |r| r.get(0),
     )?;
-    let rows=history(dir)?;
-    for row in rows.iter().filter(|s|s.available && matches!(s.status.as_str(),"complete"|"partial")){remember_drives(&c,row.id,&row.ranges)?;}
-    let retained=drives::retained(&rows);
+    let rows = history(dir)?;
+    for row in rows
+        .iter()
+        .filter(|s| s.available && matches!(s.status.as_str(), "complete" | "partial"))
+    {
+        remember_drives(&c, row.id, &row.ranges)?;
+    }
+    let retained = drives::retained(&rows);
     let mut idx = inventory(dir)?;
     let tx = idx.transaction()?;
     tx.execute_batch("CREATE TEMP TABLE keep(id INTEGER PRIMARY KEY)")?;
@@ -314,7 +319,9 @@ pub fn recover_for_startup(dir: &Path) -> Result<InventoryCleanup> {
       tx.execute("INSERT INTO keep VALUES(?)",[id?])?;
     }
     tx.execute("INSERT OR IGNORE INTO keep VALUES(?),(?)", [last, partial])?;
-    for id in retained {tx.execute("INSERT OR IGNORE INTO keep VALUES(?)",[id])?;}
+    for id in retained {
+        tx.execute("INSERT OR IGNORE INTO keep VALUES(?)", [id])?;
+    }
     let runs = retire_runs(&tx)?;
     tx.commit()?;
     if !runs.is_empty() {
@@ -406,7 +413,9 @@ fn startup_cleanup_yields_to_new_scans_and_resumes_after_interruption() -> Resul
     assert!(rows[1].available);
     assert!(!rows[2].available);
     let remaining = |db: &Connection| {
-        db.query_row("SELECT count(*) FROM entries WHERE run=1", [], |r| r.get::<_, i64>(0))
+        db.query_row("SELECT count(*) FROM entries WHERE run=1", [], |r| {
+            r.get::<_, i64>(0)
+        })
     };
     assert_eq!(remaining(&db)?, 10000);
     assert!(cleanup.step()?);
@@ -420,14 +429,15 @@ fn startup_cleanup_yields_to_new_scans_and_resumes_after_interruption() -> Resul
          INSERT INTO checkpoint VALUES(4,1,27);",
     )?;
     writer.commit()?;
-    control.execute_batch(
-        "INSERT INTO scans(id,status,files,bytes) VALUES(4,'partial',1,27);",
-    )?;
+    control.execute_batch("INSERT INTO scans(id,status,files,bytes) VALUES(4,'partial',1,27);")?;
     assert!(cleanup.step()?);
     drop(cleanup);
     recover(dir)?;
     assert_eq!(remaining(&db)?, 0);
-    assert_eq!(db.query_row("SELECT count(*) FROM locations", [], |r| r.get::<_, i64>(0))?, 0);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM locations", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
     let rows = history(dir)?;
     assert!(rows.iter().filter(|s| s.available).map(|s| s.id).eq([4, 2]));
     assert!(!recover_for_startup(dir)?.pending());
@@ -447,11 +457,20 @@ fn startup_failed_batch_rolls_back_and_retries_without_touching_a_republished_ru
     let mut cleanup = recover_for_startup(dir)?;
     assert!(cleanup.step().is_err());
     assert!(cleanup.pending());
-    assert_eq!(db.query_row("SELECT count(*) FROM entries", [], |r| r.get::<_, i64>(0))?, 3);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM entries", [], |r| r.get::<_, i64>(0))?,
+        3
+    );
     db.execute_batch("DROP TRIGGER fail_batch; INSERT INTO checkpoint VALUES(1,1,0);")?;
     while cleanup.step()? {}
-    assert_eq!(db.query_row("SELECT path FROM entries", [], |r| r.get::<_, String>(0))?, "one");
-    assert_eq!(db.query_row("SELECT run FROM checkpoint", [], |r| r.get::<_, i64>(0))?, 1);
+    assert_eq!(
+        db.query_row("SELECT path FROM entries", [], |r| r.get::<_, String>(0))?,
+        "one"
+    );
+    assert_eq!(
+        db.query_row("SELECT run FROM checkpoint", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
     Ok(())
 }
 
@@ -853,7 +872,7 @@ pub fn space_query(
     if filter.len() > 512 || filter.contains('\0') {
         return Err("invalid filter".into());
     }
-    if id>0 && duplicate_min.is_none() && filter.is_empty() && !models_only && offset == 0 {
+    if id > 0 && duplicate_min.is_none() && filter.is_empty() && !models_only && offset == 0 {
         return snapshot_read(dir, id, archive, true, |tx| map_layer(tx, id, &key));
     }
     browse(dir, id, archive, |tx| {

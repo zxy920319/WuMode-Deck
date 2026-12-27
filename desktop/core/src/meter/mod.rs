@@ -1,11 +1,11 @@
 mod analysis;
 pub(crate) mod budget;
 mod parse;
-pub(crate) mod structure;
 pub(crate) mod pulse;
 pub(crate) mod repeats;
 mod sources;
 mod store;
+pub(crate) mod structure;
 mod tracking;
 mod trends;
 pub(crate) mod turns;
@@ -160,7 +160,8 @@ fn adapter(harness: &Value) -> Result<Reader, String> {
 pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value, String> {
     let action = q["action"].as_str().ok_or(INVALID)?;
     if action == "decision_handoff" {
-        return crate::overview::decisions::handoff::execute(dir,q).map_err(|_| INVALID.to_owned());
+        return crate::overview::decisions::handoff::execute(dir, q)
+            .map_err(|_| INVALID.to_owned());
     }
     if matches!(action, "budgets" | "save_budget") {
         return budget::execute(dir, q)
@@ -170,7 +171,10 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
     if !id.is_empty() && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(INVALID.into());
     }
-    if matches!(action, "expectations" | "set_expectations" | "scope_review" | "scope_feedback") {
+    if matches!(
+        action,
+        "expectations" | "set_expectations" | "scope_review" | "scope_feedback"
+    ) {
         return crate::tools::mobile::expectations::execute(dir, q)
             .map_err(|_| "请核对当前工单、执行和授权后重新读取。".into());
     }

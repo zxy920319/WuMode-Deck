@@ -382,9 +382,9 @@ fn instances_hide_everything_after_local_revocation() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn policy_binding(dir:&Path)->Result<(Binding,String)>{
-    let link=load(dir)?.ok_or("no link")?;
-    Ok((link.development.ok_or("no access")?,link.device))
+pub(crate) fn policy_binding(dir: &Path) -> Result<(Binding, String)> {
+    let link = load(dir)?.ok_or("no link")?;
+    Ok((link.development.ok_or("no access")?, link.device))
 }
 pub(crate) fn budget_binding(dir: &Path) -> Result<Option<Binding>> {
     Ok(load(dir)?.and_then(|l| l.development))
@@ -406,9 +406,11 @@ pub fn development(
 ) -> std::result::Result<(), &'static str> {
     // The IPC boundary only receives fixed codes, never paths, CLI output or credentials.
     let c = db(dir).map_err(|_| "storage")?;
-    let raw: Vec<u8> = c.query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |r| {
-        r.get(0)
-    }).map_err(|_| "connection")?;
+    let raw: Vec<u8> = c
+        .query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(|_| "connection")?;
     let body = local_data(entropy(), &raw, false).map_err(|_| "connection")?;
     let mut link: Link = serde_json::from_slice(&body).map_err(|_| "connection")?;
     if link.device != device {
@@ -434,7 +436,9 @@ pub fn development(
     if c.execute(
         "UPDATE assistant_link SET sealed=? WHERE id=1 AND sealed=?",
         [sealed, raw],
-    ).map_err(|_| "storage")? != 1
+    )
+    .map_err(|_| "storage")?
+        != 1
     {
         return Err("connection");
     }
@@ -638,7 +642,11 @@ impl Receiver {
                 }
                 ("register", register)
             };
-            let transfer = data.as_object_mut().ok_or("lease")?.remove("transferVersion") == Some(json!(1));
+            let transfer = data
+                .as_object_mut()
+                .ok_or("lease")?
+                .remove("transferVersion")
+                == Some(json!(1));
             data["provider"] = json!(provider);
             let binding = l
                 .development

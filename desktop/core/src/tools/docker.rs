@@ -431,19 +431,34 @@ impl Inventory {
 #[cfg(test)]
 mod tests;
 
-fn overlaps(root:&Path,source:&str)->Result<bool>{
-    let windows=source.replace('\\',"/").to_lowercase();
-    let mut src=windows.as_str();
-    for prefix in ["/run/desktop/mnt/host/","/host_mnt/","/mnt/"] {
-        if let Some(tail)=src.strip_prefix(prefix){src=tail;break;}
+fn overlaps(root: &Path, source: &str) -> Result<bool> {
+    let windows = source.replace('\\', "/").to_lowercase();
+    let mut src = windows.as_str();
+    for prefix in ["/run/desktop/mnt/host/", "/host_mnt/", "/mnt/"] {
+        if let Some(tail) = src.strip_prefix(prefix) {
+            src = tail;
+            break;
+        }
     }
-    let mapped=if src.as_bytes().get(1)==Some(&b'/') && src.as_bytes()[0].is_ascii_alphabetic(){
-        format!("{}:/{}",&src[..1],&src[2..])
-    }else{src.to_owned()};
-    let path=Path::new(&mapped);
-    if !path.is_absolute() || path.components().any(|c|matches!(c,std::path::Component::ParentDir)){return Err("unresolved bind mount".into());}
-    let normalized=root.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
-    Ok(path.starts_with(&normalized)||Path::new(&normalized).starts_with(path))
+    let mapped = if src.as_bytes().get(1) == Some(&b'/') && src.as_bytes()[0].is_ascii_alphabetic()
+    {
+        format!("{}:/{}", &src[..1], &src[2..])
+    } else {
+        src.to_owned()
+    };
+    let path = Path::new(&mapped);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("unresolved bind mount".into());
+    }
+    let normalized = root
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_lowercase();
+    Ok(path.starts_with(&normalized) || Path::new(&normalized).starts_with(path))
 }
 // Read mounts only through the pinned local CLI. Never expose mount sources
 // outside the requested set, or count container PIDs as host processes.
@@ -484,34 +499,50 @@ pub(crate) fn project_bindings(
     })
 }
 
-pub(crate) fn checkout_mounted(root:&Path,live:&dyn Fn()->bool)->Result<bool>{
-    if !Path::new(CLI).try_exists()? {return Ok(false);}
-    cli(live,|q|{
-        let ids=||q(&["ps","--no-trunc","--format","{{.ID}}"]);
-        let before=ids()?;
-        for id in before.lines(){
-            if id.len()!=64 || !id.bytes().all(|c|c.is_ascii_hexdigit()){return Err("unknown container".into());}
-            let raw=q(&["container","inspect","--format","{{json .Mounts}}",id])?;
-            let mounts:Vec<serde_json::Value>=serde_json::from_str(raw.trim())?;
+pub(crate) fn checkout_mounted(root: &Path, live: &dyn Fn() -> bool) -> Result<bool> {
+    if !Path::new(CLI).try_exists()? {
+        return Ok(false);
+    }
+    cli(live, |q| {
+        let ids = || q(&["ps", "--no-trunc", "--format", "{{.ID}}"]);
+        let before = ids()?;
+        for id in before.lines() {
+            if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err("unknown container".into());
+            }
+            let raw = q(&["container", "inspect", "--format", "{{json .Mounts}}", id])?;
+            let mounts: Vec<serde_json::Value> = serde_json::from_str(raw.trim())?;
             for m in mounts {
-                if m["Type"].as_str().ok_or("mount type")?=="bind" && overlaps(root,m["Source"].as_str().ok_or("mount source")?)? {return Ok(true);}
+                if m["Type"].as_str().ok_or("mount type")? == "bind"
+                    && overlaps(root, m["Source"].as_str().ok_or("mount source")?)?
+                {
+                    return Ok(true);
+                }
             }
         }
-        if ids()?!=before{return Err("containers changed".into());}
+        if ids()? != before {
+            return Err("containers changed".into());
+        }
         Ok(false)
     })
 }
 #[test]
-fn desktop_mounts_match_checkout_and_ancestors(){
-    let root=Path::new(r"\\?\D:\Projects\One");
-    for path in ["/run/desktop/mnt/host/d/projects","/host_mnt/d/projects/one/data",r"D:\projects\One"]{assert!(overlaps(root,path).unwrap());}
-    assert!(!overlaps(root,r"D:\Projects\OneTwo").unwrap());
+fn desktop_mounts_match_checkout_and_ancestors() {
+    let root = Path::new(r"\\?\D:\Projects\One");
+    for path in [
+        "/run/desktop/mnt/host/d/projects",
+        "/host_mnt/d/projects/one/data",
+        r"D:\projects\One",
+    ] {
+        assert!(overlaps(root, path).unwrap());
+    }
+    assert!(!overlaps(root, r"D:\Projects\OneTwo").unwrap());
 }
 
 #[test]
-#[ignore="explicit Docker fixture"]
-fn live_checkout_mount()->Result<()>{
-    let root=crate::names::env_var("WUMODE_TEST_MOUNT", "WITCHUP_TEST_MOUNT")?;
-    assert!(checkout_mounted(Path::new(&root),&||true)?);
+#[ignore = "explicit Docker fixture"]
+fn live_checkout_mount() -> Result<()> {
+    let root = crate::names::env_var("WUMODE_TEST_MOUNT", "WITCHUP_TEST_MOUNT")?;
+    assert!(checkout_mounted(Path::new(&root), &|| true)?);
     Ok(())
 }

@@ -673,7 +673,8 @@ mod tests {
             crate::store::recover(&state)?;
             let g = Grant::local(&root, &[], false)?.quick()?.allow_journal();
             let s = scan(&state, &image(), &g, |_| {})?;
-            let expected = crate::names::env_var("WUMODE_USN_DIRS", "WITCHUP_USN_DIRS")?.parse::<usize>()?;
+            let expected =
+                crate::names::env_var("WUMODE_USN_DIRS", "WITCHUP_USN_DIRS")?.parse::<usize>()?;
             assert_eq!(s.journal_directories, Some(expected));
             assert_eq!(
                 crate::history(&state)?[0].journal_directories,

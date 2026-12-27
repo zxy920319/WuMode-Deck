@@ -78,10 +78,7 @@ fn preview(
         "仅统计当前用户 AppData\\Local\\{} 的文件数与逻辑大小，并检查常用安装位置？不读取内容、不执行缓存命令、不清理文件。",
         kind.location()
     );
-    if !live()
-        || !cleanup::confirm_action(window, &message, "缓存只读预览")
-        || !live()
-    {
+    if !live() || !cleanup::confirm_action(window, &message, "缓存只读预览") || !live() {
         return Ok(None);
     }
     let image = worker_image().map_err(|_| "unavailable")?;

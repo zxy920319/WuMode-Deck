@@ -410,7 +410,12 @@ impl std::error::Error for InvalidClientSignature {}
 
 fn pinned_client(pins: &mut Pins) -> Result<std::path::PathBuf> {
     let (image, digest) = if cfg!(debug_assertions)
-        || (cfg!(feature = "local-rc") && crate::compat_option_env!("WUMODE_DESKTOP_RPC_V1_SHA256", "WITCHUP_DESKTOP_RPC_V1_SHA256").is_none())
+        || (cfg!(feature = "local-rc")
+            && crate::compat_option_env!(
+                "WUMODE_DESKTOP_RPC_V1_SHA256",
+                "WITCHUP_DESKTOP_RPC_V1_SHA256"
+            )
+            .is_none())
     {
         (
             crate::names::client_image(std::env::current_exe()?.parent().ok_or("client")?),
@@ -419,11 +424,20 @@ fn pinned_client(pins: &mut Pins) -> Result<std::path::PathBuf> {
     } else {
         (
             crate::names::cli_image(&profile()?),
-            crate::compat_option_env!("WUMODE_DESKTOP_RPC_V1_SHA256", "WITCHUP_DESKTOP_RPC_V1_SHA256"),
+            crate::compat_option_env!(
+                "WUMODE_DESKTOP_RPC_V1_SHA256",
+                "WITCHUP_DESKTOP_RPC_V1_SHA256"
+            ),
         )
     };
     let file = pins.file(&image, digest.ok_or("missing client protocol pin")?)?;
-    if !cfg!(debug_assertions) && crate::compat_option_env!("WUMODE_DESKTOP_RPC_V1_SHA256", "WITCHUP_DESKTOP_RPC_V1_SHA256").is_some() {
+    if !cfg!(debug_assertions)
+        && crate::compat_option_env!(
+            "WUMODE_DESKTOP_RPC_V1_SHA256",
+            "WITCHUP_DESKTOP_RPC_V1_SHA256"
+        )
+        .is_some()
+    {
         super::package::signed(&image, &file).map_err(|_| InvalidClientSignature)?;
     }
     Ok(image)
@@ -436,8 +450,11 @@ pub fn check_client() -> Result<()> {
 /// Read-only packaging probe. Never select the staged file for execution.
 #[cfg(feature = "local-rc")]
 pub fn check_staged_rpc() -> Result<()> {
-    let digest = crate::compat_option_env!("WUMODE_DESKTOP_RPC_V1_SHA256", "WITCHUP_DESKTOP_RPC_V1_SHA256")
-        .ok_or("missing client protocol pin")?;
+    let digest = crate::compat_option_env!(
+        "WUMODE_DESKTOP_RPC_V1_SHA256",
+        "WITCHUP_DESKTOP_RPC_V1_SHA256"
+    )
+    .ok_or("missing client protocol pin")?;
     if digest != super::bridge::CLIENT_SHA256 {
         return Err("discovery and RPC client differ".into());
     }
@@ -451,7 +468,10 @@ fn receiver_failure(error: &(dyn std::error::Error + 'static)) -> &'static str {
         "CLIENT_SIGNATURE_INVALID"
     } else if error.is::<super::package::DigestMismatch>() {
         "CLIENT_HASH_MISMATCH"
-    } else if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    } else if error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
         "CLIENT_NOT_FOUND"
     } else {
         "CLIENT_CHECK_FAILED"
@@ -459,7 +479,13 @@ fn receiver_failure(error: &(dyn std::error::Error + 'static)) -> &'static str {
 }
 
 pub fn task_client_status() -> &'static str {
-    if !cfg!(debug_assertions) && crate::compat_option_env!("WUMODE_DESKTOP_RPC_V1_SHA256", "WITCHUP_DESKTOP_RPC_V1_SHA256").is_none() {
+    if !cfg!(debug_assertions)
+        && crate::compat_option_env!(
+            "WUMODE_DESKTOP_RPC_V1_SHA256",
+            "WITCHUP_DESKTOP_RPC_V1_SHA256"
+        )
+        .is_none()
+    {
         return "RPC_PIN_MISSING";
     }
     match check_client() {
@@ -471,9 +497,18 @@ pub fn task_client_status() -> &'static str {
 #[test]
 fn distinguishes_receiver_failures() {
     use std::io::{Error, ErrorKind};
-    assert_eq!(receiver_failure(&InvalidClientSignature), "CLIENT_SIGNATURE_INVALID");
-    assert_eq!(receiver_failure(&Error::from(ErrorKind::NotFound)), "CLIENT_NOT_FOUND");
-    assert_eq!(receiver_failure(&Error::from(ErrorKind::PermissionDenied)), "CLIENT_CHECK_FAILED");
+    assert_eq!(
+        receiver_failure(&InvalidClientSignature),
+        "CLIENT_SIGNATURE_INVALID"
+    );
+    assert_eq!(
+        receiver_failure(&Error::from(ErrorKind::NotFound)),
+        "CLIENT_NOT_FOUND"
+    );
+    assert_eq!(
+        receiver_failure(&Error::from(ErrorKind::PermissionDenied)),
+        "CLIENT_CHECK_FAILED"
+    );
 }
 
 impl Client {

@@ -44,10 +44,15 @@ fn visible(w: &tauri::WebviewWindow) -> bool {
 }
 
 #[tauri::command]
-pub fn workspace_layout(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow,
-    update: Option<sources::layout::Update>) -> Result<Value, String> {
-    if !visible(&window) || !active(&state) {return Err("工作区窗口不可用".into())}
-    sources::layout::access(&state.dir, update).map_err(|e|e.to_string())
+pub fn workspace_layout(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    update: Option<sources::layout::Update>,
+) -> Result<Value, String> {
+    if !visible(&window) || !active(&state) {
+        return Err("工作区窗口不可用".into());
+    }
+    sources::layout::access(&state.dir, update).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -645,7 +645,8 @@ pub async fn pair_local(
             .pair(
                 restore,
                 || {
-                    rfd::MessageDialog::new().set_parent(&window)
+                    rfd::MessageDialog::new()
+                        .set_parent(&window)
                         .set_title(crate::language::text("核对本机配对"))
                         .set_description(crate::language::text(message))
                         .set_buttons(rfd::MessageButtons::OkCancel)
@@ -660,7 +661,8 @@ pub async fn pair_local(
         else {
             return Ok(false);
         };
-        rfd::MessageDialog::new().set_parent(&window)
+        rfd::MessageDialog::new()
+            .set_parent(&window)
             .set_title(crate::language::text("等待所有者确认"))
             .set_description(crate::language::text(format!(
                 "请在 Hub 独立核对本次配对指纹，确认后再请求调度。\n{fingerprint}"
@@ -767,8 +769,7 @@ pub fn selected_answer(
     {
         return Err("unavailable".into());
     }
-    wumode_core::tools::proposal::selected(&state.dir, cursor)
-        .map_err(|_| "unavailable".to_owned())
+    wumode_core::tools::proposal::selected(&state.dir, cursor).map_err(|_| "unavailable".to_owned())
 }
 #[tauri::command]
 pub async fn latest_answer(
@@ -823,8 +824,8 @@ pub fn sync_stop(
         plan
     };
     std::thread::spawn(move || {
-        let phase = wumode_core::tools::proposal::sync_stop(&d.dir, &plan)
-            .unwrap_or(Phase::StoppedPending);
+        let phase =
+            wumode_core::tools::proposal::sync_stop(&d.dir, &plan).unwrap_or(Phase::StoppedPending);
         d.display(phase);
     });
     true
@@ -1036,11 +1037,7 @@ pub fn auto_finish(
     };
     completion::select(&d.dir, cursor, generation, enable, |text| {
         allowed()
-            && crate::cleanup::confirm_action(
-                &window,
-                text,
-                "确认自动完成本次委托",
-            )
+            && crate::cleanup::confirm_action(&window, text, "确认自动完成本次委托")
             && allowed()
     })
     .map_err(|_| "委托已变化，请刷新后核对".into())

@@ -32,11 +32,8 @@ pub async fn model_review(
         if !valid() {
             return Err(());
         }
-        let confirm = |msg: &str| {
-            valid()
-                && cleanup::confirm_action(&window, msg, "本机模型记录")
-                && valid()
-        };
+        let confirm =
+            |msg: &str| valid() && cleanup::confirm_action(&window, msg, "本机模型记录") && valid();
         let answer = match request {
             Request::Catalog { input } => review::import(&d.dir, &input, |n| {
                 confirm(&format!(

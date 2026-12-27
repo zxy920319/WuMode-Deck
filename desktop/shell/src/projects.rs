@@ -45,11 +45,7 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
     }
     let ask = |op: &str, name: &str, path: &str| {
         visible()
-            && cleanup::confirm_action(
-                w,
-                &format!("{op}\n{name}\n{path}"),
-                "确认本机项目操作",
-            )
+            && cleanup::confirm_action(w, &format!("{op}\n{name}\n{path}"), "确认本机项目操作")
             && visible()
     };
     let mut page = None;

@@ -37,8 +37,12 @@ pub(crate) fn check_streams(path: &Path, package: bool) -> Result<()> {
             .cStreamName
             .starts_with(&[58, 58, 36, 68, 65, 84, 65, 0]);
         let mut more = FindNextStreamW(h, &mut data as *mut _ as _);
-        if more != 0 && package && data.StreamSize <= 4096
-            && data.cStreamName.starts_with(&wide(Path::new(":Zone.Identifier:$DATA")))
+        if more != 0
+            && package
+            && data.StreamSize <= 4096
+            && data
+                .cStreamName
+                .starts_with(&wide(Path::new(":Zone.Identifier:$DATA")))
         {
             more = FindNextStreamW(h, &mut data as *mut _ as _);
         }

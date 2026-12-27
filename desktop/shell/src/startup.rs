@@ -259,8 +259,7 @@ fn edit(
         Some(v) => format!("将登录项从 {v} 改到当前安装？\n{note}\n{cmd}"),
         None => format!("{note}\n{cmd}"),
     };
-    if !cleanup::confirm_action(w, &prompt, "确认登录启动设置") || !visible()
-    {
+    if !cleanup::confirm_action(w, &prompt, "确认登录启动设置") || !visible() {
         return read();
     }
     let _pins = if on {

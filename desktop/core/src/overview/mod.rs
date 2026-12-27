@@ -4,11 +4,11 @@ use rusqlite::Connection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
-pub mod pulls;
+pub mod decisions;
 pub mod layout;
+pub mod pulls;
 pub mod sessions;
 pub mod trees;
-pub mod decisions;
 
 fn markers(dir: &Path) -> crate::Result<Connection> {
     let c = crate::store::control(dir)?;
