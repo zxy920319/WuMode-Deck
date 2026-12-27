@@ -10,6 +10,8 @@ const props = defineProps<{ check?: string; paused?: boolean }>();
 const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const developmentAgent = ref("codex");
 type Link = {
+  mergeMode?: "draft" | "manual" | "conditional";
+  mergeRevision?: string;
   developmentAgent?: string;
   device: string;
   development?: string | null;
@@ -147,6 +149,26 @@ async function sync(action = "read") {
   }
 }
 const configuring = ref(false);
+async function setMergeMode(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const current = link.value;
+  if (!current?.development || configuring.value) return;
+  const mode = select.value;
+  select.value = current.mergeMode ?? "manual";
+  if (mode === select.value) return;
+  configuring.value = true;
+  developmentError.value = "";
+  try {
+    await invoke("project_merge_policy", {
+      device: current.device, repository: current.development, revision: current.mergeRevision, mode,
+    });
+    await sync();
+  } catch {
+    developmentError.value = "合并策略变更未确认，请核对当前项目和权限。";
+  } finally {
+    configuring.value = false;
+  }
+}
 const developmentError = ref("");
 const developmentHints = new Map<string, string>([
   ["repository", "未能读取 Git 仓库或 origin。请选择本机 Git 仓库根目录。"],
@@ -281,6 +303,18 @@ onUnmounted(() => {
         <button class="outline" :disabled="configuring || busy" @click="configureDevelopment">
           {{ configuring ? tr('正在核对…') : link.development ? tr('关闭手机开发授权') : tr('选择开发仓库') }}
         </button>
+        <div v-if="link.development && link.mergeMode">
+          <label>{{ tr('此项目的 PR 策略') }}
+            <select :value="link.mergeMode" :disabled="configuring || busy" @change="setMergeMode">
+              <option value="manual">{{ tr('人工审核与合并（默认）') }}</option>
+              <option value="draft">{{ tr('仅创建草稿 PR') }}</option>
+              <option value="conditional">{{ tr('有条件自动合并') }}</option>
+            </select>
+          </label>
+          <p v-if="link.mergeMode === 'conditional'">{{ tr('仅适用于新接收且派发时允许自动合并的任务。目标分支须受保护，最新提交须通过检查和审核。切换策略可撤销未发出的自动合并。') }}</p>
+          <p v-else-if="link.mergeMode === 'draft'">{{ tr('新任务创建草稿后停止，不自动合并或关票。') }}</p>
+          <p v-else>{{ tr('请在 GitHub 审核并合并草稿，电脑将核对结果后关票。') }}</p>
+        </div>
         <p v-if="developmentError" role="alert">{{ displayMessage(developmentError) }}</p>
       </div>
       <div v-if="!verified && !paused" class="wu-actions">

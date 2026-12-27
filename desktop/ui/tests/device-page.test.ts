@@ -40,6 +40,25 @@ it("keeps live Hub projects visible when the receiver fails without enabling act
   expect(v.text()).not.toMatch(/暂停新任务|关闭手机开发授权|忘记本机连接/);
   v.unmount();
 });
+it("keeps the previous merge policy until Deck confirms a scoped change", async () => {
+  const link = {projects: 1, device: "device", development: "demo.git", mergeMode: "manual", mergeRevision: "before"};
+  invoke.mockReset().mockResolvedValueOnce(link)
+    .mockResolvedValueOnce(null).mockResolvedValueOnce(link)
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({...link, mergeMode: "conditional", mergeRevision: "after"});
+  const v = mount(AssistantLink, { props: { check: "verified" } });
+  await flushPromises();
+  const select = v.get("select");
+  expect(select.element.value).toBe("manual");
+  await select.setValue("conditional");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("project_merge_policy", {device:"device",repository:"demo.git",revision:"before",mode:"conditional"});
+  expect(select.element.value).toBe("manual");
+  await select.setValue("conditional");
+  await flushPromises();
+  expect(select.element.value).toBe("conditional");
+  expect(v.text()).toContain("目标分支须受保护");
+  v.unmount();
+});
 it("requires a local action to enable development independent of the review model", async () => {
   const link = { projects: 1, device: "fixture", phase: "online", model: "" };
   invoke.mockReset().mockResolvedValueOnce(link)

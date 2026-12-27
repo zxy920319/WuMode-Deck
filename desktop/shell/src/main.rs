@@ -745,6 +745,36 @@ async fn development_history(
     .map_err(|_| "unavailable".to_string())
 }
 #[tauri::command]
+async fn project_merge_policy(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    device: String,
+    repository: String,
+    revision: String,
+    mode: String,
+) -> Result<(), ()> {
+    if window.label() != "main"
+        || !window.is_visible().unwrap_or(false)
+        || (mode == "conditional"
+            && (!product_enabled() || RECEIVER_CHECK.get() != Some(&"verified")))
+    {
+        return Err(());
+    }
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        wumode_core::model_settings::assistant::change_merge_policy(&dir, &device, &repository, &revision, &mode, |target| {
+            rfd::MessageDialog::new().set_parent(&window)
+                .set_title(crate::language::text("允许此项目有条件自动合并？"))
+                .set_description(crate::language::text(format!(
+                    "{target}\n仅限此电脑上新接收且派发时允许自动合并的任务。使用本机 GitHub 账号创建待审核 PR，在受保护分支的检查和审核通过后自动合并。更改策略会撤销尚未发出的合并请求。"
+                )))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show() == rfd::MessageDialogResult::Yes
+        }).map_err(|_| ())
+    }).await.map_err(|_| ())?
+}
+
+#[tauri::command]
 async fn mobile_development(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -2163,7 +2193,7 @@ fn main() {
             owner_access::open_workspace_access,
             local_models,
             project_browser::project_browser,
-            assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history,
+            assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history, project_merge_policy,
             project_link::pair_hub,
             project_link::cancel_pairing,
             project_link::hub_projects,

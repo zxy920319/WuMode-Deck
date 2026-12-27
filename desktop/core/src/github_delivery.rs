@@ -15,6 +15,7 @@ const PR: &str = "[.number,.base.repo.full_name,.base.ref,.head.sha,.merged,.mer
 fn checks(
     prefix: &str,
     head: &str,
+    strict: bool,
     get: &impl Fn(&str, &str) -> Result<String>,
 ) -> Result<Option<usize>> {
     let path = format!("{prefix}/commits/{head}");
@@ -30,7 +31,8 @@ fn checks(
         || (total > 0 && heads != [head])
         || results.iter().any(|(status, c)| {
             status != "completed"
-                || !matches!(c.as_deref(), Some("success" | "neutral" | "skipped"))
+                || !(c.as_deref() == Some("success")
+                    || (!strict && matches!(c.as_deref(), Some("neutral" | "skipped"))))
         })
     {
         return Ok(None);
@@ -113,6 +115,14 @@ fn valid_oid(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()) && s.bytes().any(|b| b != b'0')
 }
 impl PullRequest {
+    pub(crate) fn green_for_merge(
+        &self,
+        head: &str,
+        get: &impl Fn(&str, &str) -> Result<String>,
+    ) -> Result<bool> {
+        Ok(valid_oid(head)
+            && checks(&format!("repos/{}", self.repo), head, true, get)?.is_some_and(|n| n > 0))
+    }
     pub fn parse(input: &str) -> Result<Self> {
         let parts: Vec<_> = input
             .strip_prefix("https://github.com/")
@@ -401,7 +411,7 @@ impl PullRequest {
                 &format!("{prefix}/compare/{sha}...{tip}?per_page=1"),
                 ".status",
             )?;
-            verified = checks(&prefix, &head, &get)?;
+            verified = checks(&prefix, &head, false, &get)?;
             if get(&reference, ".object.sha")? != tip || get(&pr, PR)? != first {
                 return Err("changed".into());
             }
@@ -487,7 +497,7 @@ mod tests {
         let head = "1".repeat(40);
         let empty = json!([head, 0, "pending", []]);
         let run = |r: serde_json::Value, s: serde_json::Value| {
-            checks("repos/example/sample", &head, &|url, _| {
+            checks("repos/example/sample", &head, false, &|url, _| {
                 assert!(url.contains(&head));
                 Ok(if url.contains("/check-runs?") {
                     r.to_string()
