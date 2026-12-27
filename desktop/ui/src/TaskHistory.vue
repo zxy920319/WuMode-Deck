@@ -413,6 +413,7 @@ function locate(id: string) {
             <ExecutionContext :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
             <CheckoutRemoval
               v-if="t.checkout === 'released'"
+              :hidden="view !== 2"
               :cursor="t.cursor"
             />
           </div>

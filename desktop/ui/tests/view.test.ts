@@ -844,6 +844,24 @@ it.each(["recent_tasks", "development_history"])("does not claim history is empt
   v.unmount();
 });
 
+it("retains unchanged development rows but applies reordering and removed fields", async () => {
+  const dev = useDevelopment();
+  const a = { request: "one", ticket: "t1", phase: "running", turn: 1, changes: "old" };
+  const b = { request: "two", ticket: "t2", phase: "done", turn: 2 };
+  const rows = [a, b];
+  mock.mockResolvedValueOnce(rows).mockResolvedValueOnce(structuredClone(rows))
+    .mockResolvedValueOnce([b, a]).mockResolvedValueOnce([b, { ...b, request: "one", ticket: "t1" }]);
+  await dev.refresh();
+  const first = dev.rows;
+  await dev.refresh();
+  expect(dev.rows).toBe(first);
+  await dev.refresh();
+  expect(dev.rows[0].request).toBe("two");
+  expect(dev.active).toHaveLength(1);
+  await dev.refresh(true);
+  expect(dev.active).toHaveLength(0);
+  expect(dev.rows[1]).not.toHaveProperty("changes");
+});
 it("filters receipts locally and decrypts only an explicitly opened result", async () => {
   const task = {
     tool: "dsh",

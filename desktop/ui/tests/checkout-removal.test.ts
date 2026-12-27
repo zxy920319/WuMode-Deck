@@ -16,6 +16,26 @@ afterEach(() => {
   vi.useRealTimers();
   call.mockReset();
 });
+it("reads only visible rows and never repeats a pending change on tab switches", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let resolve!: (value: unknown) => void;
+  call.mockResolvedValueOnce(job).mockImplementationOnce(() => new Promise(r => resolve = r));
+  const v = mount(CheckoutRemoval, { props: { cursor: [1], hidden: true } });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(call).not.toHaveBeenCalled();
+  await v.setProps({ hidden: false });
+  await flushPromises();
+  await v.get("input").trigger("click");
+  await v.setProps({ hidden: true });
+  await v.setProps({ hidden: false });
+  resolve({ ...job, automatic: true });
+  await flushPromises();
+  expect(v.get("input").element.checked).toBe(true);
+  await v.setProps({ hidden: true });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(call.mock.calls.map(([, a]) => (a as { action: string }).action)).toEqual(["read", "enable"]);
+  v.unmount();
+});
 it("requires confirmation and keeps manual removal independent", async () => {
   call.mockResolvedValue(job);
   const v = mount(CheckoutRemoval, { props: { cursor: [1] } });
