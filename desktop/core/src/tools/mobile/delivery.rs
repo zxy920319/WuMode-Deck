@@ -4,7 +4,7 @@ use crate::review::PullRequest;
 const GH: &str = r"C:\Program Files\GitHub CLI\gh.exe";
 const GIT: &str = r"C:\Program Files\Git\cmd\git.exe";
 pub(super) const INSTRUCTIONS: &str = r#"
-用户已选择由桌面在完成后创建草稿 PR，仍禁止你提交或推送。只有测试通过且所有验收有证据时才返回 done。此时 JSON 还必须包含 passed:true、files（本次应提交的全部变更文件相对路径数组）、evidence（键为各验收 ID，值为具体测试和结果。如有目标另加 goal.status=achieved、goal.result、goal.evidence、goal.gaps 四个字符串）。不能满足时继续修复或说明阻碍。"#;
+用户已选择由桌面在完成后创建 PR，仍禁止你提交、推送或合并。只有测试通过且所有验收有证据时才返回 done。此时 JSON 还必须包含 passed:true、files（本次应提交的全部变更文件相对路径数组）、evidence（键为各验收 ID，值为具体测试和结果。如有目标另加 goal.status=achieved、goal.result、goal.evidence、goal.gaps 四个字符串）。不能满足时继续修复或说明阻碍。"#;
 
 fn evidence(ticket: &Value, a: &Value) -> Result<Value> {
     let d = &ticket["definition"];
@@ -293,13 +293,14 @@ fn draft_with(
             _ => Err("conflicting PR".into()),
         }
     };
+    let conditional = info["openForReview"] == true;
     let pr = if let Some(existing) = find()? {
         existing
     } else {
         github(
         &format!("repos/{repo}/pulls"),
         Some(
-            json!({"title":title,"base":b.target,"head":branch,"draft":true,"body":info["summary"]}),
+            json!({"title":title,"base":b.target,"head":branch,"draft":!conditional,"body":info["summary"]}),
         ),
     ).or_else(|_|->Result<Value>{find()?.ok_or("PR not confirmed".into())})?
     };
@@ -307,12 +308,12 @@ fn draft_with(
     if pr["head"]["sha"] != head
         || pr["head"]["repo"]["id"] != b.github
         || pr["base"]["ref"] != b.target
-        || pr["draft"] != true
+        || pr["draft"] != !conditional
     {
         return Err("wrong PR".into());
     }
     Ok(
-        json!({"url":format!("https://github.com/{repo}/pull/{number}"),"pr":number,"head":head,"summary":info["summary"],"evidence":evidence,"request":id()?,"plan":id()?}),
+        json!({"url":format!("https://github.com/{repo}/pull/{number}"),"pr":number,"head":head,"summary":info["summary"],"evidence":evidence,"request":id()?,"plan":id()?,"conditional":conditional}),
     )
 }
 
@@ -335,10 +336,15 @@ impl Binding {
             let Ok(mut info) = history::read(&request, &blob) else {
                 continue;
             };
-            if info["binding"] != serde_json::to_value(self)? || info["delivery"] != true {
+            if info["binding"] != serde_json::to_value(self)?
+                || info["delivery"] != true
+                || info["mergePermission"]["draftOnly"] == true
+                || !info["unsent"].is_null()
+            {
                 continue;
             }
             let o = Offer {
+                transfer: None,
                 request,
                 ticket,
                 snapshot,
@@ -346,10 +352,17 @@ impl Binding {
                 sequence: 0,
                 reply: None,
                 token_budget: None,
+                permit_project_merge: false,
                 delivery: true,
                 agent: "codex".into(),
             };
-            let result = self.finish(&o, &e, &info, &active);
+            let result = self.finish(dir, &o, &e, &info, &active, || {
+                let mut marked = info.clone();
+                marked["mergeAttempted"] = json!(true);
+                marked["summary"] = json!(format!("自动合并请求待核对，不会重复发送。{}",field(&info["packet"],"url")?));
+                Ok(db.execute("UPDATE mobile_runs SET result=? WHERE request=? AND phase='merge' AND result=?",
+                    rusqlite::params![history::seal(&o.request,&marked)?,o.request,blob])? == 1)
+            });
             let phase = match result {
                 Ok(true) => "done",
                 Ok(false) => continue,
@@ -365,13 +378,21 @@ impl Binding {
                 info["summary"] = info["packet"]["summary"].clone()
             }
             db.execute(
-                "UPDATE mobile_runs SET result=?,phase=? WHERE request=? AND phase='merge'",
-                rusqlite::params![history::seal(&o.request, &info)?, phase, o.request],
+                "UPDATE mobile_runs SET result=?,phase=? WHERE request=? AND phase='merge' AND result=?",
+                rusqlite::params![history::seal(&o.request, &info)?, phase, o.request, blob],
             )?;
         }
         Ok(())
     }
-    fn finish(&self, o: &Offer, e: &str, info: &Value, active: &impl Fn() -> bool) -> Result<bool> {
+    fn finish(
+        &self,
+        dir: &Path,
+        o: &Offer,
+        e: &str,
+        info: &Value,
+        active: &impl Fn() -> bool,
+        reserve: impl FnOnce() -> Result<bool>,
+    ) -> Result<bool> {
         let p = &info["packet"];
         let thread = field(info, "client")?;
         let call = |op: &str, body: Value| -> Result<Value> {
@@ -387,7 +408,8 @@ impl Binding {
             return Err("scope".into());
         }
         let tmp = tempfile::tempdir()?;
-        let pr = PullRequest::parse(field(p, "url")?)?.check(|path, jq| {
+        let locator = PullRequest::parse(field(p, "url")?)?;
+        let get = |path: &str, jq: &str| -> Result<String> {
             Ok(String::from_utf8(adapter(
                 GH,
                 &["api", "--hostname", "github.com", path, "--jq", jq],
@@ -397,7 +419,59 @@ impl Binding {
             )?)?
             .trim_end()
             .to_owned())
-        })?;
+        };
+        let pr = locator.check(&get)?;
+        if pr.state == "open"
+            && p["conditional"] == true
+            && project_merge::enabled(dir, self, info)?
+        {
+            let current = call("context", json!({"ticket_id":o.ticket}))?;
+            o.check(self, &current, Some(e))?;
+            project_merge::attempt(
+                self,
+                info,
+                &current,
+                &locator,
+                &get,
+                || Ok(active() && project_merge::enabled(dir, self, info)?),
+                || {
+                    // A slow CI lookup may outlive the ticket, execution or grant.
+                    let fresh = call("context", json!({"ticket_id":o.ticket}))?;
+                    o.check(self, &fresh, Some(e))?;
+                    let status = call("status", Value::Null)?;
+                    if fresh["row_version"] != info["version"]
+                        || fresh["context"]["repository"] != current["context"]["repository"]
+                        || status["context"]["grant_id"] != self.grant
+                        || status["context"]["project_scopes"]["execution:complete"] != true
+                    {
+                        return Ok(false);
+                    }
+                    reserve()
+                },
+                |path, body| {
+                    adapter(
+                        GH,
+                        &[
+                            "api",
+                            "--hostname",
+                            "github.com",
+                            "--method",
+                            "PUT",
+                            path,
+                            "--input",
+                            "-",
+                        ],
+                        tmp.path(),
+                        &serde_json::to_vec(&body)?,
+                        active,
+                    )?;
+                    Ok(())
+                },
+            )?;
+            // A write response is never proof. Only a fresh independent lookup
+            // can confirm the merge, target inclusion, and subsequent closure.
+            return Ok(false);
+        }
         self.close_merged(o, e, info, pr, call)
     }
     fn close_merged(
@@ -567,12 +641,14 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         authorization: None,
     };
     let o = Offer {
+        transfer: None,
         ticket: id()?,
         snapshot: id()?,
         request: id()?,
         version: 1,
         sequence: 0,
         token_budget: None,
+        permit_project_merge: false,
         delivery: true,
         reply: None,
         agent: "codex".into(),

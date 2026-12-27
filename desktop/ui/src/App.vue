@@ -272,6 +272,11 @@ const startupChecks = {
   unavailable: "未能核对 Hub 执行记录。本机盘点仍可使用。",
 };
 const store = useInventory();
+const maintenanceDismissed = ref(false);
+const maintenance = computed(() => {
+  const phase = store.state.inventory_maintenance;
+  return store.stale || (phase === "complete" && maintenanceDismissed.value) ? null : phase;
+});
 const pane = ref<"results" | "scope" | "disk">();
 const activePane = computed(
   () => pane.value ?? (store.last ? "results" : "disk"),
@@ -1016,14 +1021,18 @@ onUnmounted(() => {
       :title="tr('已暂停新任务')" :detail="trayFailed ? tr('无法打开菜单，请右键点击系统托盘中的 WuMode 图标。') : tr('从托盘菜单恢复后即可扫描。')">
       <button @click="showTray">{{ tr('打开托盘菜单') }}</button>
     </Feedback>
-    <div v-if="startupText || patrolAlert || (!store.stale && store.state.inventory_maintenance)" class="inventory-reminders">
-      <div v-if="!store.stale && store.state.inventory_maintenance" class="reminder-row">
+    <div v-if="startupText || patrolAlert || maintenance" class="inventory-reminders">
+      <div v-if="maintenance" class="reminder-row">
         <HardDrive aria-hidden="true" />
         <div role="status">
-          <template v-if="store.state.inventory_maintenance === 'deferred'">{{ tr('旧索引整理未完成，下次启动时会重试。可以继续使用。') }}</template>
-          <template v-else-if="store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，空闲后继续。') }}</template>
+          <template v-if="maintenance === 'deferred'">{{ tr('旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。') }}</template>
+          <template v-else-if="maintenance === 'complete'">{{ tr('旧索引整理完成，可查看保留的盘点明细。') }}</template>
+          <template v-else-if="maintenance === 'waiting' || store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。') }}</template>
           <template v-else>{{ tr('正在后台整理旧盘点索引，可以继续扫描和查看历史。') }}</template>
+          <span v-if="store.state.maintenance_batches">{{ tr(' · 已处理 {0} 批', store.state.maintenance_batches) }}</span>
+          <small v-if="maintenance !== 'complete'">{{ tr(' 明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。') }}</small>
         </div>
+        <button v-if="maintenance === 'complete'" class="inv-link" @click="maintenanceDismissed = true">{{ tr('知道了') }}</button>
       </div>
       <div v-if="startupText" class="reminder-row">
         <ShieldCheck aria-hidden="true" />

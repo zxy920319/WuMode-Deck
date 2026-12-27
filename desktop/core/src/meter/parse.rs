@@ -10,7 +10,7 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 const IO_ERROR: &str = "无法完整读取所选记录，请检查文件后重试";
@@ -109,6 +109,7 @@ pub(super) fn turn_count(usage: &Value) -> Option<Value> {
 
 #[derive(Serialize, Deserialize)]
 struct Row {
+    usage_basis: String,
     id: String,
     turn: u64,
     at: String,
@@ -437,6 +438,12 @@ impl Snapshot {
             .or_else(|| p["model"].as_str())
             .unwrap_or(&s.model);
         let row = Row {
+            usage_basis: match (reset, last.is_some(), previous.is_some()) {
+                (true, _, _) => "reset",
+                (_, false, false) => "opening",
+                (_, false, true) => "cumulative",
+                _ => "response",
+            }.into(),
             id: id.clone(),
             turn: s.turn,
             at: at.into(),

@@ -7,6 +7,10 @@ mod tools;
 pub(super) fn tool_alerts(state: &Path, live: &impl Fn() -> bool) -> crate::Result<Vec<String>> {
     tools::alerts(state, live)
 }
+#[path = "agent_temp.rs"]
+pub(crate) mod agent_temp;
+#[path = "appdata_profiles.rs"]
+mod profiles;
 #[path = "appdata_updates.rs"]
 mod updates;
 pub fn configure_tool(state: &Path, values: &[String]) -> crate::Result<()> {
@@ -25,6 +29,8 @@ enum Type {
     Database,
     Tool(usize),
     Update,
+    Smoke,
+    Agent,
 }
 struct Target {
     kind: Type,
@@ -39,6 +45,8 @@ impl Target {
             Type::Database => "盘点库空闲页",
             Type::Tool(i) => tools::TOOLS[i].0,
             Type::Update => "已完成的升级包",
+            Type::Smoke => "废弃测试浏览器目录",
+            Type::Agent => "受托任务临时缓存",
         }
     }
     fn id(&self) -> String {
@@ -86,6 +94,10 @@ fn targets(local: &Path) -> Vec<Target> {
     }
     for dir in children(&local.join("Temp")) {
         let n = name(&dir).to_ascii_lowercase();
+        if n.starts_with(agent_temp::PREFIX) {
+            add(Type::Agent, dir);
+            continue;
+        }
         if n.starts_with("chrome-") {
             for version in children(&dir.join("OptGuideOnDeviceModel")) {
                 if name(&version).split('.').count() == 4
@@ -107,6 +119,9 @@ fn targets(local: &Path) -> Vec<Target> {
         }
     }
     for dir in children(local) {
+        if profiles::smoke(&dir) {
+            add(Type::Smoke, dir.clone());
+        }
         if name(&dir).ends_with("-updater") && dir.join("pending/update-info.json").is_file() {
             add(Type::Update, dir.join("pending"));
         }
@@ -511,6 +526,8 @@ fn prepare_in(
     };
     plan.pin(dir)?;
     match t.kind {
+        Type::Agent => agent_temp::collect(&mut plan, &t.path, commit, live)?,
+        Type::Smoke => profiles::collect(&mut plan, state, &t.path, commit, live)?,
         Type::Update => updates::collect(&mut plan, local, &t.path, commit)?,
         Type::Tool(i) => tools::collect(&mut plan, t, i, tools::policy(state, i)?, commit, live)?,
         Type::Database => {
@@ -555,14 +572,16 @@ pub fn scan(state: &Path, live: &impl Fn() -> bool) -> crate::Result<Value> {
                     p.budget["estimate"] = json!(p.bytes);
                     budgets.push(p.budget.take());
                 }
-                if p.bytes > 0 {
+                if p.bytes > 0 || t.kind == Type::Smoke {
                     rows.push(p.row(&t));
                 }
             }
             Err(e) => skipped.push(json!({"path":display(&t.path),"reason":e.to_string()})),
         }
     }
-    Ok(json!({"rows":rows,"skipped":skipped,"budgets":budgets}))
+    let profiles = profiles::list(state, &local, &rows, live)?;
+    let temp = agent_temp::observe(state, &local, live)?;
+    Ok(json!({"rows":rows,"skipped":skipped,"budgets":budgets,"profiles":profiles,"temp":temp}))
 }
 
 fn apply(t: &Target, mut plan: Plan, live: &impl Fn() -> bool) -> crate::Result<u64> {
@@ -591,7 +610,7 @@ fn apply(t: &Target, mut plan: Plan, live: &impl Fn() -> bool) -> crate::Result<
             return Err("正式模型已变化".into());
         }
     }
-    if t.kind == Type::Version {
+    if matches!(t.kind, Type::Version | Type::Smoke) {
         // Remove empty package directories only. Never recurse into added data.
         drop(plan.pins);
         for (dir, id) in plan.dirs.iter().rev() {
@@ -643,7 +662,7 @@ fn one(
     }
     let plan = prepare_in(state, local, t, true, live)?;
     let row = plan.row(t);
-    if plan.bytes == 0 || row["token"] != token || !live() {
+    if (plan.bytes == 0 && t.kind != Type::Smoke) || row["token"] != token || !live() {
         return Err("确认清单已变化或操作暂停，请复扫".into());
     }
     let c = removals(state)?;
@@ -653,7 +672,12 @@ fn one(
         "time":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs(),"bytes":0,"appData":true});
     tag(&mut entry);
     let id = record(&c, &entry, None)?;
-    let result = apply(t, plan, live);
+    let result = apply(t, plan, live).and_then(|bytes| {
+        if t.kind == Type::Smoke {
+            profiles::verify(state)?;
+        }
+        Ok(bytes)
+    });
     let after = available(local);
     entry["freeAfter"] = json!(after);
     entry["freed"] = json!(before.zip(after).map(|(a, b)| b - a));

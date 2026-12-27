@@ -63,6 +63,40 @@ const project = ref(""),
 const now = ref(new Date());
 const root = ref<HTMLElement>();
 const message = ref("");
+type Tile = "journal" | "decisions" | Source;
+type Panel = { id: Tile; hidden: boolean; wide: boolean };
+type Layout = { revision: number; panels: Panel[] };
+const defaults = (): Panel[] => (["journal", "decisions", ...sources] as Tile[])
+  .map(id => ({ id, hidden: false, wide: false }));
+const layout = ref<Layout>({ revision: 0, panels: defaults() });
+const editing = ref(false);
+const saving = ref(false);
+const loaded = ref(false);
+const draft = ref<Panel[]>([]);
+const showDecisions = ref(false);
+const shown = computed(() => layout.value.panels.filter(p => !p.hidden));
+const hasFeed = computed(() => loaded.value && shown.value.some(p => p.id === "journal"));
+const tileLabel = (id: Tile) => id === "journal" ? ui.value.journal : id === "decisions" ? tr("待处理事项") : labels.value[id];
+function move(i: number, step: number) {
+  const tiles = draft.value;
+  const [tile] = tiles.splice(i, 1);
+  tiles.splice(i + step, 0, tile);
+  nextTick(() => root.value?.querySelector<HTMLInputElement>('[data-tile="' + tile.id + '"]')?.focus());
+}
+async function loadLayout(update?: Layout) {
+  saving.value = true;
+  try {
+    const saved = await invoke<Layout>("workspace_layout", { update: update ?? null });
+    if (Array.isArray(saved?.panels)) layout.value = saved;
+    editing.value = false;
+    showDecisions.value = false;
+  } catch {
+    if (update) message.value = tr("布局保存失败，请重新打开工作区后再试");
+  } finally {
+    loaded.value = true;
+    saving.value = false;
+  }
+}
 const readWarning = ref(false);
 const loadedHub = ref(false);
 let clock = 0;
@@ -282,7 +316,7 @@ function watchRows() {
   observer?.disconnect();
   window.clearTimeout(timer);
   if (
-    typeof IntersectionObserver === "undefined" ||
+    !hasFeed.value || editing.value || typeof IntersectionObserver === "undefined" ||
     !props.active ||
     meterSession.value !== null || view.value !== "journal" ||
     document.hidden ||
@@ -302,7 +336,7 @@ function watchRows() {
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
         if (
-          !props.active ||
+          !hasFeed.value || editing.value || !props.active ||
             meterSession.value !== null ||
           view.value !== "journal" ||
           document.hidden ||
@@ -336,8 +370,9 @@ function watchRows() {
     ?.querySelectorAll("[data-entry]")
     .forEach((n) => observer!.observe(n));
 }
-watch([visible, view, meterSession, () => props.active], watchRows, { flush: "post" });
+watch([visible, view, meterSession, hasFeed, editing, layout, () => props.active], watchRows, { flush: "post" });
 onMounted(() => {
+  void loadLayout();
   sync();
   clock = window.setInterval(() => {
     now.value = new Date();
@@ -383,11 +418,29 @@ onUnmounted(() => {
           >
             <RefreshCw :size="16" />
           </button>
+          <button :disabled="saving" :aria-expanded="editing" @click="draft = layout.panels.map(p => ({ ...p })); editing = !editing">{{ tr('自定义布局') }}</button>
+          <button v-if="!shown.some(p => p.id === 'decisions')" :aria-expanded="showDecisions" @click="showDecisions = !showDecisions">{{ tr('待处理事项') }}</button>
           <button class="ws-manage" @click="emit('manage')">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
         </div>
       </div>
+      <form class="ws-box ws-layout" v-if="editing" @submit.prevent="loadLayout({revision: layout.revision, panels: draft})">
+        <h2>{{ tr('自定义布局') }}</h2>
+        <div v-for="(panel, i) of draft" :key="panel.id">
+          <label><input type="checkbox" :data-tile="panel.id" :checked="!panel.hidden" @change="panel.hidden = !panel.hidden" /> {{ tileLabel(panel.id) }}</label>
+          <label><input type="checkbox" v-model="panel.wide" /> {{ tr('整行') }}</label>
+          <button type="button" :disabled="!i" :aria-label="tr('上移 {0}', tileLabel(panel.id))" @click="move(i,-1)">↑</button>
+          <button type="button" :disabled="i === draft.length-1" :aria-label="tr('下移 {0}', tileLabel(panel.id))" @click="move(i,1)">↓</button>
+        </div>
+        <div>
+          <button type="button" @click="draft = defaults()">{{ tr('恢复默认布局') }}</button>
+          <button type="button" @click="editing = false">{{ tr('取消') }}</button>
+          <button type="submit" class="ws-manage" :disabled="saving">{{ tr('保存布局') }}</button>
+        </div>
+      </form>
+      <DecisionPanel v-if="showDecisions" class="ws-box ws-preview" :data="data" :failures="errors" :loading="busy"
+        :project="project" @refresh="refreshDecisions" @manage="emit('manage')" />
       <nav class="ws-tabs" :aria-label="ui.workspaceNav">
         <button :aria-pressed="meterSession === null && view === 'journal'" @click="jump('journal')">
           <History :size="16" />{{ ui.recent }}
@@ -409,7 +462,9 @@ onUnmounted(() => {
         <TokenMeter :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
-        <div class="ws-feed ws-box">
+        <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
+        <template v-for="{id: s, wide} in shown" :key="s">
+        <div v-if="s === 'journal'" class="ws-feed ws-box" :class="{ 'ws-full': wide, 'ws-lead': !wide && shown[0]?.id === s && !shown.some(p => p.wide) }">
           <div class="ws-row">
             <h2><CalendarDays :size="18" />{{ ui.journal }}</h2>
             <select v-model="device" :aria-label="ui.sourceDevice">
@@ -486,10 +541,9 @@ onUnmounted(() => {
             @click="limit += 12"
           >{{ tr(' 再看 {0} 条 ', Math.min(events.length - limit, 12)) }}</button>
         </div>
-        <div class="ws-side">
-          <DecisionPanel class="ws-box ws-preview" :data="data" :failures="errors" :loading="busy"
+          <DecisionPanel v-else-if="s === 'decisions'" class="ws-box ws-preview" :class="{ 'ws-full': wide }" :data="data" :failures="errors" :loading="busy"
             :project="project" @refresh="refreshDecisions" @manage="emit('manage')" />
-          <div v-for="s of sources" :key="s" class="ws-box ws-preview">
+          <div v-else class="ws-box ws-preview" :class="{ 'ws-full': wide }">
             <div class="ws-row">
               <button class="ws-title" @click="jump(s)">
                 <component :is="icons[s]" :size="17" />{{ displayMessage(labels[s]) }}<ChevronRight :size="14" />
@@ -548,7 +602,7 @@ onUnmounted(() => {
             >{{ tr(' 查看盘点 ') }}<ChevronRight :size="14" />
             </button>
           </div>
-        </div>
+        </template>
       </div>
       <div v-if="meterSession === null && view !== 'journal'" class="ws-box ws-detail">
         <div class="ws-row">

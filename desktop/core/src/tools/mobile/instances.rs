@@ -568,6 +568,7 @@ mod tests {
         let b = binding()?;
         for owner in [&a, &b, &a] {
             let offer = Offer {
+                transfer: None,
                 request: id()?,
                 ticket: id()?,
                 snapshot: id()?,
@@ -575,6 +576,7 @@ mod tests {
                 sequence: 0,
                 reply: None,
                 token_budget: None,
+                permit_project_merge: false,
                 delivery: false,
                 agent: "codex".into(),
             };
@@ -684,6 +686,7 @@ mod tests {
             let client = id()?;
             let session = id()?;
             let offer = Offer {
+                transfer: None,
                 request: id()?,
                 ticket: id()?,
                 snapshot: id()?,
@@ -691,6 +694,7 @@ mod tests {
                 sequence: 0,
                 reply: None,
                 token_budget: None,
+                permit_project_merge: false,
                 delivery: false,
                 agent: "codex".into(),
             };

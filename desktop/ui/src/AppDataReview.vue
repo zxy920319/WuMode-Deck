@@ -21,7 +21,9 @@ type Budget = {
   estimate: number;
   alert: boolean;
 };
-type Preview = { rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
+type Profile = { path: string; kind: string; bytes: number | null; reason: string };
+type Temp = { path: string; status: string; bytes: number | null; delta: number | null };
+type Preview = { temp?: Temp[]; profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
 type Outcome = { done: { bytes: number }[]; failed: Issue[] };
 defineProps<{ disabled: boolean; format: (bytes: number) => string }>();
 const emit = defineEmits<{ refreshed: [] }>();
@@ -100,6 +102,23 @@ async function run(clean: boolean) {
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="result" role="status">{{ tr(' 完成 {0} 项 · 核实回收 {1} · 未完成 {2} 项 ', result.done.length, displayMessage(format(result.done.reduce((s, r) => s + r.bytes, 0))), result.failed.length) }}</p>
     <template v-if="scan && !pending">
+      <details v-if="scan.temp?.length">
+        <summary>{{ tr('Agent 临时目录') }} · {{ scan.temp.length }}</summary>
+        <p>{{ tr('与上次盘点比较逻辑大小。外部目录只显示变化，不据此判断归属或清理。') }}</p>
+        <p v-for="dir in scan.temp" :key="dir.path">
+          <b>{{ tr(dir.status) }}</b> · {{ dir.bytes == null ? tr('大小未知') : format(dir.bytes) }}
+          · {{ dir.delta == null ? tr('暂无对照') : (dir.delta < 0 ? '−' : '+') + format(Math.abs(dir.delta)) }}
+          <small>{{ dir.path }}</small>
+        </p>
+      </details>
+      <details v-if="scan.profiles?.length">
+        <summary>{{ tr('迁移资料与测试实例') }} · {{ scan.profiles.length }}</summary>
+        <p>{{ tr('只可勾选下方已核验的测试浏览器目录，其他实例保留。') }}</p>
+        <p v-for="profile in scan.profiles" :key="profile.path">
+          <b>{{ tr(profile.kind) }}</b> · {{ profile.bytes == null ? tr('大小未知') : format(profile.bytes) }}
+          · {{ tr(profile.reason) }}<small>{{ profile.path }}</small>
+        </p>
+      </details>
       <details v-if="scan.budgets?.length" class="budgets" :open="alerts > 0">
         <summary>{{ tr('全局工具缓存预算 · {0}', alerts ? tr('{0} 项超出预算', displayMessage(alerts)) : tr('均在预算内')) }}</summary>
         <p>{{ tr('按上次写入时间判断闲置。保存预算后，定时巡检只提醒。手动勾选会清理该工具全部符合条件的闲置缓存。保留安装环境、共享依赖和占用中的文件。') }}</p>

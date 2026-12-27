@@ -1,5 +1,6 @@
 mod analysis;
 pub(crate) mod budget;
+mod trends;
 mod parse;
 mod store;
 mod tracking;
@@ -196,6 +197,7 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
         .filter(|s| s["version"] == version)
         .ok_or(STALE)?;
     match action {
+        "cache_trend" => return trends::query(&s, q),
         "forget" => {
             cancel(id);
             if c.execute(
