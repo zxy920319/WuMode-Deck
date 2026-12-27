@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "name": "流火坠星",
+  "duration": 1600,
+  "curve": [
+    -0.45,
+    -0.18
+  ],
+  "assets": {
+    "star": "M 0 -100 L 18 -18 L 74 0 L 18 18 L 0 100 L -18 18 L -74 0 L -18 -18 Z"
+  },
+  "layers": [
+    {
+      "shape": "ring",
+      "start": 0,
+      "end": 420,
+      "from": 0,
+      "size": 66,
+      "color": "#ff7839",
+      "scaleTo": 0.1,
+      "ease": "in"
+    },
+    {
+      "shape": "sparks",
+      "start": 0,
+      "end": 580,
+      "from": 0,
+      "size": 70,
+      "color": "#ff7839"
+    },
+    {
+      "shape": "trail",
+      "start": 190,
+      "end": 1240,
+      "from": 0,
+      "size": 74,
+      "color": "#ff7839",
+      "to": 1,
+      "ease": "smooth",
+      "opacity": 0.88
+    },
+    {
+      "shape": "comet",
+      "start": 190,
+      "end": 1240,
+      "from": 0,
+      "size": 68,
+      "color": "#ff7839",
+      "to": 1,
+      "ease": "smooth"
+    },
+    {
+      "shape": "sprite",
+      "start": 0,
+      "end": 460,
+      "from": 0,
+      "size": 34,
+      "color": "#ff7839",
+      "asset": "star",
+      "rotation": 135
+    },
+    {
+      "shape": "ring",
+      "start": 1145,
+      "end": 1600,
+      "from": 1,
+      "size": 16,
+      "color": "#ff7839",
+      "scaleTo": 4,
+      "ease": "out"
+    },
+    {
+      "shape": "sparks",
+      "start": 1160,
+      "end": 1600,
+      "from": 1,
+      "size": 152,
+      "color": "#ff7839"
+    },
+    {
+      "shape": "sprite",
+      "start": 1140,
+      "end": 1600,
+      "from": 1,
+      "size": 60,
+      "color": "#ff7839",
+      "asset": "star",
+      "rotation": 70,
+      "scaleTo": 0.1
+    }
+  ],
+  "sounds": [
+    {
+      "at": 50,
+      "ms": 260,
+      "hz": 130,
+      "toHz": 470
+    },
+    {
+      "at": 1150,
+      "ms": 380,
+      "hz": 300,
+      "toHz": 55
+    }
+  ]
+}
