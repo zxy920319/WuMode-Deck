@@ -226,7 +226,7 @@ impl Ledger {
         Ok(self.0.unchecked_transaction()?)
     }
     pub(crate) fn timeline(&self, execution: [u8; 16]) -> Result<Vec<(String, i64, bool)>> {
-        let mut stmt = self.0.prepare(
+        let mut stmt = self.0.prepare_cached(
             "SELECT kind,at,ack FROM turn_events WHERE execution=? ORDER BY seq LIMIT 32",
         )?;
         let events: Vec<(String, i64, bool)> = stmt
@@ -453,7 +453,7 @@ impl Ledger {
             Merged.step(),
             Confirmed.step(),
         ];
-        let mut stmt = self.0.prepare(
+        let mut stmt = self.0.prepare_cached(
             "SELECT t.phase,e.kind,e.proof,t.pid,t.birth
              FROM turns t JOIN turn_events e USING(execution)
              WHERE t.device=? AND t.request=? AND t.execution=? AND t.snapshot=? AND t.lease=?

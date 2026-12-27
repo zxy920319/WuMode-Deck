@@ -57,6 +57,23 @@ fn pack(t: Target) -> Value {
 }
 
 #[test]
+fn reading_history_without_auto_finish_preserves_the_original_ledger() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let (ledger, _desk, _) = setup(d.path(), target())?;
+    assert!(!ledger.0.table_exists(None, "auto_finish")?);
+    let list = serde_json::to_value(crate::tools::proposal::recent(d.path())?)?;
+    assert_eq!(
+        list[0]["completion"],
+        json!({
+            "enabled":false, "generation":0, "attempts":0, "state":"off"
+        })
+    );
+    assert_eq!(list[0]["checks"]["build"], "NotRun");
+    assert!(!ledger.0.table_exists(None, "auto_finish")?);
+    Ok(())
+}
+
+#[test]
 fn offline_and_conflict_do_not_replay_or_overwrite() -> Result<()> {
     let d = tempfile::tempdir()?;
     let t = target();
@@ -275,6 +292,17 @@ fn mixed_restart_is_read_only_and_late_receipts_remove_actions() -> Result<()> {
     }
     let rows = || -> Result<Value> { Ok(serde_json::to_value(recent(dir)?)?) };
     let first = rows()?;
+    for row in first.as_array().unwrap() {
+        let id = serde_json::from_value(row["cursor"].clone())?;
+        let detail = read(dir, Some(id), false)?;
+        let local = &detail["payload"]["local"];
+        for field in [
+            "review", "events", "request", "ticket", "project", "checkout",
+        ] {
+            assert_eq!(row[field], local[field], "{field}");
+        }
+        assert_eq!(row["pending"], local["pending"].as_array().unwrap().len());
+    }
     let actual = first
         .as_array()
         .unwrap()

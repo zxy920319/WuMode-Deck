@@ -131,17 +131,14 @@ pub struct TaskRow {
 // execution binding, exit proof and sealed payload in full_text.
 pub fn recent(dir: &Path) -> Result<Vec<TaskRow>> {
     let db = Ledger::open(dir)?;
-    let choices = completion::db(dir)?;
-    let _snapshot = db.history_snapshot()?;
+    let snapshot = db.history_snapshot()?;
+    let choices = snapshot.table_exists(None, "auto_finish")?;
     db.recent_desktop()?
         .into_iter()
         .map(|(cursor, started)| {
-            let req: Request = canonical(&db.desktop_frame(cursor)?)?;
-            let k = req.intent()?;
-            if cursor != k.execution {
-                return Err("changed execution".into());
-            }
-            let phase = db.existing(&k)?.ok_or("missing turn")?;
+            let row = crate::coordinator::context_view::Entry::read(&db, cursor)?;
+            let req = row.request;
+            let k = row.intent;
             let target = req.grant.offer.target;
             let cap = req.grant.offer.capability;
             let tool = match cap {
@@ -156,53 +153,27 @@ pub fn recent(dir: &Path) -> Result<Vec<TaskRow>> {
                 Capability::AgyNativeCheck | Capability::AgyText => Tool::Agy,
                 _ => return Err("unexpected capability".into()),
             };
-            let events = db.timeline(cursor)?;
-            if events.is_empty()
-                || events.len() == 32
-                || events.iter().any(|e| {
-                    !matches!(
-                        e.0.as_str(),
-                        "intent"
-                            | "approved"
-                            | "launch"
-                            | "result"
-                            | "exit_ok"
-                            | "apply_intent"
-                            | "verified_change"
-                            | "diff"
-                            | "build"
-                            | "unit"
-                            | "integration"
-                            | "acceptance"
-                            | "commit"
-                            | "pr"
-                            | "merged"
-                            | "hub_confirmed"
-                            | "stopped"
-                            | "uncertain"
-                    )
-                })
-            {
-                return Err("unrecognized receipts".into());
-            }
             let change = cap == Capability::CodexFilterChange;
-            let checks = if change { db.checks(&k).ok() } else { None };
             Ok(TaskRow {
-                review: crate::coordinator::context_view::summary(&db, cursor),
-                completion: completion::choice(&choices, &req)?,
+                review: row.summary(&db),
+                completion: if choices {
+                    completion::choice_for(&snapshot, &k)?
+                } else {
+                    Default::default()
+                },
+                pending: row.pending(),
                 change,
-                checks,
+                checks: if change { row.checks } else { None },
                 cursor,
-                checkout: db.checkout_state(cursor)?,
+                checkout: row.checkout,
                 project: uuid(target.project),
                 ticket: uuid(target.ticket),
                 request: uuid(k.request),
                 tool: tool.name(),
                 started,
-                pending: events.iter().filter(|e| !e.2).count(),
-                events,
-                text: text_tool(cap).is_some() && phase == "proposed",
-                phase,
+                events: row.events,
+                text: text_tool(cap).is_some() && row.phase == "proposed",
+                phase: row.phase,
             })
         })
         .collect()

@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 const BUDGET: usize = 32_000;
 pub mod handoff;
 mod review;
-pub(crate) use review::summary;
 
 fn reader(dir: &Path) -> Result<Ledger> {
     Ok(Ledger(Connection::open_with_flags(
@@ -55,83 +54,143 @@ pub(crate) fn delivery(db: &Ledger, id: [u8; 16]) -> Result<Value> {
     Ok(out)
 }
 
+// A list row and its recovery state must describe the same ledger snapshot.
+pub(crate) struct Entry {
+    pub request: Request,
+    pub intent: Intent,
+    pub phase: String,
+    pub events: Vec<(String, i64, bool)>,
+    pub checkout: Option<&'static str>,
+    pub checks: Option<Checks>,
+}
+
+impl Entry {
+    pub fn read(db: &Ledger, id: [u8; 16]) -> Result<Self> {
+        let frame = db.desktop_frame(id)?;
+        let request = Request::parse(&frame)?;
+        let intent = request.intent()?;
+        if id != intent.execution || serde_json::to_vec(&request)? != frame {
+            return Err("unbound request".into());
+        }
+        Ok(Self {
+            request,
+            intent,
+            phase: db.existing(&intent)?.ok_or("turn missing")?,
+            events: db.timeline(id)?,
+            checkout: db.checkout_state(id)?,
+            checks: db.checks(&intent).ok(),
+        })
+    }
+
+    pub fn pending(&self) -> usize {
+        self.events.iter().filter(|e| !e.2).count()
+    }
+
+    pub fn summary(&self, db: &Ledger) -> Value {
+        // A damaged history entry must not suggest an action on another row.
+        self.snapshot(db)
+            .map(|mut row| row.local["review"].take())
+            .unwrap_or_else(|_| json!({"category":"unknown"}))
+    }
+
+    fn snapshot(&self, db: &Ledger) -> Result<Observation> {
+        let req = self.request;
+        let k = self.intent;
+        let id = k.execution;
+        let target = req.grant.offer.target;
+        if !target.valid() {
+            return Err("unbound request".into());
+        }
+        let last = self.events.last().ok_or("missing events")?;
+        let (phase, checks, checkout) = (&self.phase, &self.checks, self.checkout);
+        let (at, current, superseded): (i64, bool, bool) =
+            db.0.prepare_cached(
+                "SELECT unixepoch(),
+               EXISTS(SELECT 1 FROM desktop_epochs e JOIN desktop_audit a USING(scope,epoch)
+                 WHERE e.scope=?1 AND e.epoch=?2 AND e.lease=?3 AND a.action='accepted'
+                 AND NOT EXISTS(SELECT 1 FROM desktop_audit b
+                   WHERE b.scope=e.scope AND b.epoch=e.epoch AND b.seq>a.seq)),
+               EXISTS(SELECT 1 FROM turn_events e JOIN turns t USING(execution)
+                 WHERE t.workspace=?4 AND e.kind='intent' AND e.seq>(
+                   SELECT seq FROM turn_events WHERE execution=?5 AND kind='intent'))",
+            )?
+            .query_row(
+                params![target.scope(), k.lease, req.grant.lease, k.workspace, id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        if checkout.is_some() && !db.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM checkout_assignments a JOIN cache_leases l USING(execution)
+             JOIN turn_events e USING(execution) WHERE a.execution=? AND a.binding=? AND l.lease=? AND a.root=l.root
+             AND l.ended IS a.released AND a.proof=e.proof AND e.kind='apply_intent' AND e.ack=1)",
+            params![id,req.baseline,k.lease], |r| r.get::<_,bool>(0))? {
+            return Err("checkout changed".into())
+        }
+        let fresh = current
+            && k.expires > at
+            && req.grant.issued <= at
+            && last.1 <= at
+            && at - last.1 <= 120;
+        let state = if superseded {
+            "superseded"
+        } else if matches!(phase.as_str(), "cancelled" | "unknown") || checks.is_none() {
+            "uncertain"
+        } else if !fresh {
+            "historical"
+        } else if self.pending() > 0 {
+            "pending"
+        } else {
+            "observed"
+        };
+        let eligible = matches!(state, "observed" | "pending");
+        let phase = if checks.is_some() || matches!(phase.as_str(), "cancelled" | "unknown") {
+            phase.as_str()
+        } else {
+            "unknown"
+        };
+        let delivery = delivery(db, id)?;
+        let mut local = json!({
+            "manual_pointer": fresh && !superseded && (eligible || matches!(last.0.as_str(),"stopped"|"uncertain")),
+            "handoff":handoff::receipt(db,id)?, "delivery":delivery,
+            "phase":phase,"state":state,"checkout":checkout,
+            "last_event":last.0,"last_at":last.1
+        });
+        local["review"] = review::classify(db, self, &local)?;
+        Ok(Observation {
+            request: req,
+            local,
+            at,
+            eligible,
+        })
+    }
+}
+
 fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     let _tx = db.history_snapshot()?;
-    snapshot(db, id)
-}
-fn snapshot(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
-    let frame = db.desktop_frame(id)?;
-    let req = Request::parse(&frame)?;
-    let k = req.intent()?;
-    let target = req.grant.offer.target;
-    if id != k.execution || !target.valid() || serde_json::to_vec(&req)? != frame {
-        return Err("unbound request".into());
-    }
-    let phase = db.existing(&k)?.ok_or("turn missing")?;
-    let events = db.timeline(id)?;
-    let pending = db.pending(&k)?;
-    let last = events.last().ok_or("missing events")?;
-    let at: i64 = db.0.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
-    let current=db.0.query_row(
-        "SELECT EXISTS(SELECT 1 FROM desktop_epochs e JOIN desktop_audit a USING(scope,epoch)
-        WHERE e.scope=?1 AND e.epoch=?2 AND e.lease=?3 AND a.action='accepted'
-        AND NOT EXISTS(SELECT 1 FROM desktop_audit b WHERE b.scope=e.scope AND b.epoch=e.epoch AND b.seq>a.seq))",
-        params![target.scope(),k.lease,req.grant.lease],|r|r.get::<_,bool>(0))?;
-    let superseded=db.0.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t JOIN turn_events e USING(execution)
-        WHERE t.workspace=? AND e.kind='intent' AND e.seq>(SELECT seq FROM turn_events WHERE execution=? AND kind='intent'))",
-        params![k.workspace,id],|r|r.get::<_,bool>(0))?;
-    let checkout = db.checkout_state(id)?;
-    if checkout.is_some() && !db.0.query_row(
-        "SELECT EXISTS(SELECT 1 FROM checkout_assignments a JOIN cache_leases l USING(execution)
-        JOIN turn_events e USING(execution) WHERE a.execution=? AND a.binding=? AND l.lease=? AND a.root=l.root
-        AND l.ended IS a.released AND a.proof=e.proof AND e.kind='apply_intent' AND e.ack=1)",
-        params![id,req.baseline,k.lease],|r|r.get::<_,bool>(0))? {
-        return Err("checkout changed".into())
-    }
-    let checks = db.checks(&k).ok();
-    let state = if superseded {
-        "superseded"
-    } else if matches!(phase.as_str(), "cancelled" | "unknown") || checks.is_none() {
-        "uncertain"
-    } else if !current
-        || k.expires <= at
-        || req.grant.issued > at
-        || last.1 > at
-        || at - last.1 > 120
-    {
-        "historical"
-    } else if !pending.is_empty() {
-        "pending"
-    } else {
-        "observed"
-    };
-    let eligible = matches!(state, "observed" | "pending");
-    let phase = if checks.is_some() || matches!(phase.as_str(), "cancelled" | "unknown") {
-        phase.as_str()
-    } else {
-        "unknown"
-    };
-    let delivery = delivery(db, id)?;
-    let mut local = json!({
-        "manual_pointer": current && !superseded && k.expires>at && req.grant.issued<=at
-            && last.1<=at && at-last.1<=120 && (eligible || matches!(last.0.as_str(),"stopped"|"uncertain")),
-        "adapters":handoff::profiles(target.device),
-        "handoff":handoff::receipt(db,id)?,
-        "delivery":delivery,"pointer":{"project_id":uuid(target.project),"ticket_id":uuid(target.ticket)},
-        "source":"desktop","project":uuid(target.project),"ticket":uuid(target.ticket),
-        "execution":uuid(id),"request":uuid(k.request),"snapshot":uuid(k.snapshot),"epoch":k.lease,
-        "revision":target.revision,"phase":phase,"state":state,"checkout":checkout,"checks":checks,
-        "last_event":last.0,"last_at":last.1,"pending":pending.iter().map(|(seq,_)|seq).collect::<Vec<_>>(),
-        "result_recorded":events.iter().any(|e|e.0=="result"),"events":events
-    });
-    local["review"] = review::classify(db, &req, &local)?;
-    Ok(Observation {
-        request: req,
-        local,
-        at,
-        eligible,
-    })
+    let row = Entry::read(db, id)?;
+    let mut observation = row.snapshot(db)?;
+    let k = row.intent;
+    let target = row.request.grant.offer.target;
+    let local = &mut observation.local;
+    local["adapters"] = handoff::profiles(target.device);
+    local["pointer"] = json!({"project_id":uuid(target.project),"ticket_id":uuid(target.ticket)});
+    local["source"] = json!("desktop");
+    local["project"] = json!(uuid(target.project));
+    local["ticket"] = json!(uuid(target.ticket));
+    local["execution"] = json!(uuid(id));
+    local["request"] = json!(uuid(k.request));
+    local["snapshot"] = json!(uuid(k.snapshot));
+    local["epoch"] = json!(k.lease);
+    local["revision"] = json!(target.revision);
+    local["checks"] = json!(row.checks);
+    local["pending"] = json!(
+        db.pending(&k)?
+            .into_iter()
+            .map(|(seq, _)| seq)
+            .collect::<Vec<_>>()
+    );
+    local["result_recorded"] = json!(row.events.iter().any(|e| e.0 == "result"));
+    local["events"] = json!(row.events);
+    Ok(observation)
 }
 
 fn valid_ref(r: &Value) -> bool {

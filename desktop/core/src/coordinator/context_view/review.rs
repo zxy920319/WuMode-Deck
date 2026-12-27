@@ -2,16 +2,8 @@
 //! acknowledgements, new approvals or worker creation on this path.
 use super::*;
 
-pub(crate) fn summary(db: &Ledger, id: [u8; 16]) -> Value {
-    // recent() already holds its read transaction. A damaged history entry
-    // must not turn into a plausible action on a different row.
-    snapshot(db, id)
-        .map(|row| row.local["review"].clone())
-        .unwrap_or_else(|_| json!({"category":"unknown"}))
-}
-
-pub(super) fn classify(db: &Ledger, r: &Request, local: &Value) -> Result<Value> {
-    let k = r.intent()?;
+pub(super) fn classify(db: &Ledger, row: &Entry, local: &Value) -> Result<Value> {
+    let k = row.intent;
     let id = k.execution;
     let (choice, attempts, submission) = if db.0.table_exists(None, "auto_finish")? {
         db.0.query_row("SELECT state,attempts,submission IS NOT NULL,digest FROM auto_finish WHERE execution=?",
@@ -54,7 +46,7 @@ pub(super) fn classify(db: &Ledger, r: &Request, local: &Value) -> Result<Value>
         "checking"
     } else if attempts > 0 && choice == "waiting" {
         "recovered"
-    } else if phase == "proposed" && local["delivery"].is_null() && match r.grant.offer.capability {
+    } else if phase == "proposed" && local["delivery"].is_null() && match row.request.grant.offer.capability {
         crate::delegation::Capability::CodexNativeCheck => {
             db.answer(&k)?.is_some_and(|answer| answer.0)
         }

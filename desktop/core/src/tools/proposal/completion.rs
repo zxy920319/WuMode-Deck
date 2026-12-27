@@ -38,7 +38,9 @@ fn local(dir: &Path, id: Id) -> Result<(Ledger, Request)> {
     Ok((l, req))
 }
 pub(super) fn choice(c: &Connection, r: &Request) -> Result<Choice> {
-    let k = r.intent()?;
+    choice_for(c, &r.intent()?)
+}
+pub(super) fn choice_for(c: &Connection, k: &crate::coordinator::Intent) -> Result<Choice> {
     let row = c
         .query_row(
             "SELECT digest,enabled,generation,attempts,state FROM auto_finish WHERE execution=?",
@@ -59,12 +61,17 @@ pub(super) fn choice(c: &Connection, r: &Request) -> Result<Choice> {
     match row {
         Some((d, v)) if d == k.digest => Ok(v),
         Some(_) => Err("delegation changed".into()),
-        None => Ok(Choice {
+        None => Ok(Choice::default()),
+    }
+}
+impl Default for Choice {
+    fn default() -> Self {
+        Self {
             enabled: false,
             generation: 0,
             attempts: 0,
             state: "off".into(),
-        }),
+        }
     }
 }
 pub fn read(dir: &Path, id: Id) -> Result<Choice> {
