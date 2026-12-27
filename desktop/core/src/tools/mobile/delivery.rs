@@ -345,6 +345,7 @@ impl Binding {
                 version: 0,
                 sequence: 0,
                 reply: None,
+                token_budget: None,
                 delivery: true,
                 agent: "codex".into(),
             };
@@ -571,6 +572,7 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         request: id()?,
         version: 1,
         sequence: 0,
+        token_budget: None,
         delivery: true,
         reply: None,
         agent: "codex".into(),

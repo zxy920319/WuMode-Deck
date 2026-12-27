@@ -1,4 +1,9 @@
 {
+  "文件统计仅使用你选择的 Codex JSONL。远程开发预算使用本机受托调用的计量。": "File reports use only selected Codex JSONL files. Remote budgets use local delegated call counters.",
+  "执行预算已达上限": "Execution budget reached",
+  "执行预算已用至少 80%": "At least 80% of the execution budget used",
+  "核对执行计量与单价": "Review execution counts and prices",
+  "请检查开发授权、预算范围和单价，刷新后重试。": "Check development permissions, budget scope and prices, then refresh.",
   ".trees [aria-label=\"查看项目\"]": ".trees [aria-label=\"View projects\"]",
   "24 小时": "Last 24 hours",
   "7 天": "7 days",

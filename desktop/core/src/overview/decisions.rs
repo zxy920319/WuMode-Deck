@@ -219,6 +219,44 @@ fn project(source: &str, data: &Value, now: u64) -> Vec<Value> {
     result
 }
 
+// A budget threshold is a single local decision, independent of how many
+// execution rows, filters or provider quota incidents reference the same usage.
+fn execution_alerts(snapshot: &Value, budgets: &Value, now: u64) -> Vec<Value> {
+    let mut alerts = BTreeMap::new();
+    let sessions: BTreeMap<_, _> = snapshot["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some((s["request"].as_str()?, s)))
+        .collect();
+    for item in budgets["items"].as_array().into_iter().flatten() {
+        let (rank, reason) = match text(item, "status") {
+            "reached" => (1, "执行预算已达上限"),
+            "near" => (2, "执行预算已用至少 80%"),
+            "incomplete" => (2, "核对执行计量与单价"),
+            _ => continue,
+        };
+        let Some(s) = sessions.get(text(item, "request")) else {
+            continue;
+        };
+        let token = hash(json!([
+            "execution-budget",
+            snapshot["scope"],
+            item["scope"],
+            item["version"],
+            item["remote"],
+            reason
+        ]));
+        let target = hash(json!([token, s["request"]]));
+        alerts.insert(token.clone(),json!({
+            "rank":rank,"reason":reason,"route":"task","source":"sessions","token":token,"expiry":now+300,
+            "seen":false,"later":0,
+            "targets":[{"project":s["project"],"label":item["label"],"request":s["request"],"id":target}]
+        }));
+    }
+    alerts.into_values().collect()
+}
+
 pub fn attach(dir: &Path, source: &str, data: &mut Value, now: u64) -> crate::Result<()> {
     let mut rows = if source == "trees" {
         let items = super::trees::budget_alerts(dir, now)?;
@@ -226,6 +264,11 @@ pub fn attach(dir: &Path, source: &str, data: &mut Value, now: u64) -> crate::Re
     } else {
         project(source, data, now)
     };
+    if source == "sessions" {
+        let budgets = crate::meter::budget::execute(dir, &json!({"action":"budgets"}))?;
+        rows.extend(execution_alerts(data, &budgets, now));
+        rows.sort_by_key(|r| r["rank"].as_u64());
+    }
     if !rows.is_empty() {
         use rusqlite::OptionalExtension;
         let c = db(dir)?;
@@ -251,6 +294,26 @@ pub fn attach(dir: &Path, source: &str, data: &mut Value, now: u64) -> crate::Re
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn budget_alerts_dedupe_without_merging_provider_incidents() {
+        let data = json!({"scope":"local","items":[{"request":"run","project":"p"}]});
+        let row = json!({"scope":"limit","version":1,"request":"run","status":"near","tokens":800});
+        let mut budget = json!({"items":[row,row]});
+        let first = execution_alerts(&data, &budget, 100);
+        assert_eq!(first.len(), 1);
+        budget["items"] = json!([row]);
+        budget["items"][0]["tokens"] = json!(850);
+        assert_eq!(
+            execution_alerts(&data, &budget, 200)[0]["token"],
+            first[0]["token"]
+        );
+        budget["items"][0]["status"] = json!("reached");
+        assert_ne!(
+            execution_alerts(&data, &budget, 200)[0]["token"],
+            first[0]["token"]
+        );
+        assert!(execution_alerts(&json!({"items":[]}), &budget, 200).is_empty());
+    }
     fn blocked(name: &str) -> Value {
         json!({"project":name,"agent":"codex","request":name,"ref":name,"localPhase":"retryable","state":"idle","time":100,"turn":1,"execution":"turn",
              "quota":{"accountRef":"a","windowRef":"5h","incidentRef":"incident-1","limitedAt":100,"status":"limited"}})

@@ -98,6 +98,15 @@ impl Count {
     }
 }
 
+// Keep execution budgets on the same input/cache/output basis as the file meter.
+pub(super) fn turn_count(usage: &Value) -> Option<Value> {
+    let c = Count::parse(usage);
+    if c.invalid() || c.input.is_none() || c.output.is_none() {
+        return None;
+    }
+    serde_json::to_value(c).ok()
+}
+
 #[derive(Serialize, Deserialize)]
 struct Row {
     id: String,
@@ -154,7 +163,7 @@ fn identifier(value: &Value) -> Option<&str> {
         .as_str()
         .filter(|s| !s.trim().is_empty() && s.len() <= 1024)
 }
-fn model(s: &str) -> String {
+pub(super) fn model(s: &str) -> String {
     // Whitelist product names. Do not copy arbitrary model aliases, deployment
     // names, URLs or custom identifiers from an untrusted JSONL file.
     let mut parts = s.split('-');

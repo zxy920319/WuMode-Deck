@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Mutex;
 static LIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
-pub(super) fn active(request: &str) -> bool {
+pub(crate) fn active(request: &str) -> bool {
     LIVE.lock()
         .is_ok_and(|runs| runs.iter().any(|id| id == request))
 }
@@ -17,14 +17,14 @@ impl Drop for Active {
         LIVE.lock().unwrap().retain(|s| s != &self.0);
     }
 }
-pub(super) fn seal(request: &str, info: &Value) -> Result<Vec<u8>> {
+pub(crate) fn seal(request: &str, info: &Value) -> Result<Vec<u8>> {
     crate::coordinator::local_data(
         sha2::Sha256::digest(request.as_bytes()).into(),
         &serde_json::to_vec(info)?,
         true,
     )
 }
-pub(super) fn read(request: &str, blob: &[u8]) -> Result<Value> {
+pub(crate) fn read(request: &str, blob: &[u8]) -> Result<Value> {
     Ok(serde_json::from_slice(&crate::coordinator::local_data(
         sha2::Sha256::digest(request.as_bytes()).into(),
         blob,
