@@ -22,7 +22,7 @@ export type Repeats = {
   turns: number;
   tokens: number | null;
 };
-const props = defineProps<{ review: Repeats; subset?: Set<string> }>();
+const props = defineProps<{ review: Repeats; restricted?: boolean; subset?: Set<string> }>();
 defineEmits<{ focus: [ids: string[]] }>();
 const policy = ref("unknown");
 const labels: Record<string, string> = {
@@ -67,7 +67,7 @@ const visible = computed(() =>
       >{{ tr("本次验证要求") }}
       <select v-model="policy">
         <option value="unknown">{{ tr("尚未核实") }}</option>
-        <option value="local">{{ tr("已核实为小改动且允许局部验证") }}</option>
+        <option :disabled="restricted" value="local">{{ tr("已核实为小改动且允许局部验证") }}</option>
         <option value="required">
           {{ tr("规定全测、稳定性验证或交付回归") }}
         </option>
@@ -81,7 +81,7 @@ const visible = computed(() =>
       <p v-if="s.sameError && !s.recovered">
         {{ tr("建议核对阻塞和已试方法") }}
       </p>
-      <p v-if="s.kind === 'full' && policy === 'local' && s.afterChange">
+      <p v-if="s.kind === 'full' && policy === 'local' && s.afterChange && !restricted">
         {{ tr("可先运行相关测试，交付前再做完整验证。") }}
       </p>
       <button
