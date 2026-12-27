@@ -12,6 +12,7 @@ pub struct Session {
     number: u64,
     preview: Option<Preview>,
     temp_generation: u64,
+    checked: Option<(i64, PathBuf)>,
     batch: Option<batch::Batch>,
     revision: u64,
 }
@@ -112,6 +113,20 @@ pub(super) fn check(w: &tauri::WebviewWindow, d: &Desktop) -> bool {
     let j = d.job.lock().unwrap();
     !j.quitting && !j.paused && !j.draining() && j.grant.is_none() && !j.delegated()
 }
+fn pick_folder(window: &tauri::WebviewWindow, title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_parent(window)
+        .set_title(crate::language::text(title))
+        .pick_folder()
+}
+async fn pick(window: &tauri::WebviewWindow, title: &str) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_parent(window)
+        .set_title(crate::language::text(title))
+        .pick_folder()
+        .await
+        .map(|f| f.path().to_owned())
+}
 fn image() -> Result<Image, String> {
     worker_image().map_err(|_| "unverified worker".to_owned())
 }
@@ -188,22 +203,18 @@ pub async fn cleanup_probe(
     if !check(&window, &d) {
         return Err("busy".into());
     }
-    let Some(f) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title(crate::language::text("选择原扫描根目录核对隔离位置"))
-        .pick_folder()
-        .await
-    else {
+    d.cleanup.try_lock().map_err(|_| "busy")?.checked = None;
+    let Some(f) = pick(&window, "选择原扫描根目录核对隔离位置").await else {
         return Ok(None);
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = d.cleanup.try_lock().map_err(|_| "busy")?;
+        let mut session = d.cleanup.try_lock().map_err(|_| "busy")?;
         if !check(&window, &d) {
             return Err("busy".into());
         }
-        api::present(&d.dir, f.path(), id)
-            .map(Some)
-            .map_err(|_| "unavailable".into())
+        let found = api::present(&d.dir, &f, id).map_err(|_| "unavailable")?;
+        session.checked = Some((id, f));
+        Ok(Some(found))
     })
     .await
     .map_err(|_| "interrupted")?
@@ -228,24 +239,19 @@ pub async fn cleanup_pick(
         "remove" => "",
         _ => return Err("invalid".into()),
     };
-    let path = if title.is_empty() {
-        PathBuf::new()
-    } else {
-        let Some(f) = rfd::AsyncFileDialog::new()
-            .set_parent(&window)
-            .set_title(crate::language::text(title))
-            .pick_folder()
-            .await
-        else {
-            return Ok(None);
-        };
-        f.path().to_owned()
-    };
     tauri::async_runtime::spawn_blocking(move || {
         let mut s = d.cleanup.try_lock().map_err(|_| "busy")?;
-        if !check(&window, &d) {
-            return Err("busy".to_owned());
-        }
+        if !check(&window,&d) {return Err("busy".to_owned());}
+        // An earlier location check or a remembered choice supplies a hint only.
+        let (review, hint) = if action == "restore" {
+            let checked = s.checked.take().filter(|(key,_)| *key==id).map(|(_,path)|path);
+            let (row, path) = api::Recovery::review(&d.dir, id, checked).map_err(|_|"missing")?;
+            (Some(row), path)
+        } else {
+            (None, title.is_empty().then(PathBuf::new))
+        };
+        let Some(path) = hint.or_else(||pick_folder(&window,title)) else { return Ok(None); };
+        if !check(&window, &d) {return Err("busy".to_owned());}
         s.preview = None;
         if action == "preview" {
             let preview = Preview::inspect(&d.dir, &path, id).map_err(|_| "invalid root")?;
@@ -273,11 +279,10 @@ pub async fn cleanup_pick(
             ticket.confirmed(&image()?,||check(&window,&d)).map_err(|_|"not confirmed")?;
             return Ok(Some(List{free_delta:space.and_then(Space::delta),number:s.number,rows:vec![]}))
         }
-        let records = api::records(&d.dir).map_err(|_| "unavailable")?;
         let prompt = match action.as_str() {
             "remove" => format!(
                 "移除该规则或文件偏好？\n{}",
-                records
+                api::records(&d.dir).map_err(|_| "unavailable")?
                     .rules
                     .iter()
                     .find(|r| r.id == id)
@@ -287,16 +292,14 @@ pub async fn cleanup_pick(
             "restore" => format!(
                 "恢复到以下目录中的原位置？同名文件不会被覆盖。\n{}\n{}",
                 path.display(),
-                records
-                    .holds
-                    .iter()
-                    .find(|r| r.id == id)
-                    .ok_or("missing")?
-                    .relative
+                review.as_ref().ok_or("missing")?.relative
             ),
             _ => format!("{}，将更新该目录原有规则。\n{}", title, path.display()),
         };
-        if !confirm(&window, prompt) || !check(&window, &d) {
+        let approved = if review.is_some() {
+            confirm_action(&window, &prompt, "核对本机文件操作")
+        } else {confirm(&window,prompt)};
+        if !approved || !check(&window,&d) {
             if action == "restore" {
                 api::cancel_restore(&d.dir, id).map_err(|_| "audit")?;
             }
@@ -304,7 +307,7 @@ pub async fn cleanup_pick(
         }
         let result = match action.as_str() {
             "remove" => api::remove(&d.dir, id),
-            "restore" => api::restore(&d.dir, &path, id, &image()?),
+            "restore" => review.ok_or("missing")?.confirmed(&d.dir, &path, &image()?),
             _ => api::add(&d.dir, &path, &action),
         };
         result.map_err(|_| "rejected")?;
@@ -328,18 +331,13 @@ pub async fn file_preference(
     if !check(&window, &d) {
         return Err(());
     }
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title(crate::language::text("选择原扫描根目录以核对文件身份"))
-        .pick_folder()
-        .await
-    else {
+    let Some(folder) = pick(&window, "选择原扫描根目录以核对文件身份").await else {
         return Ok(false);
     };
     tauri::async_runtime::spawn_blocking(move||{
  let mut session=d.cleanup.try_lock().map_err(|_|())?;
  if !check(&window,&d){return Err(())}
- let changed=api::prefer(&d.dir,folder.path(),id,entry,&choice,|label,path|{
+ let changed=api::prefer(&d.dir,folder.as_path(),id,entry,&choice,|label,path|{
  check(&window,&d)&&confirm_action(&window,&format!("为以下路径设置「{label}」？生效期间不列入清理预览。可在清理规则中撤销。\n{}",path.display()),"确认文件偏好")&&check(&window,&d)
  }).map_err(|_|())?;
  if changed{session.preview=None}
@@ -455,18 +453,13 @@ pub async fn completed_estimate(
     if !check(&window, &d) {
         return Err("busy".into());
     }
-    let Some(root) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title(crate::language::text("选择已完工的单个 Git 工作树根目录"))
-        .pick_folder()
-        .await
-    else {
+    let Some(root) = pick(&window, "选择已完工的单个 Git 工作树根目录").await else {
         return Ok(None);
     };
     tauri::async_runtime::spawn_blocking(move||{
         let _lock=d.cleanup.try_lock().map_err(|_|"busy")?;
         if !check(&window,&d) {return Err("busy".to_owned())}
-        let selected=root.path();
+        let selected=root.as_path();
         if !confirm(&window, format!("确认此工作已结束，检查该目录中的共享占用、文件大小、依赖和缓存，以及当前账户默认安装位置的 pnpm 和 uv 文件是否存在（不运行工具），并在本机显示最多 50 个满 7 天且有对应源码的字节码相对路径？\n{}\n不会读取会话记录或清理文件。",selected.display())) {return Ok(None)}
         let scope=wumode_core::review::Selection::finished(selected,true).map_err(|_|"invalid selection")?;
         let mut result=scope.estimate(&d.dir,||check(&window,&d)).map_err(|_|"unavailable".to_owned())?;
@@ -495,22 +488,13 @@ fn inspect_checkout(
     if !live() {
         return Err("busy".to_owned());
     }
-    let Some(root) = rfd::FileDialog::new()
-        .set_parent(window)
-        .set_title(crate::language::text("选择已完工的工作树"))
-        .pick_folder()
-    else {
+    let Some(root) = pick_folder(window, "选择已完工的工作树") else {
         return Ok(None);
     };
     if !live() {
         return Ok(None);
     }
-    let Some(main) = rfd::FileDialog::new()
-        .set_parent(window)
-        .set_title(crate::language::text(
-            "选择对应主仓库，检查主仓库时请重复选择",
-        ))
-        .pick_folder()
+    let Some(main) = pick_folder(window, "选择对应主仓库，检查主仓库时请重复选择")
     else {
         return Ok(None);
     };
@@ -552,8 +536,8 @@ pub async fn local_delivery(
         let _lock=d.cleanup.try_lock().map_err(|_|"busy")?;
         let live=||check(&window,&d);
         if !live(){return Err("busy".to_owned())}
-        let Some(root)=rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("选择已完工的附加工作树")).pick_folder() else{return Ok(None)};
-        let Some(main)=rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("选择主仓库，以当前检出的分支为目标")).pick_folder() else{return Ok(None)};
+        let Some(root)=pick_folder(&window, "选择已完工的附加工作树") else{return Ok(None)};
+        let Some(main)=pick_folder(&window, "选择主仓库，以当前检出的分支为目标") else{return Ok(None)};
         let question=format!("只读检查本地 Git 登记、分支及提交对象？\n完工工作树 {}\n目标仓库 {}\n不联网，不执行 Git 或仓库脚本。",root.display(),main.display());
         if !live() || !confirm(&window, question){return Ok(None)}
         let scope=Selection::finished(&root,true).map_err(|_|"scope")?;
@@ -600,7 +584,7 @@ pub async fn completed_dependencies(
         let _lock=d.cleanup.try_lock().map_err(|_|"busy")?;
         let live=||check(&window,&d);
         if !live(){return Err("busy".to_owned())}
-        let Some(root)=rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("选择已完工的工作树根目录")).pick_folder() else{return Ok(None)};
+        let Some(root)=pick_folder(&window, "选择已完工的工作树根目录") else{return Ok(None)};
         let action=match compress{
             Some(true)=>"压缩", Some(false)=>"解压",None if preview=>"本地提交关系与依赖可恢复条件（仅限附加工作树，不作任何修改）",None if restore=>"恢复",None=>"暂存"
         };
@@ -610,11 +594,11 @@ pub async fn completed_dependencies(
         if !live() || !confirm(&window, intro) {return Ok(None)}
         let mut scope=Selection::finished(&root,true).map_err(|_|"scope")?;
         let repo=if std::fs::symlink_metadata(root.join(".git")).is_ok_and(|m|m.is_file()){
-            let Some(main)=rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("选择对应主仓库，核对 Git 登记、分支与锁")).pick_folder() else{return Ok(None)};
+            let Some(main)=pick_folder(&window, "选择对应主仓库，核对 Git 登记、分支与锁") else{return Ok(None)};
             Selection::finished(&main,true).map_err(|_|"repository")?
         }else{Selection::finished(&root,true).map_err(|_|"repository")?};
         if shared==Some(true){
-            let Some(cache)=rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("仅选择对应的包缓存目录")).pick_folder() else{return Ok(None)};
+            let Some(cache)=pick_folder(&window, "仅选择对应的包缓存目录") else{return Ok(None)};
             let question=format!("允许枚举此目录内的文件标识，核对只有两处链接的共享依赖？\n{}\n不会修改缓存。",cache.display());
             if !live() || !confirm(&window, question){return Ok(None)}
             scope=scope.with_dependency_store(&cache).map_err(|_|"store")?;
@@ -775,25 +759,20 @@ fn tree_action(
     let (root, main) = if let Some(paths) = pair {
         paths
     } else {
-        let Some(root) = rfd::FileDialog::new()
-            .set_parent(&window)
-            .set_title(crate::language::text(if restore {
+        let Some(root) = pick_folder(
+            &window,
+            if restore {
                 "选择暂存目录，若中断后仍在原位则选择原目录"
             } else {
                 "选择已完工且停止使用的受托工作树"
-            }))
-            .pick_folder()
-        else {
+            },
+        ) else {
             return Ok(None);
         };
         if !live() {
             return Ok(None);
         }
-        let Some(main) = rfd::FileDialog::new()
-            .set_parent(&window)
-            .set_title(crate::language::text("选择主仓库"))
-            .pick_folder()
-        else {
+        let Some(main) = pick_folder(&window, "选择主仓库") else {
             return Ok(None);
         };
         (root, main)
@@ -878,12 +857,7 @@ pub async fn weight_action(
     if !check(&window, &d) {
         return Err(());
     }
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title(crate::language::text("选择原内容扫描的独立模型目录"))
-        .pick_folder()
-        .await
-    else {
+    let Some(folder) = pick(&window, "选择原内容扫描的独立模型目录").await else {
         return Ok(false);
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -896,7 +870,7 @@ pub async fn weight_action(
         let worker = image().map_err(|_| ())?;
         let selected = api::weight::Target {
             dir: &d.dir,
-            root: folder.path(),
+            root: folder.as_path(),
             image: &worker,
             run: id,
             entry,
@@ -927,13 +901,7 @@ pub async fn space_preview(
     if !check(&window, &d) || path.is_empty() {
         return Err("busy");
     }
-    let Some(root) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title(crate::language::text(
-            "选择原内容扫描的根目录，核对所选项目",
-        ))
-        .pick_folder()
-        .await
+    let Some(root) = pick(&window, "选择原内容扫描的根目录，核对所选项目").await
     else {
         return Ok(None);
     };
@@ -942,7 +910,7 @@ pub async fn space_preview(
         if !check(&window, &d) {
             return Err("busy");
         }
-        let preview = Preview::inspect_scope(&d.dir, root.path(), id, Some((&path, folder)))
+        let preview = Preview::inspect_scope(&d.dir, root.as_path(), id, Some((&path, folder)))
             .map_err(|_| "scope")?;
         session.number += 1;
         let list = List {

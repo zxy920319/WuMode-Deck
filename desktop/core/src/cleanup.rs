@@ -730,19 +730,73 @@ pub(crate) fn rename(f: &File, dst: &Path) -> Result<()> {
     }
     Ok(())
 }
+#[derive(PartialEq)]
+pub struct Recovery {
+    id: i64,
+    pub relative: String,
+    scope: Vec<u8>,
+    token: String,
+    phase: String,
+    stamp: [u8; 32],
+    digest: [u8; 32],
+}
+impl Recovery {
+    fn read(c: &Connection, id: i64) -> Result<Self> {
+        let row = c.query_row(
+            "SELECT relative,scope,token,stamp,digest,phase FROM local_holds WHERE id=?
+             AND phase IN ('pending','held','returning','purging')",
+            [id],
+            |r| {
+                Ok(Self {
+                    id,
+                    relative: r.get(0)?,
+                    scope: r.get(1)?,
+                    token: r.get(2)?,
+                    stamp: r.get(3)?,
+                    digest: r.get(4)?,
+                    phase: r.get(5)?,
+                })
+            },
+        )?;
+        if row.token.len() != 32 || !row.token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("bad locator".into());
+        }
+        Ok(row)
+    }
+
+    pub fn review(
+        dir: &Path,
+        id: i64,
+        checked: Option<PathBuf>,
+    ) -> Result<(Self, Option<PathBuf>)> {
+        let c = database(dir)?;
+        let row = Self::read(&c, id)?;
+        let hint = checked.or_else(|| saved::matching_path(&c, &row.scope));
+        Ok((row, hint))
+    }
+
+    fn paths(&self, grant: &Grant) -> Result<(PathBuf, PathBuf)> {
+        if self.scope != grant.scope()? {
+            return Err("wrong root".into());
+        }
+        let path = leftovers::recovery_path(grant, &self.relative)?;
+        let folder =
+            crate::names::vault_hold_for_token(path.parent().ok_or("parent")?, &self.token);
+        Ok((path, folder))
+    }
+
+    pub fn confirmed(self, dir: &Path, root: &Path, image: &Image) -> Result<()> {
+        restore_checked(dir, root, self.id, image, Some(&self))
+    }
+}
+
 /// Check location only. Restoration separately verifies identity and content.
 pub fn present(dir: &Path, root: &Path, id: i64) -> Result<bool> {
     let grant = Grant::local(root, &[dir.to_owned()], true)?;
-    let (name, token): (String,String) = database(dir)?.query_row(
-        "SELECT relative,token FROM local_holds WHERE id=? AND scope=? AND phase IN ('pending','held','returning','purging')",
-        params![id, grant.scope()?], |r| Ok((r.get(0)?,r.get(1)?)))?;
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("bad locator".into());
-    }
-    let path = leftovers::recovery_path(&grant, &name)?;
-    let parent = path.parent().ok_or("parent")?;
-    let _pins = local_directory(parent)?;
-    let folder = crate::names::vault_hold_for_token(parent, &token);
+    let row = Recovery::read(&database(dir)?, id)?;
+    let (path, folder) = row.paths(&grant)?;
+    let _pins = local_directory(path.parent().ok_or("parent")?)?;
+    let token = row.token;
     let found = if folder.try_exists()? {
         let _hold = local_directory(&folder)?;
         match open(&folder.join(format!("{token}.hold")), false) {
@@ -758,39 +812,51 @@ pub fn present(dir: &Path, root: &Path, id: i64) -> Result<bool> {
 }
 
 pub fn restore(dir: &Path, root: &Path, id: i64, image: &Image) -> Result<()> {
-    audited(dir, format!("#{id}"), "restore", || {
-        restore_one(dir, root, id, image)
-    })
+    restore_checked(dir, root, id, image, None)
 }
-fn restore_one(dir: &Path, root: &Path, id: i64, image: &Image) -> Result<()> {
-    let grant = Grant::local(root, &[dir.to_owned()], true)?;
-    let c = database(dir)?;
-    let (name,stamp,digest,token):(String,[u8;32],[u8;32],String)=c.query_row("SELECT relative,stamp,digest,token FROM local_holds WHERE id=? AND scope=? AND phase IN ('pending','held','returning','purging')",params![id,grant.scope()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("bad locator".into());
-    }
-    let p = leftovers::recovery_path(&grant, &name)?;
-    let folder = crate::names::vault_hold_for_token(p.parent().ok_or("no parent")?, &token);
-    let _pins = local_directory(&folder)?;
-    crate::coordinator::Ledger::require_idle(dir, &_pins)?;
-    let src = folder.join(format!("{token}.hold"));
-    if src.try_exists()? {
-        let f = verified(image, &src, &name, stamp, digest)?;
-        if p.try_exists()? {
-            return Err("occupied".into());
+fn restore_checked(
+    dir: &Path,
+    root: &Path,
+    id: i64,
+    image: &Image,
+    expected: Option<&Recovery>,
+) -> Result<()> {
+    audited(dir, format!("#{id}"), "restore", || {
+        let grant = Grant::local(root, &[dir.to_owned()], true)?;
+        let c = database(dir)?;
+        let row = Recovery::read(&c, id)?;
+        if expected.is_some_and(|prior| prior != &row) {
+            return Err("changed".into());
         }
-        c.execute("UPDATE local_holds SET phase='returning' WHERE id=?", [id])?;
-        grant.check_root()?;
-        #[cfg(test)]
-        interruption(3);
-        rename(&f, &p)?;
-        #[cfg(test)]
-        interruption(4);
-    } else {
-        let _f = verified(image, &p, &name, stamp, digest)?;
-    }
-    c.execute("UPDATE local_holds SET phase='restored' WHERE id=?", [id])?;
-    Ok(())
+        let (p, folder) = row.paths(&grant)?;
+        let Recovery {
+            relative: name,
+            stamp,
+            digest,
+            token,
+            ..
+        } = row;
+        let _pins = local_directory(&folder)?;
+        crate::coordinator::Ledger::require_idle(dir, &_pins)?;
+        let src = folder.join(format!("{token}.hold"));
+        if src.try_exists()? {
+            let f = verified(image, &src, &name, stamp, digest)?;
+            if p.try_exists()? {
+                return Err("occupied".into());
+            }
+            c.execute("UPDATE local_holds SET phase='returning' WHERE id=?", [id])?;
+            grant.check_root()?;
+            #[cfg(test)]
+            interruption(3);
+            rename(&f, &p)?;
+            #[cfg(test)]
+            interruption(4);
+        } else {
+            let _f = verified(image, &p, &name, stamp, digest)?;
+        }
+        c.execute("UPDATE local_holds SET phase='restored' WHERE id=?", [id])?;
+        Ok(())
+    })
 }
 #[cfg(test)]
 fn interruption(point: u8) {
@@ -851,6 +917,56 @@ mod recovery_tests {
         assert!(records(&db)?.holds.is_empty());
         Ok(())
     }
+    #[test]
+    fn recovery_hints_never_authorize_or_replace_a_changed_target() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("state");
+        let root = tmp.path().join("files");
+        let other = tmp.path().join("other");
+        for dir in [&db, &root, &other] {
+            fs::create_dir(dir)?;
+        }
+        let path = root.join("sample.tmp");
+        fs::write(&path, b"known")?;
+        File::options().write(true).open(&path)?.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 86400),
+        )?;
+        let image = worker()?;
+        add(&db, &root, "allow")?;
+        let id = {
+            let grant = Grant::local(&root, std::slice::from_ref(&db), true)?;
+            let run = crate::scan(&db, &image, &grant, |_| {})?;
+            let preview = Preview::inspect(&db, &root, run.id)?;
+            preview.apply(&db, &image, &preview.rows[0])?
+        };
+        saved::remember(&db, &other)?;
+        let (row, hint) = Recovery::review(&db, id, None)?;
+        assert!(hint.is_none());
+        assert!(row.confirmed(&db, &other, &image).is_err());
+        let key = saved::remember(&db, &root)?;
+        crate::recover(&db)?;
+        let (row, hint) = Recovery::review(&db, id, None)?;
+        assert_eq!(fs::canonicalize(hint.unwrap())?, fs::canonicalize(&root)?);
+        assert!(present(&db, &root, id)?);
+        database(&db)?.execute(
+            "UPDATE local_holds SET relative='changed.tmp' WHERE id=?",
+            [id],
+        )?;
+        assert!(row.confirmed(&db, &root, &image).is_err());
+        assert!(!path.exists() && !root.join("changed.tmp").exists());
+        database(&db)?.execute(
+            "UPDATE local_holds SET relative='sample.tmp' WHERE id=?",
+            [id],
+        )?;
+        saved::forget(&db, key)?;
+        assert!(Recovery::review(&db, id, None)?.1.is_none());
+        let (row, hint) = Recovery::review(&db, id, Some(root.clone()))?;
+        row.confirmed(&db, &hint.unwrap(), &image)?;
+        assert_eq!(fs::read(path)?, b"known");
+        assert!(Recovery::review(&db, id, None).is_err());
+        Ok(())
+    }
+
     #[test]
     #[ignore = "child of six_interruption_boundaries"]
     fn stopped_host() -> Result<()> {
@@ -935,7 +1051,8 @@ mod recovery_tests {
                 assert_eq!(fs::read(&path)?, b"collision");
                 fs::remove_file(&path)?;
             }
-            restore(&dir, &root, held.id, &image)?;
+            let (row, hint) = Recovery::review(&dir, held.id, Some(root.clone()))?;
+            row.confirmed(&dir, &hint.unwrap(), &image)?;
             crate::recover(&dir)?;
             let after = records(&dir)?;
             assert!(after.holds.is_empty());

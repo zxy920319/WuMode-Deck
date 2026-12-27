@@ -54,18 +54,13 @@ fn label(path: &Path) -> Result<String> {
     }
     Ok(s.strip_prefix(r"\\?\").unwrap_or(s).to_owned())
 }
-fn rows(db: &Connection) -> Result<Vec<Choice>> {
+fn choices<T>(db: &Connection, map: impl Fn([u8; 16], Option<Record>) -> T) -> Result<Vec<T>> {
     let mut q = db.prepare("SELECT id,sealed FROM scan_choices ORDER BY rowid LIMIT ?")?;
     let choices = q
         .query_map([MAX_CHOICES + 1], |row| {
             let id = row.get(0)?;
             let sealed: Vec<u8> = row.get(1)?;
-            let item = decode(id, &sealed).ok();
-            Ok(Choice {
-                id,
-                label: item.as_ref().and_then(|r| label(&r.path).ok()),
-                category: item.and_then(|r| r.category),
-            })
+            Ok(map(id, decode(id, &sealed).ok()))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if choices.len() > MAX_CHOICES {
@@ -73,6 +68,26 @@ fn rows(db: &Connection) -> Result<Vec<Choice>> {
     }
     Ok(choices)
 }
+fn rows(db: &Connection) -> Result<Vec<Choice>> {
+    choices(db, |id, item| Choice {
+        id,
+        label: item.as_ref().and_then(|r| label(&r.path).ok()),
+        category: item.and_then(|r| r.category),
+    })
+}
+
+/// A location hint for a native confirmation. Do not visit any saved directory.
+pub(super) fn matching_path(db: &Connection, scope: &[u8]) -> Option<PathBuf> {
+    let mut matches = choices(db, |_, item| {
+        item.filter(|r| r.scope == scope).map(|r| r.path)
+    })
+    .ok()?
+    .into_iter()
+    .flatten();
+    let path = matches.next()?;
+    matches.next().is_none().then_some(path)
+}
+
 pub fn list(dir: &Path) -> Result<Vec<Choice>> {
     rows(&db(dir)?)
 }
@@ -139,12 +154,7 @@ fn insert_choice(
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case(&display))
     }) {
-        let sealed: Vec<u8> = tx.query_row(
-            "SELECT sealed FROM scan_choices WHERE id=?",
-            [old.id],
-            |r| r.get(0),
-        )?;
-        if decode(old.id, &sealed)?.scope != record.scope {
+        if read(tx, old.id)?.0.scope != record.scope {
             return Err("replaced choice".into());
         }
         return Ok(old.id);
@@ -167,22 +177,20 @@ fn insert_choice(
     Ok(id)
 }
 
-pub(crate) fn saved_scope(dir: &Path, id: [u8; 16]) -> Result<Vec<u8>> {
-    let sealed: Vec<u8> =
-        db(dir)?.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
-            row.get(0)
+fn read(conn: &Connection, id: [u8; 16]) -> Result<(Record, Vec<u8>)> {
+    let bytes: Vec<u8> =
+        conn.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |r| {
+            r.get(0)
         })?;
-    Ok(decode(id, &sealed)?.scope)
+    Ok((decode(id, &bytes)?, bytes))
+}
+pub(crate) fn saved_scope(dir: &Path, id: [u8; 16]) -> Result<Vec<u8>> {
+    Ok(read(&db(dir)?, id)?.0.scope)
 }
 
-/// Resolve a directory the native picker already remembered. This is only an
-/// input to fixed operations; the recorded choice grants no access by itself.
+/// A remembered directory grants no access by itself.
 pub fn path(dir: &Path, id: [u8; 16]) -> Result<PathBuf> {
-    let sealed: Vec<u8> =
-        db(dir)?.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
-            row.get(0)
-        })?;
-    Ok(decode(id, &sealed)?.path)
+    Ok(read(&db(dir)?, id)?.0.path)
 }
 
 pub fn forget(dir: &Path, id: [u8; 16]) -> Result<()> {
@@ -198,11 +206,7 @@ pub fn authorize(
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<Grant> {
     let conn = db(dir)?;
-    let sealed: Vec<u8> =
-        conn.query_row("SELECT sealed FROM scan_choices WHERE id=?", [id], |row| {
-            row.get(0)
-        })?;
-    let item = decode(id, &sealed)?;
+    let (item, sealed) = read(&conn, id)?;
     if !confirm(&label(&item.path)?) {
         return Err("not confirmed".into());
     }
