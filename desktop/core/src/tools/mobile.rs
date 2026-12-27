@@ -89,6 +89,7 @@ mod history;
 pub(crate) mod handoff;
 mod instances;
 mod transfer;
+mod project_merge;
 const CODEX_LIMIT: &str = "Codex 额度已耗尽，请在额度恢复后继续原任务。";
 #[cfg(test)]
 mod tests;
@@ -292,6 +293,9 @@ impl Binding {
     pub fn name(&self) -> &str {
         &self.remote
     }
+    pub(crate) fn target_branch(&self) -> &str {
+        &self.target
+    }
     pub fn bind(repo: PathBuf, origin: &str) -> std::result::Result<Self, &'static str> {
         let thread = id().map_err(|_| "client")?;
         crate::scan::local_directory(&repo).map_err(|_| "repository")?;
@@ -370,6 +374,8 @@ pub(crate) struct Offer {
     reply: Option<String>,
     #[serde(default)]
     delivery: bool,
+    #[serde(default, rename = "permitProjectMerge")]
+    permit_project_merge: bool,
     #[serde(default = "legacy_agent")]
     agent: String,
 }
@@ -830,7 +836,7 @@ impl Binding {
         }
         let db = crate::store::control(dir)?;
         let resuming = o.sequence > 0;
-        if o.transfer.is_some() && (resuming || o.reply.is_some()) {
+        if o.transfer.is_some() && (resuming || o.reply.is_some() || o.permit_project_merge) {
             return Err("invalid transfer".into());
         }
         let agent = o.agent()?;
@@ -854,6 +860,10 @@ impl Binding {
             if info["binding"] != serde_json::to_value(self)? {
                 return Err("binding changed".into());
             }
+        } else if o.delivery {
+            info["mergePermission"] = crate::model_settings::assistant::merge_permission(
+                dir, self, o.permit_project_merge,
+            )?;
         }
         info["binding"] = serde_json::to_value(self)?;
         if resuming && info["agent"] != agent {
@@ -1087,6 +1097,7 @@ impl Binding {
                 }
                 authorize()?;
                 info["branch"] = json!(branch);
+                info["mergeBase"] = json!(base);
                 info["checkout"] = json!(tree.path());
                 info["tree"] = tree.checkpoint();
                 if o.transfer.is_some() {
@@ -1171,10 +1182,11 @@ impl Binding {
                 Ok(())
             };
             let publish = |info: &mut Value| -> Result<()> {
-                stage.set("核对交付与草稿 PR");
+                stage.set("核对交付与 PR");
                 emit("publishing", Some(e))?;
                 tree.check(&active)?;
-                let saved = info.clone();
+                let mut saved = info.clone();
+                saved["openForReview"] = json!(project_merge::enabled(dir, self, info)?);
                 let packet = delivery::draft(
                     self,
                     &tree,
@@ -1191,10 +1203,17 @@ impl Binding {
                     },
                     &active,
                 )?;
-                info["summary"] = json!(format!(
-                    "已创建草稿 {}，请在 GitHub 审核并合并，电脑将核验关票。",
-                    packet["url"].as_str().unwrap_or_default()
-                ));
+                let url = field(&packet, "url")?;
+                info["summary"] = if packet["conditional"] == true {
+                    stage.set("待审核和检查，通过后按项目策略合并");
+                    json!(format!("已创建 {url}，受保护目标分支审核和检查通过后可自动合并。"))
+                } else if info["mergePermission"]["draftOnly"] == true {
+                    stage.set("仅创建草稿 PR");
+                    json!(format!("仅创建草稿 {url}，请自行处理合并和关票。"))
+                } else {
+                    stage.set("待人工审核与合并");
+                    json!(format!("已创建草稿 {url}，请在 GitHub 审核并合并，电脑将核验关票。"))
+                };
                 info["packet"] = packet;
                 db.execute(
                     "UPDATE mobile_runs SET phase='merge',result=? WHERE request=?",
@@ -1524,7 +1543,7 @@ impl Binding {
         }
         info["sequence"] = receipt["sequence"].clone();
         info["unsent"] = receipt.clone();
-        let local = if info["packet"].is_object() {
+        let local = if info["packet"].is_object() && info["mergePermission"]["draftOnly"] != true {
             "merge"
         } else {
             phase

@@ -575,6 +575,7 @@ mod tests {
                 version: 1,
                 sequence: 0,
                 reply: None,
+                permit_project_merge: false,
                 delivery: false,
                 agent: "codex".into(),
             };
@@ -691,6 +692,7 @@ mod tests {
                 version: 1,
                 sequence: 0,
                 reply: None,
+                permit_project_merge: false,
                 delivery: false,
                 agent: "codex".into(),
             };

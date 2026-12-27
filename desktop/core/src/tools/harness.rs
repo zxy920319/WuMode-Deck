@@ -5,6 +5,7 @@ use super::{
     process::{Output, Run, environment},
 };
 use crate::Result;
+use crate::worktrees::patrol::review::workspace::appdata::agent_temp::TurnTemp;
 use std::time::Duration;
 
 /// Extract exactly one JSON object from a final agent answer.
@@ -392,7 +393,7 @@ pub(super) fn checkout_turn(
     record: impl FnOnce(wumode_file_worker::Launch) -> Result<()>,
     live: impl Fn() -> bool,
 ) -> Result<(String, String)> {
-    let temp = tempfile::tempdir()?;
+    let temp = TurnTemp::new()?;
     let mut env = environment(&super::package::profile()?)?;
     for k in ["TMP", "TEMP"] {
         env.insert(k.into(), temp.path().to_str().ok_or("invalid temp")?.into());
@@ -601,6 +602,7 @@ pub(super) fn dsh_turn(
         return Err("invalid session".into());
     }
     let temp = tempfile::tempdir()?;
+    let scratch = TurnTemp::new()?;
     let patch = native::write_overlay();
     let path = temp.path().join("dsh-write.yml");
     std::fs::write(&path, &patch)?;
@@ -629,7 +631,7 @@ pub(super) fn dsh_turn(
     args.push("-");
     let mut env = environment(&super::package::profile()?)?;
     for k in ["TMP", "TEMP"] {
-        env.insert(k.into(), temp.path().to_str().ok_or("invalid temp")?.into());
+        env.insert(k.into(), scratch.path().to_str().ok_or("invalid temp")?.into());
     }
     env.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
     for key in [
@@ -906,7 +908,7 @@ pub(super) fn agy_turn(
     if session.is_some_and(|s| !agy_uuid(s)) {
         return Err("invalid session".into());
     }
-    let temp = tempfile::tempdir()?;
+    let temp = TurnTemp::new()?;
     let mut args = vec![
         "--input-format",
         "stream-json",
@@ -1176,7 +1178,8 @@ pub(super) fn grok_turn(
         owned.extend(["--resume".to_owned(), session.to_owned()]);
     }
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let env = grok_env(temp.path())?;
+    let scratch = TurnTemp::new()?;
+    let env = grok_env(scratch.path())?;
     let result = Run {
         single_process: false,
         image: package.executable(),
