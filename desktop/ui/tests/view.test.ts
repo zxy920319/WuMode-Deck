@@ -2196,18 +2196,26 @@ it("keeps patrol visible in saved folders and only enables it with usable folder
 });
 
 it.each([
+  ["waiting", false, "等待前台扫描结束"],
+  ["complete", false, "旧索引整理完成"],
   ["running", false, "正在后台整理旧盘点索引"],
   ["running", true, "旧索引整理已暂停"],
   ["deferred", false, "下次启动时会重试"],
 ] as const)("shows non-blocking inventory maintenance %s (paused=%s)", async (phase, paused, text) => {
   mock.mockImplementation(async op => {
-    if (op === "snapshot") return { ...init, inventory_maintenance: phase, paused };
+    if (op === "snapshot") return { ...init, inventory_maintenance: phase, maintenance_batches: 7, paused };
     if (op === "scans") return [];
   });
   const view = mount(App);
   try {
     await flushPromises();
     expect(view.get(".inventory-reminders [role=status]").text()).toContain(text);
+    expect(view.get(".inventory-reminders").text()).toContain("已处理 7 批");
+    expect(view.get(".inventory-reminders").text()).not.toContain("%");
+    if (phase === "complete") {
+      await view.get(".inventory-reminders button").trigger("click");
+      expect(view.text()).not.toContain(text);
+    }
     expect(view.find('[role="dialog"]').exists()).toBe(false);
     if (!paused) {
       const scan = view.findAll("button").find(b => b.text().includes("选目录并扫描一次"));

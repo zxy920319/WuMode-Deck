@@ -198,3 +198,7 @@ v1 查询携带 requestId、operationId（既有执行 ID）、expectedRevision�
 - `connection` 为 online 时，读 `last_verified` 中的 access、access_pending、action、checked_at 和 expires_at。时间单位为 Unix 秒。workspace 与 legacy 分别代表已开通和沿用旧范围。occupied、continuable、owner_required、denied 和 unsupported 只说明操作条件。
 - offline 时，last_verified 最多保留本进程同一目标的历史值，不能用于放行。credential_inactive 要到 Hub 核对，当前 CLI 不区分撤销、过期和会话失效。仅可信明确结论或实际到期可显示 revoked 或 expired。client_unavailable 表示缺少受信 Client，保留无 Client 的本机能力。其余缺失、身份不匹配或未核实的结果不可推断授权。
 - 切换目标或失效后丢弃旧结果。generation 只在本进程内递增，UI 仍须忽略已切换页面或旧请求的响应。此查询不改绑定，不执行同步、配对、领取、接续或任何业务操作。
+
+### 总览布局
+
+向本机服务提交 `{"action":"workspace_layout","epoch":123}` 读取当前 Windows 用户的布局。使用实际服务代次。修改时在同一请求的 `update` 中传回读取到的 `revision` 和完整 `panels` 数组。每项只允许 `id`、`hidden` 和 `wide`，按数组次序显示。冲突后重读。恢复默认时依次排列 journal、decisions、sessions、pulls、trees，将两个开关都设为 false。布局不授予数据访问权，也不写已读标记。

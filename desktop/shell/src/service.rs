@@ -70,6 +70,16 @@ pub(super) fn local_frame(d: &Desktop, frame: &[u8]) -> Reply {
         }
         return reply;
     }
+    {
+        let mut j=d.job.lock().unwrap();
+        if let Some(update)=j.service.layout_query(frame) {
+            let mut reply=call(&mut j,br#"{"action":"capabilities"}"#);
+            if j.paused || j.quitting {reply.code="denied";}
+            else if let Ok(value)=wumode_core::overview::layout::access(&d.dir, update){reply.workspace=Some(value)}
+            else {reply.code="conflict";}
+            return reply;
+        }
+    }
     let meter = d.job.lock().unwrap().service.meter_query(frame);
     if let Some(q) = meter {
         let result = crate::meter::local(d, &q);
@@ -158,6 +168,14 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
         serde_json::from_slice::<serde_json::Value>(&out).unwrap()
     };
     let epoch = local_frame(&d, br#"{"action":"start"}"#).epoch;
+    let layout = request("workspace_layout", epoch);
+    let mut update = layout["workspace"].clone();
+    assert_eq!(update["panels"].as_array().unwrap().len(), 5);
+    update["panels"][0]["hidden"] = true.into();
+    let edit = serde_json::json!({"action":"workspace_layout","epoch":epoch,"update":update});
+    assert_eq!(local_frame(&d, edit.to_string().as_bytes()).code,"ok");
+    assert_eq!(request("workspace_layout", epoch)["workspace"]["panels"][0]["hidden"],true);
+    assert!(request("workspace_layout", epoch+1)["workspace"].is_null());
     let v = request("workspace_trees", epoch);
     assert_eq!(v["code"], "ok");
     assert_eq!(v["workspace"]["items"], serde_json::json!([]));

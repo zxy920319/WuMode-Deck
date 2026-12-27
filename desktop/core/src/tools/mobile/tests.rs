@@ -135,12 +135,14 @@ fn run_flow(ask: bool, clarify: bool) -> Result<()> {
         "First turn create alpha.txt containing APPLE, then stop and respond only with JSON state continue and a short summary. Do NOT create the second file in the first turn. Only after the user continues, create beta.txt containing PEAR and return JSON state done and a short summary."
     };
     let offer = || Offer {
+        transfer: None,
         request: request.clone(),
         ticket: ticket.clone(),
         snapshot: snapshot.clone(),
         version: 1,
         sequence: 0,
         reply: None,
+        permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
     };
@@ -259,12 +261,14 @@ fn run_flow(ask: bool, clarify: bool) -> Result<()> {
 fn mobile_receipt_survives_reopen() -> Result<()> {
     let state = tempfile::tempdir()?;
     let o = Offer {
+        transfer: None,
         request: id()?,
         ticket: id()?,
         snapshot: id()?,
         version: 2,
         sequence: 0,
         reply: None,
+        permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
     };
@@ -323,12 +327,14 @@ fn mobile_stops_on_blocker_or_stall() -> Result<()> {
 #[test]
 fn mobile_selects_codex_dsh_agy_grok_and_codebuddy() {
     let offer = |agent: &str| Offer {
+        transfer: None,
         request: "r".into(),
         ticket: "t".into(),
         snapshot: "s".into(),
         version: 1,
         sequence: 0,
         reply: None,
+        permit_project_merge: false,
         delivery: false,
         agent: agent.into(),
     };
@@ -354,12 +360,14 @@ fn mobile_rejects_stale_and_unauthorized_before_claim() -> Result<()> {
         project: id()?,
     };
     let o = || Offer {
+        transfer: None,
         request: id().unwrap(),
         ticket: "00000000-0000-0000-0000-000000000001".into(),
         snapshot: "00000000-0000-0000-0000-000000000002".into(),
         version: 1,
         sequence: 0,
         reply: None,
+        permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
     };
@@ -476,12 +484,14 @@ fn durable_question_replays_only_unacknowledged_progress() -> Result<()> {
         authorization: None,
     };
     let mut o = Offer {
+        transfer: None,
         ticket: id()?,
         request: id()?,
         snapshot: id()?,
         sequence: 4,
         version: 1,
         reply: Some("keep".into()),
+        permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
     };

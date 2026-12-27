@@ -20,11 +20,93 @@ use std::sync::{
 struct Link {
     #[serde(default)]
     development: Option<Binding>,
+    #[serde(default)]
+    merge_policy: MergePolicy,
     origin: String,
     root: String,
     device: String,
     token: String,
 }
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MergeMode {
+    Draft,
+    #[default]
+    Manual,
+    Conditional,
+}
+
+// Bound to this encrypted development grant. A new revision invalidates all
+// pending automatic merges, including when a policy is disabled and re-enabled.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct MergePolicy {
+    mode: MergeMode,
+    revision: String,
+}
+
+pub(crate) fn merge_permission(dir: &Path, binding: &Binding, permit: bool) -> Result<Value> {
+    let Some(link) = load(dir)? else {
+        return Ok(Value::Null);
+    };
+    if link.development.as_ref() != Some(binding) || !binding.allow_delivery {
+        return Ok(Value::Null);
+    }
+    let policy = link.merge_policy;
+    Ok(match policy.mode {
+        MergeMode::Draft => json!({"draftOnly":true}),
+        MergeMode::Conditional if permit && !policy.revision.is_empty() => {
+            json!({"revision":policy.revision})
+        }
+        _ => Value::Null,
+    })
+}
+
+pub fn change_merge_policy(
+    dir: &Path,
+    device: &str,
+    repository: &str,
+    revision: &str,
+    mode: &str,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Result<()> {
+    let c = db(dir)?;
+    let raw: Vec<u8> = c.query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |r| {
+        r.get(0)
+    })?;
+    let mut link: Link = serde_json::from_slice(&local_data(entropy(), &raw, false)?)?;
+    let b = link.development.as_ref().ok_or("no development binding")?;
+    if link.device != device
+        || b.name() != repository
+        || !b.allow_delivery
+        || link.merge_policy.revision != revision
+    {
+        return Err("binding changed".into());
+    }
+    let mode = match mode {
+        "draft" => MergeMode::Draft,
+        "manual" => MergeMode::Manual,
+        "conditional" => MergeMode::Conditional,
+        _ => return Err("unsupported policy".into()),
+    };
+    if mode == MergeMode::Conditional && !confirm(&format!("{} → {}", b.name(), b.target_branch()))
+    {
+        return Ok(());
+    }
+    link.merge_policy = MergePolicy {
+        mode,
+        revision: id()?,
+    };
+    let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
+    if c.execute(
+        "UPDATE assistant_link SET sealed=? WHERE id=1 AND sealed=?",
+        [sealed, raw],
+    )? != 1
+    {
+        return Err("binding changed".into());
+    }
+    Ok(())
+}
+
 use crate::monitor::mqtt::{self, Broker};
 struct Heartbeat {
     development_project: Option<String>,
@@ -213,6 +295,48 @@ fn read_instances(dir: &Path, refresh: bool, overview: bool) -> Result<Value> {
 }
 
 #[test]
+fn merge_policy_binds_consent_to_the_project_and_revision() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let device = id()?;
+    let project = id()?;
+    let repo = "https://github.com/example/demo.git";
+    let link = json!({"origin":"https://example.invalid","root":project,"device":device,"token":"fixture",
+        "development":{"project":project,"device":id()?,"grant":id()?,"repo":"test",
+            "remote":repo,"target":"main","github":42,"allow_delivery":true}});
+    let binding: Binding = serde_json::from_value(link["development"].clone())?;
+    let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
+    db(dir)?.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+    assert_eq!(settings(dir, None, None)?["mergeMode"], "manual");
+    assert!(merge_permission(dir, &binding, true)?.is_null());
+    change_merge_policy(dir, &device, repo, "", "conditional", |_| false)?;
+    assert!(merge_permission(dir, &binding, true)?.is_null());
+    assert!(
+        change_merge_policy(dir, &device, "different", "", "conditional", |_| panic!()).is_err()
+    );
+    change_merge_policy(dir, &device, repo, "", "conditional", |s| s.contains(repo))?;
+    assert!(merge_permission(dir, &binding, false)?.is_null());
+    let old = merge_permission(dir, &binding, true)?;
+    let version = old["revision"].as_str().unwrap();
+    assert!(change_merge_policy(dir, &device, repo, "", "manual", |_| panic!()).is_err());
+    change_merge_policy(dir, &device, repo, version, "draft", |_| panic!())?;
+    assert_eq!(merge_permission(dir, &binding, true)?["draftOnly"], true);
+    let now = settings(dir, None, None)?;
+    change_merge_policy(
+        dir,
+        &device,
+        repo,
+        now["mergeRevision"].as_str().unwrap(),
+        "conditional",
+        |_| true,
+    )?;
+    assert_ne!(merge_permission(dir, &binding, true)?, old);
+    development(dir, &device, None, "", |_| panic!())?;
+    assert!(merge_permission(dir, &binding, true)?.is_null());
+    Ok(())
+}
+
+#[test]
 fn instances_hide_everything_after_local_revocation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path();
@@ -279,6 +403,10 @@ pub fn development(
             Some(b)
         }
     };
+    link.merge_policy = MergePolicy {
+        revision: id().map_err(|_| "storage")?,
+        ..Default::default()
+    };
     let body = serde_json::to_vec(&link).map_err(|_| "storage")?;
     let sealed = local_data(entropy(), &body, true).map_err(|_| "storage")?;
     if c.execute(
@@ -313,6 +441,7 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
         let (origin, root) = target(&input)?;
         let link = Link {
             development: None,
+            merge_policy: MergePolicy::default(),
             origin,
             root,
             device: id()?,
@@ -348,6 +477,7 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
         json!({"monitor":recent.is_some_and(|v|v.monitor.is_some() && v.failure.is_none()),"device":l.device,"origin":l.origin,"projects":count,"model":model,"phase":phase,
  "reviewProblem":recent.and_then(|v| v.review_problem),
  "development":l.development.as_ref().map(Binding::name),"developmentAgent":l.development.as_ref().map(Binding::approved),
+ "mergeMode":l.merge_policy.mode,"mergeRevision":l.merge_policy.revision,
  "code":format!("{} {} {}",&check[..4],&check[4..8],&check[8..12]),
  "link":format!("{}/app/#board?project={}&assistant={}.{}.workspace",l.origin,l.root,l.device,fp)}),
     )
@@ -479,9 +609,10 @@ impl Receiver {
                 };
                 (
                     "register",
-                    json!({"generation":v["generation"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}}),
+                    json!({"generation":v["generation"],"transferVersion":v["transferVersion"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}}),
                 )
             };
+            let transfer = data.as_object_mut().ok_or("lease")?.remove("transferVersion") == Some(json!(1));
             data["provider"] = json!(provider);
             let binding = l
                 .development
@@ -498,6 +629,9 @@ impl Receiver {
                     json!(binding.iter().map(|b| b.approved()).collect::<Vec<_>>())
             }
             if let Some(b) = binding {
+                if transfer {
+                    data["transferClient"] = json!(b.transfer_client());
+                }
                 data["delivery"] = json!(b.allow_delivery);
                 data["computer"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
             }
@@ -521,6 +655,9 @@ impl Receiver {
                 count += 1;
                 let lease = json!({"leaseId":v["leaseId"],"generation":v["generation"]});
                 let mut renewal = lease.clone();
+                if transfer {
+                    renewal["transferVersion"] = json!(1);
+                }
                 renewal["version"] = json!(version);
                 if supports {
                     renewal["automationVersion"] = json!(1);
@@ -571,6 +708,9 @@ impl Receiver {
                                 true
                             };
                             let progress = |mut data: Value| {
+                                if !transfer && let Some(result) = data["result"].as_object_mut() {
+                                    result.remove("checkpoint");
+                                }
                                 if !active() {
                                     return Err("withdrawn".into());
                                 }

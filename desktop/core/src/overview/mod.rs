@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 pub mod pulls;
+pub mod layout;
 pub mod sessions;
 pub mod trees;
 pub mod decisions;

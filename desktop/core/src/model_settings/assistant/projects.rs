@@ -347,6 +347,7 @@ mod tests {
             root: id()?,
             token: "hidden".into(),
             development: None,
+            merge_policy: Default::default(),
         };
         let tmp = tempfile::tempdir()?;
         let k = key(&link, "p", &r);

@@ -361,3 +361,17 @@ it("keeps wire categories and custom issue names when editing in English", async
     expect(asked()).toContainEqual({ action: "correct", id: "a", session, version: 1, category: "修复", issue: "权限修复" });
   } finally { v.unmount(); setLanguage("zh-CN"); }
 });
+
+it("drills from the chosen local cache bucket to its comparable responses",async()=>{
+  const b={date:"2026-W01",ids:["a","b"],covered:["b"],input:100,cached:80,uncached:20,rate:80};
+  api(q=>q.action==="cache_trend"?{summary:b,groups:[b],opening:0,missingTime:0,unknown:1}:q.action==="read"?report:[]);
+  const v=open(); await flushPromises();
+  const panel=v.get(".tm-trend"); (panel.element as HTMLDetailsElement).open=true;
+  await panel.trigger("toggle");await flushPromises();
+  await panel.get("select").setValue("week");await flushPromises();
+  expect(panel.text()).toContain("80%");
+  await button(v,"可比响应").trigger("click");
+  expect(v.findAll(".tm-row")).toHaveLength(1);
+  expect(v.get(".tm-row").text()).toContain("测试范围");
+  v.unmount();
+});

@@ -34,6 +34,7 @@ const ON: &[&str] = &[
     "instances",
     "instances_refresh",
     "workspace_trees",
+    "workspace_layout",
     "workspace_sessions",
     "workspace_hub",
     "workspace_access",
@@ -95,6 +96,14 @@ impl Service {
     }
     /// Sensitive local operations use a separate strict envelope. Never extend
     /// the generic request shape to accept a path or model configuration.
+    pub fn layout_query(&self,raw:&[u8])->Option<Option<crate::overview::layout::Update>>{
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Frame { action:String, epoch:u64, update:Option<crate::overview::layout::Update> }
+        if !self.online || raw.len()>4096 {return None}
+        let f:Frame=serde_json::from_slice(raw).ok()?;
+        (f.action=="workspace_layout" && f.epoch==self.epoch).then_some(f.update)
+    }
     pub fn meter_query(&self, raw: &[u8]) -> Option<serde_json::Value> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
