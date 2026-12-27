@@ -6,6 +6,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 static ORIGIN: OnceLock<String> = OnceLock::new();
+pub(crate) fn set_loopback(origin: &str) {
+    assert!(origin.starts_with("https://127.0.0.1:"));
+    ORIGIN.set(origin.to_owned()).unwrap();
+}
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn enabled(origin: &str) -> bool {
     ORIGIN.get().is_some_and(|s| s == origin)

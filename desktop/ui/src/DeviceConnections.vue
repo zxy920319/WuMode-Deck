@@ -14,6 +14,7 @@ import {
 import DeviceArt from "./DeviceArt.vue";
 import AssistantLink from "./AssistantLink.vue";
 import HubProjectPicker from "./HubProjectPicker.vue";
+import HubRelocation from "./HubRelocation.vue";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 
 const props = defineProps<{
@@ -251,6 +252,12 @@ defineExpose({ sync });
       >
         <RefreshCw aria-hidden="true" />{{ tr('刷新列表 ') }}</button>
     </div>
+    <HubRelocation
+      :disabled="!!paused || pairing"
+      @pair="connectHub"
+      @advanced="emit('advanced')"
+      @refresh="emit('refresh'); sync()"
+    />
     <HubProjectPicker
       v-if="props.check"
       ref="picker"

@@ -62,6 +62,10 @@ pub async fn pair_hub(
         PAIRING
             .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
             .map_err(|_| "busy")?;
+        if d.candidates.try_lock().is_err() {
+            PAIRING.store(0, Ordering::SeqCst);
+            return Err("busy");
+        }
         let result = onboarding::pair(
             &origin,
             |challenge| {
@@ -241,10 +245,12 @@ fn execute(
                 .find(|p| previous.as_ref().is_some_and(|old| old.same(p)))
             {
                 row.name = Some(row.verify(&thread, false)?);
+                let _ = onboarding::relocation::observed(&d.dir, row);
                 selected = Some(row.clone());
             } else if previous.is_none() && projects.len() == 1 {
                 let p = &mut projects[0];
                 p.name = Some(p.verify(&thread, false)?);
+                let _ = onboarding::relocation::observed(&d.dir, p);
                 selected = Some(p.clone())
             }
             // Labels are only hints. Recheck the selected route before use.
@@ -285,6 +291,7 @@ fn execute(
             let mut p = get(revision, index)?;
             p.name = Some(p.verify(&thread, false)?);
             ready(&d, &window)?;
+            let _ = onboarding::relocation::observed(&d.dir, &p);
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.project_catalog.get(revision, index)?;
             j.workspace_access.invalidate();
@@ -369,6 +376,67 @@ fn execute(
             Ok(j.project_catalog.publish())
         }
     }
+}
+
+use onboarding::relocation;
+use serde_json::{Value, json};
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MoveRequest {
+    Routes,
+    Health {
+        key: String,
+    },
+    Run {
+        key: String,
+        action: relocation::Action,
+    },
+}
+
+#[tauri::command]
+pub async fn hub_relocation(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    request: MoveRequest,
+) -> onboarding::Result<Value> {
+    let d = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ready(&d, &window)?;
+        let (key, action) = match request {
+            MoveRequest::Routes => return Ok(json!(relocation::routes(&d.dir)?)),
+            MoveRequest::Health { key } => return relocation::health(&d.dir, &key),
+            MoveRequest::Run { key, action } => (key, action),
+        };
+        let _lock = d.candidates.try_lock().map_err(|_| "busy")?;
+        let can_change = || {
+            ready(&d, &window).is_ok()
+                && PAIRING.load(Ordering::SeqCst) == 0
+                && d.job.lock().is_ok_and(|j| !j.pending_work())
+        };
+        if !can_change() {
+            return Err("busy");
+        }
+        let outcome = relocation::run(&d.dir, &key, action, |prompt| {
+            can_change() && cleanup::confirm_action(&window, prompt, "WuMode Hub") && can_change()
+        })?;
+        if let Some(old) = outcome.moved {
+            let mut j = d.job.lock().map_err(|_| "unavailable")?;
+            j.workspace_access.invalidate();
+            let c = &mut j.project_catalog;
+            c.projects.retain(|p| !old.same(p));
+            if c.selected.as_ref().is_some_and(|p| old.same(p)) {
+                c.selected = outcome.refreshed.clone();
+            }
+            if let Some(row) = outcome.refreshed {
+                c.projects.push(row);
+            }
+            c.revision += 1;
+        }
+        Ok(outcome.view)
+    })
+    .await
+    .map_err(|_| "unavailable")?
 }
 
 #[cfg(test)]
