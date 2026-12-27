@@ -20,6 +20,9 @@ it("retains CRLF, editing the preview invalidates approval, never writes automat
       history: [],
     });
   const v = mount(Editor);
+  expect(v.find("[data-inspect]").exists()).toBe(true);
+  expect(v.find("[data-journals]").exists()).toBe(true);
+  expect(v.find("[data-apply], textarea").exists()).toBe(false);
   expect(call).not.toHaveBeenCalled();
   await v.get("[data-inspect]").trigger("click");
   await flushPromises();
