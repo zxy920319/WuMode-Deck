@@ -42,6 +42,10 @@ const labels: Record<string, string> = {
 };
 const operation = ref("manual"),
   tool = ref("codex");
+type Difference = {kind:string; instance:string; check:string; previous:string|null;current:string|null;changed:boolean|null;at:number;baseline:number|null};
+const dimensions: Record<string,string> = {version:"已核验版本",path:"PATH 候选顺序",skill:"Skill",mcp:"MCP",plugin:"插件",hook:"Hook 配置",cursor:"Cursor",events:"实例事件"};
+const inventory=ref<Record<string,boolean|null>>({});
+const stamp=(at:number)=>new Date(at*1000).toLocaleString(language());
 type Snapshot = {
   task?: {
     state: string;
@@ -63,6 +67,7 @@ type Snapshot = {
     checks: Check[];
     instances: { instance: string; state: string }[];
     cursorPlan?: string;
+    differences?: Difference[];
   };
   state: string;
   projects?: string[];
@@ -112,7 +117,8 @@ onBeforeUnmount(() => {
   forget();
   document.removeEventListener("visibilitychange", hide);
 });
-function resetCheck() {
+function resetCheck(keep = false) {
+  if(keep!==true) inventory.value={};
   if (data.value)
     data.value = { ...data.value, readiness: undefined, task: undefined };
 }
@@ -120,6 +126,7 @@ async function read(mode = "list", choice?: string) {
   const previous = data.value;
   const target = mode === "task" || mode === "open";
   if (mode === "list" || mode === "summary") {
+    inventory.value={};
     ticket.value = "";
     operation.value = "manual";
   }
@@ -138,7 +145,7 @@ async function read(mode = "list", choice?: string) {
         task: target ? ticket.value.trim().toUpperCase() : null,
         check:
           mode === "check" || target
-            ? { operation: operation.value, tool: tool.value }
+            ? { operation: operation.value, tool: tool.value, ...(mode==="check" && Object.keys(inventory.value).length ? {inventory: inventory.value} : {}) }
             : null,
       },
       pick: mode === "pick",
@@ -228,13 +235,13 @@ async function read(mode = "list", choice?: string) {
         <select
           :aria-label="tr('要检查的操作')"
           v-model="operation"
-          @change="resetCheck"
+          @change="resetCheck()"
         >
           <option value="manual">{{ tr('手动接入') }}</option>
           <option value="development">{{ tr('受管开发') }}</option>
           <option value="hook">{{ tr('Hook 接入') }}</option>
         </select>
-        <select :aria-label="tr('检查工具')" v-model="tool" @change="resetCheck">
+        <select :aria-label="tr('检查工具')" v-model="tool" @change="resetCheck()">
           <option
             v-for="(label, id) in {
               codex: 'Codex',
@@ -255,6 +262,16 @@ async function read(mode = "list", choice?: string) {
           {{ data.readiness ? tr('重新检查') : tr('检查本机') }}
         </button>
       </div>
+      <details>
+        <summary>{{tr('补充已核实的配置状态')}}</summary>
+        <p>{{tr('只记录本项目当前工具的手动观察，不读取配置。未选择即未知。')}}</p>
+        <label v-for="k in ['skill','mcp','plugin','hook']" :key="k">
+          {{ tr(dimensions[k]) }}
+          <select :value="inventory[k] ?? null" @change="inventory[k]=($event.target as HTMLSelectElement).selectedIndex===0?null:($event.target as HTMLSelectElement).selectedIndex===1;resetCheck(true)">
+            <option :value="null">{{tr('未知')}}</option><option :value="true">{{tr('启用')}}</option><option :value="false">{{tr('缺少或禁用')}}</option>
+          </select>
+        </label>
+      </details>
       <template v-if="operation !== 'hook'">
         <label
           >{{ tr('原工单号 ') }}<input
@@ -263,7 +280,7 @@ async function read(mode = "list", choice?: string) {
             maxlength="64"
             autocomplete="off"
             :placeholder="tr('如 WI-031')"
-            @input="resetCheck"
+            @input="resetCheck(true)"
           />
         </label>
         <p>
@@ -319,6 +336,17 @@ async function read(mode = "list", choice?: string) {
             >
           </p>
           <p v-for="r in data.readiness.instances" :key="r.instance">{{ tr(' 实例 {0} · {1}', r.instance, displayMessage(states[r.state])) }}
+          </p>
+        </details>
+        <details v-if="data.readiness.differences?.length">
+          <summary>{{tr('本次打开以来的环境变化')}} · {{data.readiness.differences.filter(d=>d.changed).length}}</summary>
+          <p>{{tr('对照上次成功观察。PATH 只比较本机候选目标，配置由你核实。变化不证明故障原因。')}}</p>
+          <p v-for="d in data.readiness.differences" :key="d.kind+d.instance">
+            <b>{{tool}} · {{tr(dimensions[d.kind])}} {{d.instance}}</b>
+            {{d.baseline ? stamp(d.baseline)+' '+tr(d.previous || '未知') : tr('尚无对照')}} → {{tr(d.current || '未验证')}} · {{stamp(d.at)}}
+            <strong v-if="d.changed"> · {{ tr('已变化') }}</strong>
+            <small>{{displayMessage(labels[d.check])}} · {{ d.check==='HOOK_WORKING' ? tr('Hook 接入') : tr('受管开发')}}</small>
+            <button type="button" class="outline" :disabled="busy" @click="read('check')">{{tr('复检此工具')}}</button>
           </p>
         </details>
         <div v-if="data.readiness.cursorPlan">
