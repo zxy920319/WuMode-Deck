@@ -4,6 +4,19 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { invoke } from "@tauri-apps/api/core";
 import LocalTask from "../src/LocalTask.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+it("estimates locally and keeps dispatch optional for sparse requests", async () => {
+  const call = vi.mocked(invoke).mockReset().mockResolvedValue(undefined).mockResolvedValueOnce({ id: 8, message: "tree", ended: false });
+  const v = mount(LocalTask);
+  await v.get("[data-begin]").trigger("click");
+  await flushPromises();
+  for (const [task, expected] of [["edit", "无法可靠估算"], ["修正工具栏中的按钮名称", "5–30"], ["迁移数据库并验证回滚", "15–135"]]) {
+    await v.get("[data-codex-task]").setValue(task);
+    expect(v.get("[data-estimate]").text()).toContain(expected);
+    expect(v.get("[data-run-codex]").attributes("disabled")).toBeUndefined();
+  }
+  expect(call).toHaveBeenCalledTimes(1);
+  v.unmount();
+});
 it("runs a task without accepting a working directory from the webview and restores the result", async () => {
   const v = mount(LocalTask);
   const call = vi
