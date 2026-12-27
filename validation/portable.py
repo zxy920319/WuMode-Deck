@@ -101,7 +101,7 @@ def retired_staging():
             subprocess.run([exe, "--backup-review-smoke"], env=env, check=True, timeout=45)
 
         launch()
-        print("Fresh profile rejected the retired command and opened backup review", flush=True)
+        print("Fresh profile rejected the retired command and hid the removed tools", flush=True)
         key = uuid.uuid4().hex
         env["WUMODE_TEST_REOPEN"] = key
         state = root / ("witchup-smoke-" + key)

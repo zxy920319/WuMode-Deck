@@ -33,8 +33,9 @@ pub fn directory(tmp: &tempfile::TempDir) -> wumode_core::Result<std::path::Path
     let dir = std::env::temp_dir().join(format!("witchup-smoke-{id}"));
     if std::env::args_os().any(|a| a == "--desktop-proposal") {
         std::fs::create_dir(&dir)?;
-    } else if !std::env::args_os().any(|a| a == "--restore-test" || a == "--startup-timing")
-        || !dir.join("wumode.db").is_file()
+    } else if !dir.join("wumode.db").is_file()
+        || !(std::env::args_os().any(|a| a == "--restore-test" || a == "--startup-timing")
+            || std::env::args_os().skip(1).eq(["--backup-review-smoke"]))
     {
         return Err("missing smoke database".into());
     }
@@ -845,7 +846,10 @@ fn removed_tools_only(w: &tauri::WebviewWindow) -> wumode_core::Result<bool> {
         if (!rail || gone.some(name => rail.querySelector('[' + name + ']')) ||
             Array.from(rail.querySelectorAll('details')).some(d => d.textContent?.includes('更多本机工具')) ||
             !kept.every(name => rail.querySelector(':scope > [' + name + ']'))) return;
-        location.hash = 'removed-tools';
+        if (document.querySelector('[data-staging], [data-stage-cache], [data-stage-checkout]')) return;
+        window.__TAURI_INTERNALS__.invoke('stage_copy').catch(error => {
+            if (/not found/i.test(String(error))) location.hash = 'removed-tools';
+        });
     })()"#)?;
     Ok(until(|| {
         w.url().is_ok_and(|s| s.fragment() == Some("removed-tools"))
@@ -883,6 +887,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     let Some(w) = app.get_webview_window("main") else {
         return Ok(73);
     };
+    if std::env::args_os().skip(1).eq(["--backup-review-smoke"]) {
+        return Ok(if removed_tools_only(&w)? { 0 } else { 98 });
+    }
     if std::env::args_os().skip(1).eq(["--startup-timing"]) {
         // A visible, focusable control and a renderer round trip after snapshot().
         // Measuring process creation or an HWND alone would count a frozen window.
