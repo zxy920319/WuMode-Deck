@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UsageCompare from "./UsageCompare.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Coins, GitBranch, GitPullRequest } from "@lucide/vue";
@@ -18,6 +19,7 @@ type Usage = {
 };
 type Row = {
   meterState?: "shared" | "unbound" | "missing" | "unknown";
+  execution?: string;
   ref: string;
   source: string;
   title: string;
@@ -128,6 +130,11 @@ const total = computed(() =>
     .reduce((n, r) => n + BigInt(r.usage!.total), 0n)
     .toLocaleString(language()),
 );
+function choose(id:string) {
+  reset();
+  const i=rows.value.findIndex(r=>r.ref===id);
+  if(i>=0){page.value=Math.floor(i/size.value);selected.value=id;}
+}
 function reset() {
   agent.value = device.value = state.value = selected.value = "";
   days.value = page.value = 0;
@@ -223,6 +230,7 @@ function linked(r: Row, source: "pulls" | "trees") {
           <option :value="0">{{ tr('全部 · 分页') }}</option>
         </select>
       </div>
+      <UsageCompare v-if="data.scope" :data="data" :project="project" @select="choose" />
       <div v-if="filtered.length" class="usage">
         <Coins :size="16" aria-hidden="true" />
         <strong>{{ measured.length ? total + " Token" : tr('用量未提供') }}</strong>
