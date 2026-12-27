@@ -197,6 +197,10 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
     );
     let handoff = serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":"decision_handoff","mode":"copy","source":"sessions","token":"a".repeat(64),"confirm":true}});
     assert_eq!(local_frame(&d,handoff.to_string().as_bytes()).code,"denied");
+    for action in ["scope_review", "scope_feedback"] {
+        let q=serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":action,"request":"11111111-1111-1111-1111-111111111111","confirm":true}});
+        assert_eq!(local_frame(&d,q.to_string().as_bytes()).code,"denied");
+    }
     assert!(request("workspace_sessions", epoch)["workspace"].is_null());
     d.job.lock().unwrap().paused = true;
     assert!(update(epoch, "decision_restore").workspace.is_none());

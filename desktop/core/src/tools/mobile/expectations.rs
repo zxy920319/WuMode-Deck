@@ -1,6 +1,7 @@
 //! Suggestions only. Re-open the exact sealed dispatch on every read and edit.
 //! Neither documents nor user instructions are persisted here.
 use super::*;
+mod scope;
 use rusqlite::{Connection, OptionalExtension, params};
 
 const OPTIONS: [(&str, &[&str]); 4] = [
@@ -137,7 +138,15 @@ pub(crate) fn execute(dir: &Path, q: &Value) -> Result<Value> {
         return Err("request".into());
     }
     let (b, pairing) = crate::model_settings::assistant::policy_binding(dir)?;
-    let mut c = crate::store::control(dir)?;
+    let scope_review = matches!(
+        q["action"].as_str(),
+        Some("scope_review" | "scope_feedback")
+    );
+    let mut c = if scope_review {
+        crate::overview::decisions::db(dir)?
+    } else {
+        crate::store::control(dir)?
+    };
     let (blob, ticket, snapshot, execution, turn): (Vec<u8>, String, String, String, u64) = c
         .query_row(
             "SELECT result,ticket,snapshot,execution,turn FROM mobile_runs WHERE request=?",
@@ -179,7 +188,16 @@ pub(crate) fn execute(dir: &Path, q: &Value) -> Result<Value> {
     }
     let policy = rules(&v);
     let version = digest(json!([snapshot, execution, turn, policy]));
-    let out = preferences(&tx, &keys, &version, &policy, q)?;
+    let out = if scope_review {
+        let version = digest(json!([project, ticket, request, version, v["row_version"]]));
+        let response = scope::review(dir, &tx, &b, &info, q, &policy, &version)?;
+        if crate::model_settings::assistant::policy_binding(dir)? != (b, pairing) {
+            return Err("authorization changed".into());
+        }
+        response
+    } else {
+        preferences(&tx, &keys, &version, &policy, q)?
+    };
     tx.commit()?;
     Ok(out)
 }

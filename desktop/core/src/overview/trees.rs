@@ -578,6 +578,10 @@ pub fn query(dir: &Path) -> Result<Value, String> {
         json!({"scope":"本机","partial":view.partial,"items":view.items,"events":view.events,"outside":view.outside}),
     )
 }
+
+mod scope;
+pub(crate) use scope::model_changes;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,8 +9,15 @@ export type Handoff = {
   expiry: number;
   targets: { id: string; request?: string; ticket?: string }[];
 };
-const props = defineProps<{ entry: Handoff }>();
-const emit = defineEmits<{ refresh: []; expected: [token: string] }>();
+const props = defineProps<{
+  entry: Handoff;
+  run?: { request?: string; execution?: string; turn?: number };
+}>();
+const emit = defineEmits<{
+  refresh: [];
+  expected: [token: string];
+  denied: [];
+}>();
 const pending = ref(false),
   message = ref(""),
   hidden = ref(false);
@@ -24,12 +31,29 @@ async function decide(mode: "expected" | "copy" | "board") {
   pending.value = true;
   message.value = "正在回源核对…";
   try {
-    const raw = await invoke<string>("decision_open", {
-      mode,
-      source: e.source,
-      token: e.token,
-      target: e.targets[0].id,
-    });
+    const run = props.run;
+    const raw = run
+      ? JSON.stringify(
+          await invoke("token_meter", {
+            request: {
+              action: "scope_feedback",
+              request: run.request,
+              execution: run.execution,
+              turn: run.turn,
+              confirm: true,
+              token: e.token,
+              expiry: e.expiry,
+              target: e.targets[0].id,
+              mode,
+            },
+          }),
+        )
+      : await invoke<string>("decision_open", {
+          mode,
+          source: e.source,
+          token: e.token,
+          target: e.targets[0].id,
+        });
     if (
       !mounted ||
       document.hidden ||
@@ -54,6 +78,7 @@ async function decide(mode: "expected" | "copy" | "board") {
     } else throw Error();
   } catch {
     message.value = "操作未确认，请核对原执行和权限后再试。";
+    if (mounted && props.run) emit("denied");
     emit("refresh");
   } finally {
     pending.value = false;
@@ -70,7 +95,7 @@ async function decide(mode: "expected" | "copy" | "board") {
       {{ tr("核对并复制") }}
     </button>
     <button type="button" :disabled="pending" @click="decide('expected')">
-      {{ tr("本次符合预期") }}
+      {{ tr(run ? "本次认可" : "本次符合预期") }}
     </button>
     <template v-if="entry.targets[0].ticket">
       <button type="button" :disabled="pending" @click="decide('board')">

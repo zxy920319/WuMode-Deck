@@ -1292,5 +1292,14 @@
   "到 Hub 核对暂停": "Review pause in Hub",
   "本轮结束后暂停后续续跑。请在原票核对执行和回执，结果未知时先刷新。": "Pause takes effect after this turn. Verify the run and receipt on the original ticket. Refresh first if the outcome is unknown.",
   "暂停回执待确认，请核对原执行。": "Pause receipt pending. Check the original run.",
-  "暂停已生效": "Pause confirmed"
+  "暂停已生效": "Pause confirmed",
+  "请回到原工单目标，核对模型重构排除项。若确需扩大范围，请先说明原因并在原票取得授权。": "Please return to the ticket goal and check the exclusion on model refactoring. Explain any necessary scope expansion and obtain approval on the original ticket first.",
+  "核对原票与当前改动": "Compare ticket and current edits",
+  "没有可确认的冲突线索。缺少明确条款、独立工作树或对应修改回执时保留未知。": "No confirmed signals. Scope stays unknown without explicit exclusions, an isolated worktree and matching edit receipts.",
+  "可能冲突 · 模型声明替换": "Possible conflict · model declarations replaced",
+  "第 {0} 轮 · {1} · {2} 处成功修改与当前工作树一致": "Turn {0} · {1} · {2} confirmed edits match this worktree",
+  "相关响应 {0} Token，无法拆分其中用于重构的部分。": "Related response · {0} tokens. The refactoring portion is unknown.",
+  "查看原票": "View ticket",
+  "本次认可不修改验收。调整范围请在原票申请授权。": "Acknowledging this instance leaves acceptance unchanged. Request scope changes on the original ticket.",
+  "本次认可": "Accept this instance"
 }
