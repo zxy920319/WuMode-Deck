@@ -17,7 +17,13 @@ import {
   Layers,
   Braces,
   Check,
+  ImagePlus,
+  Images,
+  AudioLines,
+  Trash2,
 } from 'lucide'
+import { bundle, unpack, maxArchive, emptySources, type Sources } from './archive.ts'
+import { readAssets, decodeFrames, decodeAudio, release, type Playback } from './media.ts'
 import { WazaEngine } from './engine.ts'
 import { maxBytes, parsePack, position, type Point } from './pack.ts'
 import { paint } from './render.ts'
@@ -28,6 +34,10 @@ import storm from '../packs/storm.json'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const input = (id: string) => $<HTMLInputElement>(id)
 const icons = {
+  ImagePlus,
+  Images,
+  AudioLines,
+  Trash2,
   FolderOpen,
   Download,
   Waypoints,
@@ -250,21 +260,30 @@ document.addEventListener('visibilitychange', () => {
 })
 window.addEventListener('pagehide', () => engine.dispose())
 
-function tab(code: boolean) {
-  $('library').ariaPressed = String(!code)
-  $('code').ariaPressed = String(code)
-  $('settings').hidden = code
-  $('editor').hidden = !code
+function tab(which: string) {
+  for (const [button, panel] of [
+    ['mediaTab', 'materials'],
+    ['library', 'settings'],
+    ['code', 'editor'],
+  ]) {
+    $(button).ariaPressed = String(button === which)
+    $(panel).hidden = button !== which
+  }
 }
-$('code').onclick = () => tab(true)
-$('library').onclick = () => tab(false)
+for (const id of ['mediaTab', 'library', 'code']) $(id).onclick = () => tab(id)
 function error(e?: unknown) {
   $('error').hidden = !e
   $('error').textContent = e instanceof Error ? e.message : ''
 }
+let custom: { sources: Sources; playback: Playback } = {
+  sources: emptySources(),
+  playback: { offset: 0 },
+}
+const mediaFor = (i: number) => (i === 3 ? custom : undefined)
 function select(index: number, play: boolean) {
-  const next = parsePack(packs[index])
-  engine.load(packs[index])
+  const media = mediaFor(index)
+  const next = parsePack(packs[index], !!media?.sources.kind)
+  engine.load(packs[index], media?.playback)
   pack = next
   active = index
   error()
@@ -281,7 +300,7 @@ function select(index: number, play: boolean) {
   $('list').replaceChildren()
   $('count').textContent = String(packs.length)
   packs.forEach((text, i) => {
-    const data = parsePack(text),
+    const data = parsePack(text, !!mediaFor(i)?.sources.kind),
       card = document.createElement('button')
     card.className = 'card' + (i === active ? ' active' : '')
     const preview = document.createElement('canvas'),
@@ -304,57 +323,283 @@ function select(index: number, play: boolean) {
     g.addColorStop(1, tint + '0a')
     c.fillStyle = g
     c.fillRect(0, 0, 156, 110)
-    paint(c, data, { source: { x: -26, y: 112 }, target: { x: 140, y: 26 } }, data.duration * 0.54, 0.47)
+    paint(
+      c,
+      data,
+      { source: { x: -26, y: 112 }, target: { x: 140, y: 26 } },
+      data.duration * 0.54,
+      0.47,
+      mediaFor(i)?.playback.frames,
+    )
     card.onclick = () => select(i, true)
     $('list').append(card)
   })
+  syncMaterials()
   layout()
   poster = !play
   if (play) engine.play()
   else engine.seek(pack.duration * 0.55)
 }
-function install(text: string) {
-  parsePack(text)
-  packs[3] = text
-  select(3, true)
+const statusLine = (text: string) => ($('status').textContent = text)
+function syncMaterials() {
+  const { sources, playback } = mediaFor(active) ?? { sources: emptySources(), playback: undefined }
+  const { frames, audio } = playback ?? {}
+  const layer = pack.layers.find((l) => l.shape === 'image')
+  input('title').value = pack.name
+  const thumb = $<HTMLCanvasElement>('thumb'),
+    wave = $<HTMLCanvasElement>('wave')
+  for (const [id, present] of [
+    ['pickImages', !!frames],
+    ['pickSound', !!audio],
+  ] as const) {
+    $(id).classList.toggle('loaded', present)
+  }
+  $('visualOptions').hidden = thumb.hidden = $('removeImage').hidden = !frames
+  $('offsetField').hidden = wave.hidden = $('removeSound').hidden = !audio
+  $('fpsField').hidden = sources.images.length < 2
+  $('pickImages').querySelector('strong')!.textContent = frames ? '替换画面' : '点击上传或拖入图片'
+  $('pickSound').querySelector('strong')!.textContent = audio ? '替换音效' : '添加音效'
+  $('imageInfo').textContent = '透明 PNG · PNG 序列帧 · 动态 WebP'
+  $('soundInfo').textContent = 'WAV · MP3 · OGG'
+  if (frames && layer) {
+    const c = thumb.getContext('2d')!,
+      b = frames.bitmaps[0],
+      k = 104 / Math.max(b.width, b.height)
+    c.clearRect(0, 0, 104, 104)
+    c.drawImage(b, (104 - b.width * k) / 2, (104 - b.height * k) / 2, b.width * k, b.height * k)
+    $('imageInfo').textContent =
+      sources.kind!.toUpperCase() + ' · ' + frames.bitmaps.length + ' 帧 · ' + b.width + '×' + b.height
+    input('duration').value = String(pack.duration / 1000)
+    input('pixels').value = String(layer.size)
+    input('fps').value = String(sources.fps)
+  }
+  if (audio) {
+    $('soundInfo').textContent =
+      sources.sound!.type.toUpperCase() + ' · ' + audio.duration.toFixed(2) + ' s'
+    input('offset').max = String(Math.ceil(pack.duration) - 1)
+    input('offset').value = String(sources.offset)
+    showDelay()
+    const c = wave.getContext('2d')!,
+      data = audio.getChannelData(0)
+    c.clearRect(0, 0, 380, 64)
+    c.fillStyle = '#68edd6'
+    for (let i = 0; i < 76; i++) {
+      let peak = 0
+      for (let j = Math.floor((i * data.length) / 76); j < ((i + 1) * data.length) / 76; j++)
+        peak = Math.max(peak, Math.abs(data[j]))
+      const h = Math.min(32, peak * 42 + 1)
+      c.fillRect(i * 5, 32 - h, 3, 2 * h)
+    }
+  }
+  $('exportJSON').hidden = !!(frames || audio)
+  statusLine(
+    frames || audio ? '导出 .waza 会包含当前素材和时间轴。' : '素材仅在本机处理，导出时随招式一起打包。',
+  )
 }
-$('apply').onclick = () => {
+
+// Commit only once the entire draft, including every frame and its audio, is valid.
+async function install(text: string, sources: Sources, play = false) {
+  const next = parsePack(text, !!sources.kind)
+  if (sources.offset >= next.duration) throw Error('音效起点超出招式时长')
+  const old = custom
+  const playback: Playback = { offset: sources.offset }
+  playback.audio =
+    sources.sound === old.sources.sound ? old.playback.audio : await decodeAudio(sources.sound)
+  if (sources.images === old.sources.images && old.playback.frames) {
+    playback.frames = { ...old.playback.frames, fps: sources.fps }
+  } else playback.frames = await decodeFrames(sources)
+  custom = { sources, playback }
+  packs[3] = text
+  select(3, play)
+  if (old.playback.frames?.bitmaps !== playback.frames?.bitmaps) release(old.playback.frames)
+}
+let busy = false
+async function run(action: () => Promise<void>) {
+  if (busy) return
+  busy = true
+  error()
+  $('materials').setAttribute('aria-busy', 'true')
+  const locked = ['materials', 'settings', 'editor', 'file', 'export', 'import']
+  for (const id of locked) $(id).inert = true
   try {
-    install(editor.value)
+    await action()
   } catch (e) {
     error(e)
+  } finally {
+    for (const id of locked) $(id).inert = false
+    $('materials').removeAttribute('aria-busy')
+    busy = false
   }
 }
+function current() {
+  return {
+    timeline: JSON.parse(packs[active]),
+    sources: { ...(mediaFor(active)?.sources ?? emptySources()) },
+  }
+}
+function imageTimeline(name: string, duration: number, size: number) {
+  return {
+    version: 1,
+    name,
+    duration,
+    curve: [-0.42, 0.14],
+    layers: [
+      {
+        shape: 'image',
+        start: 0,
+        end: duration,
+        from: 0,
+        to: 1,
+        size,
+        color: '#68edd6',
+        ease: 'smooth',
+      },
+    ],
+  }
+}
+async function add(files: File[]) {
+  const { timeline, sources: old } = current()
+  const sources = await readAssets(files, old)
+  const changed = sources.images !== old.images
+  const name =
+    old.kind || active === 3
+      ? pack.name
+      : files
+          .find((f) => /\.(webp|png)$/i.test(f.name))
+          ?.name.replace(/\.[^.]+$/, '')
+          .trim()
+          .slice(0, 32) || pack.name
+  const duration = Math.max(2000, pack.duration)
+  const next = changed && !old.kind ? imageTimeline(name, duration, 94) : timeline
+  await install(JSON.stringify(next, null, 2), sources)
+  tab('mediaTab')
+  statusLine('素材已就绪。点击预览招式，或拖动时间轴查看。')
+}
+function onPick(id: string, button: string) {
+  const el = input(id)
+  $(button).onclick = () => el.click()
+  el.onchange = () => {
+    const files = Array.from(el.files ?? [])
+    el.value = ''
+    if (files.length) void run(() => add(files))
+  }
+}
+onPick('images', 'pickImages')
+onPick('sound', 'pickSound')
+document.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  $('stage').classList.add('drag')
+})
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) $('stage').classList.remove('drag')
+})
+document.addEventListener('drop', (e) => {
+  e.preventDefault()
+  $('stage').classList.remove('drag')
+  const files = Array.from(e.dataTransfer?.files ?? [])
+  if (files.length)
+    void run(() =>
+      files.length === 1 && /\.(waza|json)$/i.test(files[0].name) ? openPack(files[0]) : add(files),
+    )
+})
+$('removeSound').onclick = () =>
+  run(async () => {
+    const { sources } = current()
+    delete sources.sound
+    sources.offset = 0
+    await install(packs[active], sources)
+  })
+$('removeImage').onclick = () =>
+  run(async () => {
+    const { sources } = current()
+    await install(packs[0], {
+      ...sources,
+      kind: null,
+      images: [],
+      offset: Math.min(sources.offset, dragon.duration - 1),
+    })
+  })
+function showDelay() {
+  $('delay').textContent = (slider('offset') / 1000).toFixed(3) + ' s'
+}
+$('offset').oninput = showDelay
+for (const id of ['title', 'pixels', 'duration', 'fps', 'offset']) {
+  input(id).onchange = () =>
+    run(async () => {
+      const { timeline, sources } = current()
+      const el = input(id)
+      try {
+        if (!el.value.trim() || !el.validity.valid) throw Error('请检查输入范围')
+        if (id === 'title') timeline.name = el.value.trim()
+        if (id === 'fps') sources.fps = +el.value
+        if (id === 'offset') sources.offset = +el.value
+        if (id === 'pixels')
+          timeline.layers.find((l: { shape: string }) => l.shape === 'image').size = +el.value
+        if (id === 'duration') {
+          const duration = Math.round(+el.value * 1000),
+            ratio = duration / timeline.duration
+          for (const l of timeline.layers) {
+            l.start = Math.round(l.start * ratio)
+            l.end = Math.round(l.end * ratio)
+          }
+          for (const s of timeline.sounds ?? []) {
+            s.at = Math.round(s.at * ratio)
+            s.ms = Math.min(s.ms, duration - s.at)
+          }
+          timeline.duration = duration
+          sources.offset = Math.min(sources.offset, duration - 1)
+        }
+        await install(JSON.stringify(timeline, null, 2), sources)
+      } catch (e) {
+        syncMaterials()
+        throw e
+      }
+    })
+}
+$('previewMedia').onclick = () => $('restart').click()
+$('apply').onclick = () => run(() => install(editor.value, current().sources, true))
 $('undo').onclick = () => {
   editor.value = packs[active]
   error()
 }
-$('import').onclick = () => input('file').click()
-$('file').onchange = async () => {
-  const file = input('file').files?.[0]
-  if (!file) return
-  input('file').value = ''
-  try {
-    if (file.size > maxBytes) throw Error('文件大小超过 64 KiB')
-    install(await file.text())
-    tab(false)
-  } catch (e) {
-    error(e)
-  }
+async function openPack(file: File) {
+  const archive = file.name.toLowerCase().endsWith('.waza')
+  if (file.size > (archive ? maxArchive : maxBytes))
+    throw Error(archive ? '招式包超过容量限制' : 'JSON 最多 64 KiB')
+  const { text, media } = archive
+    ? unpack(new Uint8Array(await file.arrayBuffer()))
+    : { text: await file.text(), media: emptySources() }
+  parsePack(text, !!media.kind)
+  const pretty = JSON.stringify(JSON.parse(text), null, 2)
+  await install(new TextEncoder().encode(pretty).length <= maxBytes ? pretty : text, media)
+  tab('mediaTab')
+  statusLine('已导入招式包。点击预览招式查看完整演出。')
 }
-$('export').onclick = () => {
+$('import').onclick = () => input('file').click()
+$('file').onchange = () => {
+  const file = input('file').files?.[0]
+  input('file').value = ''
+  if (file) void run(() => openPack(file))
+}
+function save(archive: boolean) {
   try {
     const text = $('editor').hidden ? packs[active] : editor.value
-    const data = parsePack(text)
+    const { sources } = current()
+    const data = parsePack(text, !!sources.kind)
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-    link.download = data.name.replace(/[^\p{L}\p{N}_-]/gu, '_') + '.waza.json'
+    const blob = archive ? bundle(text, sources) : new Blob([text], { type: 'application/json' })
+    link.href = URL.createObjectURL(blob)
+    link.download = data.name.replace(/[^\p{L}\p{N}_-]/gu, '_') + (archive ? '.waza' : '.waza.json')
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
     error()
+    if (archive) statusLine('已生成 ' + link.download + ' · ' + Math.ceil(blob.size / 1024) + ' KiB')
   } catch (e) {
     error(e)
   }
 }
+$('export').onclick = () => save(true)
+$('exportJSON').onclick = () => save(false)
 updateSettings()
 select(0, false)

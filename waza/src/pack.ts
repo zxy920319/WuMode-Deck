@@ -1,6 +1,6 @@
 export type Point = { x: number; y: number }
 export type Anchors = { source: Point; target: Point }
-const shapes = ['ring', 'sparks', 'trail', 'dragon', 'comet', 'lightning', 'sprite'] as const
+const shapes = ['ring', 'sparks', 'trail', 'dragon', 'comet', 'lightning', 'sprite', 'image'] as const
 const easings = ['linear', 'in', 'out', 'smooth'] as const
 export type Layer = {
   shape: (typeof shapes)[number]
@@ -47,7 +47,7 @@ function list(value: unknown, max: number, path: string): unknown[] {
   if (!Array.isArray(value) || value.length > max) fail(path)
   return value
 }
-export function parsePack(text: string): Pack {
+export function parsePack(text: string, hasImage = false): Pack {
   if (new TextEncoder().encode(text).length > maxBytes) fail('文件大小，最多 64 KiB')
   let data: unknown
   try {
@@ -96,6 +96,7 @@ export function parsePack(text: string): Pack {
       f.slice(0, -1),
     )
     const shape = choice(l.shape, shapes, f + 'shape')
+    if (shape === 'image' && !hasImage) fail('图片图层，需要先导入素材或完整 .waza 包')
     if (typeof l.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(l.color)) fail(f + 'color')
     const start = number(l.start, 0, duration - 1, f + 'start')
     const from = number(l.from, 0, 1, f + 'from')
@@ -121,6 +122,7 @@ export function parsePack(text: string): Pack {
     }
   })
   if (!layers.length) fail('layers 至少需要一层')
+  if (hasImage && !layers.some((l) => l.shape === 'image')) fail('素材包中需要 image 图层')
   const sounds = list(p.sounds === undefined ? [] : p.sounds, 8, 'sounds').map((raw, i) => {
     const f = 'sounds[' + i + ']'
     const s = record(raw, ['at', 'ms', 'hz', 'toHz'], f)
