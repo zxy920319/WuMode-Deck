@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ref, watch, onBeforeUnmount } from "vue";
 import { tr, language } from "./messages";
+import { animate, pointer, type Receipt } from "./handoff";
 
 const props = defineProps<{
   cursor: number[];
@@ -18,6 +19,9 @@ interface Context {
       pending: number[];
       epoch: number;
       execution: string;
+      pointer?: { project_id: string; ticket_id: string };
+      adapters?: { tool: string; reviewed_version?: string; result: string }[];
+      handoff?: Receipt;
       result_recorded: boolean;
       checkout?: string;
       delivery?: { phase: string; merged?: string };
@@ -65,7 +69,65 @@ const states: Record<string, string> = {
   cancelled: "已取消",
 };
 let generation = 0;
+const note = ref(""),
+  copying = ref(false);
+const toolNames: Record<string, string> = {
+  codex: "Codex",
+  dsh: "DSH",
+  agy: "Antigravity CLI",
+  claude: "Claude Code",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+};
+const receipts: Record<string, string> = {
+  requested: "已请求接续，等待确认。",
+  target: "已确认原目标，接收待核。",
+  received: "原目标已保存票据指针。",
+  unknown: "接收结果未知，请勿重发。",
+};
+async function copy() {
+  const row = view.value?.local,
+    seq = generation;
+  if (!row || copying.value || !pointer(row.pointer)) return;
+  copying.value = true;
+  note.value = "";
+  try {
+    const next = await invoke<Context>("task_context", {
+      cursor: props.cursor,
+      remote: false,
+    });
+    if (seq !== generation) return;
+    const now = next.payload.local;
+    if (
+      now.execution !== row.execution ||
+      now.epoch !== row.epoch ||
+      now.state !== row.state ||
+      pointer(now.pointer) !== pointer(row.pointer) ||
+      !["observed", "pending"].includes(now.state)
+    )
+      throw Error();
+    await navigator.clipboard.writeText(pointer(now.pointer));
+    if (seq !== generation) return;
+    note.value = "已复制票据指针，尚未确认接收。";
+    animate(
+      {
+        event_id: crypto.randomUUID(),
+        type: "handoff",
+        target_ref: now.execution,
+        status: "copied",
+        expires_at: Date.now() + 6000,
+      },
+      now.execution,
+    );
+  } catch {
+    if (seq === generation) note.value = "未能确认复制，请重新核对。";
+  } finally {
+    if (seq === generation) copying.value = false;
+  }
+}
 function reset() {
+  note.value = "";
+  copying.value = false;
   generation++;
   view.value = undefined;
   busy.value = false;
@@ -81,7 +143,11 @@ async function load(remote = false) {
       cursor: props.cursor,
       remote,
     });
-    if (seq === generation) view.value = reply.payload;
+    if (seq === generation) {
+      view.value = reply.payload;
+      const row = reply.payload.local;
+      if (row.handoff) animate(row.handoff, row.execution);
+    }
   } catch {
     if (seq === generation) failed.value = true;
   } finally {
@@ -128,6 +194,41 @@ onBeforeUnmount(reset);
         <p v-if="view.local.result_recorded">
           {{ tr("已记录结果，验收需单独核对。") }}
         </p>
+        <p v-if="view.local.handoff">
+          {{
+            tr(
+              receipts[view.local.handoff.status] || "接收结果未知，请勿重发。",
+            )
+          }}
+        </p>
+        <details
+          v-if="
+            pointer(view.local.pointer) &&
+            ['observed', 'pending'].includes(view.local.state)
+          "
+        >
+          <summary>{{ tr("手动交接") }}</summary>
+          <p>{{ tr("已生成预览。接收方需按自己的权限重新读取原票。") }}</p>
+          <code>{{ pointer(view.local.pointer) }}</code>
+          <p>
+            <button class="wu-link" :disabled="copying" @click="copy">
+              {{ tr("复制票据指针") }}
+            </button>
+          </p>
+          <p v-if="note">{{ tr(note) }}</p>
+          <ul>
+            <li v-for="a in view.local.adapters" :key="a.tool">
+              {{ toolNames[a.tool] }} {{ a.reviewed_version }} ·
+              {{
+                tr(
+                  a.result === "connected_only"
+                    ? "仅已绑定且版本通过核验的原生连接支持接续。"
+                    : "仅手动交接",
+                )
+              }}
+            </li>
+          </ul>
+        </details>
         <p v-if="view.local.delivery">
           {{
             tr(
