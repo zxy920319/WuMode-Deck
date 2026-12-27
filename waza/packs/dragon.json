@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "name": "苍龙出海",
+  "duration": 2200,
+  "curve": [
+    -0.7,
+    0.32
+  ],
+  "assets": {
+    "star": "M 0 -100 L 18 -18 L 74 0 L 18 18 L 0 100 L -18 18 L -74 0 L -18 -18 Z"
+  },
+  "layers": [
+    {
+      "shape": "ring",
+      "start": 0,
+      "end": 420,
+      "from": 0,
+      "size": 66,
+      "color": "#45ead9",
+      "scaleTo": 0.1,
+      "ease": "in"
+    },
+    {
+      "shape": "sparks",
+      "start": 0,
+      "end": 580,
+      "from": 0,
+      "size": 70,
+      "color": "#45ead9"
+    },
+    {
+      "shape": "trail",
+      "start": 190,
+      "end": 1840,
+      "from": 0,
+      "size": 74,
+      "color": "#45ead9",
+      "to": 1,
+      "ease": "smooth",
+      "opacity": 0.88
+    },
+    {
+      "shape": "dragon",
+      "start": 190,
+      "end": 1840,
+      "from": 0,
+      "size": 86,
+      "color": "#45ead9",
+      "to": 1,
+      "ease": "smooth"
+    },
+    {
+      "shape": "sprite",
+      "start": 0,
+      "end": 460,
+      "from": 0,
+      "size": 34,
+      "color": "#45ead9",
+      "asset": "star",
+      "rotation": 135
+    },
+    {
+      "shape": "ring",
+      "start": 1745,
+      "end": 2200,
+      "from": 1,
+      "size": 16,
+      "color": "#45ead9",
+      "scaleTo": 4,
+      "ease": "out"
+    },
+    {
+      "shape": "sparks",
+      "start": 1760,
+      "end": 2200,
+      "from": 1,
+      "size": 152,
+      "color": "#45ead9"
+    },
+    {
+      "shape": "sprite",
+      "start": 1740,
+      "end": 2200,
+      "from": 1,
+      "size": 60,
+      "color": "#45ead9",
+      "asset": "star",
+      "rotation": 70,
+      "scaleTo": 0.1
+    }
+  ],
+  "sounds": [
+    {
+      "at": 50,
+      "ms": 260,
+      "hz": 130,
+      "toHz": 470
+    },
+    {
+      "at": 1750,
+      "ms": 380,
+      "hz": 300,
+      "toHz": 55
+    }
+  ]
+}

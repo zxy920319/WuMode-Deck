@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Waza Engine · 招式预览</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="37" height="32" viewBox="0 0 42 32" fill="currentColor" aria-hidden="true">
+          <path d="M1 4h8l5 14 6-14h7L15 30h-4zM21 21l4-8 2 5 7-14h8L28 30h-4z" /></svg
+        >Waza <span>Engine</span>
+      </div>
+      <span class="version">v0.1</span>
+      <div class="fill"></div>
+      <input type="file" id="file" hidden accept="application/json,.json" />
+      <button id="import"><i data-icon="FolderOpen"></i>导入招式包</button>
+      <button id="export" class="primary"><i data-icon="Download"></i>导出 JSON</button>
+    </header>
+    <main>
+      <section id="preview" aria-label="招式预览">
+        <div id="stage">
+          <canvas id="grid" aria-hidden="true"></canvas>
+          <canvas id="fx" aria-label="2D 动画画布"></canvas>
+          <div class="hud">
+            <span class="stageName"><b></b><span id="name"></span></span>
+            <div class="fill"></div>
+            <button id="guides" title="轨迹和锚点" aria-pressed="true">
+              <i data-icon="Waypoints"></i>
+            </button>
+            <button id="reset" title="重置锚点"><i data-icon="Scan"></i></button>
+            <button id="expand" title="展开舞台"><i data-icon="Maximize"></i></button>
+          </div>
+          <button class="anchor" id="source" aria-label="发起点，拖动或按方向键移动">
+            <span>起点</span>
+          </button>
+          <button class="anchor" id="target" aria-label="目标点，拖动或按方向键移动">
+            <span>终点</span>
+          </button>
+          <div class="hint"><i data-icon="Move"></i>拖动起点和终点，调整飞行轨迹</div>
+        </div>
+        <div class="transport">
+          <div class="track">
+            <input type="range" min="0" step="1" id="seek" aria-label="时间轴" />
+            <div id="ticks"></div>
+          </div>
+          <div class="controls">
+            <button id="restart" title="从头播放"><i data-icon="RotateCcw"></i></button>
+            <button class="primary" id="play" title="播放"><i data-icon="Play"></i></button>
+            <button id="stop" title="停止"><i data-icon="Square"></i></button>
+            <span class="time"><output id="elapsed"></output> / <span id="length"></span> s</span>
+            <div class="fill"></div>
+            <button id="loop" title="循环播放" aria-pressed="false"><i data-icon="Repeat"></i></button>
+            <button id="mute" title="音效静音" aria-pressed="false"><i data-icon="Volume2"></i></button>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <nav aria-label="工作区">
+          <button id="library" aria-pressed="true"><i data-icon="Layers"></i>招式库</button>
+          <button id="code" aria-pressed="false"><i data-icon="Braces"></i>JSON 编辑</button>
+        </nav>
+        <div id="settings">
+          <h2>招式包 <small id="count"></small></h2>
+          <div id="list"></div>
+          <h2 class="separate">
+            预览设置 <button id="defaults" title="还原预览设置"><i data-icon="RotateCcw"></i></button>
+          </h2>
+          <label for="speed">播放速度<output id="rate"></output></label>
+          <input id="speed" type="range" min="25" max="200" value="100" step="25" />
+          <label for="size">特效大小<output id="zoom"></output></label>
+          <input id="size" type="range" min="25" max="200" value="100" step="5" />
+          <label for="volume">音效音量<output id="level"></output></label>
+          <input id="volume" type="range" min="0" max="100" value="45" />
+        </div>
+        <div id="editor" hidden>
+          <label for="json">招式包 JSON <button id="undo">还原</button></label>
+          <textarea id="json" spellcheck="false" autocapitalize="off"></textarea>
+          <button class="primary" id="apply"><i data-icon="Play"></i>应用并播放</button>
+        </div>
+        <div role="alert" id="error" hidden></div>
+      </aside>
+    </main>
+    <script>
+      /*APP*/
+    </script>
+  </body>
+</html>
