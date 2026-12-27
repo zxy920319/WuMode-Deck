@@ -433,6 +433,11 @@ fn deliver(
             });
         return state(c, id, g, if same { "done" } else { "stopped" });
     }
+    // A previous send can still be in flight, even if a replica reports
+    // in_progress. Reconcile from evidence only. Never dispatch it again.
+    if prior.is_some() {
+        return Err("completion pending verification".into());
+    }
     let body = validate(p, t, &ctx)?;
     if !live() {
         return Err("cancelled".into());
@@ -448,7 +453,7 @@ fn deliver(
     // Durable fence and stable idempotency key before the only remote write.
     if c.execute(
         "UPDATE auto_finish SET submission=?1,state='verify' WHERE execution=?2 AND generation=?3
-        AND enabled=1 AND (submission IS NULL OR submission=?1)",
+        AND enabled=1 AND submission IS NULL",
         params![digest, id, g],
     )? != 1
         || !live()
@@ -666,6 +671,36 @@ mod tests {
         deliver(&c, &r, g, &p, &mut call, || panic!())?;
         assert_eq!(read(dir, p.execution)?.state, "done");
         assert!(!read(dir, p.execution)?.enabled);
+        assert_eq!(writes.get(), 1);
+        Ok(())
+    }
+    #[test]
+    fn stale_read_after_uncertain_write_never_resends() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let (r, p, ctx) = fixture(dir)?;
+        let g = select(dir, p.execution, 0, true, |_| true)?.generation;
+        let writes = Cell::new(0);
+        for _ in 0..2 {
+            let result = deliver(
+                &db(dir)?,
+                &r,
+                g,
+                &p,
+                |op, _| match op {
+                    "status" => Ok(status(r.grant.offer.target)),
+                    "context" => Ok(ctx.clone()),
+                    "complete" => {
+                        writes.set(writes.get() + 1);
+                        Err("lost".into())
+                    }
+                    _ => panic!(),
+                },
+                || Ok(()),
+            );
+            assert!(result.is_err());
+            assert_eq!(read(dir, p.execution)?.state, "verify");
+        }
         assert_eq!(writes.get(), 1);
         Ok(())
     }

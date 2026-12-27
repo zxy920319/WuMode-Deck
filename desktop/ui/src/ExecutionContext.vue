@@ -20,6 +20,7 @@ interface Context {
       execution: string;
       result_recorded: boolean;
       checkout?: string;
+      delivery?: { phase: string; merged?: string };
     };
     remote: {
       status: string;
@@ -126,6 +127,18 @@ onBeforeUnmount(reset);
         </p>
         <p v-if="view.local.result_recorded">
           {{ tr("已记录结果，验收需单独核对。") }}
+        </p>
+        <p v-if="view.local.delivery">
+          {{
+            tr(
+              view.local.delivery.phase === "removed"
+                ? "工作树已清理，原路径已失效。请从原票恢复。"
+                : "清理结果待核，请勿使用原路径。",
+            )
+          }}
+          <span v-if="view.local.delivery.merged">{{
+            tr("合入提交 {0}", view.local.delivery.merged)
+          }}</span>
         </p>
         <p>
           Hub ·

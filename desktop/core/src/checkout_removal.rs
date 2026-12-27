@@ -91,7 +91,10 @@ fn database(state: &Path) -> Result<rusqlite::Connection> {
         CREATE TABLE IF NOT EXISTS checkout_removal(
         execution BLOB PRIMARY KEY NOT NULL, root BLOB UNIQUE NOT NULL, scope BLOB NOT NULL,
         automatic INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0,
-        phase TEXT NOT NULL DEFAULT 'ready');",
+        phase TEXT NOT NULL DEFAULT 'ready');
+        CREATE TABLE IF NOT EXISTS checkout_delivery(
+        execution BLOB PRIMARY KEY NOT NULL, root BLOB NOT NULL,
+        head TEXT NOT NULL, merged TEXT NOT NULL);",
     )?;
     Ok(db)
 }
@@ -400,6 +403,13 @@ impl CheckoutRemoval {
         }
         let s = &self.scope;
         let remote = query()?;
+        let merged = remote.merge.as_deref().ok_or("missing delivery")?;
+        if ![remote.head.as_str(), merged]
+            .iter()
+            .all(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("invalid delivery".into());
+        }
         if remote.hub_ticket.as_deref() != Some(self.ticket())
             || remote.source != s.branch
             || remote.target != s.target
@@ -472,6 +482,15 @@ impl CheckoutRemoval {
             "INSERT INTO tree_holds(root,seal,token,phase) VALUES(?,?,?,'deleting')",
             params![self.root, expected.0, plan.token],
         )?;
+        // The authenticated result and intent must survive a crash together.
+        // Never retain a prompt, an artifact path or a native thread locator.
+        tx.execute(
+            "INSERT INTO checkout_delivery(execution,root,head,merged) VALUES(?,?,?,?)",
+            params![self.execution, self.root, remote.head, merged],
+        )?;
+        if !live() || !fence.unchanged() {
+            return Err("cancelled or changed".into());
+        }
         tx.commit()?;
         #[cfg(test)]
         interrupt(7)?;
