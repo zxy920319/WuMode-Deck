@@ -10,7 +10,7 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 const IO_ERROR: &str = "无法完整读取所选记录，请检查文件后重试";
@@ -137,6 +137,7 @@ struct Progress {
     mixed: bool,
     #[serde(default)]
     last_event: Option<String>,
+    cli_version: Option<String>,
     progress_at: Option<i64>,
     operations: Vec<Value>,
     change: u64,
@@ -263,6 +264,20 @@ impl Snapshot {
                 self.state.mixed = true;
                 return;
             };
+            if self.session.is_none() {
+                self.state.cli_version = p["cli_version"]
+                    .as_str()
+                    .filter(|v| {
+                        v.len() <= 32
+                            && v.split('.').count() >= 3
+                            && v.split('.').all(|n| {
+                                !n.is_empty()
+                                    && n.len() <= 6
+                                    && n.bytes().all(|b| b.is_ascii_digit())
+                            })
+                    })
+                    .map(str::to_owned);
+            }
             let key = hash(id);
             self.state.foreign = self.session.get_or_insert_with(|| key.clone()) != &key;
             if self.state.foreign {

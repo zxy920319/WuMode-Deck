@@ -12,10 +12,7 @@ impl Bucket {
     fn add(&mut self, row: &Value, valid: bool) -> Result<(), String> {
         let id = row["id"].as_str().ok_or(INVALID)?.to_string();
         self.all.push(id.clone());
-        if valid
-            && let (Some(input), Some(cached)) = (row["input"].as_u64(), row["cached"].as_u64())
-            && cached <= input
-        {
+        if valid && let Some((input, cached)) = super::sources::input(row, "included") {
             self.input = self
                 .input
                 .checked_add(input)

@@ -1174,5 +1174,18 @@
   "事件过期": "Event expired",
   "已收到": "Received",
   "启用": "Enabled",
-  "未验证": "Unverified"
+  "未验证": "Unverified",
+  "计量来源与限制": "Meter sources and limits",
+  "无法核对来源": "Could not check sources",
+  "本机命令只用于核对安装。活动、心跳和时长不提供 Token，也不授予暂停权限。请到工具实例核对受管执行。": "Local candidates only indicate installation. Activity, heartbeats and elapsed time provide no tokens or pause rights. Check managed runs under Tool instances.",
+  "核对本机工具": "Check local tools",
+  "未找到可核验安装": "No verifiable installation found",
+  "未授权计量": "No metering permission",
+  "需选择会话": "Select a session",
+  "已验证的适配器为 Codex JSONL。仅回放过缓存另列的口径，其他工具的原生字段和更新时机未核实。": "Verified adapter: Codex JSONL. Separate cache reads were tested in replay only. Other native fields and timing are unverified.",
+  "仅所选文件。新增原生事件后更新，输入已含缓存读取。缓存写入、父子包含关系和控制能力未核实。": "Selected file only. Updates on new native events. Input includes cache reads. Writes, child overlap and controls are unverified.",
+  "单次计数 {0} · 累计位置 {1} · 有时间戳 {2}": "Per response {0} · Cumulative {1} · Timestamped {2}",
+  "已保存快照": "Saved snapshot",
+  "跟踪中": "Tracking",
+  "版本未知": "Unknown version"
 }

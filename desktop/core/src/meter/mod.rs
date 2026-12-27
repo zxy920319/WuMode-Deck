@@ -2,6 +2,7 @@ mod analysis;
 pub(crate) mod budget;
 mod parse;
 mod repeats;
+mod sources;
 mod store;
 mod tracking;
 mod trends;
@@ -74,7 +75,7 @@ fn view(s: &Value) -> Value {
             row
         })
         .collect::<Vec<_>>();
-    json!({"repeats":repeats::review(rows),"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":public,"totals":totals,
+    json!({"sourceInfo":sources::snapshot(s),"repeats":repeats::review(rows),"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":public,"totals":totals,
            "complete":s["complete"]==true && totals.as_object().unwrap().values().all(Value::is_number),
            "warnings":s["warnings"],"preview":analysis::preview(rows)})
 }
@@ -161,6 +162,9 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
     let id = q["session"].as_str().unwrap_or("");
     if !id.is_empty() && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(INVALID.into());
+    }
+    if action == "sources" {
+        return Ok(sources::availability());
     }
     if action == "cancel" {
         cancel(id);
