@@ -221,6 +221,9 @@ fn authorized_live_meter() -> TestResult<()> {
         report["sourceInfo"]["version"].is_string()
     );
     assert!(known > 0 && rows.len() > size(&initial));
+    assert_eq!(report["pulse"]["all"]["count"].as_u64(), Some(rows.len() as u64));
+    assert!(report["pulse"]["all"]["count"].as_u64() > initial["pulse"]["all"]["count"].as_u64());
+    assert_eq!(report["pulse"]["all"]["total"], report["totals"]["total"]);
     assert!(rows[size(&initial)..].iter().any(|r| r["total"].is_u64()));
     assert!(report["rows"] == execute(dir, &query, None)?["rows"]);
     execute(
