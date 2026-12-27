@@ -27,7 +27,7 @@ const groups = computed(() =>
 );
 </script>
 <template>
-  <section class="wu-panel delegated">
+  <section class="wu-panel delegated" :aria-label="tr('委托核对')" :aria-busy="loading">
     <p class="meta">{{ tr("最近 100 条本机委托 · 只读核对，不启动工具。") }}</p>
     <p role="status" v-if="loading || failed || !rows.length">
       {{
@@ -84,7 +84,11 @@ const groups = computed(() =>
 <style scoped>
 .delegated {
   overflow-wrap: anywhere;
+  padding: 14px 20px;
 }
+.delegated details + details { border-top: 1px solid var(--wu-divider); }
+.delegated summary:focus-visible { outline-offset: 2px; }
+.delegated .meta { padding: 0; font-variant-numeric: tabular-nums; }
 .delegated summary {
   padding: 10px 0;
   cursor: pointer;

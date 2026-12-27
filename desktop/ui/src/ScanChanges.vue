@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown } from "@lucide/vue";
@@ -101,7 +101,7 @@ function toggle() {
     </p>
     <div v-if="change && expanded" class="change-body">
       <template v-if="!subset"
-        >{{ tr('新增 ') }}{{ change.added }}{{ tr(' 项 · 减少 ') }}{{ change.removed }}{{ tr(' 项 · 大小变化 ') }}{{ change.resized }}{{ tr(' 项 ') }}<small v-if="change.same_size"
+        >{{ tr('新增 {0} 项 · 减少 {1} 项 · 大小变化 {2} 项', change.added.toLocaleString(language()), change.removed.toLocaleString(language()), change.resized.toLocaleString(language())) }}<small v-if="change.same_size"
           >{{ tr('大小相同的文件中，{0} 项内容变化，{1} 项未核对内容。', change.same_size.changed, displayMessage(change.same_size.unverified)) }}</small
         ></template
       >
@@ -143,12 +143,17 @@ function toggle() {
   flex-wrap: wrap;
 }
 .change-line > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
   max-width: 100%;
   color: #302641;
 }
+.change-body .change-line > :first-child {
+  flex: 1 1 12em;
+  text-align: left;
+}
+.change-body .change-line > b { white-space: nowrap; }
 .change-line > :last-child {
   margin-left: auto;
 }

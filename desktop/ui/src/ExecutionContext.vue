@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ref, watch, onBeforeUnmount } from "vue";
 import { tr, language } from "./messages";
 import { animate, pointer, type Receipt } from "./handoff";
-import { reason, type Review } from "./delegationReview";
+import type { Review } from "./delegationReview";
+import { restoreFocus } from "./focus";
 
 const props = defineProps<{
   cursor: number[];
@@ -43,6 +44,9 @@ interface Context {
   };
 }
 const view = ref<Context["payload"]>();
+const checkHub = ref<HTMLButtonElement>();
+const reread = ref<HTMLButtonElement>();
+const copyButton = ref<HTMLButtonElement>();
 const busy = ref(false),
   failed = ref(false),
   open = ref(false);
@@ -130,7 +134,10 @@ async function copy() {
   } catch {
     if (seq === generation) note.value = "未能确认复制，请重新核对。";
   } finally {
-    if (seq === generation) copying.value = false;
+    if (seq === generation) {
+      copying.value = false;
+      void restoreFocus(() => copyButton.value);
+    }
   }
 }
 function reset() {
@@ -141,7 +148,7 @@ function reset() {
   busy.value = false;
   failed.value = false;
 }
-async function load(remote = false) {
+async function load(remote = false, fromButton = false) {
   if (busy.value) return;
   reset();
   busy.value = true;
@@ -171,7 +178,11 @@ async function load(remote = false) {
   } catch {
     if (seq === generation) failed.value = true;
   } finally {
-    if (seq === generation) busy.value = false;
+    if (seq === generation) {
+      busy.value = false;
+      if (fromButton)
+        void restoreFocus(() => remote && checkHub.value ? checkHub.value : reread.value);
+    }
   }
 }
 function toggle() {
@@ -208,9 +219,6 @@ onBeforeUnmount(reset);
           }}
         </p>
         <p>{{ tr(local[view.local.state]) }}</p>
-        <p v-if="expected && view.local.review">
-          {{ tr(reason(view.local.review)) }}
-        </p>
         <p v-if="view.local.pending.length">
           {{ tr("待补报序号 {0}", view.local.pending.join(", ")) }}
         </p>
@@ -235,7 +243,7 @@ onBeforeUnmount(reset);
           <p>{{ tr("已生成预览。接收方需按自己的权限重新读取原票。") }}</p>
           <code>{{ pointer(view.local.pointer) }}</code>
           <p>
-            <button class="wu-link" :disabled="copying" @click="copy">
+            <button ref="copyButton" class="wu-link" :disabled="copying" @click="copy">
               {{ tr("复制票据指针") }}
             </button>
           </p>
@@ -266,7 +274,7 @@ onBeforeUnmount(reset);
           }}</span>
         </p>
         <p>
-          Hub ·
+          <template v-if="!['offline', 'unknown'].includes(view.remote.status)">Hub · </template>
           {{ tr(hub[view.remote.status] || "无法验证预览，远端时效未知。") }}
         </p>
         <p v-if="view.remote.state">
@@ -284,12 +292,13 @@ onBeforeUnmount(reset);
         <button
           v-if="['pending', 'observed'].includes(view.local.state)"
           class="wu-link"
-          @click="load(true)"
+          ref="checkHub"
+          @click="load(true, true)"
         >
           {{ tr("只读核对 Hub 进展") }}
         </button>
       </template>
-      <button v-if="!busy" class="wu-link" @click="load()">
+      <button v-if="!busy" ref="reread" class="wu-link" @click="load(false, true)">
         {{ tr("重读本机记录") }}
       </button>
     </div>
@@ -299,8 +308,17 @@ onBeforeUnmount(reset);
 .execution-context {
   overflow-wrap: anywhere;
 }
-.execution-context button + button {
-  margin-inline-start: 12px;
+.execution-context > [role="status"] {
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--wu-divider);
+  font-size: 14px;
+}
+.execution-context > [role="status"] > button {
+  display: inline-flex;
+  margin-right: 4px;
+  white-space: normal;
+  text-align: left;
 }
 .execution-context p {
   margin-block: 5px;

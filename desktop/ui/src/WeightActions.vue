@@ -6,6 +6,7 @@ const props = defineProps<{
   id: number;
   files: { entry: number; path: string; category: string }[];
 }>();
+const source = ref<HTMLInputElement>();
 const entry = ref(0),
   mode = ref(""),
   content = ref(""),
@@ -46,6 +47,7 @@ async function run() {
   ) {
     info.value = "请仅填写 Hugging Face 公开直链，不含密钥、查询参数或片段。";
     content.value = "";
+    source.value?.focus();
     return;
   }
   const action =
@@ -98,6 +100,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", hide));
       {{ row.path }}
     </option>
   </select>
+  <p class="weight-name" v-if="selected">{{ selected.path }}</p>
   <template v-if="selected && !done">
     <select
       v-if="!disabled"
@@ -115,6 +118,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", hide));
     </select>
     <input
       v-if="mode === 'register'"
+      ref="source"
       type="url"
       autocomplete="off"
       :aria-label="tr('公开模型直链')"
@@ -144,8 +148,16 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", hide));
   <p role="status" v-if="info || busy">{{ busy ? tr('正在核对…') : displayMessage(info) }}</p>
 </template>
 <style scoped>
+.weight-name {
+  overflow-wrap: anywhere;
+  margin: 6px 0 10px;
+  color: #524962;
+  font-size: 13px;
+}
 select {
-  margin-right: 8px;
+  display: block;
+  margin: 10px 0;
+  text-overflow: ellipsis;
   max-width: 100%;
 }
 input,

@@ -31,6 +31,7 @@ const address = ref("");
 const fingerprint = ref("");
 const pairing = ref(false);
 const stopping = ref(false);
+const stopFailed = ref(false);
 const paired = ref("");
 const loaded = ref(false);
 const notice = ref("");
@@ -45,9 +46,11 @@ const pairErrors: Record<string, string> = {
 async function stopPairing() {
   if (!pairing.value || stopping.value || paired.value) return;
   stopping.value = true;
+  stopFailed.value = false;
   try {
     await invoke("cancel_pairing");
   } catch {
+    if (pairing.value && !paired.value) stopFailed.value = true;
     stopping.value = false;
   }
 }
@@ -57,6 +60,7 @@ async function pair() {
   notice.value = "";
   fingerprint.value = "";
   pairing.value = true;
+  stopFailed.value = false;
   try {
     if (!paired.value) {
       const raw = address.value.trim();
@@ -78,6 +82,10 @@ async function pair() {
       const progress = new Channel<string>();
       progress.onmessage = (value) => {
         fingerprint.value = value;
+        nextTick(() => {
+          if (guide.value?.open && !guide.value.querySelector(":enabled:focus"))
+            guide.value.querySelector<HTMLElement>(".fingerprint")?.focus();
+        });
       };
       paired.value = await invoke<string>("pair_hub", {
         origin: url.origin,
@@ -102,7 +110,13 @@ async function pair() {
   } finally {
     pairing.value = false;
     stopping.value = false;
+    stopFailed.value = false;
     fingerprint.value = "";
+    await nextTick();
+    const modal = guide.value;
+    if (modal?.open && !modal.querySelector(":enabled:focus")) {
+      modal.querySelector<HTMLElement>(paired.value ? ".primary:enabled" : "input")?.focus();
+    }
   }
 }
 function connectHub() {
@@ -359,7 +373,7 @@ defineExpose({ sync });
           placeholder="https://hub.example.com:9443"
         />
       </label>
-      <p v-if="fingerprint" role="status">
+      <p v-if="fingerprint" role="status" class="fingerprint" tabindex="-1">
         {{ tr("请在浏览器中核对 Codex 指纹，一致后再授权。") }}
         <strong>{{ fingerprint }}</strong>
       </p>
@@ -373,6 +387,9 @@ defineExpose({ sync });
               ? tr(notice)
               : tr("浏览器将自动打开授权页。连接后再选择项目和本机目录。")
         }}
+      </p>
+      <p v-if="stopFailed && pairing && !paired" role="alert">
+        {{ tr("未能确认已停止等待。请重试并核对浏览器中的授权状态。") }}
       </p>
       <div class="wu-actions">
         <button
@@ -398,7 +415,7 @@ defineExpose({ sync });
         >
           {{ tr("选择项目") }}
         </button>
-        <button v-else type="submit" class="primary" :disabled="pairing || !address.trim()">
+        <button v-else-if="!pairing" type="submit" class="primary" :disabled="!address.trim()">
           {{ paired ? tr("刷新列表") : tr("连接 Hub") }}
         </button>
       </div>
@@ -484,8 +501,20 @@ defineExpose({ sync });
 }
 .connect-guide strong {
   display:block;
-  font:600 24px/2 monospace;
-  letter-spacing:0.1em;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f5f1fc;
+  color: var(--wu-ink);
+  font: 600 21px/1.5 Consolas, monospace;
+  letter-spacing: 0.1em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.connect-guide .fingerprint:focus-visible {
+  outline: 2px solid var(--wu-accent);
+  outline-offset: 4px;
+  border-radius: 6px;
 }
 .connect-guide .wu-actions {
   justify-content: flex-end;

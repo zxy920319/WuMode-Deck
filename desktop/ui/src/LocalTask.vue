@@ -2,6 +2,7 @@
 import { tr, displayMessage } from "./messages";
 import { computed, ref, onBeforeUnmount } from "vue";
 import { estimateWork } from "./estimate";
+import { restoreFocus } from "./focus";
 import { invoke } from "@tauri-apps/api/core";
 type Answer = {
   request: string;
@@ -12,6 +13,12 @@ type Answer = {
 };
 const props = defineProps<{ answers?: Answer[] }>();
 const source = ref<Answer>();
+const beginButton = ref<HTMLButtonElement>();
+const agentSelect = ref<HTMLSelectElement>();
+function cancel() {
+  end();
+  void restoreFocus(() => beginButton.value);
+}
 const prompt = ref("");
 const estimate = computed(() => estimateWork(prompt.value));
 const promptLength = () => new TextEncoder().encode(prompt.value).length;
@@ -107,6 +114,7 @@ async function run(
   if (busy.value || document.hidden) return;
   const token = ++seq,
     starting = id.value === undefined;
+  const origin = document.activeElement;
   busy.value = true;
   status.value = "";
   const request =
@@ -146,6 +154,7 @@ async function run(
             ? "。授权已结束。"
             : "。单次授权已结束。"),
       );
+      void restoreFocus(() => beginButton.value);
       return;
     }
     if (starting) {
@@ -163,10 +172,17 @@ async function run(
       action.value = "add";
     }
   } catch {
-    if (token === seq)
+    if (token === seq) {
       end("未确认操作，授权已结束。请核对目录、Git 登记和备份。");
+      void restoreFocus(() => beginButton.value);
+    }
   } finally {
-    if (token === seq) busy.value = false;
+    if (token === seq) {
+      busy.value = false;
+      void restoreFocus(() => starting && id.value !== undefined
+        ? agentSelect.value
+        : origin instanceof HTMLElement ? origin : undefined);
+    }
   }
 }
 </script>
@@ -183,14 +199,14 @@ async function run(
           </select></label
         >
         <p>{{ tr(' 选择主仓库下已有的 ') }}<code>.wumode/worktrees</code>{{ tr(' 目录可建立受托工作树。此操作仅建树，不授权删除。 ') }}</p>
-        <button data-begin @click="run()">{{ tr('选择仓库与存放目录…') }}</button>
+        <button ref="beginButton" data-begin @click="run()">{{ tr('选择仓库与存放目录…') }}</button>
         <button data-latest-codex @click="run(false, 'latest_codex')">{{ tr(' 查看上次工作树回答 ') }}</button>
         <button data-stale @click="run(true)">{{ tr(' 逐条核对超过七天的缺失工作树登记… ') }}</button>
       </template>
       <template v-else>
         <p>{{ location }}</p>
         <label
-          >{{ tr('执行工具') }}<select v-model="agent" :aria-label="tr('工作树执行工具')">
+          >{{ tr('执行工具') }}<select ref="agentSelect" v-model="agent" :aria-label="tr('工作树执行工具')">
             <option value="codex">Codex</option>
             <option value="dsh">DeepSeek Harness</option>
             <option value="agy">Antigravity</option>
@@ -276,7 +292,7 @@ async function run(
         >{{ tr(' 核对并确认本次变更… ') }}</button>
       </template>
     </fieldset>
-    <button v-if="busy || id !== undefined" data-end @click="end()">{{ tr(' 取消并结束授权 ') }}</button>
+    <button v-if="busy || id !== undefined" data-end @click="cancel">{{ tr(' 取消并结束授权 ') }}</button>
     <p role="status" style="white-space: pre-wrap">
       {{ busy ? tr('正在核对或执行，可取消…') : displayMessage(status) }}
     </p>

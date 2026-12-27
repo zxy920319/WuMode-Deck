@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { tr, language } from "./messages";
 type Item = {
   metric: string;
@@ -27,6 +27,12 @@ const props = defineProps<{ review: Review; subset?: Set<string> }>();
 defineEmits<{ focus: [ids: string[]] }>();
 const metric = ref("uncached"),
   limit = ref(10);
+const list = ref<HTMLDetailsElement>();
+function showMore() {
+  const firstNew = limit.value;
+  limit.value += 20;
+  void nextTick(() => list.value?.querySelectorAll<HTMLButtonElement>(":scope > div > button")[firstNew]?.focus());
+}
 const stamp = (t: number | null) =>
   t == null ? tr("未知") : new Date(t).toLocaleString(language());
 const rows = computed(() =>
@@ -38,7 +44,7 @@ const rows = computed(() =>
 );
 </script>
 <template>
-  <details class="turn-review">
+  <details ref="list" class="turn-review">
     <summary>{{ tr("轮次增量与最近进展") }}</summary>
     <p>
       {{
@@ -83,6 +89,7 @@ const rows = computed(() =>
         )
       }}
     </p>
+    <p v-if="!rows.length" role="status">{{ tr('没有匹配的记录') }}</p>
     <div v-for="r of rows.slice(0, limit)" :key="r.turn + r.model">
       <button @click="$emit('focus', r.ids)">
         {{ tr("第 {0} 轮", r.turn) }} · {{ r.model }} · {{ r.current ?? "—" }}
@@ -104,7 +111,7 @@ const rows = computed(() =>
         · {{ tr("第 {0} 轮", item.turn) }} {{ item.value }}</small
       >
     </div>
-    <button v-if="rows.length > limit" @click="limit += 20">
+    <button v-if="rows.length > limit" @click="showMore">
       {{ tr("查看更多") }}
     </button>
   </details>

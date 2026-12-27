@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ref, onBeforeUnmount } from "vue";
 import { tr } from "./messages";
+import { restoreFocus } from "./focus";
 import { maxArchive, unpack } from "../../../waza/src/archive.ts";
 
 const enabled = ref(localStorage.getItem("waza.disabled") !== "yes");
@@ -12,9 +13,17 @@ const origin = ref("deck"),
 const file = ref<File>(),
   input = ref<HTMLInputElement>();
 const note = ref("");
+const playButton = ref<HTMLButtonElement>();
+const stopButton = ref<HTMLButtonElement>();
+function restoreBuiltIn() {
+  file.value = undefined;
+  note.value = "";
+  void restoreFocus(() => playButton.value);
+}
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 function stop() {
+  const returnToPlay = document.activeElement === stopButton.value;
   generation++;
   clearTimeout(timer);
   if (busy.value) {
@@ -22,6 +31,7 @@ function stop() {
     void invoke("waza_stop").catch(() => {});
   }
   busy.value = false;
+  if (returnToPlay) void restoreFocus(() => playButton.value);
 }
 onBeforeUnmount(stop);
 function save() {
@@ -47,6 +57,7 @@ async function preview(click: MouseEvent) {
     (rect.top + rect.height / 2) / innerHeight,
   ];
   busy.value = true;
+  void restoreFocus(() => stopButton.value);
   note.value = "";
   const current = () => turn === generation;
   try {
@@ -71,6 +82,7 @@ async function preview(click: MouseEvent) {
     if (current()) {
       busy.value = false;
       note.value = "无法读取招式包，请检查格式与大小。";
+      void restoreFocus(() => playButton.value);
     }
   }
 }
@@ -101,7 +113,10 @@ async function launch(turn: number, anchor: number[]) {
       note.value = "未能播放，请检查目标窗口或招式包。";
     }
   } finally {
-    if (turn === generation) busy.value = false;
+    if (turn === generation) {
+      busy.value = false;
+      void restoreFocus(() => playButton.value);
+    }
   }
 }
 </script>
@@ -117,7 +132,7 @@ async function launch(turn: number, anchor: number[]) {
         ><input v-model="muted" type="checkbox" @change="save" />
         {{ tr("静音") }}</label
       >
-      <button v-if="busy" @click="stop">{{ tr("停止播放") }}</button>
+      <button ref="stopButton" v-if="busy" @click="stop">{{ tr("停止播放") }}</button>
     </div>
     <template v-if="enabled">
       <div class="wu-row">
@@ -145,19 +160,16 @@ async function launch(turn: number, anchor: number[]) {
         <button class="outline" :disabled="busy" @click="input?.click()">
           {{ tr("选择 .waza 包") }}
         </button>
-        <span class="wu-grow">{{ file?.name ?? tr("内置 · 苍龙出海") }}</span>
+        <span class="pack-name">{{ file?.name ?? tr("内置 · 苍龙出海") }}</span>
         <button
           v-if="file"
           class="outline"
           :disabled="busy"
-          @click="
-            file = undefined;
-            note = '';
-          "
+          @click="restoreBuiltIn"
         >
           {{ tr("恢复内置") }}
         </button>
-        <button class="primary" :disabled="busy" @click="preview">
+        <button ref="playButton" class="primary" :disabled="busy" @click="preview">
           {{ tr("试播招式") }}
         </button>
       </div>
@@ -180,8 +192,16 @@ async function launch(turn: number, anchor: number[]) {
   align-items: center;
   gap: 6px;
 }
-.waza-settings span {
+.waza-settings .pack-name {
+  flex: 1 1 110px;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.waza-settings .primary { margin-left: auto; }
+.waza-settings [role="status"] {
+  padding: 8px 12px;
+  border-left: 3px solid var(--wu-accent);
+  background: #f6f3fc;
 }
 .waza-settings p {
   margin: 4px 14px 12px;

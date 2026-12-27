@@ -42,6 +42,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 describe("Workspace decisions", () => {
+  it("does not claim the inbox is empty when a source is missing or stale", async () => {
+    const v = mount(DecisionPanel, { props: { data: { sessions: { partial: true } } } });
+    expect(v.text()).toContain("部分不可用");
+    expect(v.text()).not.toContain("已核对范围暂无待办");
+    await v.setProps({ data: { sessions: { decisions: [{ ...session, expiry: 1 }] } } });
+    expect(v.text()).toContain("部分证据过期");
+    expect(v.text()).not.toContain("已核对范围暂无待办");
+    await v.setProps({ data: { sessions: { decisions: [] } } });
+    expect(v.text()).toContain("已核对范围暂无待办");
+    v.unmount();
+  });
   it("uses the same counts and opt-in sources for Alt+Home and Overview", async () => {
     call.mockImplementation(async (op, args: any) =>
       op === "decision_read" || op === "workspace_read"
@@ -168,6 +179,12 @@ it("revalidates before copying and never issues a control",async()=>{
  await Promise.all([copy.trigger("click"),copy.trigger("click")]);await flushPromises();
  expect(writeText).toHaveBeenCalledTimes(1);
  expect(v.text()).toContain("未发送");
+ const refreshCount = v.emitted("refresh")?.length;
+ writeText.mockRejectedValueOnce(Error("clipboard unavailable"));
+ call.mockResolvedValueOnce(JSON.stringify({sent:false,preview}));
+ await copy.trigger("click"); await flushPromises();
+ expect(v.get(".handoff [role=status]").text()).toContain("手动复制");
+ expect(v.emitted("refresh")?.length).toBe(refreshCount);
  call.mockResolvedValueOnce("board");
  await v.findAll(".handoff button")[2].trigger("click"); await flushPromises();
  expect(v.text()).toContain("仅在 Hub 确认");

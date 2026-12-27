@@ -149,8 +149,11 @@ async function refresh() {
 function show(manage: boolean) {
   if (!props.enabled || busy.value) return;
   index.value = current.value;
+  if (!failed.value) message.value = "";
   binding.value = manage;
   dialog.value?.showModal();
+  const body = dialog.value?.querySelector(".picker-body");
+  if (body) body.scrollTop = 0;
   if (!rows.value.length) void refresh();
 }
 function open() {
@@ -230,45 +233,47 @@ defineExpose({
       @keydown.esc.stop
       @cancel="busy && $event.preventDefault()"
     >
-      <h2 id="hub-pick-title">
-        {{ binding ? tr('管理本机目录绑定') : tr('选择项目') }}
-      </h2>
-      <p>
-        {{ binding ? tr('选择要在此目录中使用的 Hub 项目。只更新本机绑定，Hub 仓库配置保持不变。') : tr('选择当前工作目标。切换项目不会改变本机目录或工作区授权。') }}
-      </p>
-      <div v-if="binding" class="folder">
-        <b>{{ folder?.path || tr('尚未选择目录') }}</b>
-        <p v-if="folder">
-          {{ bound ? tr('已绑定 · {0}', (rows.find(
-                  (p) =>
-                    p.origin === bound?.origin &&
-                    p.project_id === bound?.project_id,
-                )?.name || bound.project_id)) : tr('此目录尚未绑定') }}
+      <div class="picker-body">
+        <h2 id="hub-pick-title">
+          {{ binding ? tr('管理本机目录绑定') : tr('选择项目') }}
+        </h2>
+        <p>
+          {{ binding ? tr('选择要在此目录中使用的 Hub 项目。只更新本机绑定，Hub 仓库配置保持不变。') : tr('选择当前工作目标。切换项目不会改变本机目录或工作区授权。') }}
         </p>
-        <button class="outline" :disabled="busy" @click="request('folder')">
-          {{ folder ? tr('更换目录') : tr('选择本机目录') }}
-        </button>
+        <div v-if="binding" class="folder">
+          <b>{{ folder?.path || tr('尚未选择目录') }}</b>
+          <p v-if="folder">
+            {{ bound ? tr('已绑定 · {0}', (rows.find(
+                    (p) =>
+                      p.origin === bound?.origin &&
+                      p.project_id === bound?.project_id,
+                  )?.name || bound.project_id)) : tr('此目录尚未绑定') }}
+          </p>
+          <button class="outline" :disabled="busy" @click="request('folder')">
+            {{ folder ? tr('更换目录') : tr('选择本机目录') }}
+          </button>
+        </div>
+        <fieldset v-if="rows.length" :disabled="busy">
+          <legend>{{ tr('可用项目') }}</legend>
+          <label v-for="(row, i) in rows" :key="row.device_id + row.project_id">
+            <input
+              v-model="index"
+              type="radio"
+              :disabled="currentAccess === 'unverified' && i === current"
+              name="project"
+              :value="i"
+              @keydown.enter.prevent.stop="!binding && apply()"
+            />
+            <span
+              ><b>{{ row.name || row.project_id }}</b
+              >{{ i === current ? tr(' · 当前') : "" }}{{ !row.business_access ? tr(' · 旧版授权') : row.access_pending ? tr(' · 待同步') : "" }}
+              <small
+                >{{ tr('{0} · 项目 {1} · 设备 {2}', row.origin, row.project_id.slice(0, 8), row.device_id.slice(-6)) }}</small
+              ></span
+            >
+          </label>
+        </fieldset>
       </div>
-      <fieldset v-if="rows.length" :disabled="busy">
-        <legend>{{ tr('可用项目') }}</legend>
-        <label v-for="(row, i) in rows" :key="row.device_id + row.project_id">
-          <input
-            v-model="index"
-            type="radio"
-            :disabled="currentAccess === 'unverified' && i === current"
-            name="project"
-            :value="i"
-            @keydown.enter.prevent.stop="!binding && apply()"
-          />
-          <span
-            ><b>{{ row.name || row.project_id }}</b
-            >{{ i === current ? tr(' · 当前') : "" }}{{ !row.business_access ? tr(' · 旧版授权') : row.access_pending ? tr(' · 待同步') : "" }}
-            <small
-              >{{ tr('{0} · 项目 {1} · 设备 {2}', row.origin, row.project_id.slice(0, 8), row.device_id.slice(-6)) }}</small
-            ></span
-          >
-        </label>
-      </fieldset>
       <p
         role="status"
         v-if="busy || message || !rows.length"
@@ -321,6 +326,18 @@ defineExpose({
 .project-picker :is(b, p, small) {
   overflow-wrap: anywhere;
 }
+.project-picker dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.picker-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px 12px;
+  scroll-padding: 12px;
+}
 dialog h2 {
   margin: 0 0 8px;
   font-size: 21px;
@@ -333,8 +350,6 @@ fieldset {
   min-width: 0;
   margin: 16px 0 0;
   padding: 0;
-  max-height: 36vh;
-  overflow: auto;
 }
 legend {
   font-size: 14px;
@@ -384,7 +399,16 @@ label:has(:checked) {
 .folder button {
   margin-top: 8px;
 }
-.wu-actions {
+dialog > p[role="status"] {
+  flex: none;
+  margin: 0;
+  padding: 8px 24px;
+}
+dialog .wu-actions {
+  flex: none;
   justify-content: flex-end;
+  margin: 0;
+  padding: 12px 24px;
+  border-top: 1px solid var(--wu-divider);
 }
 </style>

@@ -129,6 +129,34 @@ const confirming = ref(false);
 const clearing = ref(false);
 const historyResult = ref<"success" | "error">();
 const historyButton = ref<HTMLButtonElement>();
+const clearButton = ref<HTMLButtonElement>();
+const cancelButton = ref<HTMLButtonElement>();
+const monitorButton = ref<HTMLButtonElement>();
+function restoreButton(button?: HTMLButtonElement) {
+  if (button && !document.hidden && document.activeElement === document.body &&
+      !document.querySelector("dialog[open]") && button.getClientRects().length) {
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ block: "nearest" });
+  }
+}
+async function confirmClear(show: boolean) {
+  if (clearing.value) return;
+  if (show) historyResult.value = undefined;
+  confirming.value = show;
+  await nextTick();
+  restoreButton(show ? cancelButton.value : clearButton.value);
+}
+// Follow the header action through a disabled stop button, only while the
+// operator hasn't moved to a different control.
+let followControl = false;
+watch([enabled, stopStatus, stopFailed], async () => {
+  if (monitorButton.value === document.activeElement) followControl = true;
+  if (!followControl) return;
+  await nextTick();
+  if (monitorButton.value?.disabled && document.activeElement === document.body) return;
+  followControl = false;
+  restoreButton(monitorButton.value);
+});
 async function clearHistory() {
   if (enabled.value || stopStatus.value || clearing.value) return;
   historyResult.value = undefined;
@@ -262,7 +290,7 @@ const points = computed(() => {
 });
 const rate = (value?: number | null) =>
   value == null
-    ? "未知"
+    ? tr("未知")
     : value >= 1048576
       ? (value / 1048576).toFixed(2) + " MiB/s"
       : (value / 1024).toFixed(1) + " KiB/s";
@@ -343,6 +371,7 @@ async function read(token: number, g: number) {
       )
     ) {
       stop();
+      message.value = "采样中断，请重新开启。";
       return;
     }
     const sample = history[0];
@@ -455,10 +484,10 @@ onUnmounted(() => {
   if (enabled.value) stop();
 });
 const percent = (n: number | null) =>
-  n === null ? "未知" : n.toFixed(1) + "%";
+  n === null ? tr("未知") : n.toFixed(1) + "%";
 const memory = (r: Reading) =>
   r.total_bytes === null || r.available_bytes === null
-    ? "未知"
+    ? tr("未知")
     : ((r.total_bytes - r.available_bytes) / 1073741824).toFixed(1) + " GiB";
 const time = (n: number) =>
   new Date(n).toLocaleTimeString(language(), { hour12: false });
@@ -470,10 +499,11 @@ const time = (n: number) =>
         <h1>{{ tr('系统监控') }}</h1>
         <span>{{ enabled ? tr('本机每 2 秒更新，隐藏到托盘后每 10 秒更新') : tr('运行模型时，查看整台电脑的显存和内存用量') }}</span>
       </div>
-      <button data-monitor-stop class="outline" v-if="enabled" @click="stop">
+      <button ref="monitorButton" data-monitor-stop class="outline" v-if="enabled" @click="stop">
         <Square />{{ tr('停止监控 ') }}</button>
       <button
         v-else-if="stopStatus"
+        ref="monitorButton"
         data-retry-stop
         class="outline"
         :disabled="!stopFailed"
@@ -482,6 +512,7 @@ const time = (n: number) =>
         {{ stopFailed ? ui.monitorRetry : stopStatus }}
       </button>
       <button
+        ref="monitorButton"
         data-monitor-start
         :disabled="clearing"
         class="primary"
@@ -557,7 +588,7 @@ const time = (n: number) =>
             :key="r.name"
             :class="{ low: r.value != null && r.value < threshold }"
           >
-            {{ r.name }}{{ tr('可用 ') }}{{ stale || r.expired ? tr('已过期') : percent(r.value) }}
+            {{ tr('{0}可用 ', displayMessage(r.name)) }}{{ stale || r.expired ? tr('已过期') : percent(r.value) }}
             <strong v-if="r.value != null && r.value < threshold">{{ tr(' · 低于 {0}%', threshold) }}</strong
             >
           </span>
@@ -722,10 +753,8 @@ const time = (n: number) =>
       </details>
     </template>
     <template v-else>
-      <section class="intro" :aria-busy="!!(enabled || stopStatus)">
-        <h2 v-if="enabled || stopStatus">
-          {{ enabled ? tr('正在读取本机数据…') : tr('正在停止监控…') }}
-        </h2>
+      <section v-if="!stopStatus" class="intro" :aria-busy="enabled">
+        <h2 v-if="enabled">{{ tr('正在读取本机数据…') }}</h2>
         <template v-else>
           <h2>{{ tr('运行本地 AI，先看这三项') }}</h2>
           <div class="guide">
@@ -787,7 +816,7 @@ const time = (n: number) =>
         :tone="historyResult" :urgent="historyResult === 'error'" class="history-feedback"
         :title="historyResult === 'success' ? tr('已清除本机和服务器的资源历史。') : tr('清除历史的结果尚未确认')"
         :detail="historyResult === 'error' ? tr('请先查看历史记录，核对清除结果后再操作。') : undefined" />
-      <div v-if="!enabled && !stopStatus" class="archive">
+      <div v-if="!enabled && !stopStatus" class="archive" @keydown.esc="confirming && confirmClear(false)">
         <div>
           <b>{{ tr('最近 24 小时') }}</b>
           <p>{{ tr('资源读数保存在本机。停止后保留历史，未采样时段留空。') }}</p>
@@ -797,7 +826,8 @@ const time = (n: number) =>
           <button
             class="outline"
             :disabled="clearing"
-            @click="confirming = false"
+            ref="cancelButton"
+            @click="confirmClear(false)"
           >{{ tr(' 取消 ') }}</button>
           <button class="primary" :disabled="clearing" @click="clearHistory">
             {{ clearing ? tr('正在清除…') : tr('确认清除') }}
@@ -807,7 +837,7 @@ const time = (n: number) =>
           <button ref="historyButton" class="outline" data-review @click="reviewing = !reviewing">
             {{ reviewing ? tr('收起历史') : tr('查看本机历史') }}
           </button>
-          <button @click="historyResult = undefined; confirming = true">{{ tr('清除历史') }}</button>
+          <button ref="clearButton" @click="confirmClear(true)">{{ tr('清除历史') }}</button>
         </template>
       </div>
       <SystemOverview

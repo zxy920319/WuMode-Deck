@@ -145,7 +145,7 @@ const modelNames = computed(() =>
 const interval = computed(() => {
   const times = measured.value.flatMap((r) => [r.usage?.start, r.usage?.end])
     .filter((t): t is number => typeof t === "number" && t > 0);
-  return times.length ? when(Math.min(...times)) + " 至 " + when(Math.max(...times)) : "计量时间未知";
+  return times.length ? when(Math.min(...times)) + tr(" 至 ") + when(Math.max(...times)) : tr("计量时间未知");
 });
 const total = computed(() =>
   measured.value
@@ -283,7 +283,7 @@ function linked(r: Row, source: "pulls" | "trees") {
             <small v-if="r.usage?.pulse?.last">{{ tr('计量截至 {0}',when(r.usage.pulse.last/1000)) }}</small>
           </span>
           <span class="right">
-            <span class="state" :data-state="code(r)">{{ code(r) === "expired" ? tr('状态过期') : r.title }}</span>
+            <span class="state" :data-state="code(r)">{{ code(r) === "expired" ? tr('状态过期') : displayMessage(r.title) }}</span>
             <small>{{ r.usage ? r.usage.total.toLocaleString(language()) + " Token" : tr('用量未知') }}</small>
           </span>
         </button>
@@ -504,7 +504,7 @@ function linked(r: Row, source: "pulls" | "trees") {
   font-weight: 400;
   display: block;
   margin-top: 3px;
-  color: #777087;
+  color: #696279;
   font-size: 12px;
 }
 .right {
@@ -522,6 +522,10 @@ function linked(r: Row, source: "pulls" | "trees") {
 }
 .state[data-state="error"] {
   color: #b43041;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .caret { transition: transform 150ms ease-out; }
+  .summary { transition: background-color 120ms ease-out; }
 }
 .expanded .caret {
   transform: rotate(90deg);

@@ -2,6 +2,7 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { setLanguage } from "../src/i18n";
 import LocalModels from "../src/LocalModels.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 it("queries once per click, distinguishes idle inventory from activity, and clears on expiry or denial", async () => {
@@ -31,4 +32,27 @@ it("queries once per click, distinguishes idle inventory from activity, and clea
   expect(v.text()).toContain("未授权");
   expect(v.text()).not.toContain("无驻留模型");
   v.unmount();
+});
+
+it("localizes the monitor without renaming a real model or repeating the query", async () => {
+  const now = Date.now();
+  const call = vi.mocked(invoke).mockReset();
+  call.mockResolvedValueOnce({ names: ["本机"], at_ms: now })
+    .mockResolvedValueOnce({ names: [], at_ms: now });
+  const v = mount(LocalModels, { props: { generation: 5, now } });
+  try {
+    await v.get("button").trigger("click");
+    setLanguage("en-US");
+    await flushPromises();
+    expect(v.text()).toContain("Local · Ollama /api/ps · 本机");
+    expect(v.text()).toContain("Resident");
+    expect(v.text()).not.toContain("推理活动未知");
+    expect(call).toHaveBeenCalledTimes(1);
+    await v.get("button").trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("No resident models");
+  } finally {
+    v.unmount();
+    setLanguage("zh-CN");
+  }
 });

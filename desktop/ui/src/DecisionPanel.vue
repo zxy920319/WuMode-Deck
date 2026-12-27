@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ReviewHandoff from "./ReviewHandoff.vue";
 import { tr, displayMessage, language } from "./messages";
-import { computed, ref, onMounted, onUnmounted } from "vue";
+import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ListChecks, ArrowUpRight, RefreshCw, Clock3 } from "@lucide/vue";
 type Source = "sessions" | "hub" | "pulls" | "pulls_shared" | "trees";
@@ -132,9 +132,14 @@ function refresh() {
   if (snapshots.value.pulls)
     void load(snapshots.value.pulls.shared ? "pulls_shared" : "pulls");
 }
-async function mark(entry: Entry, action: string) {
+const panel = ref<HTMLElement>();
+async function mark(entry: Entry, action: string, event: MouseEvent) {
   if (pending.value) return;
   message.value = "";
+  const trigger = event.currentTarget as HTMLButtonElement;
+  const row = trigger.closest(".decision-row");
+  const index = shown.value.findIndex((item) => item.token === entry.token);
+  const hadFocus = document.activeElement === trigger;
   pending.value = entry.token;
   try {
     const state = await invoke<Flags>("decision_mark", {
@@ -148,6 +153,17 @@ async function mark(entry: Entry, action: string) {
     message.value = "无法保存显示偏好，请重试。";
   } finally {
     pending.value = "";
+    await nextTick();
+    if (hadFocus && panel.value && document.activeElement === document.body) {
+      // Prefer the same decision, then the next row, then the deferred switch.
+      const rows = panel.value.querySelectorAll<HTMLElement>(".decision-row");
+      const current = row?.isConnected ? row : rows[Math.min(index, rows.length - 1)];
+      const target = trigger.isConnected
+        ? trigger
+        : current?.querySelector<HTMLButtonElement>(".decision-head button") ??
+          panel.value.querySelector<HTMLButtonElement>(".decision-head button");
+      target?.focus();
+    }
   }
 }
 async function open(entry: Entry, target: Target) {
@@ -203,7 +219,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <section class="decisions" :aria-label="tr('需要你处理')">
+  <section ref="panel" class="decisions" :aria-label="tr('需要你处理')">
     <div class="decision-head">
       <strong
         ><ListChecks />{{ tr('需要你处理 ') }}<span data-decision-count>{{ active.length }}</span></strong
@@ -243,8 +259,8 @@ onUnmounted(() => {
         {{ snapshots.pulls.shared ? tr('仅默认范围') : tr('含协作仓库') }}
       </button>
       <span v-if="loading">{{ tr('正在核对…') }}</span>
-      <span v-else-if="!shown.length">{{ showLater ? tr('暂无暂缓项') : tr('已核对范围暂无待办') }}</span>
-      <span v-if="expired || issues.length" role="status"
+      <span v-else-if="!shown.length && !issues.length && !expired">{{ showLater ? tr('暂无暂缓项') : tr('已核对范围暂无待办') }}</span>
+      <span v-if="expired || issues.length" class="decision-warning" role="status"
         >{{ issues.length ? tr('{0} 部分不可用。', issues.map((item) => displayMessage(item)).join(language() === "en-US" ? ", " : "、")) : "" }}{{ expired ? tr('部分证据过期，请刷新。') : "" }}</span
       >
     </div>
@@ -261,11 +277,11 @@ onUnmounted(() => {
         <button
           v-if="!r.seen"
           :disabled="!!pending"
-          @click="mark(r, 'decision_seen')"
+          @click="mark(r, 'decision_seen', $event)"
         >{{ tr(' 标为已读 ') }}</button>
         <button
           :disabled="!!pending"
-          @click="mark(r, showLater ? 'decision_restore' : 'decision_later')"
+          @click="mark(r, showLater ? 'decision_restore' : 'decision_later', $event)"
         >
           {{ showLater ? tr('恢复显示') : tr('暂缓 1 小时') }}
         </button>
@@ -327,7 +343,13 @@ onUnmounted(() => {
   padding-top: 8px;
   border-top: 1px solid var(--wu-divider);
 }
+.decision-warning {
+  flex-basis: 100%;
+  color: #85420b;
+  line-height: 1.5;
+}
 .decisions button {
+  min-height: 28px;
   color: var(--wu-accent);
   padding: 3px 4px;
   gap: 5px;

@@ -153,6 +153,9 @@ dialog {
   scroll-padding-top: 78px;
   color: inherit;
 }
+dialog > .decisions {
+  padding: 12px 14px;
+}
 dialog::backdrop {
   background: #21183466;
 }

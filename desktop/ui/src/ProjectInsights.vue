@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
 type Delta = { from: number; delta: number; types: Record<string, number> };
@@ -81,9 +81,15 @@ const emit = defineEmits<{
   processes: [];
 }>();
 const selected = ref("");
-defineExpose({ selectProject(id: string) {
-  if (props.projects.some(g => g.id === id)) selected.value = id;
-}});
+const picker = ref<HTMLSelectElement>();
+defineExpose({
+  async selectProject(id: string) {
+    if (!props.projects.some(g => g.id === id)) return;
+    selected.value = id;
+    await nextTick();
+    picker.value?.focus();
+  },
+});
 const current = computed(
   () =>
     props.projects.find((g) => g.id === selected.value) ?? props.projects[0],
@@ -165,10 +171,10 @@ function save() {
 const when = (t: number) => new Date(t * 1000).toLocaleString(language());
 const delta = (n?: number) =>
   n == null
-    ? "未知"
+    ? tr("未知")
     : (n > 0 ? "+" : n < 0 ? "−" : "") + props.format(Math.abs(n));
-const size = (n?: number) => (n == null ? "未知" : props.format(n));
-const pct = (v?: number) => (v == null ? "未知" : v.toFixed(1) + "%");
+const size = (n?: number) => (n == null ? tr("未知") : props.format(n));
+const pct = (v?: number) => (v == null ? tr("未知") : v.toFixed(1) + "%");
 const types = computed(() => [
   ...new Set(
     [
@@ -185,6 +191,7 @@ const types = computed(() => [
     <div class="toolbar">
       <select
         v-if="current"
+        ref="picker"
         :aria-label="tr('查看项目')"
         :value="current.id"
         @change="selected = ($event.target as HTMLSelectElement).value"
@@ -282,7 +289,7 @@ const types = computed(() => [
                 <tr>
                   <td colspan="6">
                     <small
-                      >{{ r.shared ? tr('共享') : tr('独占') }} · {{ r.evidence }}
+                      >{{ r.shared ? tr('共享') : tr('独占') }} · {{ displayMessage(r.evidence) }}
                       {{ r.task ? tr(' · 任务 {0}', r.task) : "" }} ·
                       {{ r.owners.join(" / ") }}</small
                     >
@@ -408,7 +415,7 @@ const types = computed(() => [
       <h3>{{ tr('工作树与登记 · {0}', current.trees.length) }}</h3>
       <small v-if="current.common">{{ tr('公共目录 {0}', current.common) }}</small>
       <article v-for="t in current.trees" :key="t.path">
-        <strong>{{ t.source }}{{ t.branch ? " · " + t.branch : "" }}</strong>
+        <strong>{{ displayMessage(t.source) }}{{ t.branch ? " · " + t.branch : "" }}</strong>
         <span
           >{{ t.state !== t.source ? displayMessage(t.state) : "" }}
           {{ t.localChanges ? tr(' · 本地有改动') : "" }}
@@ -434,6 +441,7 @@ const types = computed(() => [
   display: grid;
   gap: 12px;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   font-size: 13px;
   overflow-wrap: anywhere;
   color: var(--ink);
@@ -477,6 +485,8 @@ h3 {
 }
 small {
   display: block;
+  padding: 0;
+  margin: 0;
   font-size: 12px;
   color: var(--muted);
   line-height: 1.55;
@@ -490,6 +500,20 @@ article {
 article {
   display: grid;
   gap: 5px;
+}
+article > strong {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.insights > section {
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+  padding: 10px 0;
+}
+.insights > button {
+  justify-self: start;
+  color: var(--purple);
 }
 summary {
   cursor: pointer;

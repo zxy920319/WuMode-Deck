@@ -167,7 +167,7 @@ async function preview() {
   >
     <header>
       <h2 id="space-title">
-        {{ tr('{0}详情 ', label ? tr('对象') : folder ? tr('目录') : tr('文件')) }}</h2>
+        {{ label ? tr('对象详情') : folder ? tr('目录详情') : tr('文件详情') }}</h2>
       <button class="outline" @click="emit('close')">{{ tr('关闭') }}</button>
     </header>
     <b>{{ displayMessage(label) || path }}</b>

@@ -41,6 +41,21 @@ it("requires confirmation and keeps manual removal independent", async () => {
   expect(v.find("input").exists()).toBe(false);
   v.unmount();
 });
+it("explains branch retention and reports an unconfirmed merge without retrying deletion", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  call.mockResolvedValue(job);
+  const v = mount(CheckoutRemoval, { props: { cursor: [1] } });
+  await flushPromises();
+  expect(v.text()).toContain("保留分支");
+  call.mockRejectedValueOnce("未确认当前工单已完成且合入目标，已保留");
+  await v.get("button").trigger("click");
+  await flushPromises();
+  expect(v.get('[role="status"]').text()).toContain("已保留");
+  expect(v.get("input").element.checked).toBe(false);
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(call.mock.calls.map(([, a]) => (a as { action: string }).action)).toEqual(["read", "manual", "read"]);
+  v.unmount();
+});
 it("cancels while checking and ignores late replies", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let resolve!: (x: unknown) => void;

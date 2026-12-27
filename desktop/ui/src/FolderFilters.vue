@@ -1,15 +1,32 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
+import { nextTick, ref } from "vue";
 import { Search, ChevronLeft, ChevronRight } from "@lucide/vue";
-defineProps<{ label: string; types: string[]; count: number; size: number }>();
+const props = defineProps<{ label: string; types: string[]; count: number; size: number }>();
 const query = defineModel<string>("query", { required: true });
 const category = defineModel<string>("category", { required: true });
 const page = defineModel<number>("page", { required: true });
+const search = ref<HTMLInputElement>();
+const previous = ref<HTMLButtonElement>();
+const next = ref<HTMLButtonElement>();
+async function turn(step: -1 | 1) {
+  page.value += step;
+  await nextTick();
+  if (page.value === 0) next.value?.focus();
+  else if ((page.value + 1) * props.size >= props.count) previous.value?.focus();
+}
+function reset() {
+  query.value = "";
+  category.value = "";
+  page.value = 0;
+  search.value?.focus();
+}
 </script>
 <template>
   <div class="folder-filters">
     <label
       ><Search :size="16" aria-hidden="true" /><input
+        ref="search"
         type="search"
         v-model="query"
         :aria-label="tr('搜索{0}', displayMessage(label))"
@@ -26,7 +43,8 @@ const page = defineModel<number>("page", { required: true });
         type="button"
         :aria-label="tr('上一页')"
         :disabled="page === 0"
-        @click="page--"
+        ref="previous"
+        @click="turn(-1)"
       >
         <ChevronLeft :size="16" />
       </button>
@@ -37,7 +55,8 @@ const page = defineModel<number>("page", { required: true });
         type="button"
         :aria-label="tr('下一页')"
         :disabled="(page + 1) * size >= count"
-        @click="page++"
+        ref="next"
+        @click="turn(1)"
       >
         <ChevronRight :size="16" />
       </button>
@@ -46,10 +65,7 @@ const page = defineModel<number>("page", { required: true });
   </div>
   <p v-if="!count" role="status">{{ tr(' 没有匹配的目录。') }}<button
       class="inv-link"
-      @click="
-        query = '';
-        category = '';
-      "
+      @click="reset"
     >{{ tr(' 清除筛选 ') }}</button>
   </p>
 </template>

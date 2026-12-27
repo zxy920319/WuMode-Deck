@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { type Run, stage, running } from "./development";
+import { type Run, stage, running, runTool, toolNames } from "./development";
 defineProps<{ run: Run }>();
 </script>
 <template>
@@ -11,7 +11,7 @@ defineProps<{ run: Run }>();
         {{ run.key || run.branch || tr('请求 {0}', run.request.slice(0, 8)) }}</b
       >
       <p class="stage">
-        {{ run.agent === "dsh" ? "DeepSeek Harness" : run.agent === "agy" ? "Antigravity" : run.agent === "grok" ? "Grok" : run.agent === "codebuddy" ? "CodeBuddy" : "Codex" }} ·
+        {{ toolNames[runTool(run)] ?? run.agent }} ·
         {{ displayMessage(stage(run)) }}
       </p>
       <p

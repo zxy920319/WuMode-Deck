@@ -69,7 +69,7 @@ async function toggle() {
             ['cancelled', 'unknown', 'complete'].includes(phase))
         "
         @click.prevent="toggle"
-      />{{ tr('自动完成') }}</label
+      />{{ tr('自动完成本次委托') }}</label
     >
     <small v-if="choice.state !== 'off'" role="status"
       >{{ displayMessage(messages[choice.state]) ?? tr('待核实') }}<template v-if="choice.attempts">{{ tr(' · 已尝试 {0} 次', choice.attempts) }}</template
@@ -86,7 +86,15 @@ async function toggle() {
   gap: 0.6rem;
   margin: 0.5rem 0;
 }
+small {
+  margin: 0;
+  padding: 0;
+  color: #625a73;
+  line-height: 1.55;
+}
+small[role="alert"] { color: #862d26; }
 label {
+  margin: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;

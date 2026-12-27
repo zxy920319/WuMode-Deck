@@ -485,7 +485,7 @@ const analyze = () => {
         </div>
         <dl>
           <div v-for="[key, name] in metrics" :key="key">
-            <dt>{{ name }}</dt>
+            <dt>{{ tr(name) }}</dt>
             <dd>{{ fmt(data.totals[key]) }}</dd>
           </div>
         </dl>
@@ -800,10 +800,17 @@ const analyze = () => {
 }
 .tm-report dl {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: 3 1 420px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 10px;
   margin: 0;
+}
+.tm-report dl > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 .tm-report dt {
   font-size: 12px;

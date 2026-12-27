@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { language, tr } from "./messages";
+import { restoreFocus } from "./focus";
 import type { Project } from "./hubProjects";
 
 interface Route {
@@ -28,6 +29,13 @@ const key = ref(""), target = ref(""), error = ref("");
 const route = computed(() => routes.value.find(r => r.key === key.value));
 const report = ref<Report>(), health = ref<Record<string,string>>();
 const preview = ref("");
+const trigger = ref<HTMLButtonElement>();
+const addressInput = ref<HTMLInputElement>();
+const resultPanel = ref<HTMLElement>();
+function discard() {
+  reset();
+  void restoreFocus(() => addressInput.value);
+}
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 const states: Record<string, string> = {
@@ -78,7 +86,10 @@ async function toggle() {
   busy.value = true;
   try { await load(); }
   catch (e) { error.value = describe(String(e)); }
-  finally { busy.value = false; }
+  finally {
+    busy.value = false;
+    void restoreFocus(() => trigger.value);
+  }
 }
 async function poll(seq: number, tries = 10) {
   try {
@@ -126,12 +137,16 @@ async function run(kind: Action) {
     if (kind === "apply" || result.partial || kind === "deck" || kind === "check") emit("refresh");
     if (key.value) void poll(seq);
   } catch (e) { error.value = describe(String(e)); }
-  finally { busy.value = false; }
+  finally {
+    busy.value = false;
+    if (seq === generation)
+      void restoreFocus(() => (error.value ? addressInput.value : resultPanel.value) ?? trigger.value);
+  }
 }
 </script>
 <template>
   <div class="move">
-    <button class="wu-link" :aria-expanded="open" :disabled="busy || disabled" @click="toggle">
+    <button ref="trigger" class="wu-link" :aria-expanded="open" :disabled="busy || disabled" @click="toggle">
       {{ tr("更改 Hub 地址") }}
     </button>
     <div v-if="open" class="details">
@@ -149,11 +164,11 @@ async function run(kind: Action) {
           <button v-if="!report?.remembered" class="wu-link" :disabled="busy || disabled" @click="run('remember')">{{ tr("保存 Hub 身份") }}</button>
         </div>
         <label>{{ tr("新 Hub 地址") }}
-          <input v-model="target" type="url" autocomplete="off" spellcheck="false" placeholder="https://hub.example.com" :disabled="busy" @input="reset"/>
+          <input ref="addressInput" v-model="target" type="url" autocomplete="off" spellcheck="false" placeholder="https://hub.example.com" :disabled="busy" @input="reset"/>
         </label>
         <p>{{ tr("仅同步此项目已有的连接，不会增加权限。") }}</p>
         <button v-if="!preview" class="outline" :disabled="!target.trim() || busy || disabled" @click="run('preview')">{{ tr("测试并预览") }}</button>
-        <div v-if="report" role="status">
+        <div v-if="report" ref="resultPanel" role="status" tabindex="-1">
           <p>{{ report.remembered ? tr("已保存 Hub 身份") : tr("未保存 Hub 身份") }}</p>
           <p v-if="report.partial" class="wu-warn">{{ tr("CLI 已换址，请分别重试其他连接。") }}</p>
           <template v-if="preview">
@@ -175,7 +190,7 @@ async function run(kind: Action) {
         </div>
         <div v-if="preview" class="controls">
           <button class="primary" :disabled="busy || disabled" @click="run('apply')">{{ tr("确认换址") }}</button>
-          <button class="outline" @click="reset">{{ tr("放弃预览") }}</button>
+          <button class="outline" @click="discard">{{ tr("放弃预览") }}</button>
         </div>
         <div v-else-if="route.previous" class="controls">
           <button class="wu-link" :disabled="busy || disabled" @click="run('deck')">{{ tr("仅重试 Deck") }}</button>
@@ -199,7 +214,13 @@ async function run(kind: Action) {
 .move { padding: 12px 16px; }
 .details { display: grid; gap: 10px; min-width: 0; margin-top: 12px; overflow-wrap: anywhere; }
 .details > * { min-width: 0; justify-self: start; }
+.details strong { font-size: 16px; }
+.details > p { margin: 0; }
+.details [tabindex="-1"]:focus-visible { outline: 2px solid var(--wu-accent); outline-offset: 2px; }
 .details label, .details [role=status] { width: 100%; }
+.details [tabindex="-1"] { padding: 12px; box-sizing: border-box; background: #f6f3fc; border-radius: 8px; }
+.details [tabindex="-1"] p { margin: 0 0 6px; }
+.details dl { margin-bottom: 0; }
 .details input, .details select { display: block; width: 100%; margin-top: 6px; box-sizing: border-box; }
 .controls { display: flex; flex-wrap: wrap; gap: 12px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; }

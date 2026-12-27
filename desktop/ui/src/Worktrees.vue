@@ -347,9 +347,9 @@ function volumeResults(rows: RecordRow[]) {
     drives.get(row.drive)!.before = row.freeBefore;
   }
   return [...drives].map(([drive, {before, after}]) => {
-    if (before == null || after == null) return drive + " · 未测量";
-    return drive + " 可用空间 " + format(before) + " → " + format(after) + " · 净变化 " +
-      (after < before ? "−" : "+") + format(Math.abs(after - before));
+    if (before == null || after == null) return tr("{0} · 未测量", drive);
+    return tr("{0} 可用空间 {1} → {2} · 净变化 {3}{4}",
+      drive, format(before), format(after), after < before ? "−" : "+", format(Math.abs(after - before)));
   });
 }
 const gib = 1024 ** 3;
@@ -376,6 +376,7 @@ const estimate = computed(() =>
     ? "大小未知"
     : format(eligible.value.reduce((n, r) => n + rowBytes(r), 0)),
 );
+const interrupted = computed(() => data.value.history.filter(r => r.pending));
 const success = computed(() =>
   data.value.history.filter((r) => !r.pending && !r.skipped),
 );
@@ -747,6 +748,11 @@ async function renewPreview() {
     cancelConfirmButton.value?.focus();
   }
 }
+async function openHistory() {
+  changeTab("回收记录");
+  await nextTick();
+  document.querySelector<HTMLElement>(".trees .tabs [aria-pressed=true]")?.focus();
+}
 async function inspectRecords() {
   hideConfirmation(false);
   changeTab("回收记录");
@@ -882,9 +888,7 @@ async function reveal(target: string) {
   if (group) {
     changeTab("项目与资源");
     await nextTick();
-    insights.value?.selectProject(group.id);
-    await nextTick();
-    document.querySelector<HTMLElement>('.trees [aria-label="查看项目"]')?.focus();
+    await insights.value?.selectProject(group.id);
     return;
   }
   changeTab("全部目录");
@@ -906,7 +910,11 @@ async function revealPending() {
   await run("read");
   if (pendingRequested) showPending();
 }
-defineExpose({ reveal, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
+const heading = ref<HTMLHeadingElement>();
+function focusPage() {
+  heading.value?.focus();
+}
+defineExpose({ focusPage, reveal, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
 onMounted(() => {
   initialRead = run("read");
   timer = setInterval(tick, 1200);
@@ -916,7 +924,7 @@ onMounted(() => {
   <main class="trees">
     <header class="page-head">
       <div class="head-copy">
-        <h1>{{ ui.manageTitle }}</h1>
+        <h1 ref="heading" tabindex="-1">{{ ui.manageTitle }}</h1>
         <p v-if="data.summary" class="scan-meta">
           {{ ui.lastScan.replace('{time}', fmtTime(data.summary.time))
             .replace('{roots}', String(data.summary.roots))
@@ -977,7 +985,7 @@ onMounted(() => {
           v-if="data.enabled"
           type="button"
           class="overview-link"
-          @click="changeTab('回收记录')"
+          @click="openHistory"
         >{{ tr(' 查看回收记录 → ') }}</button>
       </div>
     </section>
@@ -1055,7 +1063,7 @@ onMounted(() => {
     <fieldset class="panel-body" :disabled="!!busy">
       <ProjectInsights ref="insights" v-if="tab === '项目与资源'"
         :projects="data.projects ?? []" :scheduled="data.scheduled && !data.paused"
-        :format="format" @run="run" @history="changeTab('回收记录')" @processes="run('project_processes')" />
+        :format="format" @run="run" @history="openHistory" @processes="run('project_processes')" />
       <!-- 需要你确认：原因队列 + 单条决定区 -->
       <template v-else-if="tab === '需要你确认'">
         <details v-if="pending.length" class="model-picker">
@@ -1622,9 +1630,9 @@ onMounted(() => {
         <section class="history-panel">
           <h2>{{ tr('近 30 天 · 已回收 {0} 项', recent.length) }}</h2>
           <p class="section-hint">{{ tr(' 已移除文件的逻辑大小 {0}。卷空间变化还会受其他写入影响。 ', displayMessage(format(recent.reduce((n, r) => n + r.bytes, 0)))) }}</p>
-          <details v-if="data.history.some((r) => r.pending)">
-            <summary>{{ tr('操作中断，结果待核对') }}</summary>
-            <p v-for="r in data.history.filter((r) => r.pending)" :key="r.time">
+          <details v-if="interrupted.length" class="interrupted">
+            <summary>{{ tr('操作中断，结果待核对') }} · {{ interrupted.length }}</summary>
+            <p v-for="(r, i) in interrupted" :key="i">
               {{ fmtTime(r.time) }} · {{ r.path }} · {{ displayMessage(r.reconciliation) || tr('请核对目录和分支') }}
             </p>
           </details>
@@ -1638,11 +1646,16 @@ onMounted(() => {
             <summary>
               {{ fmtTime(g.first.time) }} ·
               {{ g.first.manual ? tr('手动清理') : g.first.task ? tr('自动清理') : tr('历史清理') }}
-              · {{ g.ok.length }}{{ tr(' 个已清理 · ') }}{{ g.fail.length }}{{ tr(' 个跳过 ') }}<template v-if="g.errors.length">{{ tr(' · {0} 个失败', g.errors.length) }}</template>
-              <b class="amount">{{ total(g.ok) }}</b>
+              <span class="batch-counts">
+                {{ g.ok.length }}{{ tr(' 个已清理 · ') }}{{ g.fail.length }}{{ tr(' 个跳过 ') }}
+                <b v-if="g.errors.length" class="failure-count">{{ tr(' · {0} 个失败', g.errors.length) }}</b>
+                <b class="amount"> {{ total(g.ok) }}</b>
+              </span>
             </summary>
             <p v-for="line in g.volumes" :key="line">{{ line }}</p>
-            <p v-for="r in g.errors" :key="r.path">{{ tr('{0} · 失败 · {1} · {2}', r.path, displayMessage(r.reason), displayMessage(r.reconciliation)) }}</p>
+            <p v-for="r in g.errors" :key="r.path" class="failed-row">
+              {{ r.path }} · {{ tr('失败') }}<template v-if="r.reason"> · {{ displayMessage(r.reason) }}</template><template v-if="r.reconciliation"> · {{ displayMessage(r.reconciliation) }}</template>
+            </p>
             <p v-for="r in g.fail" :key="r.path">
               {{ tr('{0} · 跳过 · {1}', r.path, displayMessage(r.reason)) }}
             </p>
@@ -3220,8 +3233,22 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
   line-height: 1.6;
   cursor: pointer;
 }
+.history-panel .interrupted summary {
+  color: #85420b;
+  font-weight: 600;
+}
+.history-panel .batch-counts {
+  display: block;
+  margin: 3px 0 0 16px;
+  font-variant-numeric: tabular-nums;
+}
+.history-panel .failure-count,
+.history-panel .batch p.failed-row {
+  color: #a02b3e;
+}
 .history-panel .amount {
   margin-left: 10px;
+  white-space: nowrap;
   color: #5b4b7d;
   font-weight: 650;
 }
@@ -3691,11 +3718,21 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
   cursor: not-allowed;
 }
 @media (max-height: 560px) {
-  .page-head h1 { font-size: 25px; }
-  .page-head { margin-bottom: 12px; }
+  .trees { padding-top: 12px; }
+  .page-head h1 { font-size: 23px; }
+  .page-head { margin-bottom: 8px; flex-wrap: nowrap; gap: 12px; }
+  .head-actions { flex-wrap: wrap; max-width: 46%; justify-content: flex-end; }
+  .overview { margin-bottom: 6px; }
+  .overview-card { padding: 7px 10px; }
+  .tablist { gap: 0 10px; }
+  .tabs:lang(en) .tablist { gap: 0 8px; }
+  .tabs:lang(en) { column-gap: 8px; }
+  .tab-btn { font-size: 13px; gap: 4px; padding: 5px 0 7px; }
+  .tabs .view-all { padding-bottom: 7px; }
+  .tab-count { min-width: 18px; padding-inline: 4px; }
   .trees .overview-main, .overview-card.attention.quiet .overview-main { font-size: 17px; }
-  .tabs { margin: 0 0 10px; padding-top: 4px; }
-  .cleanbar { padding: 8px 12px; top: 49px; }
+  .tabs { margin: 0 0 6px; padding-top: 4px; }
+  .cleanbar { padding: 6px 12px; top: 41px; }
   .confirm-head { padding: 15px 22px 12px; }
   .confirm-head h2 { font-size: 21px; }
 }

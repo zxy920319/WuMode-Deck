@@ -339,6 +339,7 @@ it("bounds the DOM for 7000 results, keeps selections and resets pagination on f
     loadingSuggestions: () => false,
   };
   const v = mount(ScanChoices, {
+    attachTo: document.body,
     props: {
       hash: false,
       reconcile: false,
@@ -350,12 +351,16 @@ it("bounds the DOM for 7000 results, keeps selections and resets pagination on f
   await v.get(".recommend-list input").setValue(true);
   await v.get('.recommended [aria-label="下一页"]').trigger("click");
   expect(v.get(".recommend-list").text()).toContain("p20");
+  await v.get('.recommended [aria-label="上一页"]').trigger("click");
+  expect(document.activeElement).toBe(v.get('.recommended [aria-label="下一页"]').element);
   await v.get(".recommended select").setValue("模型");
   expect(v.findAll(".recommend-list label")).toHaveLength(1);
   expect(v.get(".recommend-list").text()).toContain("p6999");
   await v.get(".recommended input[type=search]").setValue("missing");
   expect(v.text()).toContain("没有匹配");
-  await v.get(".recommended select").setValue("");
+  await v.get(".recommended .folder-filters + p button").trigger("click");
+  expect(document.activeElement).toBe(v.get(".recommended input[type=search]").element);
+  expect((v.get(".recommended select").element as HTMLSelectElement).value).toBe("");
   await v.get(".recommended input[type=search]").setValue("d:/DEV/P0");
   expect(
     (v.get(".recommend-list input").element as HTMLInputElement).checked,
