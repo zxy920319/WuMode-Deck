@@ -325,3 +325,17 @@
     grid-template-columns: 1fr;
   }
 }
+
+.ws-home .ws-grid > * { min-width: 0; overflow-wrap: anywhere; }
+.ws-home .ws-full, .ws-grid > :only-child { grid-column: 1 / -1; }
+@media (min-width: 801px) { .ws-grid > .ws-lead { grid-row: span 4; } }
+.ws-home .ws-layout { padding: 14px; margin-block: 10px; }
+.ws-home .ws-layout > div { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding: 6px 0; }
+.ws-home .ws-layout label:first-child { flex: 1 1 9rem; overflow-wrap:anywhere; }
+.ws-home .ws-layout button { min-width: 34px; min-height: 34px; }
+.ws-home :is(button,input,select):focus-visible { outline: 2px solid var(--wu-accent, #6540a3); outline-offset: 2px; }
+@media (max-width: 610px) {
+  .ws-home .ws-layout label:first-child { flex-basis:100%; }
+  .ws-home .ws-actions, .ws-home .ws-actions select { max-width:100%; }
+  .ws-home .ws-tabs button { white-space: normal; overflow-wrap:anywhere; }
+}
