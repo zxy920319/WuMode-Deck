@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     Result,
+    meter::budget,
     model_settings::assistant::id,
     scan::edits::task::{TaskTree, git},
 };
@@ -34,18 +35,20 @@ fn turn(
     prompt: &str,
     record: impl FnOnce(wumode_file_worker::Launch, Option<bool>) -> Result<()>,
     live: impl Fn() -> bool,
-) -> Result<(String, String)> {
+) -> Result<(String, String, Value)> {
+    let unmetered = |(s, a)| (s, a, Value::Null);
     if agent == "dsh" {
-        return harness::dsh_turn(root, thread, prompt, |l| record(l, None), live);
+        return harness::dsh_turn(root, thread, prompt, |l| record(l, None), live).map(unmetered);
     }
     if agent == "agy" {
-        return harness::agy_turn(root, thread, prompt, |l| record(l, None), live);
+        return harness::agy_turn(root, thread, prompt, |l| record(l, None), live).map(unmetered);
     }
     if agent == "grok" {
-        return harness::grok_turn(root, thread, prompt, |l| record(l, None), live);
+        return harness::grok_turn(root, thread, prompt, |l| record(l, None), live).map(unmetered);
     }
     if agent == "codebuddy" {
-        return harness::codebuddy_turn(root, thread, prompt, |l| record(l, None), live);
+        return harness::codebuddy_turn(root, thread, prompt, |l| record(l, None), live)
+            .map(unmetered);
     }
     let pkg = Package::verify(Tool::Codex)?;
     let mut args = harness::write_args()?;
@@ -70,7 +73,7 @@ fn turn(
         args.extend(["resume", thread, "-"]);
     }
     let hooks_disabled = args.windows(2).any(|w| w == ["--disable", "hooks"]);
-    let (session, answer) = harness::checkout_turn(
+    let (session, answer, usage) = harness::checkout_turn(
         root,
         &pkg,
         &args,
@@ -81,12 +84,12 @@ fn turn(
     if !uuid(&session) || thread.is_some_and(|s| s != session) {
         return Err("session changed".into());
     }
-    Ok((session, answer))
+    Ok((session, answer, usage))
 }
 
 mod delivery;
-mod history;
 pub(crate) mod handoff;
+pub(crate) mod history;
 mod instances;
 mod transfer;
 mod project_merge;
@@ -364,6 +367,8 @@ fn hub_thread(session: &str) -> Option<String> {
 
 #[derive(Deserialize)]
 pub(crate) struct Offer {
+    #[serde(default, rename = "tokenBudget")]
+    token_budget: Option<u64>,
     transfer: Option<transfer::Incoming>,
     pub request: String,
     ticket: String,
@@ -836,7 +841,7 @@ impl Binding {
         }
         let db = crate::store::control(dir)?;
         let resuming = o.sequence > 0;
-        if o.transfer.is_some() && (resuming || o.reply.is_some() || o.permit_project_merge) {
+        if o.transfer.is_some() && (resuming || o.reply.is_some() || o.permit_project_merge || o.token_budget.unwrap_or_default()>0) {
             return Err("invalid transfer".into());
         }
         let agent = o.agent()?;
@@ -870,6 +875,15 @@ impl Binding {
             return Err("cannot switch tools on resume".into());
         }
         info["agent"] = json!(agent);
+        let cap = o.token_budget.unwrap_or_default();
+        let previous_cap = info["tokenBudget"].as_u64().unwrap_or(0);
+        if cap > 1_000_000_000_000
+            || (cap > 0 && agent != "codex")
+            || (previous_cap > cap && o.token_budget != Some(0))
+        {
+            return Err("invalid or downgraded budget".into());
+        }
+        info["tokenBudget"] = json!(cap);
         info["ticket"] = json!(o.ticket);
         if let Some(reply) = &o.reply {
             let mut notes = info["clarifications"]
@@ -979,6 +993,16 @@ impl Binding {
                     session = Some(field(&info, "session")?.to_owned());
                 }
                 input = match &o.reply {
+                    None if session.is_none() && info["rubricPassed"] == true => {
+                        let mut first = prompt(&current["context"])?;
+                        if info["delivery"] == true {
+                            first.push_str(delivery::INSTRUCTIONS);
+                        }
+                        if info["clarifications"].is_array() {
+                            first.push_str(&format!("\n已确认的决定：{}", info["clarifications"]));
+                        }
+                        first
+                    }
                     Some(reply) => format!(
                         "用户对上一个问题的回答（仅适用于原任务，不扩大授权）：{}。继续原任务并验证，保持相同 JSON 格式。",
                         json!(reply)
@@ -1157,7 +1181,7 @@ impl Binding {
                 Ok(())
             };
             let mut park = |info: &mut Value, phase: &str, mut data: Value| -> Result<()> {
-                if phase == "needs_input" {
+                if matches!(phase,"needs_input"|"paused") {
                     transfer::attach(&tree, &active, &mut data);
                 }
                 if phase == "waiting" {
@@ -1228,7 +1252,37 @@ impl Binding {
                 pending = true;
                 return report(field(&info, "summary")?);
             }
-            if session.is_none() {
+            // Save a pending measurement before launch. A dropped response is
+            // never a zero debit. A pause keeps the original execution/session.
+            let save_meter = |info: &Value| -> Result<()> {
+                db.execute(
+                    "UPDATE mobile_runs SET result=? WHERE request=?",
+                    rusqlite::params![history::seal(request, info)?, request],
+                )?;
+                Ok(())
+            };
+            let mut allow_turn = |info: &mut Value| -> Result<Option<String>> {
+                let (level, pause) = budget::check(&db, request, info)?;
+                if pause {
+                    let summary = if level == "incomplete" {
+                        "本机计量或单价不完整，已暂停。请在 Deck 核对预算，未自动重试。"
+                    } else {
+                        "已达到执行预算，已暂停。请调整预算后继续原任务。"
+                    };
+                    info["summary"] = json!(summary);
+                    park(
+                        info,
+                        "paused",
+                        json!({"phase":"paused","dispatch":request,"sequence":seq.get()+1,"execution":e,"tests":"unverified","result":{"summary":summary}}),
+                    )?;
+                    return Ok(None);
+                }
+                let key = id()?;
+                budget::start(info, &key)?;
+                save_meter(info)?;
+                Ok(Some(key))
+            };
+            if session.is_none() && info["rubricPassed"] != true {
                 loop {
                     fail = "ticket-rubric 未能完成只读评审，未启动开发。请检查本机技能与所选工具。";
                     verify()?;
@@ -1259,13 +1313,20 @@ impl Binding {
                         }
                         active()
                     };
-                    let review = match agent {
-                        "dsh" => harness::dsh_json(&rubric, rubric_live)?,
-                        "agy" => harness::agy_json(&rubric, rubric_live)?,
-                        "grok" => harness::grok_json(&rubric, rubric_live)?,
-                        "codebuddy" => harness::codebuddy_json(&rubric, rubric_live)?,
-                        _ => harness::codex_json(&rubric, rubric_live)?,
+                    let Some(invocation) = allow_turn(&mut info)? else {
+                        return Ok(());
                     };
+                    let (review, usage) = match agent {
+                        "dsh" => (harness::dsh_json(&rubric, rubric_live)?, Value::Null),
+                        "agy" => (harness::agy_json(&rubric, rubric_live)?, Value::Null),
+                        "grok" => (harness::grok_json(&rubric, rubric_live)?, Value::Null),
+                        "codebuddy" => {
+                            (harness::codebuddy_json(&rubric, rubric_live)?, Value::Null)
+                        }
+                        _ => harness::codex_json_metered(&rubric, rubric_live)?,
+                    };
+                    info["budgetTurns"][&invocation]["usage"] = usage;
+                    save_meter(&info)?;
                     verify()?;
                     if control.borrow()["control"] == "pause" {
                         return Err("paused".into());
@@ -1292,6 +1353,8 @@ impl Binding {
                         let data = json!({"phase":"needs_input","question":q,"sequence":seq.get()+1,"execution":e,"tests":"unverified","dispatch":request});
                         return park(&mut info, "needs_input", data);
                     }
+                    info["rubricPassed"] = json!(true);
+                    save_meter(&info)?;
                     break;
                 }
             }
@@ -1304,7 +1367,6 @@ impl Binding {
             let offset = info["turn"].as_u64().unwrap_or(0);
             for round in 1..=6 {
                 let n = offset + round;
-                info["turn"] = json!(n);
                 fail = "未能核验执行权限或工作树，任务已停止";
                 tree.check(&active)?;
                 verify()?;
@@ -1327,9 +1389,6 @@ impl Binding {
                     control.borrow_mut()["ack"] = json!(true);
                     verify()?;
                 }
-                report(&format!(
-                    "ticket-rubric · R READY · {agent_name} 正在开发 · 第 {n} 轮"
-                ))?;
                 let last = Cell::new(Instant::now());
                 let valid = Cell::new(true);
                 let live = || {
@@ -1340,7 +1399,14 @@ impl Binding {
                     valid.get() && active()
                 };
                 fail = "开发工具未正常结束或结果无法确认，请检查本机工作树";
-                let (native, text) = turn(
+                report(&format!(
+                    "ticket-rubric · R READY · {agent_name} 正在开发 · 第 {n} 轮"
+                ))?;
+                let Some(invocation) = allow_turn(&mut info)? else {
+                    return Ok(());
+                };
+                info["turn"] = json!(n);
+                let (native, text, usage) = turn(
                     agent,
                     tree.path(),
                     session.as_deref(),
@@ -1365,6 +1431,8 @@ impl Binding {
                         fail = "Codex 输出超出限制，结果未确认。请核对工作树和测试，不要重复派发。";
                     }
                 })?;
+                info["budgetTurns"][&invocation]["usage"] = usage;
+                save_meter(&info)?;
                 fail = "已收到开发输出，工作树或 Hub 执行状态未能核实。";
                 tree.check(&active)?;
                 verify()?;

@@ -353,7 +353,7 @@ pub(crate) fn edit_checkout(
     native::Task::new(Tool::Codex, task)?;
     let package = Package::verify(Tool::Codex)?;
     let args = write_args()?;
-    let (session, answer) = checkout_turn(
+    let (session, answer, _) = checkout_turn(
         root,
         &package,
         &args,
@@ -392,7 +392,7 @@ pub(super) fn checkout_turn(
     input: &str,
     record: impl FnOnce(wumode_file_worker::Launch) -> Result<()>,
     live: impl Fn() -> bool,
-) -> Result<(String, String)> {
+) -> Result<(String, String, serde_json::Value)> {
     let temp = TurnTemp::new()?;
     let mut env = environment(&super::package::profile()?)?;
     for k in ["TMP", "TEMP"] {
@@ -462,7 +462,7 @@ fn quota_is_a_blocker_only_on_error_events() {
         br#"{"type":"item.completed","message":"quota exceeded"}"#
     ));
 }
-fn checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
+fn checkout_answer(bytes: &[u8]) -> Result<(String, String, serde_json::Value)> {
     let mut session = None;
     let mut answer = None;
     let mut done = false;
@@ -508,7 +508,11 @@ fn checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
     if !done {
         return Err("turn incomplete".into());
     }
-    Ok((session.ok_or("no session")?, answer.ok_or("no answer")?))
+    Ok((
+        session.ok_or("no session")?,
+        answer.ok_or("no answer")?,
+        crate::meter::budget::usage(bytes),
+    ))
 }
 /// Fixed one-shot text route. No shell, arbitrary arguments, or inherited working directory.
 pub fn codex_available() -> Result<bool> {
@@ -523,6 +527,12 @@ pub fn codex_available() -> Result<bool> {
     ))
 }
 pub(crate) fn codex_json(prompt: &str, active: impl Fn() -> bool) -> Result<String> {
+    Ok(codex_json_metered(prompt, active)?.0)
+}
+pub(super) fn codex_json_metered(
+    prompt: &str,
+    active: impl Fn() -> bool,
+) -> Result<(String, serde_json::Value)> {
     use super::events::{Outcome, assess_message};
     if !active() || prompt.len() > 131072 {
         return Err("invalid request".into());
@@ -553,7 +563,10 @@ pub(crate) fn codex_json(prompt: &str, active: impl Fn() -> bool) -> Result<Stri
     if !active() || !matches!(outcome, Outcome::Proposal | Outcome::ProposalWithNotice) {
         return Err(format!("invalid Codex response: {outcome:?}").into());
     }
-    answer.ok_or_else(|| "missing answer".into())
+    Ok((
+        answer.ok_or("missing answer")?,
+        crate::meter::budget::usage(&out.stdout),
+    ))
 }
 /// The single prompt shape that the account-backed read-only DSH route accepts.
 /// Only locally generated analysis prompts use it; it carries no task authority.

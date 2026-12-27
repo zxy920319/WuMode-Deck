@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionBudget from "./ExecutionBudget.vue";
 import { tr, displayMessage, language } from "./messages";
 import RepeatReview, { type Repeats } from "./RepeatReview.vue";
 import TurnReview, { type Review } from "./TurnReview.vue";
@@ -376,7 +377,7 @@ const analyze = () => {
     <div class="tm-line tm-title">
       <div>
         <h2>{{ tr('Token 用量') }}</h2>
-        <p>{{ tr('仅统计你主动选择的本机 Codex JSONL。其他工具暂不可计量。') }}</p>
+        <p>{{ tr('文件统计仅使用你选择的 Codex JSONL。远程开发预算使用本机受托调用的计量。') }}</p>
       </div>
       <div class="tm-actions">
         <select
@@ -411,6 +412,7 @@ const analyze = () => {
         <button v-else :disabled="!!busy" @click="stopTracking">{{ tr(' 停止跟踪 ') }}</button>
       </div>
     </div>
+    <ExecutionBudget />
     <p v-if="error" class="tm-error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="tracking?.disconnected" class="tm-warning">{{ tr(' 跟踪已中断，仅显示上次保存的记录。请核对来源并重新选择文件。 ') }}</p>
     <div v-if="tracking?.active && !live" class="tm-line tm-warning">{{ tr(' 正在跟踪另一会话 · ') }}{{ tracking.session.slice(0, 8) }}

@@ -367,6 +367,9 @@ fn instances_hide_everything_after_local_revocation() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn budget_binding(dir: &Path) -> Result<Option<Binding>> {
+    Ok(load(dir)?.and_then(|l| l.development))
+}
 pub fn development_history(dir: &Path, sync: bool) -> Result<Value> {
     let binding = if sync {
         load(dir)?.and_then(|l| l.development)
@@ -607,10 +610,11 @@ impl Receiver {
                 let Ok(v) = call("reconcile", json!({})) else {
                     continue;
                 };
-                (
-                    "register",
-                    json!({"generation":v["generation"],"transferVersion":v["transferVersion"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}}),
-                )
+                let mut register = json!({"generation":v["generation"],"transferVersion":v["transferVersion"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}});
+                if v["budgetVersion"] == 1 {
+                    register["budgetVersion"] = json!(1);
+                }
+                ("register", register)
             };
             let transfer = data.as_object_mut().ok_or("lease")?.remove("transferVersion") == Some(json!(1));
             data["provider"] = json!(provider);
@@ -639,6 +643,7 @@ impl Receiver {
             data["ready"] = json!(model.is_some());
             data["model"] = json!(name);
             let supports = data["automationVersion"] == 1;
+            let budgets = data["budgetVersion"] == 1;
             let automated = supports && model.as_ref().is_some_and(automation::supported);
             data.as_object_mut()
                 .ok_or("lease")?
@@ -659,6 +664,9 @@ impl Receiver {
                     renewal["transferVersion"] = json!(1);
                 }
                 renewal["version"] = json!(version);
+                if budgets {
+                    renewal["budgetVersion"] = json!(1);
+                }
                 if supports {
                     renewal["automationVersion"] = json!(1);
                 }

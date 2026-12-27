@@ -4,7 +4,7 @@ use super::*;
 fn mobile_resume() -> Result<()> {
     let dir = tempfile::tempdir()?;
     git(dir.path(), &["init"])?;
-    let (thread, _) = turn(
+    let (thread, _, _) = turn(
         "codex",
         dir.path(),
         None,
@@ -142,6 +142,7 @@ fn run_flow(ask: bool, clarify: bool) -> Result<()> {
         version: 1,
         sequence: 0,
         reply: None,
+        token_budget: None,
         permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
@@ -268,6 +269,7 @@ fn mobile_receipt_survives_reopen() -> Result<()> {
         version: 2,
         sequence: 0,
         reply: None,
+        token_budget: None,
         permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
@@ -334,6 +336,7 @@ fn mobile_selects_codex_dsh_agy_grok_and_codebuddy() {
         version: 1,
         sequence: 0,
         reply: None,
+        token_budget: None,
         permit_project_merge: false,
         delivery: false,
         agent: agent.into(),
@@ -367,6 +370,7 @@ fn mobile_rejects_stale_and_unauthorized_before_claim() -> Result<()> {
         version: 1,
         sequence: 0,
         reply: None,
+        token_budget: None,
         permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),
@@ -491,6 +495,7 @@ fn durable_question_replays_only_unacknowledged_progress() -> Result<()> {
         sequence: 4,
         version: 1,
         reply: Some("keep".into()),
+        token_budget: None,
         permit_project_merge: false,
         delivery: false,
         agent: "codex".into(),

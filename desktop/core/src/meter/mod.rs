@@ -1,4 +1,5 @@
 mod analysis;
+pub(crate) mod budget;
 mod parse;
 mod repeats;
 mod store;
@@ -153,6 +154,10 @@ fn adapter(harness: &Value) -> Result<Reader, String> {
 // snapshot is never a capability to reopen a path later.
 pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value, String> {
     let action = q["action"].as_str().ok_or(INVALID)?;
+    if matches!(action, "budgets" | "save_budget") {
+        return budget::execute(dir, q)
+            .map_err(|_| "请检查开发授权、预算范围和单价，刷新后重试。".into());
+    }
     let id = q["session"].as_str().unwrap_or("");
     if !id.is_empty() && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(INVALID.into());
