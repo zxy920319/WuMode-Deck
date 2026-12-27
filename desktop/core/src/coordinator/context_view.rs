@@ -24,6 +24,34 @@ struct Observation {
     eligible: bool,
 }
 
+pub(crate) fn delivery(db: &Ledger, id: [u8; 16]) -> Result<Value> {
+    if !db.0.table_exists(None, "checkout_removal")? {
+        return Ok(Value::Null);
+    }
+    let phase:Option<String>=db.0.query_row(
+        "SELECT r.phase FROM checkout_removal r JOIN checkout_assignments a USING(execution,root)
+        WHERE execution=? AND a.released IS NOT NULL AND r.phase IN ('deleting','removed')",
+        [id],|r|r.get(0)).optional()?;
+    let Some(phase) = phase else {
+        return Ok(Value::Null);
+    };
+    let mut out = json!({"phase":phase,"path_usable":false});
+    if db.0.table_exists(None, "checkout_delivery")? {
+        let refs:Option<(String,String)>=db.0.query_row(
+            "SELECT d.head,d.merged FROM checkout_delivery d JOIN checkout_removal r USING(execution,root)
+            WHERE execution=?",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        if let Some((head, merged)) = refs
+            && [&head, &merged]
+                .iter()
+                .all(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            out["head"] = json!(head);
+            out["merged"] = json!(merged);
+        }
+    }
+    Ok(out)
+}
+
 fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     let _tx = db.history_snapshot()?;
     let frame = db.desktop_frame(id)?;
@@ -78,7 +106,9 @@ fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     } else {
         "unknown"
     };
+    let delivery = delivery(db, id)?;
     let local = json!({
+        "delivery":delivery,"pointer":{"project_id":uuid(target.project),"ticket_id":uuid(target.ticket)},
         "source":"desktop","project":uuid(target.project),"ticket":uuid(target.ticket),
         "execution":uuid(id),"request":uuid(k.request),"snapshot":uuid(k.snapshot),"epoch":k.lease,
         "revision":target.revision,"phase":phase,"state":state,"checkout":checkout,"checks":checks,

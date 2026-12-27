@@ -405,6 +405,7 @@ fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Resu
         }
     }
     let load = || CheckoutRemoval::load(dir, target.execution);
+    let delivery = || crate::coordinator::context_view::delivery(&ledger, target.execution);
     let query = || {
         Ok(RemoteEvidence {
             ticket: None,
@@ -471,6 +472,8 @@ fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Resu
         }
         assert!(!tree.exists());
         assert_eq!(load()?.status(), "removed");
+        assert_eq!(delivery()?["merged"], head);
+        assert_eq!(delivery()?["path_usable"], false);
         assert_eq!(git(&repo, &["rev-parse", &source]), head);
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(&source));
         fs::create_dir(&tree)?;
@@ -631,12 +634,16 @@ fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Resu
         assert_eq!(STOP.get(), 0);
         if interruption == 7 {
             assert_eq!(load()?.status(), "deleting");
+            assert_eq!(delivery()?["phase"], "deleting");
+            assert_eq!(delivery()?["path_usable"], false);
             assert!(!load()?.verify_and_remove(dir, &image, true, &live, query, |_| true)?);
             assert!(tree.join("src/test.txt").exists());
             return Ok(());
         }
     }
     assert_eq!(load()?.status(), "removed");
+    assert_eq!(delivery()?["phase"], "removed");
+    assert_eq!(delivery()?["head"], head);
     assert!(CheckoutRemoval::pending(dir)?.is_empty());
     assert!(!tree.exists());
     assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains("refs/heads/task"));
@@ -648,6 +655,7 @@ fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Resu
             .unwrap_or(false)
     );
     assert!(tree.join("new").exists());
+    assert_eq!(delivery()?["path_usable"], false);
     Ok(())
 }
 

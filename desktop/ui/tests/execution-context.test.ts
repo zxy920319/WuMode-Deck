@@ -20,6 +20,7 @@ it("checks local receipts first and ignores a late preview after close", async (
     last_at: 1700000000,
     epoch: 1,
     pending: [9],
+    delivery: { phase: "removed", merged: "abcdef1234" },
   };
   const reply = { payload: { local, remote: { status: "unknown" } } };
   invoke.mockResolvedValueOnce(reply);
@@ -30,6 +31,8 @@ it("checks local receipts first and ignores a late preview after close", async (
     remote: false,
   });
   expect(w.text()).toContain("未读取 Hub");
+  expect(w.text()).toContain("原路径已失效");
+  expect(w.text()).toContain("abcdef1234");
   expect(w.text()).toContain("待补报序号 9");
   let finish!: (r: unknown) => void;
   invoke.mockImplementationOnce(

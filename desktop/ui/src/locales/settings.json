@@ -1,4 +1,7 @@
 {
+  "工作树已清理，原路径已失效。请从原票恢复。": "Checkout removed. The old path is invalid. Recover from the original ticket.",
+  "清理结果待核，请勿使用原路径。": "Removal unconfirmed. Do not use the old path.",
+  "合入提交 {0}": "Merge commit {0}",
   "同一工作目录已有更新的执行，请核对新记录。": "A newer run used the same workspace. Check the latest entry.",
   "执行已停止或结果待核，请勿重发。": "Stopped or unconfirmed. Do not send again.",
   "仅为历史记录，原执行许可已失效或状态过期。": "Historical only. The original lease or status is no longer current.",
