@@ -1,6 +1,8 @@
 //! Optional delivery. Only the desktop can publish, never the Codex turn.
 use super::*;
 use crate::review::PullRequest;
+#[path = "release.rs"]
+mod release;
 const GH: &str = r"C:\Program Files\GitHub CLI\gh.exe";
 const GIT: &str = r"C:\Program Files\Git\cmd\git.exe";
 pub(super) const INSTRUCTIONS: &str = r#"
@@ -472,8 +474,31 @@ impl Binding {
             // can confirm the merge, target inclusion, and subsequent closure.
             return Ok(false);
         }
-        self.close_merged(o, e, info, pr, call)
+        self.close_with(o, e, info, pr, call, |path, input| {
+            let mut args = vec![
+                "api",
+                "--hostname",
+                "github.com",
+                "-H",
+                "X-GitHub-Api-Version: 2026-03-10",
+                path,
+            ];
+            let bytes = if let Some(data) = input {
+                args.extend(["--input", "-"]);
+                serde_json::to_vec(&data)?
+            } else {
+                vec![]
+            };
+            Ok(serde_json::from_slice(&adapter(
+                GH,
+                &args,
+                tmp.path(),
+                &bytes,
+                active,
+            )?)?)
+        })
     }
+    #[cfg(test)]
     fn close_merged(
         &self,
         o: &Offer,
@@ -481,6 +506,17 @@ impl Binding {
         info: &Value,
         pr: crate::review::RemoteEvidence,
         call: impl Fn(&str, Value) -> Result<Value>,
+    ) -> Result<bool> {
+        self.close_with(o, e, info, pr, call, |_, _| panic!("release not enabled"))
+    }
+    fn close_with(
+        &self,
+        o: &Offer,
+        e: &str,
+        info: &Value,
+        pr: crate::review::RemoteEvidence,
+        call: impl Fn(&str, Value) -> Result<Value>,
+        github: impl Fn(&str, Option<Value>) -> Result<Value>,
     ) -> Result<bool> {
         let selector = json!({"ticket_id":o.ticket});
         let p = &info["packet"];
@@ -509,29 +545,38 @@ impl Binding {
             }
             let book = call("manage", json!({"kind":"delivery_status"}))?;
             let plan = &book["context"]["Plans"][&o.ticket];
-            let reason = "本次仅交付代码，不发布安装包";
-            if !plan["Units"].is_null()
-                && !plan["Units"]
-                    .as_object()
-                    .is_some_and(|units| units.is_empty())
-                || plan["Abandoned"] == true
+            if let Some(ready) =
+                release::advance(self, o, p, &merge, &book["context"], &call, &github)?
             {
-                return Err("existing delivery plan".into());
-            }
-            if plan.is_null()
-                || (plan["Git"] == "unknown" && plan["Reason"].as_str().unwrap_or("").is_empty())
-            {
-                call(
-                    "manage",
-                    json!({"kind":"delivery","request_id":p["plan"],"row_version":book["context"]["Revision"],
+                if !ready {
+                    return Ok(false);
+                }
+            } else {
+                let reason = "本次仅交付代码，不发布安装包";
+                if !plan["Units"].is_null()
+                    && !plan["Units"]
+                        .as_object()
+                        .is_some_and(|units| units.is_empty())
+                    || plan["Abandoned"] == true
+                {
+                    return Err("existing delivery plan".into());
+                }
+                if plan.is_null()
+                    || (plan["Git"] == "unknown"
+                        && plan["Reason"].as_str().unwrap_or("").is_empty())
+                {
+                    call(
+                        "manage",
+                        json!({"kind":"delivery","request_id":p["plan"],"row_version":book["context"]["Revision"],
                   "task":{"Action":"plan","Tickets":[o.ticket],"Targets":{},"Reason":reason,"Commits":[pr.head,merge],"PRs":[p["url"]]}}),
-                )?;
-            } else if plan["Reason"] != reason
-                || !plan["PRs"]
-                    .as_array()
-                    .is_some_and(|a| a.contains(&p["url"]))
-            {
-                return Err("delivery plan changed".into());
+                    )?;
+                } else if plan["Reason"] != reason
+                    || !plan["PRs"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&p["url"]))
+                {
+                    return Err("delivery plan changed".into());
+                }
             }
             let fresh = call("context", selector.clone())?;
             o.check(self, &fresh, Some(e))?;
