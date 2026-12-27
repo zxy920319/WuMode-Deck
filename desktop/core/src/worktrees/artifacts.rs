@@ -2,6 +2,8 @@
 use super::*;
 #[path = "msi.rs"]
 mod msi;
+#[path = "obsolete_programs.rs"]
+mod obsolete;
 const KIND: &str = "历史安装包与发布产物";
 type Version = [u16; 3];
 type Family = (String, String, String);
@@ -244,7 +246,7 @@ fn plans(
     for r in &packages {
         groups.entry(&r.package.family).or_default().push(r);
     }
-    let mut plans = vec![];
+    let mut plans = obsolete::duplicates(repo,base,roots,&packages,focus,live)?;
     for ((product, _, arch), group) in groups {
         let versions = latest(group.iter().map(|r| r.package.version));
         let reason = format!(
@@ -343,6 +345,10 @@ pub(super) fn remove(
     }
     if !live() || rust_cache::git_clean(&repo, &dir, roots, false)? != binding {
         return Err("登记变化或已暂停".into());
+    }
+    if plan.row["duplicateProgram"] == true {
+        resources(state,&dir,live)?;
+        obsolete::still_retired(&dir)?;
     }
     let row = &plan.row;
     let c = removals(state)?;
