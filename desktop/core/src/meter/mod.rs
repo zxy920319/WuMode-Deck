@@ -1,5 +1,6 @@
 mod analysis;
 mod trends;
+mod turns;
 mod parse;
 mod store;
 mod tracking;
@@ -61,7 +62,7 @@ fn view(s: &Value) -> Value {
     for k in METRICS {
         totals[k] = json!(sum(rows, k))
     }
-    json!({"session":s["session"],"version":s["version"],"rows":rows,"totals":totals,
+    json!({"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":rows,"totals":totals,
            "complete":s["complete"]==true && totals.as_object().unwrap().values().all(Value::is_number),
            "warnings":s["warnings"],"preview":analysis::preview(rows)})
 }

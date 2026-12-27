@@ -375,3 +375,14 @@ it("drills from the chosen local cache bucket to its comparable responses",async
   expect(v.get(".tm-row").text()).toContain("测试范围");
   v.unmount();
 });
+
+it("reviews a non-cached increase and drills through to its original response",async()=>{
+  const turnReview={progress:null,activity:null,items:[{metric:"uncached",turn:2,model:"demo",ids:["b"],covered:1,current:1000,baseline:100,delta:900,multiple:10,reason:"",refs:[]}]};
+  api(q=>q.action==="read"?{...report,turnReview}:[]);
+  const v=open(); await flushPromises();
+  expect(v.get(".turn-review").text()).toContain("+900 10×");
+  await v.get(".turn-review button").trigger("click");
+  expect(v.findAll(".tm-row")).toHaveLength(1);
+  expect(v.get(".tm-row").text()).toContain("测试范围");
+  v.unmount();
+});
