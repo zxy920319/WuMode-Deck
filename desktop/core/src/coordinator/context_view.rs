@@ -68,8 +68,8 @@ impl Entry {
     pub fn read(db: &Ledger, id: [u8; 16]) -> Result<Self> {
         let frame = db.desktop_frame(id)?;
         let request = Request::parse(&frame)?;
-        let intent = request.intent()?;
-        if id != intent.execution || serde_json::to_vec(&request)? != frame {
+        let (intent, canonical) = request.intent_frame()?;
+        if id != intent.execution || canonical != frame {
             return Err("unbound request".into());
         }
         Ok(Self {
@@ -106,10 +106,11 @@ impl Entry {
         let (at, current, superseded): (i64, bool, bool) =
             db.0.prepare_cached(
                 "SELECT unixepoch(),
-               EXISTS(SELECT 1 FROM desktop_epochs e JOIN desktop_audit a USING(scope,epoch)
-                 WHERE e.scope=?1 AND e.epoch=?2 AND e.lease=?3 AND a.action='accepted'
-                 AND NOT EXISTS(SELECT 1 FROM desktop_audit b
-                   WHERE b.scope=e.scope AND b.epoch=e.epoch AND b.seq>a.seq)),
+               EXISTS(SELECT 1 FROM desktop_epochs e
+                 WHERE e.scope=?1 AND e.epoch=?2 AND e.lease=?3
+                 AND (SELECT a.action FROM desktop_audit a
+                      WHERE a.scope=e.scope AND a.epoch=e.epoch
+                      ORDER BY a.seq DESC LIMIT 1)='accepted'),
                EXISTS(SELECT 1 FROM turn_events e JOIN turns t USING(execution)
                  WHERE t.workspace=?4 AND e.kind='intent' AND e.seq>(
                    SELECT seq FROM turn_events WHERE execution=?5 AND kind='intent'))",

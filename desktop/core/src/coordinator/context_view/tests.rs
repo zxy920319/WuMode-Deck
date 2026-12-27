@@ -57,6 +57,29 @@ fn pack(t: Target) -> Value {
 }
 
 #[test]
+fn history_refresh_rechecks_the_latest_audit_entry_and_exact_frame() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let t = target();
+    let (ledger, mut desk, req) = setup(d.path(), t)?;
+    let row = || Entry::read(&ledger, t.execution);
+    assert!(row()?.snapshot(&ledger)?.eligible);
+    ledger.0.execute(
+        "INSERT INTO desktop_audit(scope,epoch,action) VALUES(?,2,'withdrawn')",
+        [t.scope()],
+    )?;
+    assert!(row()?.snapshot(&ledger)?.eligible);
+    desk.revoke(req.grant)?;
+    assert!(!row()?.snapshot(&ledger)?.eligible);
+    let mut frame = ledger.desktop_frame(t.execution)?;
+    frame.push(b' ');
+    ledger
+        .0
+        .execute("UPDATE desktop_requests SET frame=?", [frame])?;
+    assert!(row().is_err());
+    Ok(())
+}
+
+#[test]
 fn reading_history_without_auto_finish_preserves_the_original_ledger() -> Result<()> {
     let d = tempfile::tempdir()?;
     let (ledger, _desk, _) = setup(d.path(), target())?;
