@@ -1091,5 +1091,16 @@
   "旧索引整理完成，可查看保留的盘点明细。": "Index cleanup finished. Retained inventory details are available.",
   "旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。": "Index cleanup is waiting for the scan to finish or tasks to resume. Saved history is available.",
   "· 已处理 {0} 批": "· Processed {0} batches",
-  "明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。": "Comparisons require an available index. A new scan provides new details and cannot restore expired entries."
+  "明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。": "Comparisons require an available index. A new scan provides new details and cannot restore expired entries.",
+  "Agent 临时目录": "Agent temporary folders",
+  "与上次盘点比较逻辑大小。外部目录只显示变化，不据此判断归属或清理。": "Logical size since the last scan. External changes alone never establish ownership or authorize removal.",
+  "暂无对照": "No baseline",
+  "任务已结束": "Task ended",
+  "占用中，保留": "In use, kept",
+  "中断或回执未知，保留": "Interrupted or unverified, kept",
+  "外部目录，归属未知": "External, ownership unknown",
+  "受托任务临时缓存": "Delegated task cache",
+  "登记的缓存已变化，保留": "Registered cache changed and was kept",
+  "任务进行中或中断，保留": "Active or interrupted task, kept",
+  "仅清理本次结束时登记的编译缓存，保留交付与诊断文件": "Remove only compiled caches recorded when this task ended. Keep deliverables and diagnostics."
 }

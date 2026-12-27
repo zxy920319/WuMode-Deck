@@ -7,6 +7,8 @@ mod tools;
 pub(super) fn tool_alerts(state: &Path, live: &impl Fn() -> bool) -> crate::Result<Vec<String>> {
     tools::alerts(state, live)
 }
+#[path = "agent_temp.rs"]
+pub(crate) mod agent_temp;
 #[path = "appdata_profiles.rs"]
 mod profiles;
 #[path = "appdata_updates.rs"]
@@ -28,6 +30,7 @@ enum Type {
     Tool(usize),
     Update,
     Smoke,
+    Agent,
 }
 struct Target {
     kind: Type,
@@ -43,6 +46,7 @@ impl Target {
             Type::Tool(i) => tools::TOOLS[i].0,
             Type::Update => "已完成的升级包",
             Type::Smoke => "废弃测试浏览器目录",
+            Type::Agent => "受托任务临时缓存",
         }
     }
     fn id(&self) -> String {
@@ -90,6 +94,10 @@ fn targets(local: &Path) -> Vec<Target> {
     }
     for dir in children(&local.join("Temp")) {
         let n = name(&dir).to_ascii_lowercase();
+        if n.starts_with(agent_temp::PREFIX) {
+            add(Type::Agent, dir);
+            continue;
+        }
         if n.starts_with("chrome-") {
             for version in children(&dir.join("OptGuideOnDeviceModel")) {
                 if name(&version).split('.').count() == 4
@@ -518,6 +526,7 @@ fn prepare_in(
     };
     plan.pin(dir)?;
     match t.kind {
+        Type::Agent => agent_temp::collect(&mut plan, &t.path, commit, live)?,
         Type::Smoke => profiles::collect(&mut plan, state, &t.path, commit, live)?,
         Type::Update => updates::collect(&mut plan, local, &t.path, commit)?,
         Type::Tool(i) => tools::collect(&mut plan, t, i, tools::policy(state, i)?, commit, live)?,
@@ -571,7 +580,8 @@ pub fn scan(state: &Path, live: &impl Fn() -> bool) -> crate::Result<Value> {
         }
     }
     let profiles = profiles::list(state, &local, &rows, live)?;
-    Ok(json!({"rows":rows,"skipped":skipped,"budgets":budgets,"profiles":profiles}))
+    let temp = agent_temp::observe(state, &local, live)?;
+    Ok(json!({"rows":rows,"skipped":skipped,"budgets":budgets,"profiles":profiles,"temp":temp}))
 }
 
 fn apply(t: &Target, mut plan: Plan, live: &impl Fn() -> bool) -> crate::Result<u64> {
