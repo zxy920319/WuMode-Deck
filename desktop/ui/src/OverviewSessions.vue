@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RunExpectations from "./RunExpectations.vue";
+import ProjectRecap from "./ProjectRecap.vue";
 import UsageCompare from "./UsageCompare.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -65,6 +66,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   meter: [session: string, ref: string];
   jump: [source: "trees" | "pulls", ref: string];
+  open:[url:string];
   task: [request: string];
   board: [project: string, ticket: string];
 }>();
@@ -292,6 +294,7 @@ function linked(r: Row, source: "pulls" | "trees") {
           <p v-else>
             {{ r.tickets?.length ? tr('关联工单 {0}', (r.ticketLabels || r.tickets).join("、")) : tr('暂无已核实的工单关联') }}
           </p>
+          <ProjectRecap v-if="r.projectId" :project-id="r.projectId" :trees="related?.trees?.items || []" @open="emit('open',$event)" @board="(p,t)=>emit('board',p,t)" />
           <p v-if="r.branch">{{ tr('分支 {0}', r.branch) }}</p>
           <RunExpectations v-if="r.request && r.execution && r.tickets.length===1" :run="r"/>
           <div v-if="r.usage" class="measure">
