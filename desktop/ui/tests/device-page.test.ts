@@ -318,6 +318,44 @@ it("shows a sanitized review failure separately from the Hub connection", async 
   v.unmount();
 });
 
+it("keeps all five tool checks independent and lets unavailable overrides be cleared", async () => {
+  deviceOnly = false;
+  let release!: (value: boolean) => void;
+  invoke.mockReset().mockImplementation(async (op: string, args) => {
+    if (op === "ai_catalog") return [];
+    if (op === "grok_available") return new Promise<boolean>(resolve => release = resolve);
+    if (op.endsWith("_available")) return op !== "dsh_available";
+    if (op === "model_settings_read") return {
+      revision: 3,
+      preference: args.purpose === "explain"
+        ? { protocol: "dsh", endpoint: "dsh://local", credential: "anonymous", model: "DeepSeek Harness (DeepSeek)" }
+        : null,
+    };
+  });
+  const v = mount(AiPage);
+  try {
+    await flushPromises();
+    const dialog = v.get('dialog[aria-labelledby="ai-dialog-title"]');
+    (dialog.element as HTMLDialogElement).showModal = vi.fn();
+    await v.findAll("button").find(b => b.text() === "管理")!.trigger("click");
+    await flushPromises();
+    const override = dialog.get<HTMLInputElement>('[aria-label="DeepSeek Harness · 本机分析"]');
+    expect(override.element.checked).toBe(true);
+    expect(override.element.disabled).toBe(false);
+    expect(dialog.get<HTMLInputElement>('[aria-label="DeepSeek Harness · 工单审核"]').element.disabled).toBe(true);
+    const grok = dialog.get<HTMLInputElement>('[aria-label="Grok · 默认 AI"]');
+    expect(grok.element.disabled).toBe(true);
+    expect(dialog.get<HTMLInputElement>('[aria-label="Codex · 默认 AI"]').element.disabled).toBe(false);
+    release(true);
+    await flushPromises();
+    expect(grok.element.disabled).toBe(false);
+    expect(invoke.mock.calls.filter(([op]) => op.endsWith("_available")).map(([op]) => op))
+      .toEqual(["codex_available", "dsh_available", "agy_available", "grok_available", "codebuddy_available"]);
+    expect(invoke.mock.calls.some(([op]) => op === "model_settings_update")).toBe(false);
+  } finally {
+    v.unmount();
+  }
+});
 it("offers DeepSeek Harness as a selectable default like Codex", async () => {
   deviceOnly = false;
   invoke
