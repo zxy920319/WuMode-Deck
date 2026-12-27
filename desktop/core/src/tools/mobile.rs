@@ -88,6 +88,7 @@ mod delivery;
 mod history;
 pub(crate) mod handoff;
 mod instances;
+mod transfer;
 const CODEX_LIMIT: &str = "Codex 额度已耗尽，请在额度恢复后继续原任务。";
 #[cfg(test)]
 mod tests;
@@ -359,6 +360,7 @@ fn hub_thread(session: &str) -> Option<String> {
 
 #[derive(Deserialize)]
 pub(crate) struct Offer {
+    transfer: Option<transfer::Incoming>,
     pub request: String,
     ticket: String,
     snapshot: String,
@@ -377,13 +379,16 @@ impl Offer {
         Ok(&self.agent)
     }
     fn check(&self, b: &Binding, v: &Value, exec: Option<&str>) -> Result<()> {
-        Self::check_target(b, v, &self.ticket, &self.snapshot, exec)
+        Self::check_target(b, v, &self.ticket, &self.snapshot, exec, self.transfer.as_ref().map(|_| self.version))
     }
-    fn check_target(b: &Binding, v: &Value, ticket: &str, snapshot: &str, exec: Option<&str>) -> Result<()> {
+    fn check_target(b: &Binding, v: &Value, ticket: &str, snapshot: &str, exec: Option<&str>, transfer_version: Option<i64>) -> Result<()> {
         let c = &v["context"];
         let t = &c["ticket"];
         let assigned = if let Some(e) = exec {
             v["execution_id"] == e && v["state"] == "in_progress" && v["assigned_to_caller"] == true
+        } else if let Some(version) = transfer_version {
+            v["state"] == "in_progress" && v["assigned_to_caller"] != true
+                && v["execution_id"].is_null() && v["row_version"] == version
         } else {
             v["state"] == "todo"
         };
@@ -664,11 +669,33 @@ impl Binding {
             let Some(sequence) = status["sequence"].as_i64() else {
                 continue;
             };
+            if status["phase"] == "reserved" && sequence == 0
+                && status["execution"].as_str().is_some_and(uuid)
+                && info["execution"].is_null() && info["transfer_version"].is_i64()
+                && info["tree"].is_object()
+            {
+                // The CLI start committed, but its context reply was lost.
+                // Reconcile only the new dispatch; do not start a second turn.
+                info["execution"] = status["execution"].clone();
+                info["version"] = info["transfer_version"].clone();
+                info["sequence"] = json!(1);
+                info["unsent"] = json!({"dispatch":request,"phase":"retryable","sequence":1,
+                    "execution":info["execution"],"tests":"unverified","result":{"summary":"换机已确认，请核对后继续。"}});
+                db.execute(
+                    "UPDATE mobile_runs SET execution=?,result=?,phase='retryable' WHERE request=? AND phase=? AND result=?",
+                    rusqlite::params![field(&info,"execution")?,history::seal(&request,&info)?,request,phase,blob],
+                )?;
+                continue;
+            }
             if !status["execution"].is_null() && status["execution"] != info["execution"] {
                 continue;
             }
             let mut next = phase.as_str();
-            if status["phase"] == "stopped" {
+            if status["phase"] == "transferred" {
+                next = "stopped";
+                info["summary"] = json!("另一台电脑已接手，保留原工作树和本机修改。");
+                info["unsent"] = Value::Null;
+            } else if status["phase"] == "stopped" {
                 next = "stopped";
                 info["summary"] = json!("已停止，保留本机修改。");
                 info["unsent"] = Value::Null;
@@ -803,6 +830,9 @@ impl Binding {
         }
         let db = crate::store::control(dir)?;
         let resuming = o.sequence > 0;
+        if o.transfer.is_some() && (resuming || o.reply.is_some()) {
+            return Err("invalid transfer".into());
+        }
         let agent = o.agent()?;
         if !self.permits(agent, o.delivery) {
             return Err("tool not authorized for development".into());
@@ -979,6 +1009,10 @@ impl Binding {
                 }
                 fail = "Git 仓库、基线或工作分支不可用，请核对仓库。";
                 let base = self.base()?;
+                if let Some(transfer) = &o.transfer {
+                    fail = "两台电脑的 Git 基线不一致，原任务尚未移交。请核对目标分支。";
+                    transfer.prepare(&base, &mut info, &mut input)?;
+                }
                 let branch = match ticket["type"].as_str() {
                     Some("code") => field(ticket, "work_branch")?.to_owned(),
                     Some("general") => format!("codex/mobile-{}", o.request),
@@ -1016,6 +1050,12 @@ impl Binding {
                             if !active() {
                                 return Err("paused".into());
                             }
+                            if o.transfer.is_some() {
+                                // The original writer remains assigned throughout preflight.
+                                // Accept the transfer and start atomically after preparing the tree.
+                                claimed = context()?;
+                                return o.check(self, &claimed, None);
+                            }
                             fail = "认领状态待核对，请检查 Hub 连接和任务归属。";
                             info["client"] = current["local_client"].clone();
                             db.execute(
@@ -1049,15 +1089,20 @@ impl Binding {
                 info["branch"] = json!(branch);
                 info["checkout"] = json!(tree.path());
                 info["tree"] = tree.checkpoint();
+                if o.transfer.is_some() {
+                    info["transfer_version"] = json!(o.version.checked_add(2).ok_or("invalid version")?);
+                    info["pairing"] = claimed["local_pairing"].clone();
+                    info["hub_session"] = claimed["session_id"].clone();
+                }
                 db.execute(
                     "UPDATE mobile_runs SET result=? WHERE request=?",
                     rusqlite::params![history::seal(request, &info)?, request],
                 )?;
-                let receipt = change(
-                    "start",
-                    &claimed,
-                    json!({"workspace_report":{"dispatch":o.request,"mode":"isolated","repository":self.remote,"target_branch":self.target,"branch":branch,"base_commit":base,"github_id":self.github,"checkout":tree.path(),"dirty":false}}),
-                );
+                let mut start = json!({"workspace_report":{"dispatch":o.request,"mode":"isolated","repository":self.remote,"target_branch":self.target,"branch":branch,"base_commit":base,"github_id":self.github,"checkout":tree.path(),"dirty":false}});
+                if let Some(transfer) = &o.transfer {
+                    transfer.bind(&mut start);
+                }
+                let receipt = change("start", &claimed, start);
                 started = context()?;
                 if !started["execution_id"].is_string() {
                     receipt?;
@@ -1101,6 +1146,9 @@ impl Binding {
                 Ok(())
             };
             let mut park = |info: &mut Value, phase: &str, mut data: Value| -> Result<()> {
+                if phase == "needs_input" {
+                    transfer::attach(&tree, &active, &mut data);
+                }
                 if phase == "waiting" {
                     data["result"] = json!({"stage":"等待外部条件","summary":info["summary"]});
                 }
@@ -1469,6 +1517,11 @@ impl Binding {
         );
         receipt["result"] = json!({"summary":info["packet"]["summary"].as_str().or(info["summary"].as_str()).unwrap_or(""),
            "changes":changes.chars().take(900).collect::<String>(),"commit":info["packet"]["head"],"pr":info["packet"]["url"],"stage":stage.get()});
+        if matches!(phase,"paused" | "retryable") && execution.is_some()
+            && info["publishHead"].is_null()
+            && let Ok(tree) = TaskTree::reopen_mobile(dir, &self.repo, &info["tree"], &active) {
+            transfer::attach(&tree, &active, &mut receipt);
+        }
         info["sequence"] = receipt["sequence"].clone();
         info["unsent"] = receipt.clone();
         let local = if info["packet"].is_object() {
@@ -1480,14 +1533,12 @@ impl Binding {
             "UPDATE mobile_runs SET phase=?,result=?,pid=NULL,birth=NULL WHERE request=?",
             rusqlite::params![local, history::seal(request, &info)?, request],
         )?;
-        let ack = send(receipt).is_ok_and(|r| r["ok"] == true);
-        if ack {
+        if let Ok(ack) = send(receipt) && ack["ok"] == true {
             info["unsent"] = Value::Null;
-        }
-        if ack {
+            let next = if o.transfer.is_some() && ack["declined"] == true { "failed" } else { local };
             db.execute(
-                "UPDATE mobile_runs SET result=? WHERE request=? AND phase=?",
-                rusqlite::params![history::seal(request, &info)?, request, local],
+                "UPDATE mobile_runs SET result=?,phase=? WHERE request=? AND phase=?",
+                rusqlite::params![history::seal(request, &info)?, next, request, local],
             )?;
         }
         result
