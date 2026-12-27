@@ -120,3 +120,55 @@ fn explicit_selection_rebuild_rotation_revoke_and_no_provider() -> TestResult<()
     assert!(path.exists());
     Ok(())
 }
+
+#[test]
+fn repeat_replay_correction_and_forget() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chosen.jsonl");
+    fixture(&path, "private")?;
+    let mut op = json!({"type":"event_msg","payload":{"type":"exec_command_end","command":["cat","secret-target"],"cwd":"secret-dir","exit_code":0}});
+    let stream = std::fs::read_to_string(&path)?;
+    let mut f = File::create(&path)?;
+    for (i, line) in stream.lines().enumerate() {
+        op["payload"]["call_id"] = json!(format!("op{i}"));
+        if line.contains("token_count") {
+            writeln!(f, "{op}")?;
+        }
+        writeln!(f, "{line}")?;
+    }
+    drop(f);
+    let load = || execute(dir.path(), &json!({"action":"import"}), Some(&path));
+    let a = load()?;
+    assert_eq!(a["repeats"]["tokens"], 360);
+    assert_eq!(
+        a["repeats"]["sequences"][0]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(!a.to_string().contains("secret-") && !a.to_string().contains("operations"));
+    let b = execute(
+        dir.path(),
+        &json!({"action":"correct","version":a["version"],"session":a["session"],"id":a["rows"][0]["id"],"category":"测试","issue":"核对"}),
+        None,
+    )?;
+    let c = load()?;
+    assert_eq!(b["repeats"], c["repeats"]);
+    assert_eq!(c["repeats"]["testTurns"], 1);
+    assert_eq!(a["totals"], c["totals"]);
+    execute(
+        dir.path(),
+        &json!({"action":"forget","session":a["session"],"version":c["version"]}),
+        None,
+    )?;
+    assert!(
+        execute(
+            dir.path(),
+            &json!({"action":"read","session":a["session"]}),
+            None
+        )?
+        .is_null()
+    );
+    Ok(())
+}
