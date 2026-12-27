@@ -120,11 +120,6 @@ async function checkDevice() {
   }
   connectionTimer = window.setTimeout(checkDevice, 8000);
 }
-onMounted(checkDevice);
-onUnmounted(() => {
-  ++deviceRead;
-  clearTimeout(connectionTimer);
-});
 function navigateRail(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest("button");
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
@@ -318,9 +313,7 @@ function driveSource(range: string) {
   );
 }
 const clockNow=ref(new Date());
-let dateTimer:number;
-onMounted(()=>{dateTimer=window.setInterval(()=>clockNow.value=new Date(),60000)});
-onUnmounted(()=>window.clearInterval(dateTimer));
+let dateTimer = 0;
 const drives=computed(()=>(store.combined?.ranges??[]).flatMap(range=>{
   const scan=driveSource(range);
   const name=range.split(" · ")[0];
@@ -570,14 +563,14 @@ const labels: Record<string, string> = {
 let timer = 0,
   debounce = 0,
   active = true;
-async function tick() {
+let pollGeneration = 0;
+async function tick(generation: number) {
+  if (!active || document.hidden || generation !== pollGeneration) return;
   await store.refresh(true);
-  if (active)
+  if (active && generation === pollGeneration)
     timer = window.setTimeout(
-      tick,
-      document.hidden
-        ? 4000
-        : store.busy ||
+      () => tick(generation),
+      store.busy ||
             store.state.batch?.some((t) =>
               ["checking", "running", "sending", "syncing"].includes(t.status),
             ) ||
@@ -719,8 +712,17 @@ function keys(e: KeyboardEvent) {
 }
 function visibilityChanged() {
   store.invalidateSnapshot();
+  startVisibleReads();
+}
+function startVisibleReads() {
+  ++pollGeneration;
+  clearTimeout(timer);
+  clearInterval(dateTimer);
   void checkDevice();
-  if (!document.hidden) void store.refresh(true);
+  if (document.hidden) return;
+  clockNow.value = new Date();
+  dateTimer = window.setInterval(() => clockNow.value = new Date(), 60000);
+  void tick(pollGeneration);
 }
 const visibleGrowth = computed(() => store.stale ? [] : store.state.patrol_growth ?? []);
 const patrolAlert = computed(() => !store.stale && !store.state.patrol_snoozed &&
@@ -766,13 +768,16 @@ onMounted(() => {
   window.addEventListener("wumode-tray-scan", trayScan);
   window.addEventListener("wumode-patrol", openPatrol);
   window.addEventListener("wumode-project-processes", openProjectProcesses);
-  void tick();
+  startVisibleReads();
   window.addEventListener("keydown", keys);
 });
 onUnmounted(() => {
   window.removeEventListener("wumode-show-task", workspaceTask);
   document.removeEventListener("visibilitychange", visibilityChanged);
   active = false;
+  ++deviceRead;
+  clearTimeout(connectionTimer);
+  clearInterval(dateTimer);
   window.removeEventListener("offline", connectionChanged);
   window.removeEventListener("online", connectionChanged);
   clearTimeout(timer);

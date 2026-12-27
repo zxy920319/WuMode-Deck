@@ -295,6 +295,38 @@ it("opens only the indexed history row, preserves search and restores focus afte
     scroll.mockRestore();
   }
 });
+it("stops hidden display clocks and resumes one poll after an older read finishes", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  let release!: (v: unknown) => void;
+  mock.mockImplementation(async op => op === "snapshot" ? init : []);
+  mock.mockImplementationOnce(() => new Promise(resolve => (release = resolve)));
+  const view = mount(App);
+  const reads = () => mock.mock.calls.filter(([op]) => op === "snapshot").length;
+  try {
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(reads()).toBe(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1);
+    release({ ...init, sequence: 10 });
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(reads()).toBe(5);
+    expect(useInventory().state.sequence).toBe(init.sequence);
+    await view.get("[data-tasks]").trigger("click");
+    await vi.advanceTimersByTimeAsync(1);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    view.unmount();
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
 it.each(["review", "proposed"])(
   "requires a fresh visible snapshot for private %s text",
   async (phase) => {

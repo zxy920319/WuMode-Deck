@@ -2,12 +2,12 @@
 import { tr, displayMessage } from "./messages";
 import {useDevelopment} from "./development";
 const development=useDevelopment();
-import { taskSnapshot } from "./taskSnapshot";
+import { taskSnapshot, useTaskClock } from "./taskSnapshot";
 import BindingStatus from "./BindingStatus.vue";
 import DecisionPanel from "./DecisionPanel.vue";
 
 import WorkspaceQueue from "./WorkspaceQueue.vue";
-import { ref, computed, onBeforeUnmount } from "vue";
+import { ref, computed } from "vue";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
 const dialog = ref<HTMLDialogElement>();
@@ -19,9 +19,8 @@ const titles = {
 type Page = keyof typeof titles;
 const page = ref<Page>("inbox");
 const emit = defineEmits<{ tasks: [request?: string] }>();
-const now = ref(0);
-let timer = 0;
-onBeforeUnmount(() => clearInterval(timer));
+const showing = ref(false);
+const now = useTaskClock(500, showing);
 const summary = computed(() => {
   const byRequest = taskSnapshot(inventory, Math.max(Date.now(), now.value));
   if (!byRequest) return null;
@@ -43,7 +42,6 @@ const summary = computed(() => {
       .length,
   };
 });
-const showing = ref(false);
 let origin: HTMLElement | null = null;
 function open(next: Page) {
   if (!dialog.value || dialog.value.open) return;
@@ -54,16 +52,10 @@ function open(next: Page) {
   page.value = next;
   if(next==="inbox") void development.refresh(false, true);
   showing.value = true;
-  now.value = Date.now();
-  clearInterval(timer);
-  timer = window.setInterval(() => {
-    now.value = Date.now();
-  }, 500);
   dialog.value.showModal();
 }
 function restore() {
   showing.value = false;
-  clearInterval(timer);
   if (origin?.isConnected) origin.focus();
   origin = null;
 }

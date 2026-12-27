@@ -1,4 +1,30 @@
+import { onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 import type { useInventory } from "./inventory";
+
+// Only the two display clocks stop here. Native task execution is independent.
+export function useTaskClock(ms: number, enabled?: Ref<boolean>, onTick?: () => void) {
+  const now = ref(Date.now());
+  let timer = 0;
+  function restart() {
+    clearInterval(timer);
+    if (document.hidden || enabled?.value === false) return;
+    now.value = Date.now();
+    timer = window.setInterval(() => {
+      now.value = Date.now();
+      onTick?.();
+    }, ms);
+  }
+  if (enabled) watch(enabled, restart, { flush: "sync" });
+  onMounted(() => {
+    document.addEventListener("visibilitychange", restart);
+    restart();
+  });
+  onUnmounted(() => {
+    document.removeEventListener("visibilitychange", restart);
+    clearInterval(timer);
+  });
+  return now;
+}
 
 // Both views describe only this process's most recent task cards.
 export function taskSnapshot(

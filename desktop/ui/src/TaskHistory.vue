@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from "vue";
+import { ref, shallowRef, computed, onMounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -10,7 +10,7 @@ import CheckoutRemoval from "./CheckoutRemoval.vue";
 import ExecutionContext from "./ExecutionContext.vue";
 import DelegationReview from "./DelegationReview.vue";
 import type { Review } from "./delegationReview";
-import { taskSnapshot } from "./taskSnapshot";
+import { taskSnapshot, useTaskClock } from "./taskSnapshot";
 import { restoreFocus } from "./focus";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -213,16 +213,10 @@ watch(
       view.value = 0;
   },
 );
-const clock = ref(Date.now());
-let timer = 0;
-onMounted(() => {
-  let ticks = 0;
-  timer = window.setInterval(() => {
-    clock.value = Date.now();
-    if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
-  }, 1000);
+let ticks = 0;
+const clock = useTaskClock(1000, undefined, () => {
+  if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
-onUnmounted(() => clearInterval(timer));
 const current = computed(() => {
   const cards = taskSnapshot(inventory, Math.max(Date.now(), clock.value));
   if (!cards) return null;
