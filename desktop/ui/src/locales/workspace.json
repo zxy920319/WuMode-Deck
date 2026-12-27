@@ -1279,5 +1279,18 @@
   "全测": "Full suite",
   "成功": "Succeeded",
   "失败": "Failed",
-  "未知": "Unknown"
+  "未知": "Unknown",
+  "同错未恢复，请核对阻塞": "Repeated failure · check blockers",
+  "修改后反复全测，请核对验证范围": "Repeated full tests after edits · check scope",
+  "请先汇报当前阻塞、已试方法和结果，说明下一步需要我决定什么。": "Please report the blocker, attempts and results, and what you need me to decide next.",
+  "请核对项目要求和当前验证阶段。若允许局部验证，先跑受影响的测试，保留规定的完整回归。": "Check project requirements and the validation stage. If permitted, run affected tests first and keep all required regression checks.",
+  "已打开原票。仅在 Hub 确认后才会发出请求。": "Ticket opened. Confirm in Hub to issue a request.",
+  "已复制，未发送。": "Copied. Nothing sent.",
+  "操作未确认，请核对原执行和权限后再试。": "Action unconfirmed. Check the original run and access before retrying.",
+  "核对并复制": "Verify and copy",
+  "本次符合预期": "Expected this time",
+  "到 Hub 核对暂停": "Review pause in Hub",
+  "本轮结束后暂停后续续跑。请在原票核对执行和回执，结果未知时先刷新。": "Pause takes effect after this turn. Verify the run and receipt on the original ticket. Refresh first if the outcome is unknown.",
+  "暂停回执待确认，请核对原执行。": "Pause receipt pending. Check the original run.",
+  "暂停已生效": "Pause confirmed"
 }

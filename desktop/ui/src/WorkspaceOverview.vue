@@ -648,6 +648,7 @@ onUnmounted(() => {
           :related="data"
           @jump="jump"
           @meter="showMeter"
+          @refresh-handoff="refreshDecisions(data.sessions?.hub ? 'hub' : 'sessions')"
           @board="openBoard"
           @manage="emit('manage', $event)"
           @open="go('workspace_open_pr', { url: $event })"

@@ -94,6 +94,7 @@ pub async fn decision_open(
     source: String,
     token: String,
     target: String,
+    mode: Option<String>,
 ) -> Result<String, ()> {
     if !visible_panel(&window) {
         return Err(());
@@ -102,6 +103,15 @@ pub async fn decision_open(
     // Require a fresh decision for the same actor, revision and target. The
     // webview supplies only opaque selectors, never a URL, request or path.
     let (route, value) = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(mode) = mode {
+            let q=json!({"action":"decision_handoff","token":token,"source":source,"mode":mode,"target":target,"confirm":true});
+            let value=crate::meter::local(&d,&q).ok()?;
+            return if mode == "board" {
+                Some((mode, value["board"].as_str()?.to_owned()))
+            } else {
+                Some((mode, value.to_string()))
+            };
+        }
         let data = projection(&d, &source).ok()?;
         let group = data["decisions"]
             .as_array()?
@@ -136,6 +146,7 @@ pub async fn decision_open(
         return Err(());
     }
     match route.as_str() {
+        "copy" | "expected" => return Ok(value),
         "pr" | "board" => open_verified(&value)?,
         "task" => show_request(&window, &value)?,
         "budget" => {}

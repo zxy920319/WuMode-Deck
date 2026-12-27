@@ -1264,6 +1264,10 @@ impl Binding {
                 Ok(())
             };
             let mut allow_turn = |info: &mut Value| -> Result<Option<String>> {
+                #[cfg(test)]
+                if control.borrow()["control"] == "pause" {
+                    panic!("no model turn permitted while paused")
+                }
                 let (level, pause) = budget::check(&db, request, info)?;
                 if pause {
                     let summary = if level == "incomplete" {
