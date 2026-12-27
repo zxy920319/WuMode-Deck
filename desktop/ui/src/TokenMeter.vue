@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import CacheTrend from "./CacheTrend.vue";
 import { computed, ref, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, FilePlus2, MonitorCog, ShieldCheck } from "@lucide/vue";
@@ -108,6 +109,12 @@ const live = computed(() =>
 );
 const recent = ref<"new" | "failed" | "">("");
 const detail = ref<HTMLElement>();
+const subset = ref<Set<string>>();
+function focusResponses(ids: string[]) {
+  clear();
+  subset.value = new Set(ids);
+  detail.value?.scrollIntoView?.({ block: "start" });
+}
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(language());
 function drill(which: "new" | "failed") {
   clear();
@@ -155,6 +162,7 @@ const balanced = computed(
 const visible = computed(() =>
   rows.value.filter(
     (r, index) =>
+      (!subset.value || subset.value.has(r.id)) &&
       (!recent.value ||
         !live.value ||
         (index >= live.value.from &&
@@ -171,6 +179,7 @@ const endpoint = computed(() => {
 });
 watch([route, model], () => (consent.value = false));
 function clear() {
+  subset.value = undefined;
   recent.value = "";
   expanded.value = turn.value = "";
   filter.value = undefined;
@@ -448,6 +457,7 @@ const analyze = () => {
           </div>
         </dl>
       </div>
+      <CacheTrend :key="data.session" :session="data.session" :version="data.version" :models="[...new Set(rows.map(r => r.model))]" @focus="focusResponses" />
       <p class="tm-meta">
         {{ tr('{0} — {1} · 本机记录 {2} · {3} · {4}', displayMessage(stamp(rows[0]?.at)), displayMessage(stamp(rows.at(-1)?.at)), data.session.slice(0, 12), data.complete ? tr('计量完整') : tr('部分计量'), balanced ? tr('两维度与总量一致') : tr('部分数据未知或尚未对账')) }}
       </p>
@@ -565,7 +575,7 @@ const analyze = () => {
             <option value="">{{ tr('全部轮次') }}</option>
             <option v-for="t in turns" :key="t" :value="String(t)">{{ tr(' 第 {0} 轮 ', t) }}</option>
           </select>
-          <button v-if="filter || turn || recent" @click="clear">{{ tr(' 清除筛选{0} {1}', filter ? " · " + (filter.kind === "category" || filter.name === "未归类" ? displayMessage(filter.name) : filter.name) : "", recent === "failed" ? tr(' · 新增失败响应') : recent ? tr(' · 本次新增') : "") }}
+          <button v-if="filter || turn || recent || subset" @click="clear">{{ tr(' 清除筛选{0} {1}', filter ? " · " + (filter.kind === "category" || filter.name === "未归类" ? displayMessage(filter.name) : filter.name) : "", recent === "failed" ? tr(' · 新增失败响应') : recent ? tr(' · 本次新增') : "") }}
           </button>
         </div>
       </div>

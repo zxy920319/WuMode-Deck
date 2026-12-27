@@ -67,7 +67,7 @@ it("requires explicit remote reads and rejects late responses after hiding", asy
   await flushPromises();
   expect(v.text()).toContain("授权不可用");
   expect(v.text()).toContain("work 0");
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(call).toHaveBeenCalledTimes(3);
   await v
     .findAll("button")
     .find((b) => b.text().includes("读取 GitHub"))!
@@ -106,7 +106,7 @@ it("marks only rendered foreground rows and never marks a failed or background p
   show();
   vi.mocked(document.hasFocus).mockReturnValue(false);
   await vi.advanceTimersByTimeAsync(500);
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(call).toHaveBeenCalledTimes(3);
   vi.mocked(document.hasFocus).mockReturnValue(true);
   show();
   await vi.advanceTimersByTimeAsync(500);
@@ -114,6 +114,34 @@ it("marks only rendered foreground rows and never marks a failed or background p
     mask: 1,
     tokens: ["1".padStart(64, "0")],
   });
-  expect(call).toHaveBeenCalledTimes(3);
+  expect(call).toHaveBeenCalledTimes(4);
+  v.unmount();
+});
+
+it("reorders, resizes and hides panels without acknowledging a hidden journal", async () => {
+  let layout: any;
+  call.mockImplementation(async (op, args: any) => {
+    if (op === "workspace_layout") return layout = args.update || layout;
+    if (op === "workspace_read") return snapshot();
+  });
+  const create = () => mount(WorkspaceOverview, {props:{active:true}});
+  let v = create();
+  const edit = () => v.get(".ws-actions [aria-expanded]").trigger("click");
+  await flushPromises();
+  await edit();
+  await v.get('[data-tile="journal"]').setValue(false);
+  await v.get('[data-tile="decisions"]').setValue(false);
+  const row = v.findAll(".ws-layout > div")[2];
+  await row.findAll("input")[1].setValue(true);
+  await row.findAll("button")[1].trigger("click");
+  await v.get("form").trigger("submit"); await flushPromises();
+  v.unmount(); v = create(); await flushPromises();
+  expect(v.find(".ws-feed").exists()).toBe(false);
+  expect(v.get(".ws-grid").findAll(".ws-preview")[1].classes()).toContain("ws-full");
+  expect(v.text()).toContain("待处理事项");
+  expect(call.mock.calls.some(([op]) => op === "workspace_viewed")).toBe(false);
+  await edit(); await v.get(".ws-layout > div:last-child button").trigger("click");
+  await v.get("form").trigger("submit"); await flushPromises();
+  expect(v.get(".ws-feed").exists()).toBe(true);
   v.unmount();
 });

@@ -2295,6 +2295,7 @@ fn main() {
             diagnostics::tool_instances,
             diagnostics::agy_usage,
             overview::workspace_read,
+            overview::workspace_layout,
             overview::decisions::decision_read,
             overview::decisions::decision_mark,
             overview::decisions::decision_open,
