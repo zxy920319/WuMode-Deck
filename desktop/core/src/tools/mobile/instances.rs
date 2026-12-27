@@ -315,6 +315,12 @@ impl Binding {
         Ok(records)
     }
 
+    pub(super) fn project_reader(&self,db:&rusqlite::Connection,pairing:&str)->Result<(String,String)> {
+        self.records(db,pairing,Some(std::slice::from_ref(&self.project)),true)?
+            .into_iter().find_map(|(owner,route,_)|if owner==*self{route.map(|(t,s,_)|(t,s))}else{None})
+            .ok_or_else(||"no current reader".into())
+    }
+
     pub(crate) fn session_sources(
         &self,
         db: &rusqlite::Connection,

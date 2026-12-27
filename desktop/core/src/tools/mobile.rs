@@ -91,6 +91,7 @@ mod delivery;
 pub(crate) mod handoff;
 pub(crate) mod history;
 mod instances;
+pub(crate) mod recap;
 pub(crate) mod expectations;
 mod transfer;
 mod project_merge;

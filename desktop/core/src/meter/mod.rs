@@ -167,6 +167,10 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
         return crate::tools::mobile::expectations::execute(dir, q)
             .map_err(|_| "请核对当前工单、执行和授权后重新读取。".into());
     }
+    if action == "project_recap" {
+        return crate::tools::mobile::recap::read(dir, q)
+            .map_err(|_| "当前项目没有可复核的读取连接。".into());
+    }
     if action == "compare" {
         return crate::overview::sessions::comparison::query(dir, q);
     }
