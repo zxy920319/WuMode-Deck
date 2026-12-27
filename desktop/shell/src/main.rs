@@ -14,6 +14,7 @@ use tauri::{
 };
 use wumode_core::model_settings::{self, Preference, Saved, Use};
 use wumode_core::monitor::{Local, Reading};
+use wumode_core::monitor::supervisor::Writer as SyncWriter;
 use wumode_core::tools::bridge::Observation;
 use wumode_core::{Grant, Image, InventoryCleanup, Item, Summary, history, recover_for_startup, scan};
 include!(concat!(env!("OUT_DIR"), "/worker.rs"));
@@ -1714,12 +1715,20 @@ fn startup_guidance(version: Option<&str>) -> &'static str {
 }
 
 fn sync_monitor_binding(state: &Arc<Desktop>) {
+    use model_settings::assistant::MonitorLease;
     let enabled = state.job.lock().is_ok_and(|j| !j.paused && !j.quitting);
     let start = state.monitor.lock().ok().and_then(|mut m| {
-        let lease = enabled
-            .then(model_settings::assistant::monitor_lease)
-            .flatten();
-        m.sync_host(lease)
+        if !enabled {
+            return m.sync_host(None);
+        }
+        match model_settings::assistant::monitor_lease() {
+            MonitorLease::Active(device, broker) => m.sync_host(Some((device, broker))),
+            MonitorLease::Disabled => m.sync_host(None),
+            MonitorLease::Interrupted(device) => {
+                m.interrupt_host(&device);
+                None
+            }
+        }
     });
     if let Some((epoch, broker, stop)) = start {
         let weak = Arc::downgrade(state);
@@ -2006,9 +2015,17 @@ fn main() {
                   }
                 });
                 let weak=Arc::downgrade(app.state::<Arc<Desktop>>().inner());
+                let writer = Arc::new(Mutex::new(Some(SyncWriter::new(&app.state::<Arc<Desktop>>().dir))));
+                app.manage(writer.clone());
                 std::thread::spawn(move||{
                     while let Some(state)=weak.upgrade(){
                         sync_monitor_binding(&state);
+                        let sample = state.monitor.lock().ok().and_then(|m| m.sync_summary());
+                        if let Ok(mut guard) = writer.lock()
+                            && let Some(output) = guard.as_mut()
+                        {
+                            let _ = output.publish(sample);
+                        }
                         drop(state);
                         std::thread::sleep(std::time::Duration::from_secs(1));
                     }
@@ -2327,7 +2344,13 @@ fn main() {
         ])
         .build(context);
     if let Ok(app) = result {
-        app.run(|_, event| {
+        app.run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(writer) = app.try_state::<Arc<Mutex<Option<SyncWriter>>>>()
+                && let Ok(mut guard) = writer.lock()
+            {
+                guard.take();
+            }
             // Losing the last window leaves the tray and existing jobs alive.
             // Explicit app.exit(code) still exits, including smoke failures.
             if let tauri::RunEvent::ExitRequested {

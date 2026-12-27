@@ -279,9 +279,12 @@ mod tests {
                 now.minute(),
                 now.second()
             );
-            for kind in [0x31, 0x30] {
+            for (kind, wrong_topic) in [(0x31, false), (0x30, true), (0x30, false)] {
                 let mut data = b"\x00\x13rp4/hosts/rp4/state".to_vec();
-                let val = if kind == 0x31 { 95 } else { 16 };
+                if wrong_topic {
+                    data[4] = b'5';
+                }
+                let val = if kind == 0x31 || wrong_topic { 95 } else { 16 };
                 data.extend(format!(r#"{{"sample_time":"{iso}","cpu_percent":{val}}}"#).bytes());
                 stream.write_all(&[kind, data.len() as u8]).unwrap();
                 stream.write_all(&data).unwrap();
@@ -289,22 +292,41 @@ mod tests {
             let mut one = [0];
             assert_eq!(stream.read(&mut one).unwrap(), 0);
         });
-        let (send, stop) = oneshot::channel();
+        let mut local = crate::monitor::Local::default();
+        local.start();
+        let (epoch, b, stop) = local.sync_host(Some(("fixture".into(), b))).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let client = tokio::spawn(subscribe(b, stop, move |v| {
             let _ = tx.send(v);
         }));
         let point = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if let Ok(p) = rx.recv().await.unwrap() {
+                let event = rx.recv().await.unwrap();
+                local.host_event(epoch, event);
+                if let Ok(p) = event {
                     return p;
                 }
+                assert!(local.sync_summary().is_none());
             }
         })
         .await
         .unwrap();
         assert_eq!(point.cpu, Some(16.));
-        drop(send);
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("supervisor");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("enabled"), "").unwrap();
+        let mut writer = crate::monitor::supervisor::Writer::new(tmp.path());
+        writer.publish(local.sync_summary()).unwrap();
+        let receipt = std::fs::read_to_string(folder.join("sync.json")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&receipt).unwrap(),
+            serde_json::json!({"at": point.at / 1000, "state": "ok"})
+        );
+        println!("Supervisor fixture {receipt}");
+        local.stop();
+        writer.publish(local.sync_summary()).unwrap();
+        assert!(!folder.join("sync.json").exists());
         client.await.unwrap();
         broker.join().unwrap();
     }
