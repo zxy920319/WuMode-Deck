@@ -231,7 +231,7 @@ onUnmounted(() => {
   <div class="wu-lead" :class="{ warn: !ready }">
     <DeviceArt :ok="ready" :paused="paused" />
     <div class="wu-grow">
-      <h2>{{ tr('这台电脑 · {0}', title) }}</h2>
+      <h2>{{ tr('这台电脑 · {0}', displayMessage(title)) }}</h2>
       <p v-if="receiverMessage(check)">
         {{ tr('{0} 无需重复配对。 ', displayMessage(receiverMessage(check))) }}</p>
       <p v-else-if="check === 'distribution'">{{ tr(' 此版本未通过任务接收所需的安装检查。请检查安装包和文件组件。 ') }}</p>

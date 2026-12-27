@@ -20,6 +20,14 @@ export type Run = {
   checkout?: string;
   agent?: string;
 };
+export const toolNames: Record<string, string> = {
+  codex: "Codex",
+  dsh: "DeepSeek Harness",
+  agy: "Antigravity",
+  grok: "Grok",
+  codebuddy: "CodeBuddy",
+};
+export const runTool = (run: Run) => run.agent?.toLowerCase() || "codex";
 export const running = (r: Run) => ["reserved", "running"].includes(r.phase);
 export const attention = (r: Run) => !running(r) && r.phase !== "done";
 export function stage(r: Run) {

@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import Resident from "../src/Resident.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 it("queries on demand, handles outages and submits just the selected slot once", async () => {
-  const v = mount(Resident, { props: { size: String } });
+  const v = mount(Resident, { attachTo: document.body, props: { size: String } });
   const call = vi.mocked(invoke);
   expect(call).not.toHaveBeenCalled();
   call
@@ -28,13 +28,17 @@ it("queries on demand, handles outages and submits just the selected slot once",
   expect(v.text()).toContain("未响应");
   expect(v.text()).not.toContain("private");
   await read();
-  await v.findAll("[data-unload]")[1].trigger("click");
+  const unload = v.findAll("[data-unload]")[1];
+  expect(unload.attributes("aria-label")).toContain("b");
+  (unload.element as HTMLButtonElement).focus();
+  await unload.trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith("unload_model", {
     generation: 7,
     index: 1,
   });
   expect(v.text()).toContain("模型已变化");
+  expect(document.activeElement).toBe(v.get("[data-resident]").element);
   call
     .mockResolvedValueOnce([
       8,

@@ -69,8 +69,12 @@ async function decide(mode: "expected" | "copy" | "board") {
     const reply = JSON.parse(raw);
     if (reply.sent !== false || reply.preview !== e.preview) throw Error();
     if (mode === "copy") {
-      await navigator.clipboard.writeText(tr(reply.preview));
-      message.value = "已复制，未发送。";
+      try {
+        await navigator.clipboard.writeText(tr(reply.preview));
+        message.value = "已复制，未发送。";
+      } catch {
+        message.value = "无法写入剪贴板。请选中上方文字手动复制。未发送。";
+      }
     } else if (reply.expected === true) {
       hidden.value = true;
       emit("expected", e.token);
@@ -120,6 +124,7 @@ async function decide(mode: "expected" | "copy" | "board") {
 }
 p {
   margin: 4px 0;
+  user-select: text;
 }
 button {
   margin: 3px 6px 3px 0;

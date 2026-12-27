@@ -217,6 +217,9 @@ it("retries only the stopped generation after a lost reply and ignores late fail
   await v.get("button").trigger("click");
   expect(v.get("[data-retry-stop]").attributes("disabled")).toBeDefined();
   await vi.advanceTimersByTimeAsync(6100);
+  expect(v.get('[role="alert"]').text()).toContain("停止未确认");
+  expect(v.text()).not.toContain("正在停止监控");
+  expect(v.find("[data-services]").exists()).toBe(false);
   await v.get("[data-retry-stop]").trigger("click");
   expect(call).toHaveBeenLastCalledWith("stop_local", { generation: 10 });
   await vi.advanceTimersByTimeAsync(0);
@@ -468,6 +471,26 @@ it("refreshes only the current grant and shows timeout, recovery and failed requ
   expect(v.text()).toContain("原因未知");
   await v.get("[data-monitor-stop]").trigger("click");
   expect(v.text()).not.toContain("EventLog");
+  v.unmount();
+});
+
+it("reports an interrupted sample and never shows another generation", async () => {
+  const v = mount(LocalMonitor);
+  call.mockResolvedValueOnce(9).mockResolvedValueOnce([sample(10)]);
+  await v.get("[data-monitor-start]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("stop_local", { generation: 9 });
+  expect(v.text()).toContain("采样中断");
+  expect(v.find(".stats").exists()).toBe(false);
+  v.unmount();
+});
+
+it("cancels clearing history with Escape without sending a command", async () => {
+  const v = mount(LocalMonitor);
+  await v.get(".archive button:last-child").trigger("click");
+  await v.get(".archive .outline").trigger("keydown", { key: "Escape" });
+  expect(v.find(".archive .primary").exists()).toBe(false);
+  expect(call).not.toHaveBeenCalled();
   v.unmount();
 });
 

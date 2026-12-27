@@ -194,14 +194,21 @@ it("pairs from an HTTPS origin, then requires the new device in the refreshed li
         projects: newDevice ? [{ ...project, device_id: "new" }] : [project],
       };
     if (op === "workspace_access") return report();
+    if (op === "cancel_pairing") throw Error("offline");
     return null;
   });
   await dialog.get("input").setValue(project.origin + "/owner/");
   await dialog.get("form").trigger("submit");
   expect(dialog.text()).toContain("1234abcd5678");
+  expect(dialog.find("button[type=submit]").exists()).toBe(false);
+  await dialog.get(".wu-actions button").trigger("click");
+  await flushPromises();
+  expect(dialog.get("[role=alert]").text()).toContain("未能确认");
+  expect(dialog.text()).toContain("1234abcd5678");
   finish("new");
   await flushPromises();
   expect(dialog.text()).toContain("无需重新配对");
+  expect(dialog.find("[role=alert]").exists()).toBe(false);
   newDevice = true;
   await dialog.get("form").trigger("submit");
   await flushPromises();

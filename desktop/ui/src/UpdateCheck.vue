@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import { receiverMessage } from "./receiver";
+import { restoreFocus } from "./focus";
 import { ref, onUnmounted } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
@@ -98,6 +99,7 @@ async function prepare(enable: boolean | null) {
   }
 }
 const busy = ref(false);
+const compareButton = ref<HTMLButtonElement>();
 const error = ref(false);
 const clients = {
   matched: "与已核验版本一致",
@@ -156,6 +158,7 @@ async function compare() {
     error.value = true;
   } finally {
     busy.value = false;
+    void restoreFocus(() => compareButton.value);
   }
 }
 </script>
@@ -211,6 +214,7 @@ async function compare() {
           class="outline"
           type="button"
           data-compare
+          ref="compareButton"
           :disabled="busy"
           @click="compare"
         >
@@ -234,9 +238,9 @@ async function compare() {
           </ul>
           <p v-if="report.changed.length">{{ tr(' 变更组件：{0}', report.changed
                 .map((name) =>
-                  name === "WuMode.exe" ? "桌面宿主" : tr('文件组件'),
+                  name === "WuMode.exe" ? tr("桌面宿主") : tr('文件组件'),
                 )
-                .join("、")) }}
+                .join(language() === "en-US" ? ", " : "、")) }}
           </p>
           <p>{{ tr(' 清单声明的来源：{0}{1}', report.source, report.internal ? tr('（内部演练）') : "") }}
           </p>
@@ -318,6 +322,7 @@ p {
   border-radius: 8px;
   background: #f3eefb;
 }
+.result strong { font-size: 16px; overflow-wrap: anywhere; }
 dl {
   margin: 10px 0;
   font-size: 14px;

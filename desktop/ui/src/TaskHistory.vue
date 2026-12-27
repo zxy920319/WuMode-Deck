@@ -3,7 +3,7 @@ import { tr, displayMessage, language } from "./messages";
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
-import { useDevelopment } from "./development";
+import { useDevelopment, runTool, toolNames } from "./development";
 const dev = useDevelopment();
 import AutoFinish, { type Choice } from "./AutoFinish.vue";
 import CheckoutRemoval from "./CheckoutRemoval.vue";
@@ -11,6 +11,7 @@ import ExecutionContext from "./ExecutionContext.vue";
 import DelegationReview from "./DelegationReview.vue";
 import type { Review } from "./delegationReview";
 import { taskSnapshot } from "./taskSnapshot";
+import { restoreFocus } from "./focus";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
 import ExternalIndex from "./ExternalIndex.vue";
@@ -98,10 +99,28 @@ const tasks = ref<Task[]>([]),
 const loading = ref(false),
   failed = ref(false);
 const mobile = computed(() => (view.value === 0 ? dev.pending : dev.active));
+const historySearch = ref<HTMLInputElement>();
+const previous = ref<HTMLButtonElement>();
+const next = ref<HTMLButtonElement>();
+function changePage(step: -1 | 1) {
+  page.value += step;
+  void restoreFocus(() => step > 0 ? previous.value : next.value);
+}
+const developmentError = computed(() => dev.rows.length
+  ? tr('开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。')
+  : tr('无法读取开发任务。请检查设备连接后刷新。'),
+);
+const searchTerm = computed(() => query.value.trim().toLowerCase());
+const hasFilters = computed(() => !!(searchTerm.value || tool.value || filter.value));
+const includesTerm = (s?: string) => s?.toLowerCase().includes(searchTerm.value);
+function resetHistory() {
+  query.value = tool.value = filter.value = "";
+  historySearch.value?.focus();
+}
 const matches = computed(() =>
   dev.rows.filter(
     (r) =>
-      (!tool.value || tool.value === "codex") &&
+      (!tool.value || tool.value === runTool(r)) &&
       (!filter.value ||
         (filter.value === "changes" && !!r.changes) ||
         (filter.value === "pending" && r.phase === "pending") ||
@@ -115,15 +134,13 @@ const matches = computed(() =>
         r.request,
         r.project,
         r.execution,
-      ].some((s) =>
-        s?.toLowerCase().includes(query.value.trim().toLowerCase()),
-      ),
+      ].some(includesTerm),
   ),
 );
 const filtered = computed(() =>
   tasks.value.filter(
     (t) =>
-      (!tool.value || tool.value === t.tool) &&
+      (!tool.value || tool.value === t.tool.toLowerCase()) &&
       (!filter.value ||
         (filter.value === "changes"
           ? t.change
@@ -134,9 +151,7 @@ const filtered = computed(() =>
               : filter.value === "text"
                 ? t.text
                 : t.phase === filter.value)) &&
-      [t.ticket, t.project, t.request].some((id) =>
-        id.includes(query.value.trim().toLowerCase()),
-      ),
+      [t.ticket, t.project, t.request].some(includesTerm),
   ),
 );
 watch([query, tool, filter], () => (page.value = 0));
@@ -261,11 +276,11 @@ function locate(id: string) {
       <Feedback v-else-if="view !== 2 && (!connected || inventory.state.paused)"
         class="task-feedback" tone="warning"
         :title="inventory.state.paused ? tr('已暂停接收新任务') : tr('尚未确认 Hub 连接')"
-        :detail="dev.error ? tr('这里只显示本机任务。开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。') : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
+        :detail="dev.error ? developmentError : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
         <button @click="emit('settings')">{{ tr('检查设备连接') }}</button>
       </Feedback>
       <Feedback v-else-if="dev.error" class="task-feedback" tone="info"
-        :title="tr('开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。')" />
+        :title="developmentError" />
       <div v-if="view < 2" class="wu-panel task-list">
         <DevelopmentRun v-for="r in mobile" :key="r.request" :run="r" />
         <div v-if="view === 0 && dev.active.length" class="wu-row">
@@ -313,21 +328,22 @@ function locate(id: string) {
         <TicketReview />
         <ExternalIndex />
       </details>
-      <section v-show="view === 2">
+      <section v-show="view === 2" class="history">
         <div class="tools">
           <div class="search">
             <Search /><input
+              ref="historySearch"
               data-filter
               type="search"
-              :aria-label="tr('搜索受托任务')"
+              :aria-label="tr('搜索开发和受托任务')"
               v-model="query"
               :placeholder="tr('标题、工单号或请求 ID')"
             />
           </div>
           <select :aria-label="tr('工具')" v-model="tool">
             <option value="">{{ tr('全部工具') }}</option>
-            <option v-for="v in ['codex', 'dsh', 'agy', 'grok', 'codebuddy']" :key="v" :value="v">
-              {{ v.toUpperCase() }}
+            <option v-for="(label, id) in toolNames" :key="id" :value="id">
+              {{ label }}
             </option>
           </select>
           <select :aria-label="tr('记录筛选')" v-model="filter">
@@ -338,14 +354,15 @@ function locate(id: string) {
             <option value="cancelled">{{ tr('已取消') }}</option>
             <option value="unknown">{{ tr('状态待核实') }}</option>
           </select>
-          <span>{{ tr('{0} 条', filtered.length + matches.length) }}</span>
+          <button v-if="hasFilters" data-reset-history class="wu-link" @click="resetHistory">{{ tr('清除筛选') }}</button>
+          <span v-if="!loading && !failed && !dev.error" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
         </div>
         <p
           class="meta"
           role="status"
-          v-if="loading || failed || (!filtered.length && !matches.length)"
+          v-if="loading || failed || (!dev.error && !filtered.length && !matches.length)"
         >
-          {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法核对本机记录，请刷新重试。') : tasks.length ? tr('没有匹配的记录') : tr('暂无本机受托任务') }}
+          {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
         <DevelopmentRun v-for="r in matches" :key="r.request" :run="r" />
         <article
@@ -407,9 +424,11 @@ function locate(id: string) {
           >{{ tr(' 查看结果 ') }}</button>
         </article>
         <footer v-if="filtered.length > 10">
-          <button :disabled="!page" @click="page--">{{ tr('上一页') }}</button>{{ tr('第 ') }}{{ page + 1 }}{{ tr(' 页') }}<button
+          <button ref="previous" :disabled="!page" @click="changePage(-1)">{{ tr('上一页') }}</button>
+          <span role="status">{{ tr('第 ') }}{{ page + 1 }}{{ tr(' 页') }}</span>
+          <button ref="next"
             :disabled="(page + 1) * 10 >= filtered.length"
-            @click="page++"
+            @click="changePage(1)"
           >{{ tr(' 下一页 ') }}</button>
         </footer>
       </section>
@@ -417,6 +436,12 @@ function locate(id: string) {
   </main>
 </template>
 <style scoped>
+.history { margin-top: 12px; }
+.history .tools { padding: 0 0 16px; justify-content: flex-start; }
+.history .tools > span { margin-left: auto; }
+.history .search { flex: 1 1 285px; min-width: 0; padding: 0 0 0 10px; gap: 4px; }
+.history .search input { flex: 1; width: auto; border: 0; padding-left: 6px; }
+.history .meta { padding: 0; }
 .task-feedback { margin-bottom: 12px; }
 .task-list:not(:has(> *)) { display: none; }
 .checks {

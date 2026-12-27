@@ -4,19 +4,24 @@ import Worktrees from "./Worktrees.vue";
 import WorkspaceOverview from "./WorkspaceOverview.vue";
 
 const overview = ref(new URLSearchParams(location.search).has("overview"));
+const home = ref<InstanceType<typeof WorkspaceOverview>>();
 const manager = ref<InstanceType<typeof Worktrees>>();
 const opened = ref(!overview.value);
 const visited = ref(overview.value);
 async function manage(path = "") {
+  const switching = overview.value;
   opened.value = true;
   overview.value = false;
   await nextTick();
-  if (path) await manager.value?.reveal(path);
+  if (switching && !overview.value) manager.value?.focusPage();
+  if (path && !overview.value) await manager.value?.reveal(path);
 }
-function showOverview() {
-  if (!overview.value && manager.value && !manager.value.canLeave()) return;
+async function showOverview() {
+  if (overview.value || (manager.value && !manager.value.canLeave())) return;
   visited.value = true;
   overview.value = true;
+  await nextTick();
+  if (overview.value) home.value?.restoreFocus();
 }
 async function showPending() {
   await manage();
@@ -37,6 +42,7 @@ onUnmounted(() => {
 <template>
   <WorkspaceOverview
     v-if="visited"
+    ref="home"
     v-show="overview"
     :active="overview"
     @manage="manage"

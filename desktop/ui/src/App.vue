@@ -330,10 +330,10 @@ const scanCaption = computed(() => {
   if (historyView.value) return "按磁盘查看最近结果，展开可查看早期记录";
   if (!scan) return "选择要检查的范围，自动发现以后需要关注的位置。";
   const time = scanTime(scan.started, clockNow.value);
-  if (store.archived) return "历史快照 · 盘点开始于 " + time;
-  if (historyPoint.value?.id === scan.id) return "盘点开始于 " + time;
-  if (currentDrive.value) return currentDrive.value.name + " · 上次扫描 " + time;
-  return (scan.id < 0 ? "最近更新 · " : "上次扫描 · ") + time;
+  if (store.archived) return tr("历史快照 · 盘点开始于 {0}", time);
+  if (historyPoint.value?.id === scan.id) return tr("盘点开始于 {0}", time);
+  if (currentDrive.value) return tr("{0} · 上次扫描 {1}", currentDrive.value.name, time);
+  return tr(scan.id < 0 ? "最近更新 · " : "上次扫描 · ") + time;
 });
 const resultIssue=computed(()=>{
   const scan=shownScan.value;
@@ -1399,14 +1399,14 @@ onUnmounted(() => {
                       <Files /><span>{{ file.path }}</span>
                     </div>
                   </td>
-                  <td>
+                  <td :data-field="tr('分类')">
                     {{ displayMessage(labels[file.category]) }}
                   </td>
-                  <td v-if="store.modelsOnly">
+                  <td v-if="store.modelsOnly" :data-field="tr('标注精度')">
                     {{ file.precision || tr('未知') }}
                   </td>
-                  <td>{{ size(file.bytes) }}</td>
-                  <td v-if="!store.last.quick">{{ size(file.allocated) }}</td>
+                  <td :data-field="tr('逻辑大小')">{{ size(file.bytes) }}</td>
+                  <td v-if="!store.last.quick" :data-field="tr('分配空间')">{{ size(file.allocated) }}</td>
                   <td>
                     <div class="result-actions">
                       <button
@@ -1461,7 +1461,7 @@ onUnmounted(() => {
                 @click="store.load(store.offset - 50)"
               >
                 <ChevronLeft /></button
-              >{{ tr('第 ') }}{{ 1 + store.offset / 50 }}{{ tr(' 页') }}<button
+              >{{ tr('第 {0} 页', 1 + store.offset / 50) }}<button
                 :aria-label="tr('下一页')"
                 :disabled="!store.more"
                 @click="store.load(store.offset + 50)"

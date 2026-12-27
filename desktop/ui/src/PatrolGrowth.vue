@@ -46,9 +46,9 @@ const record = computed(() =>
 const duration = computed(() => {
   const seconds = props.alert.elapsed;
   const minutes = Math.floor(seconds / 60);
-  if (!minutes) return "不到 1 分钟";
+  if (!minutes) return tr("不到 1 分钟");
   const hours = Math.floor(minutes / 60);
-  return [hours && hours + " 小时", minutes % 60 && (minutes % 60) + " 分钟"]
+  return [hours && tr("{0} 小时", hours), minutes % 60 && tr("{0} 分钟", minutes % 60)]
     .filter(Boolean)
     .join(" ");
 });
@@ -56,7 +56,7 @@ const duration = computed(() => {
 <template>
   <section class="notice patrol-growth">
     <strong role="alert"
-      >{{ tr('{0} · {1}内增加 {2}', displayMessage(["", "值得关注", "明显增长", "严重增长"][alert.level]), displayMessage(duration), size(alert.bytes)) }}</strong
+      >{{ tr('{0} · {1}内增加 {2}', displayMessage(["", "值得关注", "明显增长", "严重增长"][alert.level]), duration, size(alert.bytes)) }}</strong
     >
     <p>{{ tr('扫描 #{0} 至 #{1} · 按文件逻辑大小计算', alert.previous, alert.scan) }}</p>
     <ScanChanges
@@ -74,7 +74,8 @@ const duration = computed(() => {
     </div>
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="loading">{{ tr('正在读取…') }}</p>
-    <template v-if="files">
+    <p v-if="files && !files.length" role="status">{{ tr('没有可列出的增长文件。') }}</p>
+    <template v-else-if="files">
       <p>{{ tr('按增长量排序，最多列出 50 个文件。移动或重命名也可能显示为新增。') }}</p>
       <div v-for="[path, bytes] in files" :key="path" class="file">
         <span>{{ path }}</span

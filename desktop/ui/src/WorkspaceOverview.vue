@@ -50,10 +50,31 @@ const generation = { pulls: 0, sessions: 0, trees: 0 };
 const last = ref<Partial<Record<Source, number>>>({});
 const view = ref<Source | "journal">("journal");
 const meterSession = ref<string | null>(null);
+const meterRow = ref("");
+const meterBack = ref<HTMLButtonElement>();
+const detailBack = ref<HTMLButtonElement>();
+let meterOrigin: HTMLElement | null = null;
+let journalOrigin: HTMLElement | null = null;
+let meterScroll = 0;
 function showMeter(id = "", row = "") {
-  if (row) focusRef.value = row;
+  if (meterSession.value === null) {
+    meterScroll = root.value?.scrollTop ?? 0;
+    meterOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  meterRow.value = row;
   meterSession.value = id;
-  nextTick(() => { if (root.value) root.value.scrollTop = 0; });
+  nextTick(() => {
+    if (root.value) root.value.scrollTop = 0;
+    meterBack.value?.focus({ preventScroll: true });
+  });
+}
+async function closeMeter() {
+  meterSession.value = null;
+  await nextTick();
+  if (root.value) root.value.scrollTop = meterScroll;
+  const origin = meterOrigin?.isConnected ? meterOrigin : detailBack.value;
+  origin?.focus({ preventScroll: true });
+  meterOrigin = null;
 }
 const focusRef = ref("");
 const project = ref(""),
@@ -62,6 +83,23 @@ const project = ref(""),
   limit = ref(8);
 const now = ref(new Date());
 const root = ref<HTMLElement>();
+let manageOrigin: HTMLElement | null = null;
+let returnTree = "";
+function manage(path?: string) {
+  // Tree rows are rebuilt after a fresh read. Only retain their ID while in management.
+  const trigger = document.activeElement;
+  manageOrigin = !path && trigger instanceof HTMLElement && root.value?.contains(trigger) ? trigger : null;
+  returnTree = path ? data.value.trees?.items.find(row => row.path === path)?.id ?? "" : "";
+  emit("manage", path);
+}
+function restoreFocus() {
+  const tab = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
+  (manageOrigin?.isConnected ? manageOrigin : tab)?.focus();
+  manageOrigin = null;
+  if (view.value === "trees" && returnTree) focusRef.value = returnTree;
+  returnTree = "";
+}
+defineExpose({ restoreFocus });
 const message = ref("");
 type Tile = "journal" | "decisions" | Source;
 type Panel = { id: Tile; hidden: boolean; wide: boolean };
@@ -70,6 +108,11 @@ const defaults = (): Panel[] => (["journal", "decisions", ...sources] as Tile[])
   .map(id => ({ id, hidden: false, wide: false }));
 const layout = ref<Layout>({ revision: 0, panels: defaults() });
 const editing = ref(false);
+const layoutButton = ref<HTMLButtonElement>();
+function closeLayout() {
+  editing.value = false;
+  nextTick(() => layoutButton.value?.focus());
+}
 const saving = ref(false);
 const loaded = ref(false);
 const draft = ref<Panel[]>([]);
@@ -88,7 +131,7 @@ async function loadLayout(update?: Layout) {
   try {
     const saved = await invoke<Layout>("workspace_layout", { update: update ?? null });
     if (Array.isArray(saved?.panels)) layout.value = saved;
-    editing.value = false;
+    if (update) closeLayout();
     showDecisions.value = false;
   } catch {
     if (update) message.value = tr("布局保存失败，请重新打开工作区后再试");
@@ -253,8 +296,13 @@ function refreshDecisions(source: Source | "hub" | "pulls_shared") {
 function jump(target: Source | "journal", id = "") {
   meterSession.value = null;
   if (target !== "journal" && !sources.includes(target)) return;
-  if (view.value === "journal" && target !== "journal")
+  const returning = view.value !== "journal" && target === "journal";
+  const fromGrid = document.activeElement?.closest(".ws-grid");
+  if (view.value === "journal" && target !== "journal") {
     scroll = root.value?.scrollTop || 0;
+    journalOrigin = document.activeElement instanceof HTMLElement &&
+      fromGrid ? document.activeElement : null;
+  }
   if (
     target !== "journal" &&
     id &&
@@ -267,6 +315,12 @@ function jump(target: Source | "journal", id = "") {
   message.value = "";
   nextTick(() => {
     if (root.value) root.value.scrollTop = target === "journal" ? scroll : 0;
+    if (returning && document.activeElement === document.body) {
+      const fallback = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
+      (journalOrigin?.isConnected ? journalOrigin : fallback)?.focus({ preventScroll: true });
+    } else if (target !== "journal" && (fromGrid || document.activeElement === document.body)) {
+      detailBack.value?.focus({ preventScroll: true });
+    }
   });
 }
 const locating = ref(false);
@@ -295,6 +349,10 @@ async function go(command: string, args: Record<string, string>) {
 function sync() {
   if (!props.active || document.hidden) {
     meterSession.value = null;
+    if (document.hidden) {
+      manageOrigin = null;
+      returnTree = "";
+    }
     for (const s of sources) reset(s);
     project.value = device.value = focusRef.value = message.value = "";
     last.value = {};
@@ -418,9 +476,9 @@ onUnmounted(() => {
           >
             <RefreshCw :size="16" />
           </button>
-          <button :disabled="saving" :aria-expanded="editing" @click="draft = layout.panels.map(p => ({ ...p })); editing = !editing">{{ tr('自定义布局') }}</button>
+          <button ref="layoutButton" :disabled="saving" :aria-expanded="editing" @click="draft = layout.panels.map(p => ({ ...p })); editing = !editing">{{ tr('自定义布局') }}</button>
           <button v-if="!shown.some(p => p.id === 'decisions')" :aria-expanded="showDecisions" @click="showDecisions = !showDecisions">{{ tr('待处理事项') }}</button>
-          <button class="ws-manage" @click="emit('manage')">
+          <button class="ws-manage" @click="manage()">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
         </div>
@@ -429,13 +487,13 @@ onUnmounted(() => {
         <h2>{{ tr('自定义布局') }}</h2>
         <div v-for="(panel, i) of draft" :key="panel.id">
           <label><input type="checkbox" :data-tile="panel.id" :checked="!panel.hidden" @change="panel.hidden = !panel.hidden" /> {{ tileLabel(panel.id) }}</label>
-          <label><input type="checkbox" v-model="panel.wide" /> {{ tr('整行') }}</label>
+          <label><input type="checkbox" v-model="panel.wide" :aria-label="tr('整行') + ' · ' + tileLabel(panel.id)" /> {{ tr('整行') }}</label>
           <button type="button" :disabled="!i" :aria-label="tr('上移 {0}', tileLabel(panel.id))" @click="move(i,-1)">↑</button>
           <button type="button" :disabled="i === draft.length-1" :aria-label="tr('下移 {0}', tileLabel(panel.id))" @click="move(i,1)">↓</button>
         </div>
         <div>
           <button type="button" @click="draft = defaults()">{{ tr('恢复默认布局') }}</button>
-          <button type="button" @click="editing = false">{{ tr('取消') }}</button>
+          <button type="button" @click="closeLayout">{{ tr('取消') }}</button>
           <button type="submit" class="ws-manage" :disabled="saving">{{ tr('保存布局') }}</button>
         </div>
       </form>
@@ -458,8 +516,8 @@ onUnmounted(() => {
       </nav>
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
-        <button class="ws-link" @click="jump(view,focusRef)"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
-        <TokenMeter :run="data.sessions?.items.find(r=>r.ref===focusRef && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
+        <TokenMeter :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
@@ -598,15 +656,16 @@ onUnmounted(() => {
             <button
               v-if="s === 'trees' && !count(s) && !busy.trees"
               class="ws-link"
-              @click="emit('manage')"
+              @click="manage()"
             >{{ tr(' 查看盘点 ') }}<ChevronRight :size="14" />
             </button>
           </div>
         </template>
       </div>
-      <div v-if="meterSession === null && view !== 'journal'" class="ws-box ws-detail">
+      <!-- Keep filters and the originating row mounted during a usage drill-down. -->
+      <div v-if="view !== 'journal'" v-show="meterSession === null" class="ws-box ws-detail">
         <div class="ws-row">
-          <button class="ws-link" @click="jump('journal')">
+          <button ref="detailBack" class="ws-link" @click="jump('journal')">
             <ArrowLeft :size="15" />{{ ui.backJournal }}
           </button>
           <div class="ws-actions">
@@ -650,7 +709,7 @@ onUnmounted(() => {
           @meter="showMeter"
           @refresh-handoff="refreshDecisions(data.sessions?.hub ? 'hub' : 'sessions')"
           @board="openBoard"
-          @manage="emit('manage', $event)"
+          @manage="manage"
           @open="go('workspace_open_pr', { url: $event })"
           @task="go('workspace_task', { request: $event })"
         />

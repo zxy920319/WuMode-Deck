@@ -18,6 +18,8 @@ export type ModelReading = Target & {
 };
 const props = defineProps<{
   target?: Target;
+  deviceLabel?: string;
+  modelLabel?: string;
   reading?: ModelReading;
   now: number;
   connection: "unconfigured" | "denied" | "offline" | "connected";
@@ -113,14 +115,14 @@ const rows = computed(() => {
 <template>
   <div class="model-status">
     <span v-if="allowed"
-      >{{ allowed.device }} · {{ allowed.source }} · {{ allowed.model }}</span
+      >{{ deviceLabel ?? allowed.device }} · {{ allowed.source }} · {{ modelLabel ?? allowed.model }}</span
     >
     <span v-else>{{ displayMessage(messages[connection]) || tr('无已授权目标') }}</span>
     <dl>
       <div v-for="row in rows" :key="row.title">
         <dt>{{ displayMessage(row.title) }}</dt>
         <dd>
-          {{ row.value }} <time v-if="row.time">{{ row.time }}</time>
+          {{ displayMessage(row.value) }} <time v-if="row.time">{{ row.time }}</time>
         </dd>
       </div>
     </dl>
@@ -128,7 +130,8 @@ const rows = computed(() => {
 </template>
 <style scoped>
 .model-status {
-  font-size: 13px;
+  margin-top: 10px;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 dl {

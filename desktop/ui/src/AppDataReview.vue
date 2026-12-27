@@ -167,7 +167,28 @@ async function run(clean: boolean) {
 </template>
 
 <style scoped>
-.app-data { margin: 12px 0; padding: 14px; border: 1px solid var(--border, #80808050); border-radius: 10px; }
+.app-data {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--wu-divider);
+  border-radius: 10px;
+  background: white;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.top strong { font-size: 16px; }
+.top button.outline {
+  color: var(--wu-accent);
+  border: 1px solid var(--wu-divider);
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.top button.outline:hover:enabled { background: #f5f1fc; }
+@media (max-height: 560px) {
+  .app-data { margin: 6px 0 10px; padding: 7px 12px; }
+  .app-data > p { font-size: 13px; margin: 2px 0 0; }
+}
 .budgets { margin: 12px 0; }
 .budget-row { padding: 8px 0; border-top: 1px solid #80808035; }
 .budget-row strong { color: var(--warning, currentColor); }

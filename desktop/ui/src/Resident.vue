@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
-import { ref, onBeforeUnmount } from "vue";
+import { nextTick, ref, onBeforeUnmount } from "vue";
 defineProps<{ size: (n: number | null) => string }>();
 type View = [
   number,
@@ -14,6 +14,12 @@ const outcomes = {
   changed: "模型已变化，未操作",
   unconfirmed: "结果未确认，请重新读取核对",
 };
+const queryButton = ref<HTMLButtonElement>();
+async function returnToQuery() {
+  await nextTick();
+  if (document.activeElement === document.body && !document.hidden)
+    queryButton.value?.focus();
+}
 const view = ref<View>(),
   busy = ref(false),
   info = ref("");
@@ -63,6 +69,7 @@ async function run(index?: number) {
           : outcomes.unconfirmed;
   } finally {
     busy.value = false;
+    if (turn === id) void returnToQuery();
   }
 }
 function hide() {
@@ -78,8 +85,10 @@ onBeforeUnmount(() => {
   <section>
     <h2>{{ tr('本机 Ollama') }}</h2>
     <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
-    <button data-resident class="outline" :disabled="busy" @click="run()">{{ tr(' 查询驻留模型 ') }}</button>
-    <button v-if="view" class="outline" @click="clear">{{ tr('清空模型列表') }}</button>
+    <div class="model-actions">
+      <button ref="queryButton" data-resident class="outline" :disabled="busy" @click="run()">{{ tr(' 查询驻留模型 ') }}</button>
+      <button v-if="view" class="outline" @click="clear(); returnToQuery()">{{ tr('清空模型列表') }}</button>
+    </div>
     <p v-if="busy || info" :role="info === outcomes.busy ? 'alert' : 'status'">
       {{ busy ? tr('等待本机确认或核对…') : displayMessage(info) }}
     </p>
@@ -95,12 +104,13 @@ onBeforeUnmount(() => {
       </thead>
       <tbody>
         <tr v-for="(row, i) in view[1]" :key="row.name">
-          <td>{{ row.name }} · {{ row.digest.slice(-12) }}</td>
-          <td>{{ size(row.size) }}</td>
-          <td>{{ size(row.size_vram) }}</td>
+          <td>{{ row.name }} <small>· {{ row.digest.slice(-12) }}</small></td>
+          <td :data-field="tr('总占用')">{{ size(row.size) }}</td>
+          <td :data-field="tr('其中显存')">{{ size(row.size_vram) }}</td>
           <td>
             <button
               data-unload
+              :aria-label="tr('从内存卸载') + ' · ' + row.name"
               :disabled="stale"
               class="outline"
               @click="run(i)"
@@ -114,11 +124,51 @@ onBeforeUnmount(() => {
 <style scoped>
 section {
   margin-block: 1rem;
+  container: resident / inline-size;
 }
-td,
-th {
+.model-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+th, td {
   text-align: left;
-  overflow-wrap: anywhere;
   white-space: normal;
+}
+td:first-child { overflow-wrap: anywhere; }
+td small { padding: 0; margin: 0; color: #625a73; white-space: nowrap; }
+td[data-field], td button { white-space: nowrap; }
+@container resident (max-width: 700px) {
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  table, tbody { display: block; }
+  tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: center;
+    gap: 12px;
+    border-top: 1px solid #e7e2f1;
+    padding: 14px 0;
+  }
+  tr td { padding: 0; border: 0; }
+  td:first-child { grid-column: 1 / -1; padding-left: 0; }
+  td:last-child { padding-right: 0; }
+  td[data-field]::before {
+    display: block;
+    content: attr(data-field);
+    margin-bottom: 4px;
+    color: #625a73;
+    font-size: 13px;
+  }
+}
+@container resident (max-width: 390px) {
+  tr { grid-template-columns: 1fr 1fr; }
+  td:last-child { grid-column: 1 / -1; }
 }
 </style>

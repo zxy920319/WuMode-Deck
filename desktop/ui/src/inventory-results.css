@@ -204,6 +204,62 @@
   margin-left: auto;
   font-size: 12px;
 }
+/* Keep the path and its controls in view when a file review opens. */
+@container results (max-width: 860px) {
+  .space-files thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .space-files table, .space-files tbody { display: block; }
+  .space-files tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 14px 6px;
+    border-bottom: 1px solid var(--wu-divider);
+  }
+  .space-files tr:not(:has(td:nth-child(6))) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .space-files tr:not(:has(td:nth-child(5))) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .space-files td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .space-files td[data-field] { grid-row: 2; }
+  .space-files td[data-field]::before {
+    content: attr(data-field);
+    display: block;
+    font-size: 12px;
+    color: #625a73;
+    margin-bottom: 3px;
+  }
+  .space-files td:first-child, .space-files td:last-child {
+    grid-column: 1 / -1;
+  }
+  .space-files td:first-child { grid-row: 1; }
+  .space-files td:last-child { grid-row: 3; }
+  .space-files .name { max-width: none; font-weight: 600; }
+  .space-files .name span { overflow: visible; }
+  .space-files .name svg { flex: none; }
+  .space-files .result-actions { float: right; }
+  .space-files td:last-child details {
+    width: auto;
+    margin: 0;
+    font-size: 13px;
+  }
+  .space-files td:last-child summary { padding: 7px 0; width: fit-content; }
+  .space-files td:last-child details p { clear: both; }
+}
 @container results (max-width:570px) {
   .result-controls {
     width: 100%;

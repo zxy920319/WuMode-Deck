@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, onBeforeUnmount } from "vue";
+import { ref, nextTick, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 type Note = {
   key: number[];
@@ -51,6 +51,12 @@ const labels: Record<string, string> = {
   restored: "已恢复",
   preview: "待确认",
 };
+const journalsButton = ref<HTMLButtonElement>();
+const closeBackup = ref<HTMLButtonElement>();
+function dismissBackup() {
+  clear();
+  journalsButton.value?.focus();
+}
 let generation = 0;
 function clear() {
   generation++;
@@ -113,6 +119,10 @@ async function run(kind: string, key?: number[], index?: number) {
     if (result.original) {
       original.value = result.original;
       timeout = window.setTimeout(clear, 120000);
+      void nextTick(() => {
+        if (g === generation && !document.hidden && document.activeElement === document.body)
+          closeBackup.value?.focus();
+      });
     }
     if (result.draft) {
       draft.value = result.draft;
@@ -140,7 +150,7 @@ async function run(kind: string, key?: number[], index?: number) {
         <span>{{ tr('仅本机 · 同一目录最多 12 个 UTF-8 文件 · 预览有效期 15 分钟') }}</span>
       </div>
       <button data-inspect :disabled="busy" @click="run('inspect')">{{ tr(' 选择文本文件 ') }}</button>
-      <button data-journals :disabled="busy" @click="run('history')">{{ tr(' 查看恢复记录 ') }}</button>
+      <button ref="journalsButton" data-journals :disabled="busy" @click="run('history')">{{ tr(' 查看恢复记录 ') }}</button>
     </header>
     <p>{{ tr(' 仅选择需要修改的文件，每个文件最多 64 KiB。写入前会加密保存备份。批次中断后请核对记录，遇到外部改动时保留现场。 ') }}</p>
     <p role="status">{{ displayMessage(error) || (busy ? tr('正在核对…') : "") }}</p>
@@ -148,7 +158,7 @@ async function run(kind: string, key?: number[], index?: number) {
       <article v-if="original">
         <h2>{{ tr('{0} · 写入前的原文', original[0]) }}</h2>
         <p>{{ tr('仅供核对，当前文件保持不变。两分钟后或离开页面时清空。') }}</p>
-        <button data-close-original @click="clear">{{ tr('清空原文') }}</button>
+        <button ref="closeBackup" data-close-original @click="dismissBackup">{{ tr('清空原文') }}</button>
         <pre>{{ original[1] }}</pre>
       </article>
       <div v-for="([name, text], i) in draft?.items" :key="name">
@@ -223,6 +233,26 @@ async function run(kind: string, key?: number[], index?: number) {
   min-height: 0;
   flex: 1;
 }
+h2 {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.pair label {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+.pair pre, .pair textarea {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #dcd7e8;
+  border-radius: 8px;
+  min-height: 180px;
+  min-width: 0;
+}
+.pair pre { background: #f0eef5; }
 .pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

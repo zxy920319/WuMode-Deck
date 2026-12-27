@@ -116,13 +116,40 @@ const assert = require("node:assert/strict");
             if (args.request.action === "list") return [record];
             if (args.request.action !== "read") throw Error("unexpected write");
             return {session,version:1,complete:true,totals,warnings:[],preview:[],
+              turnReview:{progress:null,activity:null,items:Array.from({length:11},(_,i)=>({
+                metric:"uncached",turn:i+1,model:"demo",ids:["one"],covered:1,current:100,
+                baseline:50,delta:50,multiple:2,reason:"",refs:[],
+              }))},
+              repeats:{testTurns:1,turns:1,tokens:10,sequences:[{
+                kind:"test",failures:0,events:[{id:"one",turn:1,at,manual:true,result:"ok"}],
+              }]},
               rows:[{...totals,at,model:"gpt-5",id:"one",turn:1,tools:["shell"],failures:0,
                      issue:"回归验证",category:"测试",manual:true}]};
           }
-          if (op === "decision_mark") return {seen: true, later:0};
+          if (op === "decision_mark")
+            return { seen: true, later: args.action === "decision_later" ? time + 3600 : 0 };
           if (op === "decision_open") return "pr";
-          if (op === "worktree_manager")
-            return { rules: [], items: [], history: [], notes: [] };
+          if (op === "worktree_manager" && args.action === "progress") return null;
+          if (op === "worktree_manager") {
+            const record = {
+              repo: "studio/deck", task: "batch", path: "D:/demo/old", manual: true,
+              time, bytes: 1024, branch: "old", branchDeleted: false, branchReason: "",
+              drive: "D:", freeBefore: 1024, freeAfter: 2048,
+            };
+            return {
+              rules: [], items: [], notes: [],
+              history: [
+                {...record, path: "E:/failed", drive: "E:", pending: true, failed: true, reason: "清理中断", freeAfter: null},
+                {...record, path: "D:/skipped", skipped: true, reason: "文件已变化"},
+                record,
+              ],
+              projects: ["other", "client"].map(id => ({
+                id, repo: "demo/" + id, time, common: "D:/demo/.git",
+                trees: [{path: "D:/demo/" + id, branch, source: "Git 登记", state: "Git 登记", verified: true}],
+                bytes: 1024, count: 1, estimate: 0, sharedTotal: 0, types: {}, versions: 0,
+              })),
+            };
+          }
           if (op !== "workspace_read") return null;
           const src = args.source === "hub" ? "sessions" : args.source;
           return {
@@ -176,6 +203,13 @@ const assert = require("node:assert/strict");
     assert.equal(await p.locator("[data-decision-count]").innerText(), "1");
     await click("标为已读");
     await p.getByText("已读",{exact:true}).waitFor();
+    const focused = (selector) => p.evaluate(s => document.activeElement?.matches(s), selector);
+    assert(await focused(".decision-row .decision-head button"));
+    await p.keyboard.press("Enter");
+    await p.locator(".decision-row").waitFor({ state: "hidden" });
+    assert(await focused(".decision-head button[aria-pressed]"));
+    await p.keyboard.press("Enter");
+    await click("恢复显示");
     await p.locator(".decision-link").click();
     assert.ok(await p.evaluate(()=>window.ops.some(([op])=>op==="decision_open")));
     assert.equal(await p.locator("[data-decision-count]").innerText(), "1");
@@ -186,16 +220,31 @@ const assert = require("node:assert/strict");
     await shot("journal");
     await p.locator(".ws-event").filter({ hasText: "等待答复" }).click();
     await p.getByText("构建验证", { exact: false }).first().waitFor();
+    assert(await focused(".ws-detail .ws-link"));
     await shot("session");
     await click("查看问题与轮次");
     await p.locator(".tm-report").waitFor();
     assert.ok(await p.evaluate(()=>window.ops.some(([op,q])=>op==="token_meter" && q.request.session==="a".repeat(64))));
     await p.getByText("回归验证",{exact:false}).first().waitFor();
     await check();
+    assert(await focused(".ws-detail > .ws-link"));
     await shot("meter");
+    const setLanguage = (locale) => p.evaluate(value => {
+      localStorage.setItem("wumode.deck.language", value);
+      window.dispatchEvent(new StorageEvent("storage", { key:"wumode.deck.language", newValue:value }));
+    }, locale);
+    await setLanguage("en-US");
+    await p.locator(".repeat-review summary").click();
+    assert.match(await p.locator(".repeat-review article").innerText(), /Corrected/);
+    await p.locator(".turn-review summary").click();
+    await p.getByRole("button", { name:"Show more", exact:true }).press("Enter");
+    assert(await focused(".turn-review > div:nth-of-type(11) > button"));
+    await setLanguage("zh-CN");
     await click("返回AI 会话");
     await p.locator(".measure button").waitFor();
+    assert(await focused(".measure button"));
     await click("返回工作记录");
+    assert(await focused(".ws-event"));
     await p.locator(".ws-event").filter({ hasText: "按项目" }).click();
     await p.locator(".pr-title").first().waitFor();
     await shot("pr");
@@ -216,14 +265,57 @@ const assert = require("node:assert/strict");
         await check();
       }
     }
+    await p.locator(".ws-tabs button").filter({ hasText: "AI 会话" }).click();
+    const status = p.getByLabel("会话状态", { exact: true });
+    await status.selectOption("waiting");
+    await p.locator(".session button.summary").first().click();
+    await click("查看问题与轮次");
+    await click("返回AI 会话");
+    assert.equal(await status.inputValue(), "waiting");
+    assert(await focused(".measure button"));
     await click("空间管理");
     await p.getByRole("heading", { name: "工作区管理" }).waitFor();
+    assert(await focused(".trees h1"));
     await click("工作总览");
     await p.locator(".ws-tabs").waitFor();
+    assert(await focused(".ws-header .ws-manage"));
     await p.evaluate(() => window.dispatchEvent(new Event("wumode-pending")));
     await p.locator(".trees .tabs [aria-pressed=true]").filter({hasText:"需要你确认"}).waitFor();
     await click("工作总览");
     await p.locator(".ws-tabs").waitFor();
+    // Workspace labels can change while both windows stay open.
+    await p.setViewportSize({width: 720, height: 500});
+    await p.evaluate(() => {
+      const key = "wumode.deck.language";
+      localStorage.setItem(key, "en-US");
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    await p.locator(".ws-tabs button").filter({hasText: "Worktrees"}).click();
+    await p.locator(".tree-toggle").first().click();
+    const manageTree = p.locator(".tree-links button:last-child").first();
+    await manageTree.focus();
+    await p.keyboard.press("Enter");
+    const picker = p.locator(".insights select").first();
+    await picker.waitFor();
+    assert.equal(await picker.inputValue(), "client");
+    assert(await focused(".insights select"));
+    assert(!(await p.locator(".insights .totals").innerText()).includes("未知"));
+    await p.locator(".head-actions button").first().click();
+    await p.locator('.tree-toggle[aria-expanded="true"]').waitFor();
+    assert(await focused(".tree-toggle"));
+    await manageTree.click();
+    await p.locator(".insights > button").last().click();
+    await p.locator(".history-panel").waitFor();
+    assert(await focused(".trees .tabs [aria-pressed=true]"));
+    await p.locator(".history-panel .batch summary").click();
+    const batch = await p.locator(".history-panel .batch").innerText();
+    assert.match(batch, /1 cleaned.*1 skipped.*1 failed/);
+    assert.match(batch, /E: · Not measured/);
+    assert.match(batch, /D: free space 1.0 KiB → 2.0 KiB/);
+    assert.match(batch, /E:\/failed · Failed · Cleanup interrupted/);
+    assert(!batch.includes("未测量"));
+    assert.equal((await p.locator(".history-panel .amount").innerText()).trim(), "1.0 KiB");
+    await shot("history");
     assert.deepEqual(errors, []);
     assert.ok(
       await p.evaluate(() =>

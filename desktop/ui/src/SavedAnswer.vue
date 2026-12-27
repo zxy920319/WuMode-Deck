@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toolNames } from "./development";
 import { ui } from "./i18n";
 import { ref, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -8,7 +9,7 @@ type Saved = {
   request: string;
   project: string;
   ticket: string;
-  tool: string;
+  tool?: string;
   pending: boolean;
   answer: string;
 };
@@ -69,10 +70,10 @@ onUnmounted(() => {
     </div>
     <p v-if="status" role="status">{{ ui[status] }}</p>
     <template v-if="item">
-      <strong
-        >{{ item.tool }} ·
-        {{ item.pending ? ui.receiptPending : ui.receiptDelivered }}</strong
-      >
+      <strong>
+        <template v-if="item.tool">{{ toolNames[item.tool.toLowerCase()] ?? item.tool }} · </template>
+        {{ item.pending ? ui.receiptPending : ui.receiptDelivered }}
+      </strong>
       <p>
         {{ ui.project }} {{ item.project }}<br />{{ ui.ticket }} {{ item.ticket }}<br />{{ ui.request }}
         {{ item.request }}
@@ -110,7 +111,14 @@ dialog button:hover {
   color: white;
   background: #453260;
 }
-p {
+dialog strong {
+  margin-top: 12px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+dialog p {
+  margin: 8px 0;
+  line-height: 1.65;
   color: #485974;
   padding: 0;
   font-size: 13px;

@@ -68,12 +68,13 @@ async function act(action: string, request?: string) {
         data-batch-start
         @click="act('start')"
         :disabled="
-          !ready || pending || busy || unresolved || inventory.state.paused
+          !ready || pending || busy || unresolved || inventory.stale || inventory.state.paused
         "
       >{{ tr(' 调度已核对任务（{0}） ', displayMessage(ready)) }}</button>
     </div>
     <p class="meta">{{ tr(' 仅调度本机计划中的独立文本任务。每项都要单独审批，开始前再次核对依赖。 ') }}</p>
-    <p v-if="unresolved" role="status">{{ tr(' 有执行结果或交接待核对，已暂停新调度。请先核对回执。 ') }}</p>
+    <p v-if="inventory.stale" role="status">{{ tr('本机任务记录暂时无法核对，请点击「刷新」。') }}</p>
+    <p v-else-if="unresolved" role="status">{{ tr(' 有执行结果或交接待核对，已暂停新调度。请先核对回执。 ') }}</p>
     <p v-if="notice" role="status">{{ displayMessage(notice) }}</p>
     <article v-for="t in tasks" :key="t.request">
       <b>{{ t.tool }} · {{ t.ticket }}</b>
@@ -86,7 +87,7 @@ async function act(action: string, request?: string) {
         <button
           class="outline"
           v-if="['new', 'ready', 'blocked'].includes(t.status)"
-          :disabled="pending || inventory.state.paused"
+          :disabled="pending || inventory.stale || inventory.state.paused"
           @click="act('check', t.request)"
         >{{ tr(' 核对依赖 ') }}</button>
         <button
@@ -111,7 +112,7 @@ async function act(action: string, request?: string) {
         <span>{{ tr('接收会话 {0}', t.recipient) }}</span
         ><button
           data-handoff
-          :disabled="pending || inventory.state.paused"
+          :disabled="pending || inventory.stale || inventory.state.paused"
           class="outline"
           @click="act('handoff', t.request)"
         >{{ tr(' 核对并交接 ') }}</button>

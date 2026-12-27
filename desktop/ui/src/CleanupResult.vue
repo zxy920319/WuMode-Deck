@@ -22,16 +22,25 @@ export function fileReceipt(count: number, result: Outcome<number>): Receipt {
 }
 </script>
 <script setup lang="ts">
-import { tr, displayMessage, language } from "./messages";
-import { computed } from "vue";
+import { tr, language } from "./messages";
+import { computed, onMounted, ref } from "vue";
+const receipt = ref<HTMLElement>();
+onMounted(() => {
+  // The submit button disappears with the preview. Respect focus moved elsewhere.
+  const node = receipt.value;
+  if (!node?.getClientRects().length || document.activeElement !== document.body ||
+      document.querySelector("dialog[open]")) return;
+  node.focus({ preventScroll: true });
+  node.scrollIntoView({ block: "nearest" });
+});
 const props = defineProps<{ value: Receipt }>();
 const space = computed(() => {
   const n = props.value.delta;
-  if (n == null) return "空间变化未核实";
-  if (n === 0) return "可用空间未变";
+  if (n == null) return tr("空间变化未核实");
+  if (n === 0) return tr("可用空间未变");
   const unit = Math.min(4, Math.floor(Math.log(Math.abs(n)) / Math.log(1024)));
   return (
-    (n > 0 ? "可用空间增加 " : "可用空间减少 ") +
+    tr(n > 0 ? "可用空间增加 " : "可用空间减少 ") +
     (Math.abs(n) / 1024 ** unit).toLocaleString(language(), {
       maximumFractionDigits: 2,
     }) +
@@ -41,7 +50,7 @@ const space = computed(() => {
 });
 </script>
 <template>
-  <div class="cleanup-result" role="status">
+  <div ref="receipt" class="cleanup-result" role="status" tabindex="-1">
     <strong
       >{{ tr('已删除 ') }}<template v-if="value.files || !value.folders"
         >{{ tr('{0} 个文件', value.files.toLocaleString(language())) }}</template
@@ -53,7 +62,7 @@ const space = computed(() => {
     <span>{{ tr('跳过 {0} · 失败或未确认 {1}', value.skipped, value.failed) }}</span>
     <b
       :title="tr('操作前后各相关卷的可用空间净变化，可能受其他程序影响。目录按项统计。')"
-      >{{ displayMessage(space) }}</b
+      >{{ space }}</b
     >
   </div>
 </template>
@@ -70,6 +79,7 @@ const space = computed(() => {
   font-variant-numeric: tabular-nums;
   color: #645c76;
 }
+.cleanup-result:focus-visible { outline: 2px solid #7146c1; outline-offset: 3px; }
 .cleanup-result strong {
   color: #28203c;
   font-size: 15px;

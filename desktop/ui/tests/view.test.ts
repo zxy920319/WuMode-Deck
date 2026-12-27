@@ -789,6 +789,61 @@ it("shows Hub development in progress, pending delivery and searchable closed hi
   view.unmount();
 });
 
+it("filters both task sources by tool and mixed-case identifiers, then clears all filters locally", async () => {
+  const receipt = {
+    tool: "agy", ticket: "WI-922", project: "LocalDesk", request: "ABC-X",
+    started: 1, phase: "unknown", pending: 2, events: [], cursor: [1], text: false,
+  };
+  const runs = ["grok", "dsh", undefined, "codebuddy", "agy"].map((agent, i) => ({
+    agent, key: "WI-" + (910 + i), request: "r" + i, ticket: "t" + i, turn: 1, phase: "done",
+  }));
+  mock.mockResolvedValueOnce(init).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([receipt]).mockResolvedValueOnce(runs);
+  const v = mount(App);
+  await flushPromises();
+  await v.get("[data-tasks]").trigger("click");
+  await flushPromises();
+  await v.findAll(".wu-tabs button")[2].trigger("click");
+  const history = v.get("section.history");
+  const count = mock.mock.calls.length;
+  for (const [i, run] of runs.entries()) {
+    await history.get('[aria-label="工具"]').setValue(run.agent ?? "codex");
+    expect(history.findAll(".dispatch")).toHaveLength(1);
+    expect(history.get(".dispatch").text()).toContain("WI-" + (910 + i));
+  }
+  await history.get('[aria-label="记录筛选"]').setValue("pending");
+  for (const q of [" wi-922 ", "abc-X", "localdesk"]) {
+    await history.get("[data-filter]").setValue(q);
+    expect(history.findAll("article")).toHaveLength(1);
+  }
+  await history.get("[data-filter]").setValue("WI-999");
+  expect(history.text()).toContain("没有匹配的记录");
+  await history.get("[data-reset-history]").trigger("click");
+  expect(history.findAll(".dispatch")).toHaveLength(5);
+  expect(history.findAll("article")).toHaveLength(1);
+  expect(history.find("[data-reset-history]").exists()).toBe(false);
+  expect(mock.mock.calls).toHaveLength(count);
+  v.unmount();
+});
+
+it.each(["recent_tasks", "development_history"])("does not claim history is empty when %s is unavailable", async unavailable => {
+  mock.mockImplementation(async op => {
+    if (op === unavailable) throw new Error("offline");
+    return op === "snapshot" ? init : [];
+  });
+  const v = mount(App);
+  await flushPromises();
+  await v.get("[data-tasks]").trigger("click");
+  await flushPromises();
+  await v.findAll(".wu-tabs button")[2].trigger("click");
+  expect(v.text()).toContain(unavailable === "recent_tasks" ? "无法读取受托任务" : "无法读取开发任务");
+  expect(v.text()).not.toContain("显示上次记录");
+  const history = v.get("section.history");
+  expect(history.text()).not.toContain("暂无本机任务记录");
+  expect(history.text()).not.toContain("共 0 条");
+  v.unmount();
+});
+
 it("filters receipts locally and decrypts only an explicitly opened result", async () => {
   const task = {
     tool: "dsh",
@@ -833,7 +888,7 @@ it("filters receipts locally and decrypts only an explicitly opened result", asy
   expect(view.find("[data-open-answer]").exists()).toBe(false);
   await view.get('[aria-label="记录筛选"]').setValue("");
   await view.get('[aria-label="工具"]').setValue("dsh");
-  await view.get('[aria-label="搜索受托任务"]').setValue("ABC");
+  await view.get('[aria-label="搜索开发和受托任务"]').setValue("ABC");
   expect(view.findAll("article")).toHaveLength(1);
   expect(view.get("ol").text()).toContain("正常退出 · 已送达");
   mock.mockResolvedValueOnce({ ...task, answer: "<img>\nlocal" });
@@ -1043,15 +1098,39 @@ it("routes concurrent approval and transfer to the selected task only", async ()
   expect(v.get("[data-batch-start]").attributes("disabled")).toBeDefined();
   v.unmount();
 });
-it("shows the receiving session check without offering dispatch", async () => {
+it("shows why stale batch actions cannot run and leaves queue cancellation available", async () => {
+  const batch = ["ready", "queued", "finished"].map((status, i) => ({
+    status, tool: "Grok", ticket: "T" + i, request: "r" + i,
+    ...(i === 2 ? { recipient: "other", card: { phase: "stopped", request: "r2" } } : {}),
+  }));
+  mock.mockImplementation(async op => op === "snapshot" ? { ...init, batch } : []);
+  const v = mount(App);
+  await flushPromises();
+  await v.get("[data-tasks]").trigger("click");
+  await flushPromises();
+  const inv = useInventory();
+  inv.stale = true;
+  await flushPromises();
+  const queue = v.get("section.queue");
+  expect(queue.text()).toContain("请点击「刷新」");
+  expect(queue.get("[data-handoff]").attributes("disabled")).toBeDefined();
+  expect(queue.get("article button").attributes("disabled")).toBeDefined();
+  expect(queue.findAll("article")[1].get("button").attributes("disabled")).toBeUndefined();
+  inv.stale = false;
+  await flushPromises();
+  expect(queue.get("[data-handoff]").attributes("disabled")).toBeUndefined();
+  v.unmount();
+});
+
+it.each([["matched", "尚未启动执行"], ["mismatch", "未接管"]])("shows the %s receiving session check without offering dispatch", async (check, outcome) => {
   mock.mockImplementation(async (name) =>
-    name === "snapshot" ? { ...init, handoff_check: "matched" } : [],
+    name === "snapshot" ? { ...init, handoff_check: check } : [],
   );
   const v = mount(App);
   await flushPromises();
   await v.get("[data-tasks]").trigger("click");
   await flushPromises();
-  expect(v.text()).toContain("尚未启动执行");
+  expect(v.text()).toContain(outcome);
   expect(v.find("[data-batch-start]").exists()).toBe(false);
   expect(mock.mock.calls.some(([op]) => op === "dispatch")).toBe(false);
   v.unmount();
@@ -2124,7 +2203,14 @@ it("only queries directory changes on demand and keeps a removed directory visib
   expect(mock).toHaveBeenLastCalledWith("directory_changes",{id:1,root:""});
   expect(view.get(".change-body").text()).toContain("−25 B");
   expect(view.get(".change-body").text()).toContain("+13 B");
-  view.unmount();
+  try {
+    setLanguage("en-US");
+    await flushPromises();
+    expect(view.get(".change-body").text()).toContain("1 added · 1 removed · 0 resized");
+  } finally {
+    view.unmount();
+    setLanguage("zh-CN");
+  }
 });
 
 it("never substitutes a combined or partial scan as a per-drive baseline",async()=>{

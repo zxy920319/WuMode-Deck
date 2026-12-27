@@ -73,6 +73,8 @@ const readings = computed(() => {
       :key="r.model"
       connection="connected"
       :target="r"
+      :device-label="tr('本机')"
+      :model-label="result.names.length ? undefined : tr('无驻留模型')"
       :reading="r"
       :now="Math.max(now, r.health.at_ms)"
     />

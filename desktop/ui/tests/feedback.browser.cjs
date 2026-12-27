@@ -39,6 +39,8 @@ const { pathToFileURL } = require("node:url");
       });
     });
     await p.addInitScript(() => {
+      const inventory = location.search.includes("inventory-review");
+      if (inventory) localStorage.setItem("wumode.deck.language", "en-US");
       let tree = location.search.includes("tree"),
         multi = location.search.includes("many");
       const items = Array.from({ length: 12 }, (_, i) => ({
@@ -59,6 +61,37 @@ const { pathToFileURL } = require("node:url");
           currentWebview: { label: "main" },
         },
         invoke: async (c, a = {}) => {
+          if (inventory) {
+            const name = "model-" + "verylong".repeat(12) + ".gguf";
+            if (c === "scans") return [{
+              id: 5, started: Math.floor(Date.now() / 1000) - 300, status: "complete",
+              files: 1, bytes: 1024000, allocated: 1028100, excluded: 0, links: 0,
+              offline: 0, errors: 0, ranges: ["D:/Demo"], available: true, content_check: true,
+            }];
+            if (c === "space_map") return [{name, folder: false, bytes: 1024000, total: 1024000, items: 1, files: 1}];
+            if (c === "results") return [{entry: 1, path: name, category: "model", allocated: 1028100, bytes: 1024000, duplicate: false}];
+            if (c === "cleanup_pick") return {number: 4, rows: [{
+              entry: 1, relative: "example.tmp", kind: "low", idle_seconds: 40 * 86400, bytes: 102400, allocated: 120006,
+            }]};
+            if (c === "cleanup_hold") return {items: [], skipped: 0, free_delta: 1024};
+          }
+          if (location.search.includes("paired")) {
+            if (c === "access_status") return {sequence: 1, receiver_check: "verified"};
+            if (c === "workspace_access") return {
+              connection: "online", last_verified: {access: "workspace", action: "available", checked_at: 1700000000, expires_at: null, access_pending: false}
+            };
+            if (c === "hub_projects") {
+              const project = {
+                workspace_id: "test", device_id: "desktop", project_id: "p1",
+                origin: "https://demo.invalid", name: "LongName".repeat(12),
+                business_access: true, access_pending: false, use_device_flag: true,
+              };
+              return {
+                revision: 1, selected: project, projects: [project, {...project, project_id: "p2"}],
+                folder: {path: "D:/" + "long-folder-name".repeat(13) + "/repo", binding: project},
+              };
+            }
+          }
           if (c == "access_status")
             return {
               sequence: 1,
@@ -115,6 +148,10 @@ const { pathToFileURL } = require("node:url");
           if (c == "cleanup_records")
             return { rules: [], holds: [], operations: [] };
           if (c == "worktree_manager") {
+            if (a.action === "appdata_scan") return {
+              rows: [{token: "cache", path: "D:/Demo/cache", estimate: 12345, kind: "cache", files: 1, detail: "Verified"}],
+              skipped: [],
+            };
             if (a.action == "models") return [];
             if (a.action == "progress") return null;
             if (a.action == "confirm_preview")
@@ -178,6 +215,8 @@ const { pathToFileURL } = require("node:url");
                     (b.left < r.left - 1 || b.right > r.right + 1)))
               )
                 return ["clipped", rect, a.className];
+              // Native modal dialogs render in the top layer, outside ancestor clips.
+              if (a.matches("dialog:modal")) break;
             }
             for (const y of [b.top + 3, b.bottom - 3, b.top + b.height / 2])
               for (const x of [
@@ -259,6 +298,79 @@ const { pathToFileURL } = require("node:url");
       assert(await active(".cleanbar button"));
       console.log("Workspace", w, h, n, "OK");
     }
+    for (const lang of ["en-US", "zh-CN"]) {
+      await p.evaluate(l => localStorage.setItem("wumode.deck.language", l), lang);
+      await resize(720, 500);
+      await load("tree");
+      await visible(".category summary", ".app-data .outline");
+      await click(".app-data .outline");
+      await click(".app-data .choice input");
+      const review = p.locator(".app-data .primary");
+      assert(await review.isEnabled());
+      await review.hover();
+      await visible(".app-data .primary");
+      assert(await review.evaluate(el => {
+        const {color, backgroundColor} = getComputedStyle(el);
+        return color !== backgroundColor && backgroundColor !== "rgba(0, 0, 0, 0)";
+      }));
+      await resize(840, 570);
+      await load("paired");
+      await click("[data-access]");
+      await click(".settings-tabs button:nth-child(3)");
+      const manage = ".wu-row:has(.directory) button";
+      await click(manage);
+      await visible("#hub-pick-title", ".project-picker dialog .wu-actions button:last-child");
+      assert(await active(".project-picker [autofocus]"));
+      await p.keyboard.press("Escape");
+      assert(await active(manage));
+    }
+    // Pair once, then retry only the project list while the new device syncs.
+    await load("paired");
+    await p.evaluate(() => {
+      const ipc = window.__TAURI_INTERNALS__;
+      const base = ipc.invoke;
+      ipc.transformCallback = () => 1;
+      window.pairActions = [];
+      let paired = false, reads = 0, selected = null;
+      ipc.invoke = async (op, args = {}) => {
+        if (op === "pair_hub") {
+          window.pairActions.push("pair");
+          args.progress.onmessage("12ab34cd56ef");
+          await new Promise(resolve => { window.completePair = resolve; });
+          paired = true;
+          return "desktop";
+        }
+        if (op === "hub_projects") {
+          const kind = args.request.kind;
+          window.pairActions.push(kind);
+          const catalog = await base(op, args);
+          if (kind === "list" && paired) reads++;
+          if (kind === "select") selected = catalog.projects[args.request.index];
+          return {...catalog, projects: reads >= 2 ? catalog.projects : [], selected};
+        }
+        return base(op, args);
+      };
+    });
+    await click("[data-access]");
+    await click(".settings-tabs button:nth-child(3)");
+    await click(".workspace-lead button");
+    await p.locator(".connect-guide input").fill("https://demo.invalid/owner/");
+    await p.keyboard.press("Enter");
+    await visible(".connect-guide .fingerprint", ".connect-guide .wu-actions button");
+    assert(await active(".connect-guide .fingerprint"));
+    await p.evaluate(() => window.completePair());
+    await p.locator(".connect-guide .primary:focus").waitFor();
+    assert.match(await p.locator(".connect-guide").innerText(), /无需重新配对/);
+    await p.keyboard.press("Enter");
+    await p.locator(".connect-guide button.primary[type=button]:focus").waitFor();
+    await p.keyboard.press("Enter");
+    await click(".project-picker input[name=project]");
+    await click(".project-picker dialog .primary");
+    await click(".wu-row:has(.directory) button");
+    assert.equal(await p.locator(".project-picker dialog [role=status]").count(), 0);
+    await p.keyboard.press("Escape");
+    assert.deepEqual(await p.evaluate(() => window.pairActions), ["list", "pair", "list", "list", "select"]);
+    console.log("Pairing, delayed project list, keyboard retry and cancelled binding OK");
     for (const [w, h] of [
       [840, 570],
       [1140, 760],
@@ -452,6 +564,170 @@ const { pathToFileURL } = require("node:url");
     assert(await active(".tabs [aria-pressed=true]"));
     assert.match(await p.locator(".tabs [aria-pressed=true]").innerText(),/需要你确认/);
     console.log("Navigation, exclusions, retry, AI cancellation and pending handoff OK");
+    await load();
+    await p.evaluate(() => {
+      const ipc = window.__TAURI_INTERNALS__;
+      const base = ipc.invoke;
+      let failStop = true;
+      ipc.transformCallback = () => 4;
+      ipc.invoke = async (op, args) => {
+        if (op === "recent_tasks") return [{
+          tool: "agy", ticket: "WI-922", request: "ABC", project: "Studio",
+          events: [], cursor: [3], pending: 2, phase: "unknown", started: 1,
+          checkout: "released", text: false,
+        }];
+        if (op === "development_history") return [];
+        if (op === "checkout_removal") {
+          if (args.action === "manual") throw "未确认当前工单已完成且合入目标，已保留";
+          return { key: "t", ticket: "WI-922", automatic: false, phase: "ready", description: "feature → main" };
+        }
+        if (op === "start_local") return 17;
+        if (op === "read_local") return [];
+        if (op === "stop_local") {
+          if (failStop) { failStop = false; throw "timeout"; }
+          return;
+        }
+        return base(op, args);
+      };
+    });
+    await click("[data-tasks]");
+    await click(".wu-tabs button:nth-child(3)");
+    await p.locator(".history [data-filter]").fill("wi-922");
+    await visible(".history [data-reset-history]");
+    await click(".history [data-reset-history]");
+    assert(await active(".history [data-filter]"));
+    await click(".checkout .actions button:first-child");
+    await visible(".checkout [role=status]", ".checkout .actions button:first-child", ".checkout .wu-link");
+    await click("[data-monitor]");
+    await click(".archive button:last-child");
+    assert(await active(".archive .outline"));
+    await p.keyboard.press("Escape");
+    assert(await active(".archive button:last-child"));
+    await p.locator("[data-monitor-start]").press("Enter");
+    await p.waitForSelector("[data-monitor-stop]:focus");
+    await p.keyboard.press("Enter");
+    await p.waitForSelector("[data-retry-stop]:focus");
+    await visible("[data-retry-stop]", "main [role=alert]");
+    await p.keyboard.press("Enter");
+    await p.waitForSelector("[data-monitor-start]:focus");
+    console.log("Task history, worktree retention and monitor retry focus OK");
+    // Exercise the real navigation with synthetic receipts, no native side effects.
+    for (const [locale, width, height] of [["en-US", 840, 570], ["zh-CN", 1140, 760]]) {
+      await resize(width, height);
+      await load("paired");
+      await p.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__, base = api.invoke;
+        const row = {
+          tool: "codex", ticket: "WI-096", request: "request-1", project: "demo",
+          events: [], cursor: [1], pending: 1, phase: "applied", started: 1,
+          review: { category: "pending", epoch: 1, last_at: 1 },
+        };
+        api.invoke = async (op, args) => {
+          if (op === "recent_tasks") return [row, ...Array.from({ length: 10 }, (_, i) => ({
+            ...row, request: "done-" + i, cursor: [i + 2], pending: 0,
+            review: { category: "done", epoch: 1, last_at: 1 },
+          }))];
+          if (op === "development_history") return [];
+          if (op === "local_task" && args.request.kind === "begin")
+            return { id: 1, message: "D:/Demo/test", ended: false };
+          if (op === "end_local_task") return;
+          if (op === "task_context") {
+            if (args.remote) await new Promise(resolve => { window.finishRead = resolve; });
+            return { payload: {
+              local: { ...row, state: "pending", epoch: 1, pending: [9], last_at: 1 },
+              remote: { status: args.remote ? "offline" : "unknown" },
+            }};
+          }
+          if (op === "hub_relocation") {
+            const origin = "https://old.invalid";
+            if (args.request.kind === "routes") return [{
+              key: "route", label: "Demo", checked: 1, previous: null,
+              project: { origin, project_id: "demo", workspace_id: "test", device_id: "desktop" },
+            }];
+            if (args.request.action?.kind === "preview")
+              return { origin, target: args.request.action.target, hub: "verified", remembered: true };
+          }
+          if (op === "preview_update") return {
+            decision: "review_source", current: "0.1.67", target: "0.1.68",
+            source: "fixture", changed: ["WuMode.exe", "WuMode-File-Worker.exe"],
+          };
+          return base(op, args);
+        };
+      });
+      await click("[data-access]");
+      await click(".settings-tabs button:first-child");
+      await p.selectOption("#deck-language", locale);
+      const enter = async (from, to) => {
+        await p.locator(from).press("Enter");
+        await p.waitForSelector(to + ":focus");
+      };
+      const play = ".waza-settings .primary";
+      await p.locator(".waza-settings input[type=file]").setInputFiles({
+        name: "broken.waza", mimeType: "application/octet-stream", buffer: Buffer.from("invalid"),
+      });
+      await p.locator(play).press("Enter");
+      await p.waitForSelector(".waza-settings [role=status]");
+      await p.waitForSelector(play + ":focus");
+      await enter(".waza-settings button.outline:has(+ .primary)", play);
+      await p.check(".waza-settings .wu-row:nth-child(2) input[type=checkbox]");
+      await enter(play, ".waza-settings .wu-row:first-child button");
+      await enter(".waza-settings .wu-row:first-child button", play);
+      await click(".settings-tabs button:nth-child(3)");
+      await click(".move > button");
+      await p.fill(".move input", "https://new.invalid");
+      await enter(".move .details > button", ".move [role=status][tabindex]");
+      await enter(".move .controls .primary + button", ".move input");
+      await click(".settings-tabs button:nth-child(4)");
+      await click("details:has([data-compare]) > summary");
+      await enter("[data-compare]", "[data-compare]");
+      if (locale === "en-US")
+        assert.match(await p.locator(".wu-check-result .result").innerText(), /Desktop host, File components/);
+      await p.keyboard.press("Escape");
+      await click("[data-tasks]");
+      await click(".wu-tabs button:nth-child(4)");
+      await click(".delegated .execution-context > button");
+      const remote = ".delegated [role=status] > button:first-of-type";
+      for (const move of [false, true]) {
+        await p.locator(remote).press("Enter");
+        await p.waitForFunction(() => !!window.finishRead);
+        if (move) await p.focus(".delegated summary");
+        await p.evaluate(() => { window.finishRead(); delete window.finishRead; });
+        await p.waitForSelector(remote);
+        assert(await active(move ? ".delegated summary" : remote));
+      }
+      await click(".wu-sheet:has([data-begin]) > summary");
+      await click("details:not(.wu-sheet):has([data-begin]) > summary");
+      await enter("[data-begin]", "fieldset:has([data-codex-task]) label:first-of-type select");
+      await enter("[data-end]", "[data-begin]");
+      await click(".wu-tabs button:nth-child(3)");
+      const prev = ".history footer button:first-child", next = ".history footer button:last-child";
+      await enter(next, prev);
+      await enter(prev, next);
+      console.log(locale, "Delegation, local task, Waza, address preview and version check OK");
+    }
+    await resize(840, 570);
+    await load("inventory-review");
+    if (!await p.locator("[data-model-filter]").first().isVisible()) await click("nav[aria-label] button");
+    await click("[data-model-filter]");
+    await click(".result-tabs button:first-child");
+    const review = ".space-files td details summary";
+    const fits = () => p.locator(".inventory-results").evaluate(e => e.scrollWidth <= e.clientWidth + 1);
+    await p.waitForSelector(review);
+    assert(await fits(), "long file name fits inventory");
+    await click(review);
+    await p.locator(".space-files table").evaluate(e => e.scrollIntoView({block: "center"}));
+    await visible(review, ".space-files .result-actions button:first-child");
+    assert(await fits(), "expanded review fits inventory");
+    await click("[data-cleanup]");
+    await click(".advanced-clean > summary");
+    await click("[data-preview]");
+    await click("[data-cleanup-entry]");
+    await p.locator("[data-delete-low]").press("Enter");
+    await p.waitForSelector(".cleanup-result:focus");
+    await visible(".cleanup-result");
+    assert.match(await p.locator(".cleanup-result").innerText(), /1 KiB/);
+    await p.evaluate(() => localStorage.removeItem("wumode.deck.language"));
+    console.log("Inventory review and cleanup receipt focus OK");
     console.log("Bounds & occlusion checks", checks);
     await p.emulateMedia({ reducedMotion: "reduce" });
     await p.clock.install();

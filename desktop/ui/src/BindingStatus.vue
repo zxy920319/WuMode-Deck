@@ -59,3 +59,14 @@ async function probe() {
     </p>
   </div>
 </template>
+<style scoped>
+[data-binding] {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-block: 10px 16px;
+  overflow-wrap: anywhere;
+}
+[data-binding] p { margin: 0; line-height: 1.5; }
+[data-binding] [role="status"] { color: #594971; font-weight: 600; }
+</style>
