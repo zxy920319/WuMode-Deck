@@ -378,17 +378,17 @@ it("resumes the same grant and restores hidden samples without duplicate timers"
   const v = mount(LocalMonitor,{props:{visible:true}});
   try {
     const first = { ...sample(5), at_ms: Date.now() };
-    call.mockResolvedValueOnce(5).mockResolvedValueOnce([first]);
+    call.mockResolvedValueOnce(5).mockResolvedValueOnce([first]).mockResolvedValueOnce([]);
     await v.get("button").trigger("click");
     await vi.advanceTimersByTimeAsync(0);
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(12000);
-    expect(call).toHaveBeenCalledTimes(2);
-    call.mockResolvedValue([
+    expect(call.mock.calls.map(([cmd])=>cmd)).toEqual(["start_local","read_local","analysis_sources"]);
+    call.mockImplementation(async (cmd) => cmd === "read_local" ? [
       { ...first, at_ms: Date.now(), process_count: 77 },
       first,
-    ]);
+    ] : []);
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(2000);

@@ -307,6 +307,35 @@ fn removed_or_replaced_explanation_model_cannot_receive_a_prompt() -> Result<()>
     Ok(())
 }
 #[test]
+fn one_time_id_is_bound_to_purpose_model_identity_and_settings() -> Result<()> {
+    let mut profile = Settings {
+        endpoint: Endpoint {
+            protocol: Protocol::Compatible,
+            port: 8080,
+        },
+        model: Model {
+            name: "main".into(),
+            identity: "1".into(),
+        },
+        timeout: 10,
+    };
+    let mut selected = Model {
+        name: "once".into(),
+        identity: "2".into(),
+    };
+    let id = profile.alternative_id(Purpose::Inventory, &selected)?;
+    assert_ne!(id, profile.alternative_id(Purpose::Review, &selected)?);
+    selected.identity = "3".into();
+    assert_ne!(id, profile.alternative_id(Purpose::Inventory, &selected)?);
+    selected.identity = "2".into();
+    profile.endpoint.port = 1234;
+    assert_ne!(id, profile.alternative_id(Purpose::Inventory, &selected)?);
+    for name in ["remote:cloud", "foo/Cloud", "../model"] {
+        assert!(!valid_name(name));
+    }
+    Ok(())
+}
+#[test]
 fn separate_provider_identity_and_recovery() -> Result<()> {
     let state = tempfile::tempdir()?;
     let dir = state.path();

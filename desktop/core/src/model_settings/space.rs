@@ -131,6 +131,8 @@ use serde::{Deserialize, Serialize};
 pub struct Choice {
     pub id: String,
     pub label: String,
+    pub destination: &'static str,
+    pub preferred: bool,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Record {
@@ -150,6 +152,8 @@ pub struct Panel {
 pub(super) fn routes(dir: &Path) -> crate::Result<Vec<(Choice, Saved)>> {
     let mut list = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let own = super::read(dir, Use::Explain)?;
+    let inherits = !own.invalid && own.preference.is_none();
     let mut add = |source: &str, saved: Saved| -> crate::Result<()> {
         if let Some(p) = &saved.preference {
             let raw = serde_json::to_string(&(p, &saved.slot))?;
@@ -161,7 +165,10 @@ pub(super) fn routes(dir: &Path) -> crate::Result<Vec<(Choice, Saved)>> {
                 Sha256::digest(format!("{source}:{}:{raw}", saved.revision))
             );
             let label = match p.protocol {
-                Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok
+                Protocol::Codex
+                | Protocol::Dsh
+                | Protocol::Agy
+                | Protocol::Grok
                 | Protocol::Codebuddy => p.model.clone(),
                 protocol => format!(
                     "{} · {} · {}",
@@ -175,21 +182,35 @@ pub(super) fn routes(dir: &Path) -> crate::Result<Vec<(Choice, Saved)>> {
                 ),
             };
             let label = format!("{source} · {label}");
-            list.push((Choice { id, label }, saved));
+            let destination = match p.protocol {
+                Protocol::Codex => "OpenAI",
+                Protocol::Dsh => "DeepSeek",
+                Protocol::Agy => "Google",
+                Protocol::Grok => "xAI",
+                Protocol::Codebuddy => "腾讯",
+                _ => match url::Url::parse(&p.endpoint)?.host() {
+                    Some(url::Host::Ipv4(ip)) if ip.is_loopback() => "回环服务，可能转发",
+                    Some(url::Host::Ipv6(ip)) if ip.is_loopback() => "回环服务，可能转发",
+                    Some(url::Host::Domain("localhost")) => "回环服务，可能转发",
+                    _ => "外部 API",
+                },
+            };
+            let preferred = source == "本机分析" || (source == "默认" && inherits);
+            list.push((
+                Choice {
+                    id,
+                    label,
+                    destination,
+                    preferred,
+                },
+                saved,
+            ));
         }
         Ok(())
     };
-    add("本机分析", super::read(dir, Use::Explain)?)?;
+    add("本机分析", own)?;
     add("默认", super::read(dir, Use::Default)?)?;
     // The catalog contains anonymous connections only. Never borrow a ticket-review credential.
-    let ticket = super::read(dir, Use::TicketReview)?;
-    if ticket
-        .preference
-        .as_ref()
-        .is_some_and(|p| matches!(p.protocol, Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy))
-    {
-        add("运行时", ticket)?;
-    }
     for p in super::catalog(dir, None)? {
         add(
             "模型库",
@@ -202,6 +223,17 @@ pub(super) fn routes(dir: &Path) -> crate::Result<Vec<(Choice, Saved)>> {
         )?;
     }
     Ok(list)
+}
+
+pub fn choices(dir: &Path) -> crate::Result<Vec<Choice>> {
+    Ok(routes(dir)?.into_iter().map(|(choice, _)| choice).collect())
+}
+
+pub(super) fn selected(dir: &Path, id: &str) -> crate::Result<(Choice, Saved)> {
+    routes(dir)?
+        .into_iter()
+        .find(|(choice, _)| choice.id == id)
+        .ok_or_else(|| "model changed".into())
 }
 
 fn cache(
@@ -232,7 +264,7 @@ pub fn panel(dir: &Path, scan: i64, path: &str, folder: bool) -> crate::Result<P
     let (db, key) = cache(dir, scan, path, folder)?;
     if path.starts_with(':') {
         return Ok(Panel {
-            choices: routes(dir)?.into_iter().map(|(choice, _)| choice).collect(),
+            choices: choices(dir)?,
             cached: None,
         });
     }
@@ -248,7 +280,7 @@ pub fn panel(dir: &Path, scan: i64, path: &str, folder: bool) -> crate::Result<P
         record.stale = record.fingerprint != fingerprint(&evidence(dir, scan, path, folder)?);
     }
     Ok(Panel {
-        choices: routes(dir)?.into_iter().map(|(choice, _)| choice).collect(),
+        choices: choices(dir)?,
         cached,
     })
 }
@@ -273,13 +305,7 @@ pub fn explain_selected(
     active: impl Fn() -> bool,
     review: impl FnOnce(&str) -> bool,
 ) -> Result<Record, &'static str> {
-    let selected = || -> crate::Result<(Choice, Saved)> {
-        routes(dir)?
-            .into_iter()
-            .find(|(c, _)| c.id == choice)
-            .ok_or_else(|| "model changed".into())
-    };
-    let model = selected().map_err(|_| "settings")?.0.label;
+    let model = selected(dir, choice).map_err(|_| "settings")?.0.label;
     let live_item = resource.is_some();
     let subject = if let Some(data) = resource {
         Subject {
@@ -305,7 +331,7 @@ pub fn explain_selected(
         dir,
         scan as u64,
         subject,
-        || Ok((0, selected()?.1)),
+        || Ok((0, selected(dir, choice)?.1)),
         &active,
         |body| current() && review(body) && current(),
     )?;
@@ -334,14 +360,18 @@ pub fn explain_selected(
 }
 
 #[test]
-fn file_question_uses_technical_context_only()->crate::Result<()>{
-    let dir=tempfile::tempdir()?;
-    let path=r"private\示例项目\tensorflow\python\util\_pywrap_checkpoint_reader.pyd";
-    store::control(dir.path())?.execute_batch("INSERT INTO scans(id,status,files,bytes) VALUES(1,'complete',1,4096)")?;
-    let db=store::inventory(dir.path())?;
-    db.execute("INSERT INTO entries VALUES (1,?,4096,NULL,'other',NULL)",[path])?;
+fn file_question_uses_technical_context_only() -> crate::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = r"private\示例项目\tensorflow\python\util\_pywrap_checkpoint_reader.pyd";
+    store::control(dir.path())?
+        .execute_batch("INSERT INTO scans(id,status,files,bytes) VALUES(1,'complete',1,4096)")?;
+    let db = store::inventory(dir.path())?;
+    db.execute(
+        "INSERT INTO entries VALUES (1,?,4096,NULL,'other',NULL)",
+        [path],
+    )?;
     db.execute_batch("INSERT INTO checkpoint VALUES(1,1,4096)")?;
-    let subject=evidence(dir.path(),1,path,false)?;
+    let subject = evidence(dir.path(), 1, path, false)?;
     assert!(subject.prompt.contains(r#"["tensorflow","python","util"]"#));
     assert!(subject.prompt.contains("_pywrap_checkpoint_reader.pyd"));
     assert!(!subject.prompt.contains("private") && !subject.prompt.contains("示例项目"));

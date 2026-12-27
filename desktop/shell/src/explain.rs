@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use wumode_core::explanation::{
     Assessment, Facts,
-    local::{Conversation, Endpoint, Model, Purpose, Settings, settings, settings_for},
+    local::{Conversation, Endpoint, Model, Purpose, Settings, settings_for},
 };
 #[derive(Default)]
 pub(super) struct Panel {
@@ -77,6 +77,7 @@ pub enum Request {
     Ask {
         generation: u64,
         question: String,
+        choice: Option<String>,
     },
 }
 #[derive(Serialize)]
@@ -208,7 +209,7 @@ fn handle(
             *slot = Some(Arc::new(conversation));
             Ok(Response::Selected { generation, facts })
         }
-        Request::Ask { question, .. } => {
+        Request::Ask { question, choice, .. } => {
             if question.trim().is_empty()
                 || question.encode_utf16().count() > 600
                 || question
@@ -218,7 +219,10 @@ fn handle(
                 return Err(());
             }
             let ctx = p.context.lock().map_err(|_| ())?.clone().ok_or(())?;
-            let config = settings(&d.dir).map_err(|_| ())?.ok_or(())?;
+            let ctx = match choice {
+                Some(id) => Arc::new(ctx.once(&d.dir, &id).map_err(|_| ())?),
+                None => ctx,
+            };
             let Facts::Inventory {
                 files,
                 bytes,
@@ -237,7 +241,7 @@ fn handle(
             );
             let mut declined = false;
             let response = ctx.ask_reviewed(&d.dir, &question, valid, |selected,input,until| {
-                if selected != &config {return false;}
+                let config = selected;
                 let mut history=String::new();
                 for turn in input.history {
                     let a=&turn.answer; let answer=format!("{} / {} / {} / {}",a.decision,a.evidence,a.limits,a.next);
@@ -258,10 +262,37 @@ fn handle(
     }
 }
 #[tauri::command]
+pub async fn local_analysis_sources(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    purpose: Purpose,
+    refresh: bool,
+) -> Result<serde_json::Value, ()> {
+    let d = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = d.explain.generation.load(Ordering::Acquire);
+        let valid = || d.explain.valid(&d, &window, generation);
+        if !valid() { return Err(()); }
+        let Some(config) = settings_for(&d.dir, purpose).map_err(|_| ())? else {
+            return Ok(serde_json::Value::Null);
+        };
+        let models = if refresh {
+            if !cleanup::confirm_action(&window, &format!(
+                "为{}查询 127.0.0.1 端口 {} 的可用模型？不发送统计或问题，不使用登录凭据。",
+                purpose.label(), config.endpoint.port
+            ), "本机模型") || !valid() { return Err(()); }
+            config.alternatives(purpose).map_err(|_| ())?
+        } else { Vec::new() };
+        if !valid() || settings_for(&d.dir, purpose).map_err(|_| ())?.as_ref() != Some(&config) { return Err(()); }
+        Ok(serde_json::json!({"config":Choice::from(config),"models":models}))
+    }).await.map_err(|_| ())?
+}
+#[tauri::command]
 pub async fn ticket_review(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
     input: Option<String>,
+    choice: Option<String>,
 ) -> Result<Vec<wumode_core::explanation::local::ticket::Record>, String> {
     let d = state.inner().clone();
     if window.label() != "main" || !crate::product_enabled() {
@@ -277,9 +308,10 @@ pub async fn ticket_review(
         let _guard = d.candidates.try_lock().map_err(|_| "请稍后再试")?;
         let rows = if let Some(source) = input {
             vec![
-                ticket::review(
+                ticket::review_selected(
                     &d.dir,
                     &source,
+                    choice.as_deref(),
                     |note| {
                         valid()
                             && cleanup::confirm_action(
@@ -291,7 +323,12 @@ pub async fn ticket_review(
                     },
                     valid,
                 )
-                .map_err(|_| "未生成可核验报告。请检查输入、模型和历史，已有请求不会重复执行。")?,
+                .map_err(|e| match e.to_string().as_str() {
+                    "declined" => "已取消，未发送数据。",
+                    "configure local model" => "请先单独设置本机审核模型。",
+                    "model unavailable" | "missing model" => "所选本机模型不可用，请刷新列表后重新选择。",
+                    _ => "未生成可核验报告。请检查输入、模型和历史，已有请求不会重复执行。",
+                })?,
             ]
         } else {
             ticket::history(&d.dir).map_err(|_| "历史不可用")?

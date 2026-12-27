@@ -344,11 +344,24 @@ fn cancel_cpu(state: State<Arc<Desktop>>, generation: u64, request: u32) {
     }
 }
 #[tauri::command]
+async fn analysis_sources(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> Result<Vec<model_settings::space::Choice>, ()> {
+    if window.label() != "main" || !product_enabled() || !window.is_visible().unwrap_or(false) {
+        return Err(());
+    }
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || model_settings::space::choices(&dir).map_err(|_| ()))
+        .await.map_err(|_| ())?
+}
+#[tauri::command]
 async fn explain_cpu(
     app: AppHandle,
     window: tauri::WebviewWindow,
     generation: u64,
     request: u32,
+    choice: String,
 ) -> Result<wumode_core::explanation::Assessment, &'static str> {
     let desktop = app.state::<Arc<Desktop>>().inner().clone();
     if window.label() != "main" || !window.is_visible().unwrap_or(false) {
@@ -383,7 +396,7 @@ async fn explain_cpu(
             .map_err(|_| "changed")?
             .history(generation)
             .ok_or("changed")?;
-        model_settings::cpu::explain(&worker.dir, generation, &rows, active, |preview| {
+        model_settings::cpu::explain_selected(&worker.dir, generation, &rows, Some(&choice), active, |preview| {
             rfd::MessageDialog::new().set_parent(&window)
                 .set_title(crate::language::text("核对本次 CPU 分析与数据去向"))
                 .set_description(crate::language::text(preview))
@@ -2238,6 +2251,7 @@ fn main() {
             explain::explain_local,
             explain::space_panel,
             explain::explain_space,
+            explain::local_analysis_sources,
             cleanup::space_preview,
             explain::close_explanation,
             activity::start_activity,
@@ -2337,6 +2351,7 @@ fn main() {
             system_timeline,
             clear_monitor_history,
             local_residents,
+            analysis_sources,
             explain_cpu,
             cancel_cpu,
             desktop_tree,

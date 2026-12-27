@@ -154,7 +154,52 @@ pub fn settings_for(dir: &Path, purpose: Purpose) -> Result<Option<Settings>> {
     setting.validate()?;
     Ok(Some(setting))
 }
+#[derive(Serialize)]
+pub struct Alternative {
+    pub id: String,
+    pub name: String,
+}
+
 impl Settings {
+    // A renderer may only refer back to a model reported by the configured
+    // loopback service for this purpose. Its endpoint never comes from IPC.
+    fn alternative_id(&self, purpose: Purpose, model: &Model) -> Result<String> {
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(purpose.entropy(), self, model))?)
+        ))
+    }
+
+    pub fn alternatives(&self, purpose: Purpose) -> Result<Vec<Alternative>> {
+        self.endpoint
+            .models()?
+            .into_iter()
+            .filter(|m| m != &self.model)
+            .map(|m| {
+                Ok(Alternative {
+                    id: self.alternative_id(purpose, &m)?,
+                    name: m.name,
+                })
+            })
+            .collect()
+    }
+
+    fn for_request(&self, purpose: Purpose, id: Option<&str>) -> Result<Self> {
+        let Some(id) = id else {
+            return Ok(self.clone());
+        };
+        let model = self
+            .endpoint
+            .models()?
+            .into_iter()
+            .find(|m| self.alternative_id(purpose, m).as_deref().ok() == Some(id))
+            .ok_or("model unavailable")?;
+        Ok(Self {
+            model,
+            ..self.clone()
+        })
+    }
+
     pub(crate) fn local_json(
         &self,
         messages: Vec<Value>,
@@ -308,12 +353,28 @@ pub struct Conversation {
     pub facts: Facts,
     run: i64,
     provider: Settings,
+    binding: Settings,
     key: Selection,
     context: Explanation,
 }
 impl Conversation {
     pub fn start(dir: &Path, run: i64) -> Result<Self> {
-        let provider = settings(dir)?.ok_or("no provider")?;
+        let binding = settings(dir)?.ok_or("no provider")?;
+        Self::open(dir, run, binding.clone(), binding)
+    }
+    // A temporary model gets the same facts, never the default model's history.
+    pub fn once(&self, dir: &Path, id: &str) -> Result<Self> {
+        if settings(dir)?.as_ref() != Some(&self.binding) {
+            return Err("changed".into());
+        }
+        let provider = self.binding.for_request(Purpose::Inventory, Some(id))?;
+        let other = Self::open(dir, self.run, provider, self.binding.clone())?;
+        if other.facts != self.facts || other.key.project != self.key.project {
+            return Err("changed".into());
+        }
+        Ok(other)
+    }
+    fn open(dir: &Path, run: i64, provider: Settings, binding: Settings) -> Result<Self> {
         let (facts, scope, ttl) = snapshot(dir, run)?;
         let grant = store::control(dir)?.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
         let endpoint = tag(&serde_json::to_vec(&provider.endpoint)?);
@@ -347,6 +408,7 @@ impl Conversation {
             facts,
             run,
             provider,
+            binding,
             key,
             context,
         })
@@ -365,7 +427,7 @@ impl Conversation {
         review: impl FnOnce(&Settings, Input<'_>, Instant) -> bool,
     ) -> Result<Assessment> {
         let current = || {
-            if !active() || settings(dir).ok().flatten().as_ref() != Some(&self.provider) {
+            if !active() || settings(dir).ok().flatten().as_ref() != Some(&self.binding) {
                 return None;
             }
             let (facts, scope, _) = snapshot(dir, self.run).ok()?;

@@ -2,6 +2,9 @@
 import { tr, displayMessage, language } from "./messages";
 import { ref, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import LocalSource from "./LocalSource.vue";
+const once = ref(""), expanded = ref(false);
+const ready = ref(false);
 const labels = {
   evidence: "原文依据",
   issues: "问题",
@@ -23,6 +26,7 @@ const input = ref(""),
 let generation = 0,
   opened = false;
 function stop() {
+  once.value = "";
   generation++;
   input.value = "";
   items.value = [];
@@ -41,6 +45,7 @@ async function run(history = false) {
   try {
     const result = await invoke<Review[]>("ticket_review", {
       input: history ? null : input.value,
+      ...(!history && once.value ? {choice:once.value} : {}),
     });
     if (current === generation) {
       items.value = result;
@@ -50,11 +55,26 @@ async function run(history = false) {
   } catch (e) {
     if (current === generation) error.value = String(e);
   } finally {
-    if (current === generation) busy.value = false;
+    if (current === generation) {
+      busy.value = false;
+      if (!history) once.value = "";
+    }
   }
 }
 function hide() {
-  if (document.hidden) stop();
+  if (document.hidden) {
+    ready.value = false;
+    stop();
+  }
+  else if (expanded.value) reload.value++;
+}
+const reload = ref(0);
+function toggle(e: Event) {
+  expanded.value = (e.currentTarget as HTMLDetailsElement).open;
+  if (!expanded.value) {
+    ready.value = false;
+    stop();
+  }
 }
 document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
@@ -65,10 +85,11 @@ onBeforeUnmount(() => {
 <template>
   <details
     data-ticket-review
-    @toggle="!($event.target as HTMLDetailsElement).open && stop()"
+    @toggle="toggle"
   >
     <summary>{{ tr('本机工单审核') }}</summary>
     <p>{{ tr(' 请先在“本机审核模型设置”单独选择模型。粘贴含 reviewId、version 和 snapshot.Ticket 的审核任务。仅在你确认后发送允许的工单字段，不认领、不回传。 ') }}</p>
+    <LocalSource v-if="expanded" :key="reload" purpose="review" v-model="once" :busy="busy" @ready="ready = $event" />
     <textarea
       v-model="input"
       :disabled="busy"
@@ -77,9 +98,9 @@ onBeforeUnmount(() => {
       spellcheck="false"
     />
     <div class="tools">
-      <button data-review :disabled="busy || !input.trim()" @click="run()">{{ tr(' 核对并审核… ') }}</button>
+      <button data-review :disabled="busy || !input.trim() || !ready" @click="run()">{{ tr(' 核对并审核… ') }}</button>
       <button data-review-history :disabled="busy" @click="run(true)">{{ tr(' 读取本机历史 ') }}</button>
-      <button @click="stop()">{{ tr('清空并停止接收') }}</button>
+      <button data-stop-review @click="stop()">{{ tr('清空并停止接收') }}</button>
     </div>
     <p role="status">{{ displayMessage(error) || (busy ? tr('正在核对…') : "") }}</p>
     <article v-for="r in items" :key="r.review">

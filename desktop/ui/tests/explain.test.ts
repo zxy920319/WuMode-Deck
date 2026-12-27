@@ -27,6 +27,44 @@ const sample = {
 beforeEach(() => {
   call.mockReset();
 });
+it("lists local models only on demand and consumes the override on the first attempt", async () => {
+  call.mockResolvedValueOnce(config).mockResolvedValueOnce(sample);
+  const v = await open();
+  await v.get("[data-select-facts]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenCalledTimes(2);
+  call.mockResolvedValueOnce({
+    config,
+    models: [{ name: "other", id: "bound" }],
+  });
+  await v.get(".local-source button").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("local_analysis_sources", {
+    purpose: "inventory",
+    refresh: true,
+  });
+  await v.get(".local-source select").setValue("bound");
+  await v.get("textarea").setValue("summary");
+  call.mockResolvedValueOnce(null);
+  await v.get("[data-ask]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("explain_local", {
+    request: {
+      kind: "ask",
+      generation: 5,
+      question: "summary",
+      choice: "bound",
+    },
+  });
+  expect(v.get(".local-source select").element.value).toBe("");
+  call.mockResolvedValueOnce(null);
+  await v.get("[data-ask]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("explain_local", {
+    request: { kind: "ask", generation: 5, question: "summary" },
+  });
+  v.unmount();
+});
 async function open() {
   const v = mount(ExplainScan, {
     props: {

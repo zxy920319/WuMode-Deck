@@ -48,7 +48,7 @@ beforeEach(() => {
         omitted: 0,
       };
     if (op === "space_panel")
-      return { choices: [{ id: "local", label: "本机模型" }], cached: null };
+      return { choices: [{ id: "local", label: "本机模型", destination:"回环服务，可能转发", preferred:true }], cached: null };
     if (op === "explain_space")
       return { answer: { decision: "本机解释" }, model: "test", generated: 1 };
     if (op === "read_docker")
