@@ -64,3 +64,16 @@ it("keeps migration sources out of the selection", async () => {
   expect(w.text()).toContain("大小未知");
   expect(w.find("input").exists()).toBe(false);
 });
+
+it("shows external growth without offering removal", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({rows:[],skipped:[],temp:[
+    {path:"temp",bytes:80,delta:20,status:"外部目录，归属未知"},
+    {path:"other",bytes:0,delta:null,status:"中断或回执未知，保留"},
+  ]});
+  const w = mount(AppDataReview,{props:{disabled:false,format:String}});
+  await w.get("button").trigger("click");
+  await flushPromises();
+  expect(w.text()).toContain("+20");
+  expect(w.text()).toContain("暂无对照");
+  expect(w.find("input").exists()).toBe(false);
+});
