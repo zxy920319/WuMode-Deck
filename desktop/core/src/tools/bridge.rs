@@ -16,7 +16,7 @@ pub(super) const CLIENT_PINS: (&str, &str) = match (
     crate::compat_option_env!("WUMODE_EMBEDDED_SKILL_SHA256", "WITCHUP_EMBEDDED_SKILL_SHA256"),
 ) {
     (None, None) => (
-        "2ebac7ad1bb28f769646957b70fefd6f972e3acab339a7bbf115b3c40b5cb355",
+        "b2a08587b88ed36aa22e74534aacb9f5037464717f6a2debf95b4d52e465ba06",
         "751fb96ade5dfc77aa28a32a2638f2e2904bab59f5ace12c2cd5bd4559298d73",
     ),
     (Some(cli), Some(skill)) if valid_digest(cli) && valid_digest(skill) => (cli, skill),

@@ -141,9 +141,9 @@ pub(super) fn confirm_once(
     excluded: &[std::path::PathBuf],
 ) -> Result<bool, String> {
     let path = |p: &std::path::Path| p.to_str().map(str::to_owned).ok_or("目录名称无法完整显示");
-    let mut names = vec![format!("扫描范围    {}", path(root)?)];
+    let mut names = vec![crate::language::text("扫描范围 {}").replacen("{}", &path(root)?, 1)];
     for p in excluded {
-        names.push(format!("不扫描        {}", path(p)?));
+        names.push(crate::language::text("不扫描 {}").replacen("{}", &path(p)?, 1));
     }
     let detail = format!("仅扫描一次 · 1 个目录，排除 {} 个子目录。不会保存到常用目录。", excluded.len());
     display(window, lines(&names)?, template(0, false, &detail))
