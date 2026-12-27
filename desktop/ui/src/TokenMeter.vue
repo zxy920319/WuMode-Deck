@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SessionPulse, { type Pulse } from "./SessionPulse.vue";
 import ExecutionBudget from "./ExecutionBudget.vue";
 import { tr, displayMessage, language } from "./messages";
 import RunExpectations, { type BoundRun,type Rules } from "./RunExpectations.vue";
@@ -54,6 +55,7 @@ async function inspectSources(){
   catch {error.value="无法核对来源";}finally{inspecting.value=false;}
 }
 type Report = {
+  pulse?: Pulse;
   sourceInfo?: SourceInfo;
   turnReview?: Review;
   repeats?: Repeats;
@@ -489,6 +491,7 @@ const analyze = () => {
         </dl>
       </div>
       <RunExpectations v-if="run && session===data.session" :run="run" @update="rules=$event"/>
+      <SessionPulse v-if="data.pulse" :pulse="data.pulse" :key="data.session" drill @focus="focusResponses" />
       <RepeatReview :restricted="!!run && session===data.session && (!rules?.rules.allowsLocal || rules.effective.test?.value==='full')" v-if="data.repeats" :key="data.session" :review="data.repeats" :subset="subset" @focus="focusResponses" />
       <TurnReview v-if="data.turnReview" :review="data.turnReview" :subset="subset" @focus="focusResponses" />
       <CacheTrend :key="data.session" :session="data.session" :version="data.version" :models="[...new Set(rows.map(r => r.model))]" @focus="focusResponses" />

@@ -1,6 +1,7 @@
 mod analysis;
 pub(crate) mod budget;
 mod parse;
+pub(crate) mod pulse;
 pub(crate) mod repeats;
 mod sources;
 mod store;
@@ -75,7 +76,9 @@ fn view(s: &Value) -> Value {
             row
         })
         .collect::<Vec<_>>();
-    json!({"sourceInfo":sources::snapshot(s),"repeats":repeats::review(rows),"turnReview":turns::review(s),"session":s["session"],"version":s["version"],"rows":public,"totals":totals,
+    let turns = turns::review(s);
+    let repeats = repeats::review(rows);
+    json!({"pulse":pulse::summarize(rows,&turns,&repeats),"sourceInfo":sources::snapshot(s),"repeats":repeats,"turnReview":turns,"session":s["session"],"version":s["version"],"rows":public,"totals":totals,
            "complete":s["complete"]==true && totals.as_object().unwrap().values().all(Value::is_number),
            "warnings":s["warnings"],"preview":analysis::preview(rows)})
 }

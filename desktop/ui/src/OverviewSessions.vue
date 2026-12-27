@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SessionPulse, { type Pulse } from "./SessionPulse.vue";
 import RunExpectations from "./RunExpectations.vue";
 import ProjectRecap from "./ProjectRecap.vue";
 import UsageCompare from "./UsageCompare.vue";
@@ -7,6 +8,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Coins, GitBranch, GitPullRequest } from "@lucide/vue";
 
 type Usage = {
+  pulse?: Pulse;
   meter?: string;
   start?: number;
   end?: number;
@@ -20,6 +22,9 @@ type Usage = {
   groups: { category: string; tokens: number }[];
 };
 type Row = {
+  reason?: string;
+  priority?: number;
+  localPhase?: string;
   meterState?: "shared" | "unbound" | "missing" | "unknown";
   execution?: string;
   ref: string;
@@ -94,6 +99,14 @@ const code = (r: Row) =>
   r.state !== "ended" && r.expiry && now.value >= r.expiry
     ? "expired"
     : r.state;
+function reason(r: Row) {
+  if (r.localPhase === "paused") return tr("委托已暂停");
+  const p = r.usage?.pulse;
+  if (code(r) === "expired" || (p?.last && now.value - p.last/1000 > 900)
+      || (p?.signals[0]?.at && now.value - p.signals[0].at/1000 > 900))
+    return tr("缺少当前证据");
+  return tr(r.reason || "缺少当前证据");
+}
 const rows = computed(() =>
   (props.data?.items ?? []).filter(
     (r) =>
@@ -259,6 +272,9 @@ function linked(r: Row, source: "pulls" | "trees") {
               <template v-if="r.key">· {{ r.key }}</template></b
             >
             <small>{{ r.project }} · {{ displayMessage(when(r.contact)) }}</small>
+            <small v-if="r.reason" :class="{attention:r.priority===0 && reason(r)===tr(r.reason)}">{{ reason(r) }} · {{ displayMessage(r.action) }}</small>
+            <small v-if="r.usage?.pulse?.progress">{{ tr('最近修改 {0}',when(r.usage.pulse.progress/1000)) }}</small>
+            <small v-if="r.usage?.pulse?.last">{{ tr('计量截至 {0}',when(r.usage.pulse.last/1000)) }}</small>
           </span>
           <span class="right">
             <span class="state" :data-state="code(r)">{{ code(r) === "expired" ? tr('状态过期') : r.title }}</span>
@@ -305,7 +321,8 @@ function linked(r: Row, source: "pulls" | "trees") {
             <span v-for="(g, i) in r.usage.groups" :key="i"
               >{{ displayMessage(g.category) }} {{ g.tokens.toLocaleString(language()) }}</span
             >
-            <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
+            <SessionPulse v-if="r.usage.pulse" :pulse="r.usage.pulse" />
+      <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
               <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ tr('查看问题与轮次') }}</button>
             </p>
           </div>
@@ -474,6 +491,7 @@ function linked(r: Row, source: "pulls" | "trees") {
   background: transparent;
   white-space: normal;
 }
+.summary small.attention {font-weight:700;color:var(--wu-ink)}
 .summary small {
   font-weight: 400;
   display: block;

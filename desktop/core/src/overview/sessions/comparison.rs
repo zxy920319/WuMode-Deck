@@ -17,7 +17,7 @@ pub(crate) fn evidence(s: &Value) -> Value {
         }
     }
     let issues=groups.into_iter().map(|(name,(i,n))|json!({"index":if name=="未归类"||name.is_empty(){0}else{i},"tokens":n})).collect::<Vec<_>>();
-    json!({"issues":issues,"turns":repeats["turns"],"tests":repeats["testTurns"],"sequences":sequences.len(),
+    json!({"pulse":crate::meter::pulse::summarize(rows,&turns,&repeats),"issues":issues,"turns":repeats["turns"],"tests":repeats["testTurns"],"sequences":sequences.len(),
         "recoveries":sequences.iter().filter(|s|s["recovered"]==true).count(),"after":turns["after"],
         "complete":rows.iter().all(|r|matches!(r["usage_basis"].as_str(),Some("response"|"cumulative")) && r["cached"].is_u64())})
 }

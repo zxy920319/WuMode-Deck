@@ -132,7 +132,7 @@ fn usage(row: &Value) -> Option<Value> {
     Some(
         json!({"input":input,"output":output,"total":total,"cached":cached,"reasoning":reasoning,
         "groups":groups,"model":model,"partial":u["complete"]!=true,"source":"WI-068",
-        "evidence":u["evidence"],"meter":u["meter"],"start":u["start"],"end":u["end"]}),
+        "pulse":u["pulse"],"evidence":u["evidence"],"meter":u["meter"],"start":u["start"],"end":u["end"]}),
     )
 }
 
@@ -209,8 +209,10 @@ fn attach_local(dir: &Path, source: &mut Value) {
         } else {
             None
         };
+        let mut evidence = comparison::evidence(&snapshot);
+        let pulse = evidence["pulse"].take();
         r["localUsage"] = json!({"source":"WI-068","authorized":true,"exclusive":true,
-          "execution":r["execution"],"request":r["request"],"meter":id,"evidence":comparison::evidence(&snapshot),
+          "execution":r["execution"],"request":r["request"],"meter":id,"pulse":pulse,"evidence":evidence,
           "start":timestamp(&rows[0],"at"),"end":timestamp(&rows[rows.len()-1],"at"),
           "input":input,"output":output,"cached":cached,"reasoning":reasoning,
           "groups":groups,"model":model,"complete":snapshot["complete"]==true && n==rows.len()});
@@ -461,7 +463,16 @@ fn project(input: &Value, hub: bool) -> Value {
         row["quota"] = local["quota"].clone();
     }
     let mut items = rows.into_values().collect::<Vec<_>>();
-    items.sort_by_key(|row| std::cmp::Reverse(row["contact"].as_i64().unwrap_or(0)));
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    for row in &mut items {
+        let (reason, priority) = crate::meter::pulse::reason(row, now);
+        row["reason"] = json!(reason);
+        row["priority"] = json!(priority);
+    }
+    items.sort_by_key(|row| (
+        row["priority"].as_u64().unwrap_or(2).min(2),
+        std::cmp::Reverse(row["contact"].as_i64().unwrap_or(0)),
+    ));
     let mut events = items
         .iter()
         .filter(|row| row["time"].as_i64().is_some_and(|t| t > 0))
