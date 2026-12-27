@@ -1,6 +1,7 @@
 mod automation;
 pub mod projects;
 mod readiness;
+pub(crate) mod relocation;
 use super::{Credential, Protocol, Use, effective};
 use crate::{Result, coordinator::local_data, model_http, store, tools::proposal::uuid};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,7 @@ pub fn change_merge_policy(
 
 use crate::monitor::mqtt::{self, Broker};
 struct Heartbeat {
+    root_registered: bool,
     development_project: Option<String>,
     monitor: Option<Broker>,
     no_lease_reply: bool,
@@ -528,7 +530,9 @@ impl Link {
         )?)?)
     }
 }
-fn connection_failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+pub(crate) fn connection_failure(
+    e: &(dyn std::error::Error + Send + Sync + 'static),
+) -> &'static str {
     if e.downcast_ref::<std::io::Error>()
         .and_then(|e| e.get_ref())
         .is_some_and(|e| e.is::<model_http::AssistantDenied>())
@@ -562,6 +566,7 @@ fn discovery_failure_does_not_infer_revocation() {
 
 #[derive(Default)]
 pub struct Receiver {
+    origin: String,
     instance: String,
     device: String,
     leases: HashMap<String, Value>,
@@ -582,8 +587,11 @@ impl Receiver {
         }
     }
     pub fn tick(&mut self, dir: &Path, active: impl Fn() -> bool) -> Result<()> {
+        let _guard = relocation::ROUTE.lock().map_err(|_| "busy")?;
         let Some(l) = load(dir)? else { return Ok(()) };
-        if l.device != self.device {
+        if l.device != self.device || l.origin != self.origin {
+            self.until.store(0, Ordering::Release);
+            self.origin = l.origin.clone();
             self.instance = id()?;
             self.device = l.device.clone();
             self.review_model = None;
@@ -591,14 +599,18 @@ impl Receiver {
         }
         let at = std::time::Instant::now();
         self.monitor = None;
-        let result = self.refresh(dir, &l, active);
+        let result = self.refresh(dir, &l, &active);
         let (n, m, development_project, no_lease_reply) =
             result.as_ref().cloned().unwrap_or_default();
+        let root_registered = result.is_ok() && self.leases.contains_key(&l.root) && active();
         let mut status = STATUS.lock().unwrap();
-        if !load(dir)?.is_some_and(|current| current.device == l.device) {
+        if !load(dir)?
+            .is_some_and(|current| current.device == l.device && current.origin == l.origin)
+        {
             return Ok(());
         }
         *status = Some(Heartbeat {
+            root_registered,
             development_project,
             monitor: self.monitor.take(),
             no_lease_reply,
@@ -635,7 +647,9 @@ impl Receiver {
         let mut development_project = None;
         let has_projects = !projects.is_empty();
         for p in projects {
-            if !active() || !load(dir)?.is_some_and(|s| s.device == l.device) {
+            if !active()
+                || !load(dir)?.is_some_and(|s| s.device == l.device && s.origin == l.origin)
+            {
                 break;
             }
             let call = |op: &str, data: Value| l.call(&self.instance, &p, op, data);
@@ -744,6 +758,7 @@ impl Receiver {
                                 if time != checked.get() {
                                     if !load(&dir).ok().flatten().is_some_and(|s| {
                                         s.device == link.device
+                                            && s.origin == link.origin
                                             && s.development.as_ref() == Some(&b)
                                             && b.advertised().is_some()
                                     }) {
@@ -803,6 +818,7 @@ impl Receiver {
                             self.job = Some(worker);
                         }
                     } else if task["reviewId"].is_string() {
+                        let origin = l.origin.clone();
                         let (dir, device, instance) =
                             (dir.to_owned(), l.device.clone(), self.instance.clone());
                         let selected = selected.clone();
@@ -817,7 +833,7 @@ impl Receiver {
                                     && load(&dir)
                                         .ok()
                                         .flatten()
-                                        .is_some_and(|s| s.device == device)
+                                        .is_some_and(|s| s.device == device && s.origin == origin)
                                     && selected.current(&dir)
                             };
                             if !valid() {
@@ -849,8 +865,10 @@ impl Receiver {
                             if !valid() || local_model(&dir).ok().as_ref() != Some(&selected) {
                                 return finish(Some("interrupted"));
                             }
-                            let Some(link) =
-                                load(&dir).ok().flatten().filter(|l| l.device == device)
+                            let Some(link) = load(&dir)
+                                .ok()
+                                .flatten()
+                                .filter(|l| l.device == device && l.origin == origin)
                             else {
                                 return finish(Some("interrupted"));
                             };

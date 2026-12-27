@@ -8,6 +8,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
+pub mod relocation;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -118,11 +119,15 @@ fn pair_with(
 
 fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
     let home = profile().map_err(|_| "client")?;
-    let image = crate::names::cli_image(&home);
+    invoke_at(&home, thread, cwd, args)
+}
+
+fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
+    let image = crate::names::cli_image(home);
     let mut pins = Pins::default();
     pins.file(&image, CLIENT_SHA256).map_err(|_| "client")?;
     pins.dir(cwd).map_err(|_| "directory")?;
-    let mut env = environment(&home).map_err(|_| "client")?;
+    let mut env = environment(home).map_err(|_| "client")?;
     env.insert("CODEX_THREAD_ID".into(), thread.into());
     let out = Run {
         image: &image,
@@ -135,6 +140,11 @@ fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
     }
     .execute(|_| Ok(()), || true)
     .map_err(|_| "unavailable")?;
+    if out.code != 0
+        && let Some(reason) = out.hub_error
+    {
+        return Err(reason);
+    }
     crate::unique::check(&out.stdout).map_err(|_| "invalid")?;
     let value: Value = serde_json::from_slice(&out.stdout).map_err(|_| "unsupported")?;
     if out.code == 0 && out.diagnostics == 0 {

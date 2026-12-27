@@ -1,0 +1,643 @@
+//! Offline routing hints contain no credentials and never authorize a move.
+//! The pinned CLI must re-read its own slot and verify the Hub on every try.
+use super::*;
+use crate::coordinator::local_data;
+use crate::{model_settings::assistant::relocation as assistant, store};
+use rusqlite::{Connection, params};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+fn entropy() -> [u8; 32] {
+    Sha256::digest("wumode-deck-route-v1").into()
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Route {
+    key: String,
+    pub project: Project,
+    label: String,
+    checked: i64,
+    previous: Option<String>,
+    pending: Option<String>,
+}
+
+fn db(dir: &Path) -> Result<Connection> {
+    let c = store::control(dir).map_err(|_| "storage")?;
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS hub_routes(slot BLOB PRIMARY KEY, route BLOB NOT NULL)",
+    )
+    .map_err(|_| "storage")?;
+    Ok(c)
+}
+fn save(dir: &Path, r: &Route) -> Result<()> {
+    let slot = format!(
+        "{}:{}:{}:{}",
+        r.project.workspace_id,
+        r.project.project_id,
+        r.project.device_id,
+        r.project.use_device_flag
+    );
+    db(dir)?
+        .execute(
+            "INSERT OR REPLACE INTO hub_routes VALUES(?,?)",
+            params![
+                Sha256::digest(slot.as_bytes()).to_vec(),
+                local_data(
+                    entropy(),
+                    &serde_json::to_vec(r).map_err(|_| "storage")?,
+                    true
+                )
+                .map_err(|_| "storage")?
+            ],
+        )
+        .map_err(|_| "storage")?;
+    Ok(())
+}
+pub fn routes(dir: &Path) -> Result<Vec<Route>> {
+    let c = db(dir)?;
+    let mut stmt = c
+        .prepare("SELECT route FROM hub_routes ORDER BY rowid DESC")
+        .map_err(|_| "storage")?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .map_err(|_| "storage")?;
+    rows.map(|s| {
+        let data =
+            local_data(entropy(), &s.map_err(|_| "storage")?, false).map_err(|_| "storage")?;
+        let r: Route = serde_json::from_slice(&data).map_err(|_| "storage")?;
+        let p = &r.project;
+        if !valid(&p.device_id)
+            || !valid(&p.workspace_id)
+            || !valid(&p.project_id)
+            || !trusted_origin(&p.origin)
+            || !valid(&r.key)
+        {
+            return Err("invalid");
+        }
+        Ok(r)
+    })
+    .collect()
+}
+
+// Called only after live selection (including status + capabilities + overview).
+pub fn observed(dir: &Path, p: &Project) -> Result<()> {
+    let label = p.name.clone().ok_or("invalid")?;
+    let old = routes(dir)?.into_iter().find(|r| {
+        let mut candidate = r.project.clone();
+        candidate.origin.clone_from(&p.origin);
+        candidate.same(p)
+    });
+    let mut previous = None;
+    let mut pending = None;
+    let mut key = thread()?;
+    if let Some(r) = old {
+        if p.origin == r.project.origin {
+            previous = r.previous;
+            pending = r.pending;
+            key = r.key;
+        } else if r.pending.as_ref() == Some(&p.origin) {
+            previous = Some(r.project.origin);
+        }
+    }
+    let checked = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "storage")?
+        .as_secs() as i64;
+    save(
+        dir,
+        &Route {
+            key,
+            project: p.clone(),
+            label,
+            checked,
+            previous,
+            pending,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Check,
+    Remember,
+    Preview { target: String },
+    Apply { target: String },
+    Memory,
+    Deck,
+}
+
+fn diagnose(origin: &str) -> &'static str {
+    let Ok(url) = url::Url::parse(origin) else {
+        return "origin";
+    };
+    match crate::model_http::request(&url, Duration::from_secs(4), || true)
+        .err()
+        .and_then(|e| e.raw_os_error())
+    {
+        Some(12175 | 12037 | 12038 | 12045 | 12057 | 12170 | 12179) => "certificate",
+        Some(12002 | 12007 | 12029 | 12030 | 12031) => "offline",
+        _ => "probe",
+    }
+}
+
+fn location(p: &Project, v: &Value) -> Result<bool> {
+    let remembered = v["remembered"].as_bool().ok_or("unsupported")?;
+    if v["project_id"] != p.project_id
+        || v["scope"] != "selected_cli_profile"
+        || v["state"] != "local"
+        || (remembered && v["device_id"] != p.device_id)
+    {
+        return Err("changed");
+    }
+    Ok(remembered)
+}
+
+fn products(p: &Project, source: &str, target: &str, apply: bool, v: &Value) -> Result<Value> {
+    let products = &v["products"];
+    let cli = products["cli"].as_str().ok_or("invalid")?;
+    if v["project_id"] != p.project_id
+        || v["device_id"] != p.device_id
+        || v["source"] != source
+        || v["target"] != target
+        || v["confirmed"] != apply
+        || products["deck"] != "refresh_required"
+        || !(cli == "unchanged" || cli == if apply { "applied" } else { "verified_preview" })
+    {
+        return Err("identity");
+    }
+    let product = |name: &str| {
+        products[name]
+            .as_str()
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "not_selected"
+                        | "not_configured"
+                        | "verified_preview"
+                        | "applied"
+                        | "unchanged"
+                        | "unauthorized"
+                        | "different_binding"
+                        | "verification_unavailable"
+                        | "unsafe_path"
+                        | "incompatible_profile"
+                        | "compatibility_conflict"
+                        | "busy"
+                        | "concurrent_change"
+                        | "write_failed"
+                        | "verify_disk"
+                        | "retry_compatibility"
+                )
+            })
+            .unwrap_or("unavailable")
+    };
+    Ok(json!({"cli":cli,"memory":product("memory"),"vault":product("vault")}))
+}
+
+fn verified(thread: &str, p: &Project) -> Result<Project> {
+    let mut row = list(thread)?
+        .into_iter()
+        .find(|r| p.same(r))
+        .ok_or("changed")?;
+    row.name = Some(row.verify(thread, false)?);
+    Ok(row)
+}
+
+pub fn health(dir: &Path, key: &str) -> Result<Value> {
+    let r = routes(dir)?
+        .into_iter()
+        .find(|r| r.key == key)
+        .ok_or("changed")?;
+    assistant::health(dir, &r.project.project_id, &r.project.origin).map_err(|_| "unavailable")
+}
+
+pub struct Outcome {
+    pub view: Value,
+    pub refreshed: Option<Project>,
+    pub moved: Option<Project>,
+}
+
+pub fn run(
+    dir: &Path,
+    key: &str,
+    action: Action,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Result<Outcome> {
+    let mut r = routes(dir)?
+        .into_iter()
+        .find(|r| r.key == key)
+        .ok_or("changed")?;
+    let thread = thread()?;
+    let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+    let p = r.project.clone();
+    execute(
+        dir,
+        &mut r,
+        action,
+        confirm,
+        |args| {
+            let mut cmd = p.args("hub");
+            cmd.extend_from_slice(args);
+            invoke(&thread, tmp.path(), &cmd)
+        },
+        |project| verified(&thread, project),
+    )
+}
+
+fn execute(
+    dir: &Path,
+    r: &mut Route,
+    action: Action,
+    confirm: impl FnOnce(&str) -> bool,
+    mut cli: impl FnMut(&[&str]) -> Result<Value>,
+    verify: impl Fn(&Project) -> Result<Project>,
+) -> Result<Outcome> {
+    let p = r.project.clone();
+    let local = cli(&["location"])?;
+    let remembered = location(&p, &local)?;
+    let origin = local["origin"]
+        .as_str()
+        .filter(|s| trusted_origin(s))
+        .ok_or("invalid")?;
+    let mut out = Outcome {
+        view: json!({"origin":origin,"remembered":remembered,"pending":local["pending_writes"].as_u64()}),
+        refreshed: None,
+        moved: None,
+    };
+    if origin != p.origin {
+        if !remembered || r.pending.as_deref() != Some(origin) {
+            return Err("changed");
+        }
+        // The CLI was committed before a crash. Never write it back to the old host.
+        r.previous = Some(p.origin.clone());
+        r.project.origin = origin.into();
+        r.pending = None;
+        r.key = thread()?;
+        save(dir, r)?;
+        out.moved = Some(p);
+        out.view["partial"] = json!(true);
+        return Ok(out);
+    }
+    let identity = format!("{}\n{}\n{}", p.workspace_id, p.project_id, p.device_id);
+    if matches!(action, Action::Check | Action::Remember) {
+        let row = verify(&p).map_err(|e| if e == "offline" { diagnose(origin) } else { e })?;
+        if matches!(action, Action::Remember) && !remembered {
+            if !confirm(&format!(
+                "保存当前 Hub 身份以备离线换址？\n{origin}\n{identity}"
+            )) {
+                return Err("cancelled");
+            }
+            let v = cli(&["remember", origin])?;
+            if v["state"] != "remembered"
+                || v["project_id"] != p.project_id
+                || v["device_id"] != p.device_id
+                || v["origin"] != origin
+            {
+                return Err("identity");
+            }
+            out.view["remembered"] = json!(true);
+        }
+        observed(dir, &row)?;
+        out.view["hub"] = json!("verified");
+        out.view["project"] = json!("verified");
+        out.refreshed = Some(row);
+        return Ok(out);
+    }
+    if !remembered {
+        return Err("anchor");
+    }
+    if local["pending_writes"].as_u64() != Some(0) {
+        return Err("pending");
+    }
+    let (source, target, only, apply) = match &action {
+        Action::Preview { target } | Action::Apply { target } => (
+            origin,
+            target.as_str(),
+            None,
+            matches!(action, Action::Apply { .. }),
+        ),
+        Action::Memory | Action::Deck => (
+            r.previous.as_deref().ok_or("changed")?,
+            origin,
+            Some(if matches!(action, Action::Deck) {
+                "cli"
+            } else {
+                "memory"
+            }),
+            true,
+        ),
+        _ => return Err("invalid"),
+    };
+    if source == target || target.len() > 512 || !trusted_origin(target) || !trusted_origin(source)
+    {
+        return Err("origin");
+    }
+    let mut args = vec!["products", source, target];
+    if let Some(name) = only {
+        args.push(name)
+    }
+    let probe = cli(&args).map_err(|e| if e == "probe" { diagnose(target) } else { e })?;
+    let preview = products(&p, source, target, false, &probe)?;
+    out.view["hub"] = json!("verified");
+    out.view["products"] = preview;
+    out.view["target"] = json!(target);
+    if !apply {
+        return Ok(out);
+    }
+    let title = match only {
+        Some("memory") => "仅重试 Memory 同步？",
+        Some("cli") => "仅重试 Deck 接单连接？",
+        _ => "更改此项目的 Hub 地址并同步已有连接？",
+    };
+    if !confirm(&format!("{title}\n{source} → {target}\n{identity}")) {
+        return Err("cancelled");
+    }
+    let deck = only.is_none() || only == Some("cli");
+    let _guard = if deck {
+        Some(assistant::ROUTE.try_lock().map_err(|_| "busy")?)
+    } else {
+        None
+    };
+    // Repeat the proof after native consent, before any use of the assistant grant.
+    let proof = cli(&args)?;
+    products(&p, source, target, false, &proof)?;
+    let (change, deck_state) = if deck {
+        assistant::prepare(dir, &p.project_id, source, target).map_err(|e| {
+            if crate::model_settings::assistant::connection_failure(e.as_ref()) == "unconfirmed" {
+                "inactive"
+            } else {
+                "assistant"
+            }
+        })?
+    } else {
+        (None, "not_selected")
+    };
+    if only.is_none() {
+        r.pending = Some(target.into());
+        save(dir, r)?;
+    }
+    args.push("--confirm");
+    out.view["products"] = products(&p, source, target, true, &cli(&args)?)?;
+    out.view["origin"] = json!(target);
+    out.view["products"]["deck"] = json!(if let Some(change) = change {
+        if change.commit(dir).is_ok() {
+            "applied"
+        } else {
+            "concurrent_change"
+        }
+    } else {
+        deck_state
+    });
+    drop(_guard);
+    if only.is_some() && !deck {
+        return Ok(out);
+    }
+    if only.is_none() {
+        out.moved = Some(p.clone());
+        r.previous = Some(source.to_owned());
+        r.pending = None;
+        r.project.origin = target.to_owned();
+        r.key = thread()?;
+        save(dir, r)?;
+    }
+    match verify(&r.project) {
+        Ok(row) => {
+            out.view["project"] = json!("verified");
+            let _ = observed(dir, &row);
+            out.refreshed = Some(row);
+        }
+        Err(e) => out.view["project"] = json!(e),
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn project() -> Project {
+        Project {
+            project_id: thread().unwrap(),
+            device_id: thread().unwrap(),
+            workspace_id: thread().unwrap(),
+            origin: "https://old.invalid".into(),
+            use_device_flag: true,
+            business_access: true,
+            access_pending: false,
+            name: Some("demo".into()),
+        }
+    }
+    fn local(p: &Project) -> Value {
+        json!({"state":"local","scope":"selected_cli_profile","origin":p.origin,"project_id":p.project_id,"device_id":p.device_id,"remembered":true,"pending_writes":0})
+    }
+    fn preview(p: &Project, target: &str) -> Value {
+        json!({"source":p.origin,"target":target,"project_id":p.project_id,"device_id":p.device_id,"confirmed":false,"products":{"cli":"verified_preview","deck":"refresh_required","memory":"unauthorized","vault":"not_configured","secret":"never"}})
+    }
+    #[test]
+    fn offline_preview_is_read_only_and_refuses_stale_or_unsafe_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project();
+        observed(dir.path(), &p).unwrap();
+        let mut r = routes(dir.path()).unwrap().remove(0);
+        let target = "https://new.invalid";
+        let mut probe = preview(&p, target);
+        assert!(
+            products(&p, &p.origin, target, false, &probe)
+                .unwrap()
+                .get("secret")
+                .is_none()
+        );
+        for field in ["device_id", "project_id", "source", "target", "confirmed"] {
+            let mut changed = probe.clone();
+            changed[field] = json!("changed");
+            assert!(products(&p, &p.origin, target, false, &changed).is_err());
+        }
+        let mut run = |action, answer: Value| {
+            execute(
+                dir.path(),
+                &mut r,
+                action,
+                |_| false,
+                |args| {
+                    assert!(!args.contains(&"--confirm"));
+                    if args == ["location"] {
+                        Ok(local(&p))
+                    } else {
+                        assert_eq!(args, ["products", &p.origin, target]);
+                        Ok(answer.clone())
+                    }
+                },
+                |_| panic!("old host must not be contacted"),
+            )
+        };
+        for bad in [
+            "http://new.invalid",
+            "https://u@new.invalid",
+            "https://new.invalid/path",
+            "https://old.invalid",
+        ] {
+            assert!(matches!(
+                run(Action::Preview { target: bad.into() }, probe.clone()),
+                Err("origin")
+            ));
+        }
+        assert!(
+            run(
+                Action::Preview {
+                    target: target.into()
+                },
+                probe.clone()
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            run(
+                Action::Apply {
+                    target: target.into()
+                },
+                probe.clone()
+            ),
+            Err("cancelled")
+        ));
+        probe["device_id"] = json!(thread().unwrap());
+        assert!(matches!(
+            run(
+                Action::Apply {
+                    target: target.into()
+                },
+                probe
+            ),
+            Err("identity")
+        ));
+        assert!(routes(dir.path()).unwrap()[0].project.same(&p));
+    }
+
+    #[test]
+    fn interrupted_move_recovers_the_exact_slot_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = project();
+        observed(dir.path(), &p).unwrap();
+        let mut r = routes(dir.path()).unwrap().remove(0);
+        let key = r.key.clone();
+        let before = p.origin.clone();
+        p.origin = "https://new.invalid".into();
+        let recover = |r: &mut Route| {
+            execute(
+                dir.path(),
+                r,
+                Action::Check,
+                |_| panic!(),
+                |args| {
+                    assert_eq!(args, ["location"]);
+                    Ok(local(&p))
+                },
+                |_| panic!(),
+            )
+        };
+        assert!(matches!(recover(&mut r), Err("changed")));
+        r.pending = Some(p.origin.clone());
+        assert!(recover(&mut r).unwrap().view["partial"] == true);
+        let saved = routes(dir.path()).unwrap().remove(0);
+        assert_ne!(saved.key, key);
+        assert_eq!(saved.previous, Some(before));
+        assert!(saved.project.same(&p));
+    }
+
+    #[test]
+    #[ignore = "requires isolated CLI build, synthetic DPAPI slot and loopback TLS Hub"]
+    fn loopback_move() -> crate::Result<()> {
+        use std::{
+            fs,
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let fixture: Value = serde_json::from_reader(std::io::stdin().lock())?;
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let target = fixture["target"].as_str().unwrap();
+        let mut p: Project = serde_json::from_value(fixture["project"].clone())?;
+        p.name = Some("demo".into());
+        assert!(valid(&p.project_id) && p.origin.starts_with("https://127.0.0.1:"));
+        let bin = home.join(".local/bin");
+        fs::create_dir_all(&bin)?;
+        fs::copy(std::env::var("WUMODE_FIXTURE_CLI")?, bin.join("wumode.exe"))?;
+        let slot = home
+            .join("AppData/Roaming/WuMode/projects")
+            .join(&p.project_id)
+            .join("WuMode");
+        fs::create_dir_all(&slot)?;
+        fs::create_dir_all(home.join("AppData/Local"))?;
+        fs::write(
+            slot.join("codex-device.dpapi"),
+            serde_json::from_value::<Vec<u8>>(fixture["profile"].clone())?,
+        )?;
+        let dir = home.join("deck");
+        fs::create_dir(&dir)?;
+        assistant::setup(
+            &dir,
+            &p.project_id,
+            &p.origin,
+            target,
+            fixture["model"].as_str().unwrap(),
+        )?;
+        observed(&dir, &p)?;
+        let mut r = routes(&dir)?.remove(0);
+        let tmp = tempfile::tempdir()?;
+        let thread = thread()?;
+        let run = |args: &[&str]| invoke_at(home, &thread, tmp.path(), args);
+        let mut attempt = |action, consent| {
+            execute(
+                &dir,
+                &mut r,
+                action,
+                |_| consent,
+                |args| {
+                    let mut cmd = p.args("hub");
+                    cmd.extend_from_slice(args);
+                    run(&cmd)
+                },
+                |expected| {
+                    let mut row = parse_routes(run(&["projects", "--access-read-only"])?)?
+                        .into_iter()
+                        .find(|row| row.same(expected))
+                        .ok_or("missing route")?;
+                    row.name = Some(row.inspect(&thread, false, |op| run(&row.args(op)))?);
+                    Ok(row)
+                },
+            )
+        };
+        let apply = || Action::Apply {
+            target: target.into(),
+        };
+        assert!(matches!(attempt(apply(), false), Err("cancelled")));
+        let out = attempt(apply(), true)?;
+        assert_eq!(out.view["products"]["deck"], "applied");
+        assert_eq!(out.view["project"], "verified");
+        assistant::receive(&dir)?;
+        assert_eq!(health(&dir, &r.key)?["receiver"], "registered");
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--ignored", "loopback_restart", "--nocapture"])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&(dir, target))?)?;
+        assert!(child.wait()?.success());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "child of loopback_move, isolated profile only"]
+    fn loopback_restart() -> crate::Result<()> {
+        let (dir, target): (std::path::PathBuf, String) =
+            serde_json::from_reader(std::io::stdin().lock())?;
+        assert!(dir.starts_with(std::env::temp_dir()) && dir.ends_with("deck"));
+        let r = routes(&dir)?.remove(0);
+        assert_eq!(r.project.origin, target);
+        assistant::restart(&dir, &target)?;
+        assert_eq!(health(&dir, &r.key)?["receiver"], "registered");
+        Ok(())
+    }
+}

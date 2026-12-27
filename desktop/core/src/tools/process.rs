@@ -219,6 +219,7 @@ pub(super) struct Run<'a> {
     pub timeout: Duration,
 }
 pub(super) struct Output {
+    pub hub_error: Option<&'static str>,
     pub agy_flags: bool,
     pub grok_flags: bool,
     pub codebuddy_flags: bool,
@@ -750,6 +751,7 @@ impl Run<'_> {
                             .iter()
                             .all(|flag| help.contains(flag));
                         return Ok(Output {
+                            hub_error: self.args.contains(&"hub").then(|| hub_error(&messages)),
                             agy_flags,
                             grok_flags,
                             codebuddy_flags,
@@ -768,9 +770,45 @@ impl Run<'_> {
     }
 }
 
+// Only a closed set of diagnostics crosses the process boundary.
+fn hub_error(bytes: &[u8]) -> &'static str {
+    let message = std::str::from_utf8(bytes).unwrap_or_default().trim();
+    if message.starts_with("cannot establish continuity") {
+        "identity"
+    } else if message.starts_with("binding changed") {
+        "changed"
+    } else if message.starts_with("Hub probe failed")
+        || message.starts_with("HTTPS connection failed")
+    {
+        "probe"
+    } else if message.starts_with("Core returned HTTP 401")
+        || message.starts_with("Core returned HTTP 403")
+    {
+        "inactive"
+    } else if message == "invalid input or profile" {
+        "unsupported"
+    } else {
+        "unavailable"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hub_errors_never_return_diagnostic_text() {
+        for (line, code) in [
+            ("cannot establish continuity; secret", "identity"),
+            ("Core returned HTTP 401: credential inactive", "inactive"),
+            ("Core returned HTTP 403", "inactive"),
+            ("Hub probe failed; check the HTTPS address", "probe"),
+            ("binding changed; run hub location", "changed"),
+            ("invalid input or profile\n", "unsupported"),
+            ("secret", "unavailable"),
+        ] {
+            assert_eq!(hub_error(line.as_bytes()), code)
+        }
+    }
     #[test]
     fn fixture() {
         if crate::names::env_var_os("WUMODE_JOB_FIXTURE", "WITCHUP_JOB_FIXTURE").is_none() {

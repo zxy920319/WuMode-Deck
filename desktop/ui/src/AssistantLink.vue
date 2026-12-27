@@ -388,7 +388,7 @@ onUnmounted(() => {
       <span :class="ready ? 'wu-ok' : 'wu-muted'">{{ ready ? tr('可接收') : paused ? tr('已暂停') : tr('未就绪') }}</span>
     </div>
   </div>
-  <ProjectBrowser @tasks="emit('tasks')" v-if="link?.device && !paused" :key="link.device" :device="link.device" :origin="link.origin" :check="check" />
+  <ProjectBrowser @tasks="emit('tasks')" v-if="link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
   <h2 class="wu-title">{{ tr('运行偏好') }}</h2>
   <div class="wu-panel">
     <div class="wu-row">

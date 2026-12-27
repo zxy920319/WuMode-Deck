@@ -1369,6 +1369,7 @@ pub(crate) mod analysis_fixture {
                 }
             };
             Ok(Output {
+                hub_error: None,
                 agy_flags: false,
                 grok_flags: false,
                 codebuddy_flags: false,

@@ -1,4 +1,8 @@
 {
+  "保存当前 Hub 身份以备离线换址？": "Remember the current Hub identity for offline moves?",
+  "仅重试 Memory 同步？": "Retry Memory sync only?",
+  "仅重试 Deck 接单连接？": "Retry the Deck receiver connection only?",
+  "更改此项目的 Hub 地址并同步已有连接？": "Change the Hub address for this project and sync existing connections?",
   "允许此项目有条件自动合并？": "Allow conditional merging for this project?",
   "仅限此电脑上新接收且派发时允许自动合并的任务。使用本机 GitHub 账号创建待审核 PR，在受保护分支的检查和审核通过后自动合并。更改策略会撤销尚未发出的合并请求。": "Applies only to new tasks on this computer that permit automatic merging. Your local GitHub account will open a PR for review and merge it into the protected branch after checks and approvals pass. Changing this policy cancels pending merges that have not yet been sent.",
   "!无法访问，请检查磁盘和文件状态": "!Cannot access, please check disk and file status",
