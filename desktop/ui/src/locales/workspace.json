@@ -1127,5 +1127,18 @@
   "全部模型": "All models",
   "读取 {0} / 可比输入 {1} · 非缓存输入 {2} · 覆盖 {3}/{4}": "Cached {0} / comparable input {1} · Uncached {2} · Coverage {3}/{4}",
   "缺少时间 {0} · 期初累计 {1} · 字段缺失或口径未知 {2}。旧记录可重新导入核对。": "Missing time {0} · Opening balances {1} · Missing fields or unknown basis {2}. Reimport older records to check.",
-  "可比响应 {0}/{1}": "Comparable responses {0}/{1}"
+  "可比响应 {0}/{1}": "Comparable responses {0}/{1}",
+  "轮次增量与最近进展": "Turn changes and recent progress",
+  "最近活动 {0} · 最近确认的修改 {1}": "Last activity {0} · Last verified change {1}",
+  "至最近活动 {0} 秒 · 可归属 {1} Token · 未分配 {2} 个响应": "{0} seconds to last activity · {1} attributable tokens · {2} unassigned responses",
+  "查看相关响应": "View related responses",
+  "仅用已确认的修改作为进展依据。运行和等待时段未知，用量或耗时不能证明停滞。": "Only confirmed changes count as progress here. Running and waiting time are unknown. Usage or elapsed time alone cannot establish a stall.",
+  "比较指标": "Metric",
+  "按增量排序，基线取同模型此前三个可比轮次的中位数。筛选后比较所涉及的完整轮次。": "Sorted by change from the median of the previous three comparable turns on this model. Filters select whole turns.",
+  "覆盖 {0}/{1} · 基线 {2}": "Coverage {0}/{1} · Baseline {2}",
+  "轮次、模型或累计起点不可靠": "Unverified turn, model or starting balance",
+  "计量不完整": "Incomplete usage",
+  "不足三个可比轮次": "Fewer than three comparable turns",
+  "基线为零": "Zero baseline",
+  "第 {0} 轮": "Turn {0}"
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ExecutionBudget from "./ExecutionBudget.vue";
 import { tr, displayMessage, language } from "./messages";
+import TurnReview, { type Review } from "./TurnReview.vue";
 import CacheTrend from "./CacheTrend.vue";
 import { computed, ref, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -42,6 +43,7 @@ type Tracking = {
   failedTurns: number[];
 };
 type Report = {
+  turnReview?: Review;
   tracking?: Tracking;
   session: string;
   version: number;
@@ -459,6 +461,7 @@ const analyze = () => {
           </div>
         </dl>
       </div>
+      <TurnReview v-if="data.turnReview" :review="data.turnReview" :subset="subset" @focus="focusResponses" />
       <CacheTrend :key="data.session" :session="data.session" :version="data.version" :models="[...new Set(rows.map(r => r.model))]" @focus="focusResponses" />
       <p class="tm-meta">
         {{ tr('{0} — {1} · 本机记录 {2} · {3} · {4}', displayMessage(stamp(rows[0]?.at)), displayMessage(stamp(rows.at(-1)?.at)), data.session.slice(0, 12), data.complete ? tr('计量完整') : tr('部分计量'), balanced ? tr('两维度与总量一致') : tr('部分数据未知或尚未对账')) }}

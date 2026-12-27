@@ -10,7 +10,7 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 const IO_ERROR: &str = "无法完整读取所选记录，请检查文件后重试";
@@ -110,6 +110,7 @@ pub(super) fn turn_count(usage: &Value) -> Option<Value> {
 #[derive(Serialize, Deserialize)]
 struct Row {
     usage_basis: String,
+    known_turn: bool,
     id: String,
     turn: u64,
     at: String,
@@ -135,6 +136,8 @@ struct Progress {
     mixed: bool,
     #[serde(default)]
     last_event: Option<String>,
+    progress_at: Option<i64>,
+    activity_at: Option<i64>,
     turns: HashMap<String, u64>,
     turn: u64,
     highest: u64,
@@ -265,6 +268,20 @@ impl Snapshot {
         }
         if self.state.foreign {
             return;
+        }
+        // Only a positively acknowledged change is a progress anchor. A
+        // repeated or late heartbeat cannot advance this timestamp.
+        if let Some(at) = super::turns::millis(&event["timestamp"]) {
+            let state = &mut self.state;
+            if matches!(kind, "event_msg" | "response_item") {
+                state.activity_at = state.activity_at.max(Some(at));
+            }
+            if kind == "event_msg" && ty == "patch_apply_end" && p["success"] == true
+                && p["changes"].as_object().is_some_and(|m| !m.is_empty())
+                && identifier(&p["call_id"]).is_some()
+            {
+                state.progress_at = state.progress_at.max(Some(at));
+            }
         }
         let turn = identifier(&p["turn_id"]);
         match (kind, ty) {
@@ -444,6 +461,7 @@ impl Snapshot {
                 (_, false, true) => "cumulative",
                 _ => "response",
             }.into(),
+            known_turn: s.named_turn,
             id: id.clone(),
             turn: s.turn,
             at: at.into(),
