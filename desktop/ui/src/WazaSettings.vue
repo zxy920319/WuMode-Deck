@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import { invoke } from "@tauri-apps/api/core";
+import { ref, onBeforeUnmount } from "vue";
+import { tr } from "./messages";
+import { maxArchive, unpack } from "../../../waza/src/archive.ts";
+
+const enabled = ref(localStorage.getItem("waza.disabled") !== "yes");
+const muted = ref(localStorage.getItem("waza.muted") !== "no");
+const origin = ref("deck"),
+  pick = ref(false),
+  busy = ref(false);
+const file = ref<File>(),
+  input = ref<HTMLInputElement>();
+const note = ref("");
+let generation = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+function stop() {
+  generation++;
+  clearTimeout(timer);
+  if (busy.value) {
+    note.value = "已停止播放。";
+    void invoke("waza_stop").catch(() => {});
+  }
+  busy.value = false;
+}
+onBeforeUnmount(stop);
+function save() {
+  stop();
+  try {
+    localStorage.setItem("waza.disabled", enabled.value ? "no" : "yes");
+    localStorage.setItem("waza.muted", muted.value ? "yes" : "no");
+  } catch {
+    note.value = "未能保存偏好，原设置未更改。";
+  }
+}
+function selectFile() {
+  file.value = input.value?.files?.[0];
+  note.value = "";
+  if (input.value) input.value.value = "";
+}
+async function preview(click: MouseEvent) {
+  if (!enabled.value || busy.value) return;
+  const turn = ++generation;
+  const rect = (click.currentTarget as HTMLElement).getBoundingClientRect();
+  const anchor = [
+    (rect.left + rect.width / 2) / innerWidth,
+    (rect.top + rect.height / 2) / innerHeight,
+  ];
+  busy.value = true;
+  note.value = "";
+  const current = () => turn === generation;
+  try {
+    if (file.value) {
+      const chosen = file.value;
+      if (
+        !chosen.name.toLowerCase().endsWith(".waza") ||
+        chosen.size > maxArchive
+      )
+        throw Error();
+      const bytes = new Uint8Array(await chosen.arrayBuffer());
+      unpack(bytes);
+      if (!current()) return;
+      await invoke("waza_stage", bytes);
+    }
+    if (!current()) return;
+    if (pick.value) {
+      note.value = "请在 3 秒内切换到目标窗口，并保持它在前台。";
+      timer = setTimeout(() => void launch(turn, anchor), 3000);
+    } else await launch(turn, anchor);
+  } catch {
+    if (current()) {
+      busy.value = false;
+      note.value = "无法读取招式包，请检查格式与大小。";
+    }
+  }
+}
+async function launch(turn: number, anchor: number[]) {
+  if (turn !== generation) return;
+  const target = pick.value ? crypto.randomUUID() : null;
+  try {
+    if (target) await invoke("waza_bind", { token: target });
+    if (turn !== generation) return;
+    note.value = "正在播放招式…";
+    const bound = await invoke<boolean>("waza_fire", {
+      event: {
+        id: crypto.randomUUID(),
+        origin: origin.value,
+        issued: Date.now(),
+        anchor,
+        target,
+        muted: muted.value,
+        custom: !!file.value,
+      },
+    });
+    if (turn === generation)
+      note.value =
+        target && !bound ? "未找到目标，已在本窗口播放。" : "演示结束。";
+  } catch {
+    if (turn === generation) {
+      void invoke("waza_stop").catch(() => {});
+      note.value = "未能播放，请检查目标窗口或招式包。";
+    }
+  } finally {
+    if (turn === generation) busy.value = false;
+  }
+}
+</script>
+<template>
+  <h2 class="wu-title">{{ tr("Waza 桌面特效") }}</h2>
+  <div class="wu-panel waza-settings">
+    <div class="wu-row">
+      <label
+        ><input v-model="enabled" type="checkbox" @change="save" />
+        {{ tr("启用特效") }}</label
+      >
+      <label
+        ><input v-model="muted" type="checkbox" @change="save" />
+        {{ tr("静音") }}</label
+      >
+      <button v-if="busy" @click="stop">{{ tr("停止播放") }}</button>
+    </div>
+    <template v-if="enabled">
+      <div class="wu-row">
+        <label
+          >{{ tr("模拟来源") }}
+          <select v-model="origin" :disabled="busy">
+            <option value="hub">Hub</option>
+            <option value="deck">Deck</option>
+            <option value="harness">Harness</option>
+          </select>
+        </label>
+        <label
+          ><input type="checkbox" v-model="pick" :disabled="busy" />
+          {{ tr("3 秒后以当前前台窗口为目标") }}</label
+        >
+      </div>
+      <div class="wu-row">
+        <input
+          hidden
+          ref="input"
+          type="file"
+          accept=".waza"
+          @change="selectFile"
+        />
+        <button class="outline" :disabled="busy" @click="input?.click()">
+          {{ tr("选择 .waza 包") }}
+        </button>
+        <span class="wu-grow">{{ file?.name ?? tr("内置 · 苍龙出海") }}</span>
+        <button
+          v-if="file"
+          class="outline"
+          :disabled="busy"
+          @click="
+            file = undefined;
+            note = '';
+          "
+        >
+          {{ tr("恢复内置") }}
+        </button>
+        <button class="primary" :disabled="busy" @click="preview">
+          {{ tr("试播招式") }}
+        </button>
+      </div>
+      <p>
+        {{
+          tr("只模拟来源，未连接真实会话。只获取选定窗口的位置，不发送任务。")
+        }}
+      </p>
+    </template>
+    <p v-if="note" role="status">{{ tr(note) }}</p>
+  </div>
+</template>
+<style scoped>
+.waza-settings .wu-row {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.waza-settings label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.waza-settings span {
+  overflow-wrap: anywhere;
+}
+.waza-settings p {
+  margin: 4px 14px 12px;
+}
+</style>

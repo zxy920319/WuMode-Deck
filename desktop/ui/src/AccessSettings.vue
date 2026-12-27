@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WazaSettings from "./WazaSettings.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale, setLanguage, saveFailed } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
@@ -268,6 +269,7 @@ onUnmounted(() => {
         </div>
         <h2 class="wu-title">{{ ui.startup }}</h2>
         <LoginEntry v-if="tab === 0" mode="general" />
+        <WazaSettings v-if="tab === 0" />
         <h2 class="wu-title">{{ ui.background }}</h2>
         <div class="wu-panel">
           <div class="wu-row">

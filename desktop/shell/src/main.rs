@@ -55,6 +55,7 @@ mod service;
 mod smoke;
 mod startup;
 mod vault;
+mod waza;
 
 #[derive(Default)]
 struct Job {
@@ -1953,6 +1954,10 @@ fn main() {
         std::process::exit(2)
     }
     let mut context = tauri::generate_context!();
+    #[cfg(feature = "smoke")]
+    if std::env::args_os().skip(1).eq(["--waza-smoke"]) {
+        return waza::smoke(context);
+    }
     if product_enabled() && std::env::args_os().skip(1).eq(["--workspace-cleanup"]) {
         context.config_mut().app.windows.clear();
     }
@@ -1971,6 +1976,7 @@ fn main() {
         context
     };
     let result = tauri::Builder::default()
+        .manage(waza::Player::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .setup(move |app| {
             #[cfg(feature = "smoke")]
@@ -2188,6 +2194,9 @@ fn main() {
             if w.label() != "main" {
                 return;
             }
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+                waza::stop(w.app_handle());
+            }
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Some(state) = w.try_state::<Arc<Desktop>>()
             {
@@ -2214,6 +2223,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            waza::waza_fire, waza::waza_stop, waza::waza_stage,
+            waza::waza_bind, waza::waza_show, waza::waza_data, waza::waza_end,
             language::set_deck_language,
             preview_update,
             install::install_update,

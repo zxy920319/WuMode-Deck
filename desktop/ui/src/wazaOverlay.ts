@@ -1,0 +1,58 @@
+import { invoke } from "@tauri-apps/api/core";
+import { WazaEngine } from "../../../waza/src/engine.ts";
+import { unpack } from "../../../waza/src/archive.ts";
+import {
+  decodeFrames,
+  decodeAudio,
+  release,
+  type Frames,
+} from "../../../waza/src/media.ts";
+import dragon from "../../../waza/packs/dragon.json?raw";
+
+type Scene = {
+  source: [number, number];
+  target: [number, number];
+  width: number;
+  height: number;
+  muted: boolean;
+};
+
+let engine: WazaEngine | undefined;
+let frames: Frames | undefined;
+let ended = false;
+function finish(ok: boolean) {
+  if (ended) return;
+  ended = true;
+  if (engine) engine.onFrame = undefined;
+  try {
+    engine?.dispose();
+    release(frames);
+  } finally {
+    void invoke("waza_end", { ok }).catch(() => {});
+  }
+}
+async function start() {
+  const bytes = await invoke<ArrayBuffer>("waza_data");
+  const asset = bytes.byteLength ? unpack(new Uint8Array(bytes)) : undefined;
+  if (asset) frames = await decodeFrames(asset.media);
+  const audio = await decodeAudio(asset?.media.sound);
+  const canvas = document.querySelector("canvas")!;
+  const s = await invoke<Scene>("waza_show");
+  // Coordinates and canvas pixels share the same physical space, even across DPI changes.
+  canvas.width = s.width;
+  canvas.height = s.height;
+  engine = new WazaEngine(canvas, dragon, {
+    source: { x: s.source[0], y: s.source[1] },
+    target: { x: s.target[0], y: s.target[1] },
+  });
+  if (asset)
+    engine.load(asset.text, { frames, audio, offset: asset.media.offset });
+  engine.setVolume(s.muted ? 0 : 0.3);
+  engine.onFrame = (time, playing) => {
+    if (!playing) finish(time === engine?.duration);
+  };
+  engine.play();
+}
+window.addEventListener("pagehide", () => finish(false));
+window.addEventListener("error", () => finish(false));
+void start().catch(() => finish(false));
