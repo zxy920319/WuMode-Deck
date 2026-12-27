@@ -12,7 +12,7 @@ fn text<'a>(row: &'a Value, k: &str) -> &'a str {
 fn hash(data: Value) -> String {
     format!("{:x}", Sha256::digest(data.to_string().as_bytes()))
 }
-fn db(dir: &Path) -> crate::Result<rusqlite::Connection> {
+pub(crate) fn db(dir: &Path) -> crate::Result<rusqlite::Connection> {
     let c = crate::store::control(dir)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_decision_flags(
         token TEXT PRIMARY KEY, seen INTEGER NOT NULL, later INTEGER NOT NULL, updated INTEGER NOT NULL);
