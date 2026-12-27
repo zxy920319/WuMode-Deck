@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReviewHandoff, {type Handoff} from "./ReviewHandoff.vue";
 import SessionPulse, { type Pulse } from "./SessionPulse.vue";
 import RunExpectations from "./RunExpectations.vue";
 import ProjectRecap from "./ProjectRecap.vue";
@@ -58,6 +59,7 @@ type Row = {
 const props = defineProps<{
   data: {
     items: Row[];
+    decisions?: (Handoff & {later:number})[];
     notice?: string;
     sources?: number;
     hub?: boolean;
@@ -73,6 +75,7 @@ const emit = defineEmits<{
   jump: [source: "trees" | "pulls", ref: string];
   open:[url:string];
   task: [request: string];
+  refreshHandoff: [];
   board: [project: string, ticket: string];
 }>();
 const agent = ref(""),
@@ -107,6 +110,9 @@ function reason(r: Row) {
     return tr("缺少当前证据");
   return tr(r.reason || "缺少当前证据");
 }
+const handoffs = (r: Row) => (props.data?.decisions || []).filter(d =>
+  !!r.request && !!d.preview && d.targets[0]?.request === r.request &&
+  d.expiry > now.value && d.later <= now.value && code(r) === "running");
 const rows = computed(() =>
   (props.data?.items ?? []).filter(
     (r) =>
@@ -322,7 +328,8 @@ function linked(r: Row, source: "pulls" | "trees") {
               >{{ displayMessage(g.category) }} {{ g.tokens.toLocaleString(language()) }}</span
             >
             <SessionPulse v-if="r.usage.pulse" :pulse="r.usage.pulse" />
-      <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
+            <ReviewHandoff v-for="d in handoffs(r)" :entry="d" :key="d.token" @refresh="emit('refreshHandoff')" />
+            <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
               <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ tr('查看问题与轮次') }}</button>
             </p>
           </div>
@@ -333,6 +340,7 @@ function linked(r: Row, source: "pulls" | "trees") {
           <p v-else>
             {{ r.child ? tr('子会话没有独立计量，未重复计入。') : r.request ? tr('没有已授权且能与本次执行核对的用量。') : tr('Hub 活动未关联本机计量，无法确定 Token。') }}
           </p>
+          <p v-if="r.localPhase==='paused'">{{tr(r.pendingReceipt?'暂停回执待确认，请核对原执行。':'暂停已生效')}}</p>
           <div class="actions">
             <button
               type="button"

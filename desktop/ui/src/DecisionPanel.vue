@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import ReviewHandoff from "./ReviewHandoff.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ListChecks, ArrowUpRight, RefreshCw, Clock3 } from "@lucide/vue";
 type Source = "sessions" | "hub" | "pulls" | "pulls_shared" | "trees";
 type Flags = { seen: boolean; later: number };
-type Target = { project: string; label: string; id: string };
+type Target = { ticket?: string; project: string; label: string; id: string };
 type Entry = Flags & {
+  preview?: string;
   token: string;
   expiry: number;
   source: Source;
@@ -36,6 +38,7 @@ const emit = defineEmits<{
 const local = ref<Sources>({});
 const snapshots = computed(() => props.data ?? local.value);
 const flags = ref<Record<string, Flags>>({});
+const expected = ref(new Set<string>());
 const expanded = ref("");
 const pending = ref("");
 const message = ref("");
@@ -67,7 +70,7 @@ const entries = computed(() => {
   for (const src of Object.values(snapshots.value)) {
     for (const entry of src?.decisions ?? []) {
       if (
-        entry.expiry <= clock.value ||
+        expected.value.has(entry.token) || entry.expiry <= clock.value ||
         (props.project &&
           !entry.targets.some((t) => t.project === props.project))
       )
@@ -267,6 +270,7 @@ onUnmounted(() => {
           {{ showLater ? tr('恢复显示') : tr('暂缓 1 小时') }}
         </button>
       </div>
+      <ReviewHandoff v-if="r.preview" :entry="r" @expected="expected.add($event)" @refresh="load(r.source)" />
       <button
         v-if="r.targets.length > 1"
         :aria-expanded="expanded === r.token"

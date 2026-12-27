@@ -76,19 +76,23 @@ fn mobile_binding() -> Result<()> {
 #[test]
 #[ignore = "real Codex; synthetic Hub and disposable Git repository"]
 fn mobile_flow() -> Result<()> {
-    run_flow(false, false)
+    run_flow(false, false, false)
 }
 #[test]
 #[ignore = "real Codex; synthetic Hub and disposable Git repository"]
 fn mobile_decision_flow() -> Result<()> {
-    run_flow(true, false)
+    run_flow(true, false, false)
 }
 #[test]
 #[ignore = "real rubric clarification in a disposable repository"]
 fn mobile_clarification_flow() -> Result<()> {
-    run_flow(false, true)
+    run_flow(false, true, false)
 }
-fn run_flow(ask: bool, clarify: bool) -> Result<()> {
+#[test]
+fn manual_pause_receipt_only() -> Result<()> {
+    run_flow(false, false, true)
+}
+fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
     use std::cell::{Cell, RefCell};
     let tmp = tempfile::Builder::new().prefix("wu-mobile-").tempdir()?;
     let repo = tmp.path().join("repo");
@@ -193,11 +197,27 @@ fn run_flow(ask: bool, clarify: bool) -> Result<()> {
             .is_err()
         );
         let mut next = offer();
+        if pause_only {
+            assert_eq!(history(&state,None)?[0]["phase"],"pending");
+            let mut other=b.clone();
+            other.grant=id()?;
+            other.resend(&state, |_| panic!("different grant"))?;
+            b.resend(&state,|_|Ok(json!({"ok":false})))?;
+            assert_eq!(history(&state,None)?[0]["phase"],"pending");
+        }
         b.resend(&state, send)?;
         let pause = phases.borrow().last().unwrap().clone();
         assert_eq!(pause["phase"], "paused");
         next.sequence = pause["sequence"].as_i64().unwrap();
         assert_eq!(pause["execution"], execution);
+        if pause_only {
+            assert_eq!(pause["dispatch"],request);
+            assert!(next.sequence>0);
+            b.resend(&state, |_|panic!("duplicate receipt"))?;
+            assert_eq!(history(&state,None)?[0]["phase"],"paused");
+            assert_eq!(phases.borrow().len(),1);
+            return Ok(());
+        }
         b.execute_with(&state, next, || true, send, || Ok(()), query)?;
     } else {
         b.execute_with(&state, offer(), || true, send, || Ok(()), query)?;

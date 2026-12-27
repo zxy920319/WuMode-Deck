@@ -1,6 +1,7 @@
 //! Project actionable facts from already authorized Workspace sources. Nothing
 //! in this module reviews a PR, acknowledges a ticket, retries a job or sends
 //! notifications. Seen and deferred are private local display preferences.
+pub mod handoff;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
@@ -14,7 +15,8 @@ fn hash(data: Value) -> String {
 fn db(dir: &Path) -> crate::Result<rusqlite::Connection> {
     let c = crate::store::control(dir)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_decision_flags(
-        token TEXT PRIMARY KEY, seen INTEGER NOT NULL, later INTEGER NOT NULL, updated INTEGER NOT NULL)")?;
+        token TEXT PRIMARY KEY, seen INTEGER NOT NULL, later INTEGER NOT NULL, updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_handoffs(token TEXT,action TEXT,updated INTEGER NOT NULL, PRIMARY KEY(token,action))")?;
     Ok(c)
 }
 pub fn update(dir: &Path, token: &str, action: &str, now: u64) -> crate::Result<Value> {
@@ -111,6 +113,9 @@ fn consider(source: &str, r: &Value, now: u64) -> Option<Decision> {
             ..simple(0, reason, "board", json!([r["time"], r["waitingFor"]]))
         });
     }
+    if r["state"] == "running" {
+        return handoff::candidate(r,now);
+    }
     if text(r, "request").is_empty()
         || r["pendingReceipt"] == true
         || matches!(
@@ -182,7 +187,7 @@ fn project(source: &str, data: &Value, now: u64) -> Vec<Value> {
         ]));
         let group = groups.entry(key).or_insert_with(|| {
             json!({
-                "rank":d.rank,"reason":d.reason,"route":d.route,"source":source,
+                "rank":d.rank,"preview":handoff::preview(d.reason),"reason":d.reason,"route":d.route,"source":source,
                 "expiry":d.expiry,"targets":{}
             })
         });
@@ -272,6 +277,7 @@ pub fn attach(dir: &Path, source: &str, data: &mut Value, now: u64) -> crate::Re
     if !rows.is_empty() {
         use rusqlite::OptionalExtension;
         let c = db(dir)?;
+        handoff::hide_expected(&c, &mut rows)?;
         let mut stmt =
             c.prepare("SELECT seen,later FROM workspace_decision_flags WHERE token=?1")?;
         for row in &mut rows {

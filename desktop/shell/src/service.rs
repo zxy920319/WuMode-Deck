@@ -195,6 +195,8 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
             .unwrap()
             > 0
     );
+    let handoff = serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":"decision_handoff","mode":"copy","source":"sessions","token":"a".repeat(64),"confirm":true}});
+    assert_eq!(local_frame(&d,handoff.to_string().as_bytes()).code,"denied");
     assert!(request("workspace_sessions", epoch)["workspace"].is_null());
     d.job.lock().unwrap().paused = true;
     assert!(update(epoch, "decision_restore").workspace.is_none());
@@ -202,6 +204,7 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
     d.job.lock().unwrap().paused = false;
     let fresh = request("restart", epoch)["epoch"].as_u64().unwrap();
     assert!(update(epoch, "decision_restore").workspace.is_none());
+    assert!(local_frame(&d,handoff.to_string().as_bytes()).workspace.is_none());
     let flags = update(fresh, "decision_restore").workspace.unwrap();
     assert_eq!(flags["later"], 0);
     assert_eq!(flags["seen"], true);

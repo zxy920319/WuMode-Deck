@@ -150,3 +150,30 @@ describe("Workspace decisions", () => {
     v.unmount();
   });
 });
+
+it("revalidates before copying and never issues a control",async()=>{
+ const preview="请先汇报当前阻塞、已试方法和结果，说明下一步需要我决定什么。";
+ const row={...session,preview,targets:[{...session.targets[0],ticket:"t"}]};
+ const v=mount(DecisionPanel,{props:{data:{sessions:{decisions:[row,row]}}}});
+ expect(v.findAll(".handoff")).toHaveLength(1);
+ const writeText=vi.fn();
+ Object.defineProperty(navigator,"clipboard",{value:{writeText},configurable:true});
+ try {
+ expect(call).not.toHaveBeenCalled();
+ const copy=v.get(".handoff button");
+ call.mockRejectedValueOnce(Error("offline"));
+ await copy.trigger("click"); await flushPromises();
+ expect(writeText).not.toHaveBeenCalled();
+ call.mockResolvedValueOnce(JSON.stringify({sent:false,preview}));
+ await Promise.all([copy.trigger("click"),copy.trigger("click")]);await flushPromises();
+ expect(writeText).toHaveBeenCalledTimes(1);
+ expect(v.text()).toContain("未发送");
+ call.mockResolvedValueOnce("board");
+ await v.findAll(".handoff button")[2].trigger("click"); await flushPromises();
+ expect(v.text()).toContain("仅在 Hub 确认");
+ call.mockResolvedValueOnce(JSON.stringify({sent:false,expected:true,preview}));
+ await v.findAll(".handoff button")[1].trigger("click");await flushPromises();
+ expect(v.find(".handoff").exists()).toBe(false);
+ expect(call.mock.calls.every(([op])=>op==="decision_open")).toBe(true);
+ }finally{Reflect.deleteProperty(navigator,"clipboard");v.unmount()}
+});
