@@ -123,23 +123,37 @@ fn invoke(thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
 }
 
 fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
+    let out = run_pinned(home, thread, cwd, args, b"")?;
+    parse_reply(out)
+}
+
+fn run_pinned(
+    home: &Path,
+    thread: &str,
+    cwd: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<super::process::Output> {
     let image = crate::names::cli_image(home);
     let mut pins = Pins::default();
     pins.file(&image, CLIENT_SHA256).map_err(|_| "client")?;
     pins.dir(cwd).map_err(|_| "directory")?;
     let mut env = environment(home).map_err(|_| "client")?;
     env.insert("CODEX_THREAD_ID".into(), thread.into());
-    let out = Run {
+    Run {
         image: &image,
         cwd,
         env,
         args,
-        input: b"",
+        input,
         single_process: false,
         timeout: Duration::from_secs(45),
     }
     .execute(|_| Ok(()), || true)
-    .map_err(|_| "unavailable")?;
+    .map_err(|_| "unavailable")
+}
+
+fn parse_reply(out: super::process::Output) -> Result<Value> {
     if out.code != 0
         && let Some(reason) = out.hub_error
     {
@@ -163,6 +177,51 @@ fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Val
 
 pub fn thread() -> Result<String> {
     crate::model_settings::assistant::id().map_err(|_| "client")
+}
+
+// Use only the independently authorized CLI slot matching the local delegation.
+// Never fall back to a checkout, a different device, or a broader audience.
+pub(crate) fn context_preview(t: crate::delegation::Target, budget: usize) -> Result<Vec<u8>> {
+    use super::proposal::uuid;
+    let thread = thread()?;
+    let find = || {
+        list(&thread)?
+            .into_iter()
+            .find(|row| {
+                row.device_id == uuid(t.device)
+                    && row.workspace_id == uuid(t.workspace)
+                    && row.project_id == uuid(t.project)
+                    && !row.access_pending
+                    && row.business_access
+            })
+            .ok_or("restricted")
+    };
+    let row = find()?;
+    let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+    let home = profile().map_err(|_| "client")?;
+    let input=serde_json::to_vec(&serde_json::json!({"ticket_id":uuid(t.ticket),"mode":"preview",
+        "purpose":"recovery","format":"json","audience":"self","memory":"off","include_shared":false,
+        "budget_units":budget})).map_err(|_|"invalid")?;
+    let out = run_pinned(
+        &home,
+        &thread,
+        tmp.path(),
+        &row.args("compile-context"),
+        &input,
+    )?;
+    match out.code {
+        0 | 7 if out.diagnostics == 0 && out.stdout.len() <= 2 << 20 => {
+            if !find()?.same(&row) {
+                return Err("changed");
+            }
+            Ok(out.stdout)
+        }
+        3 => Err("restricted"),
+        4 => Err("changed"),
+        5 => Err("budget"),
+        6 => Err("offline"),
+        _ => Err("unsupported"),
+    }
 }
 
 // An empty route array alone never proves that the workspace has no projects.

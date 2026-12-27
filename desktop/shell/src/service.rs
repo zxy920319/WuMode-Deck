@@ -47,6 +47,25 @@ pub(super) fn listen(d: Arc<Desktop>) {
     });
 }
 pub(super) fn local_frame(d: &Desktop, frame: &[u8]) -> Reply {
+    let query = {
+        let j = d.job.lock().unwrap();
+        j.service
+            .context_query(frame)
+            .filter(|_| !j.paused && !j.quitting)
+    };
+    if let Some((cursor, remote)) = query {
+        let result = wumode_core::coordinator::context_view::read(&d.dir, cursor, remote);
+        let mut j = d.job.lock().unwrap();
+        let mut reply = call(&mut j, br#"{"action":"capabilities"}"#);
+        if j.service.context_query(frame) != query || j.paused || j.quitting {
+            reply.code = "stale_endpoint"
+        } else if let Ok(value) = result {
+            reply.workspace = Some(value)
+        } else {
+            reply.code = "unavailable"
+        }
+        return reply;
+    }
     let probe = {
         let mut j = d.job.lock().unwrap();
         j.service.access_query(frame).and_then(|target| {

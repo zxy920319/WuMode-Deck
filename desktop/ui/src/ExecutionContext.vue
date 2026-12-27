@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { invoke } from "@tauri-apps/api/core";
+import { ref, watch, onBeforeUnmount } from "vue";
+import { tr, language } from "./messages";
+
+const props = defineProps<{
+  cursor: number[];
+  phase: string;
+  pending: number;
+  labels: Record<string, string>;
+}>();
+interface Context {
+  payload: {
+    local: {
+      state: string;
+      phase: string;
+      last_at: number;
+      pending: number[];
+      epoch: number;
+      execution: string;
+      result_recorded: boolean;
+      checkout?: string;
+    };
+    remote: {
+      status: string;
+      state?: string;
+      revision?: number;
+      conflicts?: number;
+      missing?: number;
+      omitted?: number;
+    };
+    checked_at: number;
+  };
+}
+const view = ref<Context["payload"]>();
+const busy = ref(false),
+  failed = ref(false),
+  open = ref(false);
+const local: Record<string, string> = {
+  superseded: "同一工作目录已有更新的执行，请核对新记录。",
+  uncertain: "执行已停止或结果待核，请勿重发。",
+  historical: "仅为历史记录，原执行许可已失效或状态过期。",
+  pending: "先核对未送达回执，不要重复执行。",
+  observed: "本机记录已核对。",
+};
+const hub: Record<string, string> = {
+  unknown: "未读取 Hub，远端时效未知。",
+  complete: "已取得受限预览。",
+  partial: "预览不完整，请核对缺失项。",
+  changed: "远端版本与本机记录不同，请重新核对。",
+  recheck: "读取期间本机记录已变化，旧预览已丢弃。",
+  offline: "Hub 暂不可用，远端时效未知。",
+  restricted: "当前设备无对应的项目读取权限。",
+  unsupported: "当前 CLI 不支持交接预览。",
+  client: "请核对本机 CLI 版本。",
+  budget: "必需内容超出限额，已停止生成预览。",
+};
+const states: Record<string, string> = {
+  in_progress: "进行中",
+  blocked: "已阻塞",
+  backlog: "待规划",
+  todo: "待办",
+  done: "已完成",
+  cancelled: "已取消",
+};
+let generation = 0;
+function reset() {
+  generation++;
+  view.value = undefined;
+  busy.value = false;
+  failed.value = false;
+}
+async function load(remote = false) {
+  if (busy.value) return;
+  reset();
+  busy.value = true;
+  const seq = generation;
+  try {
+    const reply = await invoke<Context>("task_context", {
+      cursor: props.cursor,
+      remote,
+    });
+    if (seq === generation) view.value = reply.payload;
+  } catch {
+    if (seq === generation) failed.value = true;
+  } finally {
+    if (seq === generation) busy.value = false;
+  }
+}
+function toggle() {
+  open.value = !open.value;
+  if (open.value) void load();
+  else reset();
+}
+watch(
+  () => [props.cursor.join("-"), props.phase, props.pending].join("/"),
+  () => {
+    reset();
+    if (open.value) void load();
+  },
+);
+onBeforeUnmount(reset);
+</script>
+<template>
+  <div class="execution-context">
+    <button class="wu-link" :aria-expanded="open" @click="toggle">
+      {{ tr("核对本机执行记录") }}
+    </button>
+    <div v-if="open" role="status">
+      <p v-if="busy">{{ tr("正在核对执行记录…") }}</p>
+      <p v-else-if="failed">{{ tr("无法验证记录，请刷新任务列表。") }}</p>
+      <template v-else-if="view">
+        <p>
+          {{
+            tr(
+              "本机 · 第 {0} 代 · {1} · {2}",
+              view.local.epoch,
+              tr(labels[view.local.phase] || "状态待核实"),
+              new Date(view.local.last_at * 1000).toLocaleString(language()),
+            )
+          }}
+        </p>
+        <p>{{ tr(local[view.local.state]) }}</p>
+        <p v-if="view.local.pending.length">
+          {{ tr("待补报序号 {0}", view.local.pending.join(", ")) }}
+        </p>
+        <p v-if="view.local.result_recorded">
+          {{ tr("已记录结果，验收需单独核对。") }}
+        </p>
+        <p>
+          Hub ·
+          {{ tr(hub[view.remote.status] || "无法验证预览，远端时效未知。") }}
+        </p>
+        <p v-if="view.remote.state">
+          {{
+            tr(
+              "版本 {0} · {1} · 缺失 {2} · 冲突 {3} · 省略 {4}",
+              view.remote.revision,
+              tr(states[view.remote.state]),
+              view.remote.missing,
+              view.remote.conflicts,
+              view.remote.omitted,
+            )
+          }}
+        </p>
+        <button
+          v-if="['pending', 'observed'].includes(view.local.state)"
+          class="wu-link"
+          @click="load(true)"
+        >
+          {{ tr("只读核对 Hub 进展") }}
+        </button>
+      </template>
+      <button v-if="!busy" class="wu-link" @click="load()">
+        {{ tr("重读本机记录") }}
+      </button>
+    </div>
+  </div>
+</template>
+<style scoped>
+.execution-context {
+  overflow-wrap: anywhere;
+}
+.execution-context button + button {
+  margin-inline-start: 12px;
+}
+.execution-context p {
+  margin-block: 5px;
+}
+</style>

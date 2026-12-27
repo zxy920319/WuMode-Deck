@@ -1,5 +1,15 @@
 # Desktop 与按次调用的 Client
 
+## 核对受托执行记录
+
+在任务历史点「核对本机执行记录」。默认只读受托账本，不访问项目目录或外部会话。已失效的租约、同一工作目录的旧执行和来源不一致的结果只作历史提示。回执待补报时，请先对账。刷新不会运行工具、补写 ACK 或恢复工作树。
+
+无窗口服务先用 `{"action":"start"}` 取得当前 epoch。向 `--local-service` 发送 `{"action":"task_context","epoch":1}`（用实际 epoch 替换 1），从 `workspace.recent` 选取原样的 16 字节 cursor，作为同一查询的 `cursor` 字段再次发送。界面与服务共用 `payload.local` 和 `payload.remote`。工作树状态表示账本登记，测试未运行和结果未核实分别显示。回执序号仅用于核对。
+
+仅点击「只读核对 Hub 进展」或显式传 `"remote":true` 时尝试按原设备、项目及当前许可读取。CLI 不可用或不匹配时保留本机结果。只接受有来源的结构化预览，正文不进入界面、日志或后续工具。计量使用投影后 JSON 的 Unicode 字符数。超限先舍弃可选事件，必需内容仍超限则停止输出。本功能不记录增量基线。
+
+Windows 下用 `cargo test --locked -p wumode-core --lib context_view` 验证离线、回执丢失、撤权、并发与限额。`python validation/context_preview.py <本机 WuMode-Cli 仓库路径>` 从固定的 CLI 提交生成合成预览，离线验证格式、计量和正文隔离。回退可撤销此功能提交，不涉及账本迁移。
+
 ## 在原 Hub 离线后更换地址
 
 在「连接与同步」中选择项目，打开「更改 Hub 地址」。趁旧地址可用时点「保存 Hub 身份」。换址依赖匹配的 CLI 支持 `hub location`、`hub remember` 和 `hub products`，并要求 Hub 支持身份验证。旧版请先更新整套受信组件。若旧地址已不可用且没有保存过身份，请通过可信入口重新配对。

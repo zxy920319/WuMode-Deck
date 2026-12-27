@@ -38,6 +38,7 @@ const ON: &[&str] = &[
     "workspace_sessions",
     "workspace_hub",
     "workspace_access",
+    "task_context",
     "workspace_pulls",
     "workspace_pulls_shared",
     "decision_seen",
@@ -57,6 +58,23 @@ pub fn last(dir: &std::path::Path) -> crate::Result<Option<Snapshot>> {
     Ok(crate::store::control(dir)?.query_row("SELECT id,started,files,bytes FROM scans WHERE status='complete' AND errors=0 AND offline=0 ORDER BY id DESC LIMIT 1",[],|r|Ok(Snapshot{id:r.get(0)?,started:r.get(1)?,files:r.get(2)?,bytes:r.get(3)?})).optional()?)
 }
 impl Service {
+    pub fn context_query(&self, raw: &[u8]) -> Option<(Option<[u8; 16]>, bool)> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Query {
+            action: String,
+            epoch: u64,
+            cursor: Option<[u8; 16]>,
+            #[serde(default)]
+            remote: bool,
+        }
+        if !self.online || raw.len() > 4096 {
+            return None;
+        }
+        let q: Query = serde_json::from_slice(raw).ok()?;
+        (q.action == "task_context" && q.epoch == self.epoch && (!q.remote || q.cursor.is_some()))
+            .then_some((q.cursor, q.remote))
+    }
     pub fn access_query(&self, raw: &[u8]) -> Option<crate::tools::bridge::workspace::Target> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]

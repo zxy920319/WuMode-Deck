@@ -2484,6 +2484,7 @@ fn main() {
             vault::locate,
             folders,
             proposal::recent_tasks,
+            proposal::task_context,
             proposal::auto_finish,
             proposal::selected_answer,
             pick_scan,

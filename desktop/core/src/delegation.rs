@@ -44,7 +44,7 @@ impl Target {
             ]
             .contains(&[0; 16])
     }
-    fn scope(self) -> [u8; 32] {
+    pub(crate) fn scope(self) -> [u8; 32] {
         let mut h = Sha256::new();
         for v in [self.workspace, self.project, self.device, self.execution] {
             h.update(v)
