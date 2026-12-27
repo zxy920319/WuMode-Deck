@@ -1,3 +1,4 @@
+pub(crate) mod comparison;
 use crate::model_settings::assistant;
 use serde_json::{Value, json};
 use std::{
@@ -131,7 +132,7 @@ fn usage(row: &Value) -> Option<Value> {
     Some(
         json!({"input":input,"output":output,"total":total,"cached":cached,"reasoning":reasoning,
         "groups":groups,"model":model,"partial":u["complete"]!=true,"source":"WI-068",
-        "meter":u["meter"],"start":u["start"],"end":u["end"]}),
+        "evidence":u["evidence"],"meter":u["meter"],"start":u["start"],"end":u["end"]}),
     )
 }
 
@@ -209,7 +210,7 @@ fn attach_local(dir: &Path, source: &mut Value) {
             None
         };
         r["localUsage"] = json!({"source":"WI-068","authorized":true,"exclusive":true,
-          "execution":r["execution"],"request":r["request"],"meter":id,
+          "execution":r["execution"],"request":r["request"],"meter":id,"evidence":comparison::evidence(&snapshot),
           "start":timestamp(&rows[0],"at"),"end":timestamp(&rows[rows.len()-1],"at"),
           "input":input,"output":output,"cached":cached,"reasoning":reasoning,
           "groups":groups,"model":model,"complete":snapshot["complete"]==true && n==rows.len()});
@@ -450,6 +451,10 @@ fn project(input: &Value, hub: bool) -> Value {
         }
         row["usage"] = json!(usage(local));
         row["meterState"] = local["meterState"].clone();
+        if list(row,"tickets").len()>1 {
+            // Keep the session total for WI-107, never allocate it to either ticket.
+            row["meterState"]=json!("shared");
+        }
         row["localState"] = json!(title);
         row["localPhase"] = local["phase"].clone();
         row["blocked"] = local["blocked"].clone();
@@ -656,6 +661,8 @@ mod tests {
         let merged = snapshot(sample.clone(), true);
         assert_eq!(merged["items"][0]["usage"]["total"], 360);
         assert_eq!(merged["items"][0]["source"], "Hub · 本机");
+        assert_eq!(merged["items"][0]["meterState"],"shared");
+        assert_eq!(merged["items"][0]["usage"]["evidence"]["turns"],3);
         assert!(!merged.to_string().contains("本地问题"));
         let mut other = sample.clone();
         other["items"][0]["request"] = json!(DEVICE);

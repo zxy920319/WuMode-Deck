@@ -1,12 +1,12 @@
 mod analysis;
 pub(crate) mod budget;
 mod parse;
-mod repeats;
+pub(crate) mod repeats;
 mod sources;
 mod store;
 mod tracking;
 mod trends;
-mod turns;
+pub(crate) mod turns;
 pub use tracking::Tracking;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -162,6 +162,9 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
     let id = q["session"].as_str().unwrap_or("");
     if !id.is_empty() && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(INVALID.into());
+    }
+    if action == "compare" {
+        return crate::overview::sessions::comparison::query(dir, q);
     }
     if action == "sources" {
         return Ok(sources::availability());
