@@ -51,3 +51,16 @@ it("shows pressure per tool, persists the idle window and drops the stale select
   expect(w.text()).toContain("待安装");
   expect(w.find(".primary").exists()).toBe(false);
 });
+
+it("keeps migration sources out of the selection", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({rows:[],skipped:[],profiles:[
+    {path:"old",bytes:80,kind:"回退备用",reason:"keep"},
+    {path:"other",bytes:null,kind:"无法判断",reason:"unknown"},
+  ]});
+  const w = mount(AppDataReview,{props:{disabled:false,format:String}});
+  await w.get("button").trigger("click");
+  await flushPromises();
+  expect(w.text()).toContain("回退备用");
+  expect(w.text()).toContain("大小未知");
+  expect(w.find("input").exists()).toBe(false);
+});
