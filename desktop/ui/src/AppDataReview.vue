@@ -22,7 +22,8 @@ type Budget = {
   alert: boolean;
 };
 type Profile = { path: string; kind: string; bytes: number | null; reason: string };
-type Preview = { profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
+type Temp = { path: string; status: string; bytes: number | null; delta: number | null };
+type Preview = { temp?: Temp[]; profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
 type Outcome = { done: { bytes: number }[]; failed: Issue[] };
 defineProps<{ disabled: boolean; format: (bytes: number) => string }>();
 const emit = defineEmits<{ refreshed: [] }>();
@@ -101,6 +102,15 @@ async function run(clean: boolean) {
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="result" role="status">{{ tr(' 完成 {0} 项 · 核实回收 {1} · 未完成 {2} 项 ', result.done.length, displayMessage(format(result.done.reduce((s, r) => s + r.bytes, 0))), result.failed.length) }}</p>
     <template v-if="scan && !pending">
+      <details v-if="scan.temp?.length">
+        <summary>{{ tr('Agent 临时目录') }} · {{ scan.temp.length }}</summary>
+        <p>{{ tr('与上次盘点比较逻辑大小。外部目录只显示变化，不据此判断归属或清理。') }}</p>
+        <p v-for="dir in scan.temp" :key="dir.path">
+          <b>{{ tr(dir.status) }}</b> · {{ dir.bytes == null ? tr('大小未知') : format(dir.bytes) }}
+          · {{ dir.delta == null ? tr('暂无对照') : (dir.delta < 0 ? '−' : '+') + format(Math.abs(dir.delta)) }}
+          <small>{{ dir.path }}</small>
+        </p>
+      </details>
       <details v-if="scan.profiles?.length">
         <summary>{{ tr('迁移资料与测试实例') }} · {{ scan.profiles.length }}</summary>
         <p>{{ tr('只可勾选下方已核验的测试浏览器目录，其他实例保留。') }}</p>

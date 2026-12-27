@@ -202,7 +202,7 @@ pub(crate) fn codebuddy_turn(
         selection[0],
         selection[1],
     ];
-    let temp = tempfile::tempdir()?;
+    let temp = super::TurnTemp::new()?;
     let env = command_env(temp.path(), &id, &node)?;
     let out = Run {
         single_process: false,
