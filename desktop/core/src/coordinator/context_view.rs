@@ -9,6 +9,7 @@ use rusqlite::OpenFlags;
 use serde_json::{Value, json};
 
 const BUDGET: usize = 32_000;
+pub mod handoff;
 
 fn reader(dir: &Path) -> Result<Ledger> {
     Ok(Ledger(Connection::open_with_flags(
@@ -108,6 +109,8 @@ fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     };
     let delivery = delivery(db, id)?;
     let local = json!({
+        "adapters":handoff::profiles(target.device),
+        "handoff":handoff::receipt(db,id)?,
         "delivery":delivery,"pointer":{"project_id":uuid(target.project),"ticket_id":uuid(target.ticket)},
         "source":"desktop","project":uuid(target.project),"ticket":uuid(target.ticket),
         "execution":uuid(id),"request":uuid(k.request),"snapshot":uuid(k.snapshot),"epoch":k.lease,

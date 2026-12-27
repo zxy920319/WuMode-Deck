@@ -1,7 +1,7 @@
 use super::*;
 use crate::delegation::{Capability, Desktop, Grant};
 
-fn target() -> Target {
+pub(super) fn target() -> Target {
     Target {
         workspace: [1; 16],
         project: [2; 16],
@@ -15,10 +15,17 @@ fn target() -> Target {
 }
 
 fn setup(dir: &Path, t: Target) -> Result<(Ledger, Desktop, Request)> {
+    setup_tool(dir, t, Capability::CodexFilterChange)
+}
+pub(super) fn setup_tool(
+    dir: &Path,
+    t: Target,
+    cap: Capability,
+) -> Result<(Ledger, Desktop, Request)> {
     let mut desk = Desktop::open(dir, t)?;
     let issued = std::time::UNIX_EPOCH.elapsed()?.as_secs() as i64;
     let grant = Grant {
-        offer: desk.offer(Capability::CodexFilterChange)?,
+        offer: desk.offer(cap)?,
         epoch: 1,
         lease: t.execution,
         issued,
