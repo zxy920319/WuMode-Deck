@@ -1,4 +1,5 @@
 import { position, sample, type Pack, type Anchors, type Point } from './pack.ts'
+import { frameIndex, type Frames } from './media.ts'
 type Ctx = CanvasRenderingContext2D
 const TAU = Math.PI * 2
 const rand = (i: number) => {
@@ -105,7 +106,7 @@ function dragon(c: Ctx, color: string, t: number) {
   draw('M 62 8 Q 83 21 112 8 M 61 2 Q 85 -11 92 -31 M -3 33 Q -31 74 -85 61', '', ivory, 1.2)
 }
 
-export function paint(ctx: Ctx, pack: Pack, a: Anchors, time: number, scale = 1) {
+export function paint(ctx: Ctx, pack: Pack, a: Anchors, time: number, scale = 1, frames?: Frames) {
   const c = ctx
   c.save()
   c.lineCap = 'round'
@@ -120,7 +121,19 @@ export function paint(ctx: Ctx, pack: Pack, a: Anchors, time: number, scale = 1)
       r = frame.size * scale
     c.save()
     c.globalAlpha = opacity
-    if (shape === 'ring') {
+    if (shape === 'image' && frames) {
+      const bitmap = frames.bitmaps[frameIndex(frames, time - layer.start)]
+      const fit = (2 * r) / Math.max(bitmap.width, bitmap.height)
+      c.translate(p.x, p.y)
+      c.rotate(angle)
+      c.drawImage(
+        bitmap,
+        (-bitmap.width * fit) / 2,
+        (-bitmap.height * fit) / 2,
+        bitmap.width * fit,
+        bitmap.height * fit,
+      )
+    } else if (shape === 'ring') {
       c.strokeStyle = color
       c.lineWidth = 1.6
       c.beginPath()

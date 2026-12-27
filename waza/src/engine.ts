@@ -1,11 +1,13 @@
 import { parsePack, type Anchors, type Pack } from './pack.ts'
 import { paint } from './render.ts'
+import type { Playback } from './media.ts'
 
 /** One transparent surface, one active performance. Host owns layout and input. */
 export class WazaEngine {
   private ctx: CanvasRenderingContext2D
   private audio?: AudioContext
-  private nodes = new Set<OscillatorNode>()
+  private nodes = new Set<AudioScheduledSourceNode>()
+  private media?: Playback
   private frame: number | null = null
   private base = 0
   private clock = 0
@@ -30,10 +32,11 @@ export class WazaEngine {
   get currentTime() {
     return this.time
   }
-  load(json: string) {
-    const pack = parsePack(json)
+  load(json: string, media?: Playback) {
+    const pack = parsePack(json, !!media?.frames)
     this.stop()
     this.pack = pack
+    this.media = media
   }
   setAnchors(anchors: Anchors) {
     this.anchors = anchors
@@ -48,7 +51,7 @@ export class WazaEngine {
   }
   render() {
     this.clear()
-    paint(this.ctx, this.pack, this.anchors, this.time, this.scale)
+    paint(this.ctx, this.pack, this.anchors, this.time, this.scale, this.media?.frames)
   }
   private silence() {
     for (const node of this.nodes) {
@@ -63,6 +66,26 @@ export class WazaEngine {
     try {
       const ac = (this.audio ??= new AudioContext())
       if (ac.state === 'suspended') void ac.resume().catch(() => this.silence())
+      if (this.media?.audio) {
+        const { audio, offset } = this.media
+        const elapsed = Math.max(0, this.time - offset) / 1000
+        if (elapsed >= audio.duration) return
+        const node = ac.createBufferSource(),
+          gain = ac.createGain()
+        node.buffer = audio
+        node.playbackRate.value = this.speed
+        gain.gain.value = this.volume
+        node.connect(gain).connect(ac.destination)
+        this.nodes.add(node)
+        node.onended = () => {
+          node.disconnect()
+          this.nodes.delete(node)
+        }
+        const now = ac.currentTime
+        node.start(now + Math.max(0, offset - this.time) / 1000 / this.speed, elapsed)
+        node.stop(now + (this.duration - this.time) / 1000 / this.speed)
+        return
+      }
       for (const cue of this.pack.sounds) {
         if (cue.at < this.time) continue
         const start = ac.currentTime + (cue.at - this.time) / 1000 / this.speed
