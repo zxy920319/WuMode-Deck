@@ -255,7 +255,9 @@ mod tests {
     #[test]
     #[ignore = "child only"]
     fn background_fixture() {
-        if let Ok(expected) = crate::names::env_var("WUMODE_FIXTURE_REOPEN", "WITCHUP_FIXTURE_REOPEN") {
+        if let Ok(expected) =
+            crate::names::env_var("WUMODE_FIXTURE_REOPEN", "WITCHUP_FIXTURE_REOPEN")
+        {
             let dir = std::env::current_dir().unwrap();
             assert!(
                 dir.file_name()

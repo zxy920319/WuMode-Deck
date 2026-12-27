@@ -93,9 +93,7 @@ pub async fn quick_docker(
         }
         let mut results = vec![];
         let confirm = |msg: &str| {
-            valid()
-                && cleanup::confirm_action(&window, msg, "确认本机 Docker 操作")
-                && valid()
+            valid() && cleanup::confirm_action(&window, msg, "确认本机 Docker 操作") && valid()
         };
         if let Some(n) = days {
             let outcome = view
@@ -153,11 +151,7 @@ pub async fn docker_action(
                 let status = view
                     .protect(&d.dir, index, locked, |message| {
                         valid()
-                            && cleanup::confirm_action(
-                                &window,
-                                message,
-                                "Docker 保护",
-                            )
+                            && cleanup::confirm_action(&window, message, "Docker 保护")
                             && valid()
                     })
                     .map_err(|_| ())?;
@@ -209,11 +203,11 @@ pub(super) fn read_snapshot(
 
     let s = &d.docker;
     let _lock = s.operation.try_lock().map_err(|_| ())?;
-    let valid = || s.valid(&d, &window, id);
+    let valid = || s.valid(d, window, id);
     if !valid()
         || (prompt
             && !cleanup::confirm_action(
-                &window,
+                window,
                 "仅本次通过已核验的 Docker 工具读取本机容器、镜像、卷与容量？不连接远端，不读取个人配置，不清理资源。",
                 "读取本机 Docker",
             ))

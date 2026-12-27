@@ -386,7 +386,7 @@ fn unique_assets_hold_and_reassess() {
     assert_eq!(new_alerts(&state).unwrap(), 1);
     assert_eq!(new_alerts(&state).unwrap(), 0);
     let token = item["token"].as_str().unwrap().to_string();
-    hold(&state, &[token.clone()]).unwrap();
+    hold(&state, std::slice::from_ref(&token)).unwrap();
     assert_eq!(scan()["items"][0]["held"], true);
     fs::write(tree.join("new.blend"), "unique").unwrap();
     assert!(current(&state, &token).is_err());
@@ -584,13 +584,37 @@ fn scoped_assessment_and_two_roots_never_widen_deletion() {
     git(&p.repo, &["merge", "--ff-only", "models"]);
     age(&tree);
     age(&p.repo.join(".git/worktrees"));
-    patrol::run_scoped(&state, &p, tmp.path(), false, None, &[], true, || true).unwrap();
+    patrol::run_scoped(
+        &state,
+        &p,
+        tmp.path(),
+        patrol::PatrolOptions {
+            execute: false,
+            pin: None,
+            roots: &[],
+            assess: true,
+        },
+        || true,
+    )
+    .unwrap();
     let items = patrol::review::panel(&state).unwrap();
     assert_eq!(items["items"][0]["eligible"], true, "{items}");
     assert!(tree.exists());
     assert!(patrol::history(&state).unwrap().is_empty());
     let roots = [tree.canonicalize().unwrap()];
-    patrol::run_scoped(&state, &p, &p.repo, true, None, &roots, true, || true).unwrap();
+    patrol::run_scoped(
+        &state,
+        &p,
+        &p.repo,
+        patrol::PatrolOptions {
+            execute: true,
+            pin: None,
+            roots: &roots,
+            assess: true,
+        },
+        || true,
+    )
+    .unwrap();
     let items = patrol::review::panel(&state).unwrap();
     assert!(
         items["items"][0]["reason"]
@@ -627,7 +651,19 @@ fn missing_origin_head_uses_unique_tracking_pair() {
     assert_eq!(policy.target, "main");
     fs::write(tree.join(".gitignore"), "textures/\n").unwrap();
     age(&tree);
-    patrol::run_scoped(&state, &policy, tmp.path(), false, None, &[], true, || true).unwrap();
+    patrol::run_scoped(
+        &state,
+        &policy,
+        tmp.path(),
+        patrol::PatrolOptions {
+            execute: false,
+            pin: None,
+            roots: &[],
+            assess: true,
+        },
+        || true,
+    )
+    .unwrap();
     let item = patrol::review::panel(&state).unwrap();
     assert!(
         item["items"][0]["merge"]
@@ -1909,7 +1945,19 @@ fn separate_checkout_requires_explicit_selection_and_preserves_branch() {
     let scan = || {
         age(&path);
         age(&p.repo.join(".git/worktrees"));
-        patrol::run_scoped(&state, &p, &p.repo, true, None, &roots, true, || true).unwrap();
+        patrol::run_scoped(
+            &state,
+            &p,
+            &p.repo,
+            patrol::PatrolOptions {
+                execute: true,
+                pin: None,
+                roots: &roots,
+                assess: true,
+            },
+            || true,
+        )
+        .unwrap();
         panel(&state).unwrap()["items"][0].clone()
     };
     let unmerged = scan();

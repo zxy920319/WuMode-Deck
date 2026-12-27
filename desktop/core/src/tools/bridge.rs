@@ -12,8 +12,14 @@ use std::time::Duration;
 // Approval of the Desktop RPC transport alone does not grant management access.
 pub const CLIENT_SHA256: &str = CLIENT_PINS.0;
 pub(super) const CLIENT_PINS: (&str, &str) = match (
-    crate::compat_option_env!("WUMODE_INDEPENDENT_CLIENT_SHA256", "WITCHUP_INDEPENDENT_CLIENT_SHA256"),
-    crate::compat_option_env!("WUMODE_EMBEDDED_SKILL_SHA256", "WITCHUP_EMBEDDED_SKILL_SHA256"),
+    crate::compat_option_env!(
+        "WUMODE_INDEPENDENT_CLIENT_SHA256",
+        "WITCHUP_INDEPENDENT_CLIENT_SHA256"
+    ),
+    crate::compat_option_env!(
+        "WUMODE_EMBEDDED_SKILL_SHA256",
+        "WITCHUP_EMBEDDED_SKILL_SHA256"
+    ),
 ) {
     (None, None) => (
         "b2a08587b88ed36aa22e74534aacb9f5037464717f6a2debf95b4d52e465ba06",
@@ -731,7 +737,10 @@ pub fn assistant_boards() -> Result<Vec<String>> {
     pins.dir(cwd.path())?;
     let mut env = super::process::environment(&home)?;
     // CLI discovery requires a profile namespace. Never borrow an agent session.
-    env.insert("CODEX_THREAD_ID".into(), crate::model_settings::assistant::id()?);
+    env.insert(
+        "CODEX_THREAD_ID".into(),
+        crate::model_settings::assistant::id()?,
+    );
     let run = |args: &[&str], input: &[u8]| -> Result<Value> {
         let result = Run {
             single_process: false,

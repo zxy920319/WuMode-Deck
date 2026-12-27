@@ -68,11 +68,7 @@ fn run(
     }
     let ask = |verb: &str, names: &str| {
         live()
-            && cleanup::confirm_action(
-                w,
-                &format!("{verb}\n{names}"),
-                "确认本机文本操作",
-            )
+            && cleanup::confirm_action(w, &format!("{verb}\n{names}"), "确认本机文本操作")
             && live()
     };
     let dir = &d.dir;
@@ -85,8 +81,11 @@ fn run(
     match a {
         Action::Inspect => {
             *slot = None;
-            let paths = rfd::FileDialog::new().set_parent(w)
-                .set_title(crate::language::text("选择同一目录下的文本文件，最多 12 个"))
+            let paths = rfd::FileDialog::new()
+                .set_parent(w)
+                .set_title(crate::language::text(
+                    "选择同一目录下的文本文件，最多 12 个",
+                ))
                 .pick_files()
                 .ok_or("cancelled")?;
             let (session, draft) = edits::Session::inspect(dir, &paths, |n| {

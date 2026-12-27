@@ -86,7 +86,10 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         }) {
             return Ok(103);
         }
-        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref() == Ok("stale") {
+        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")
+            .as_deref()
+            == Ok("stale")
+        {
             "if(document.querySelector('.queue article')?.textContent.includes('无法确认依赖') && document.querySelector('[data-batch-start]')?.disabled)location.hash='batch-result'"
         } else {
             "if(document.querySelector('.queue article')?.textContent.includes('依赖已核对') && document.querySelector('[data-batch-start]')?.disabled===false)location.hash='batch-result'"
@@ -132,7 +135,9 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         );
     }
     if std::env::args_os().any(|a| a == "--desktop-schedule") {
-        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref() != Ok("decline") {
+        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref()
+            != Ok("decline")
+        {
             return Ok(96);
         }
         w.eval("document.querySelector('[data-tasks]')?.click()")?;
@@ -241,7 +246,8 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         return Ok(80);
     }
     // Give the operator a stable frame on each side of the tray transition.
-    let visual = wumode_core::names::env_var_os("WUMODE_VISUAL_SMOKE", "WITCHUP_VISUAL_SMOKE").is_some();
+    let visual =
+        wumode_core::names::env_var_os("WUMODE_VISUAL_SMOKE", "WITCHUP_VISUAL_SMOKE").is_some();
     if visual {
         thread::sleep(Duration::from_secs(3));
     }
@@ -368,8 +374,7 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         return Ok(77);
     }
     if app.tray_by_id("wumode").is_none()
-        || wumode_core::page(&state.dir, first.id, "", 0)?.len()
-            != (if vault_mode { 2 } else { 1 })
+        || wumode_core::page(&state.dir, first.id, "", 0)?.len() != (if vault_mode { 2 } else { 1 })
     {
         return Ok(78);
     }
@@ -850,12 +855,14 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         // A visible, focusable control and a renderer round trip after snapshot().
         // Measuring process creation or an HWND alone would count a frozen window.
         if !until(|| {
-            let _ = w.eval(r#"requestAnimationFrame(() => {
+            let _ = w.eval(
+                r#"requestAnimationFrame(() => {
                 const button = document.querySelector('.wu-rail [data-files]');
                 if (!button?.getClientRects().length || document.hidden) return;
                 button.focus();
                 if (document.activeElement === button) location.hash = 'startup-ready';
-            })"#);
+            })"#,
+            );
             w.url().is_ok_and(|s| s.fragment() == Some("startup-ready"))
         }) {
             return Ok(165);
@@ -873,64 +880,99 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         return Ok(0);
     }
     if std::env::args_os().skip(1).eq(["--patrol-smoke"]) {
-        let d=app.state::<Arc<Desktop>>();
-        if d.dir != tmp.path().join("state"){return Ok(164)}
-        let roots=[tmp.path().join("first"),tmp.path().join("second")];
+        let d = app.state::<Arc<Desktop>>();
+        if d.dir != tmp.path().join("state") {
+            return Ok(164);
+        }
+        let roots = [tmp.path().join("first"), tmp.path().join("second")];
         for root in &roots {
             std::fs::create_dir(root)?;
-            std::fs::write(root.join("example.txt"),"baseline")?;
+            std::fs::write(root.join("example.txt"), "baseline")?;
         }
-        let ids=wumode_core::saved::remember_all(&d.dir,&roots)?;
-        use wumode_core::reports::plan::{self,Config,Rule};
-        let cfg=Config{roots:ids.iter().map(|id|Rule{id:*id,threshold:1}).collect(),persistent:true,limit:20,delta:50,..Default::default()};
-        plan::persist(&d.dir,Some(&cfg))?;
+        let ids = wumode_core::saved::remember_all(&d.dir, &roots)?;
+        use wumode_core::reports::plan::{self, Config, Rule};
+        let cfg = Config {
+            roots: ids
+                .iter()
+                .map(|id| Rule {
+                    id: *id,
+                    threshold: 1,
+                })
+                .collect(),
+            persistent: true,
+            limit: 20,
+            delta: 50,
+            ..Default::default()
+        };
+        plan::persist(&d.dir, Some(&cfg))?;
         {
-            let mut j=d.job.lock().unwrap();
-            j.patrol.config=plan::restore(&d.dir)?.ok_or("restore")?;
-            j.sequence+=1;
+            let mut j = d.job.lock().unwrap();
+            j.patrol.config = plan::restore(&d.dir)?.ok_or("restore")?;
+            j.sequence += 1;
         }
-        for n in 1..=2{
+        for n in 1..=2 {
             reports::tick(d.inner());
-            if !until(||d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len()!=n {return Ok(165+n as i32)}
+            if !until(|| d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len() != n {
+                return Ok(165 + n as i32);
+            }
         }
         reports::tick(d.inner());
-        if d.job.lock().unwrap().grant.is_some() || history(&d.dir)?.len()!=2 {return Ok(168)}
+        if d.job.lock().unwrap().grant.is_some() || history(&d.dir)?.len() != 2 {
+            return Ok(168);
+        }
         thread::sleep(Duration::from_secs(1));
-        std::fs::File::create(roots[0].join("growth.bin"))?.set_len(1<<30)?;
+        std::fs::File::create(roots[0].join("growth.bin"))?.set_len(1 << 30)?;
         d.job.lock().unwrap().patrol.fixture(ids[0]);
         reports::tick(d.inner());
-        if !until(||d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len()!=3 {return Ok(169)}
-        if !until(||{
-            let _=w.eval(r#"if((!location.hash || location.hash==='#folders') && !document.querySelector('.patrol-panel') && document.querySelector('[data-folder-scope]')){document.querySelector('[data-folder-scope]').click();location.hash='folders'}else if(location.hash==='#folders' && document.querySelector('.patrol-growth') && document.querySelector('[role=switch][aria-checked=true]')){document.querySelector('.patrol-growth .actions button').click();location.hash='files'}else if(location.hash==='#files' && document.querySelector('.patrol-growth .file')?.textContent.includes('growth.bin')){document.querySelector('[role=switch][aria-checked=true]').click();location.hash='stop'}else if(location.hash==='#stop' && document.querySelector('[role=switch][aria-checked=false]'))location.hash='verified'"#);
-            w.url().is_ok_and(|s|s.fragment()==Some("verified"))
-        }){return Ok(170)}
-        if plan::restore(&d.dir)?.is_some() || history(&d.dir)?.len()!=3{return Ok(171)}
-        return Ok(0)
-    }
-    let reveal=std::env::args_os().skip(1).eq(["--space-reveal"]);
-    if reveal || std::env::args_os().skip(1).eq(["--space-smoke"]) {
-        let desktop=app.state::<Arc<Desktop>>();
-        if !desktop.dir.starts_with(tmp.path()){return Ok(139)}
-        // Pure configuration readback. Neither model is contacted.
-        for (purpose,protocol) in [(model_settings::Use::Explain,"ollama"),(model_settings::Use::Default,"open_ai_compatible")] {
-            let pref=serde_json::from_value(serde_json::json!({"protocol":protocol,"endpoint":"http://127.0.0.1:11434","model":protocol,"timeout_seconds":30,"credential":"anonymous"}))?;
-            model_settings::update(&desktop.dir,purpose,0,Some(pref))?;
+        if !until(|| d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len() != 3 {
+            return Ok(169);
         }
-        let root=tmp.path().join("space");
+        if !until(|| {
+            let _=w.eval(r#"if((!location.hash || location.hash==='#folders') && !document.querySelector('.patrol-panel') && document.querySelector('[data-folder-scope]')){document.querySelector('[data-folder-scope]').click();location.hash='folders'}else if(location.hash==='#folders' && document.querySelector('.patrol-growth') && document.querySelector('[role=switch][aria-checked=true]')){document.querySelector('.patrol-growth .actions button').click();location.hash='files'}else if(location.hash==='#files' && document.querySelector('.patrol-growth .file')?.textContent.includes('growth.bin')){document.querySelector('[role=switch][aria-checked=true]').click();location.hash='stop'}else if(location.hash==='#stop' && document.querySelector('[role=switch][aria-checked=false]'))location.hash='verified'"#);
+            w.url().is_ok_and(|s| s.fragment() == Some("verified"))
+        }) {
+            return Ok(170);
+        }
+        if plan::restore(&d.dir)?.is_some() || history(&d.dir)?.len() != 3 {
+            return Ok(171);
+        }
+        return Ok(0);
+    }
+    let reveal = std::env::args_os().skip(1).eq(["--space-reveal"]);
+    if reveal || std::env::args_os().skip(1).eq(["--space-smoke"]) {
+        let desktop = app.state::<Arc<Desktop>>();
+        if !desktop.dir.starts_with(tmp.path()) {
+            return Ok(139);
+        }
+        // Pure configuration readback. Neither model is contacted.
+        for (purpose, protocol) in [
+            (model_settings::Use::Explain, "ollama"),
+            (model_settings::Use::Default, "open_ai_compatible"),
+        ] {
+            let pref = serde_json::from_value(
+                serde_json::json!({"protocol":protocol,"endpoint":"http://127.0.0.1:11434","model":protocol,"timeout_seconds":30,"credential":"anonymous"}),
+            )?;
+            model_settings::update(&desktop.dir, purpose, 0, Some(pref))?;
+        }
+        let root = tmp.path().join("space");
         std::fs::create_dir_all(root.join("B/sub"))?;
         std::fs::create_dir(root.join("A"))?;
-        for (path,mib) in [("root.bin",10),("A/big.bin",60),("B/sub/mid.bin",30)]{
-            std::fs::File::create(root.join(path))?.set_len(mib<<20)?;
+        for (path, mib) in [("root.bin", 10), ("A/big.bin", 60), ("B/sub/mid.bin", 30)] {
+            std::fs::File::create(root.join(path))?.set_len(mib << 20)?;
         }
-        for (path,data) in [("A/one.gguf","same"),("A/two.gguf","same"),("A/sub/one.gguf","diff")] {
-            let file=root.join(path);
+        for (path, data) in [
+            ("A/one.gguf", "same"),
+            ("A/two.gguf", "same"),
+            ("A/sub/one.gguf", "diff"),
+        ] {
+            let file = root.join(path);
             std::fs::create_dir_all(file.parent().unwrap())?;
-            std::fs::write(file,data)?;
+            std::fs::write(file, data)?;
         }
-        let grant=Grant::local(&root,std::slice::from_ref(&desktop.dir),false)?.quick()?;
-        scan(&desktop.dir,&worker_image()?,&grant,|_|{})?;
-        desktop.job.lock().unwrap().sequence+=1;
-        let script=r#"(()=>{
+        let grant = Grant::local(&root, std::slice::from_ref(&desktop.dir), false)?.quick()?;
+        scan(&desktop.dir, &worker_image()?, &grant, |_| {})?;
+        desktop.job.lock().unwrap().sequence += 1;
+        let script = r#"(()=>{
         const get=s=>document.querySelector(s),row=()=>get('.space [data-index]');
         if(!location.hash&&get('.measures')?.innerText.includes('60.0%')&&row()?.textContent.trim()==='A'){
           location.hash='enter';row().click()
@@ -954,42 +996,62 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
           location.hash='returned'
         }
         })()"#;
-        if !until(||{
-            let _=w.eval(script);
+        if !until(|| {
+            let _ = w.eval(script);
             // Only answer this synthetic window's owned duplicate-check prompt.
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
-            let url=w.url().ok();
-            let phase=url.as_ref().and_then(|u|u.fragment());
-            if matches!(phase, Some("deny"|"verify")) && let Ok(owner)=w.hwnd() {
+            let url = w.url().ok();
+            let phase = url.as_ref().and_then(|u| u.fragment());
+            if matches!(phase, Some("deny" | "verify"))
+                && let Ok(owner) = w.hwnd()
+            {
                 unsafe {
-                    let dialog=GetLastActivePopup(owner.0);
-                    let mut title=[0u16;64];
-                    let n=GetWindowTextW(dialog,title.as_mut_ptr(),64);
-                    if n>0 && GetWindow(dialog,GW_OWNER)==owner.0
-                        && String::from_utf16_lossy(&title[..n as usize])=="确认本次内容查重" {
-                        let answer=if phase==Some("deny"){IDNO}else{IDYES};
-                        PostMessageW(dialog,WM_COMMAND,answer as usize,0);
+                    let dialog = GetLastActivePopup(owner.0);
+                    let mut title = [0u16; 64];
+                    let n = GetWindowTextW(dialog, title.as_mut_ptr(), 64);
+                    if n > 0
+                        && GetWindow(dialog, GW_OWNER) == owner.0
+                        && String::from_utf16_lossy(&title[..n as usize]) == "确认本次内容查重"
+                    {
+                        let answer = if phase == Some("deny") { IDNO } else { IDYES };
+                        PostMessageW(dialog, WM_COMMAND, answer as usize, 0);
                     }
                 }
             }
-            phase==Some("returned")
-        }){return Ok(151)}
+            phase == Some("returned")
+        }) {
+            return Ok(151);
+        }
         // Preserve the regular scan location-stamp regression after quick inventory.
-        let grant=Grant::local(&root,std::slice::from_ref(&desktop.dir),false)?;
-        let run=scan(&desktop.dir,&worker_image()?,&grant,|_|{})?;
-        let item=wumode_core::map_file(&desktop.dir,run.id,r"A\big.bin")?;
-        let expected=std::fs::canonicalize(root.join("A/big.bin"))?;
-        grant.locate(&desktop.dir,run.id,item.entry,|path|{
-            assert_eq!(path,expected);
-            if reveal { vault::reveal(path)?; }
+        let grant = Grant::local(&root, std::slice::from_ref(&desktop.dir), false)?;
+        let run = scan(&desktop.dir, &worker_image()?, &grant, |_| {})?;
+        let item = wumode_core::map_file(&desktop.dir, run.id, r"A\big.bin")?;
+        let expected = std::fs::canonicalize(root.join("A/big.bin"))?;
+        grant.locate(&desktop.dir, run.id, item.entry, |path| {
+            assert_eq!(path, expected);
+            if reveal {
+                vault::reveal(path)?;
+            }
             Ok(())
         })?;
-        if reveal { thread::sleep(Duration::from_secs(60)); }
-        std::fs::rename(root.join("A/big.bin"),root.join("moved"))?;
-        if grant.locate(&desktop.dir,run.id,item.entry,|_|Ok(())).is_ok(){return Ok(152)}
-        std::fs::File::create(root.join("A/big.bin"))?.set_len(60<<20)?;
-        if grant.locate(&desktop.dir,run.id,item.entry,|_|Ok(())).is_ok(){return Ok(153)}
-        return Ok(0)
+        if reveal {
+            thread::sleep(Duration::from_secs(60));
+        }
+        std::fs::rename(root.join("A/big.bin"), root.join("moved"))?;
+        if grant
+            .locate(&desktop.dir, run.id, item.entry, |_| Ok(()))
+            .is_ok()
+        {
+            return Ok(152);
+        }
+        std::fs::File::create(root.join("A/big.bin"))?.set_len(60 << 20)?;
+        if grant
+            .locate(&desktop.dir, run.id, item.entry, |_| Ok(()))
+            .is_ok()
+        {
+            return Ok(153);
+        }
+        return Ok(0);
     }
     if std::env::args_os().skip(1).eq(["--codex-settings-smoke"]) {
         // Exercise real IPC against disposable preferences. No model invocation.
@@ -1070,7 +1132,10 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         }) {
             return Ok(103);
         }
-        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref() == Ok("stale") {
+        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")
+            .as_deref()
+            == Ok("stale")
+        {
             "if(document.querySelector('.queue article')?.textContent.includes('无法确认依赖') && document.querySelector('[data-batch-start]')?.disabled)location.hash='batch-result'"
         } else {
             "if(document.querySelector('.queue article')?.textContent.includes('依赖已核对') && document.querySelector('[data-batch-start]')?.disabled===false)location.hash='batch-result'"
@@ -1116,7 +1181,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         );
     }
     if std::env::args_os().any(|a| a == "--desktop-schedule") {
-        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref() != Ok("decline") {
+        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref()
+            != Ok("decline")
+        {
             return Ok(96);
         }
         w.eval("document.querySelector('[data-tasks]')?.click()")?;
@@ -1558,8 +1625,23 @@ fn proposal_test(w: &tauri::WebviewWindow, d: &Desktop) -> wumode_core::Result<i
     use wumode_core::tools::proposal::Phase;
     let mode = wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")?;
     let expected = match mode.as_str() {
-        "success" if wumode_core::names::env_var_os("WUMODE_TEST_CODEX_BASELINE", "WITCHUP_TEST_CODEX_BASELINE").is_some() => Phase::Applied,
-        "unconfirmed" if wumode_core::names::env_var("WUMODE_TEST_NATIVE_CHECK", "WITCHUP_TEST_NATIVE_CHECK").as_deref() == Ok("dsh") => {
+        "success"
+            if wumode_core::names::env_var_os(
+                "WUMODE_TEST_CODEX_BASELINE",
+                "WITCHUP_TEST_CODEX_BASELINE",
+            )
+            .is_some() =>
+        {
+            Phase::Applied
+        }
+        "unconfirmed"
+            if wumode_core::names::env_var(
+                "WUMODE_TEST_NATIVE_CHECK",
+                "WITCHUP_TEST_NATIVE_CHECK",
+            )
+            .as_deref()
+                == Ok("dsh") =>
+        {
             Phase::Unknown
         }
         "success" => Phase::Proposed,
@@ -1582,7 +1664,13 @@ fn proposal_test(w: &tauri::WebviewWindow, d: &Desktop) -> wumode_core::Result<i
             .as_ref()
             .and_then(|c| c.native_fixture());
         if phase == Phase::Review
-            && native.map(|(t, _)| t) != wumode_core::names::env_var("WUMODE_TEST_NATIVE_CHECK", "WITCHUP_TEST_NATIVE_CHECK").ok().as_deref()
+            && native.map(|(t, _)| t)
+                != wumode_core::names::env_var(
+                    "WUMODE_TEST_NATIVE_CHECK",
+                    "WITCHUP_TEST_NATIVE_CHECK",
+                )
+                .ok()
+                .as_deref()
         {
             return Ok(87);
         }

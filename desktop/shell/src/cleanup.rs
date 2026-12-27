@@ -1,11 +1,11 @@
 #[path = "batch.rs"]
 pub mod batch;
-#[path = "checkout_removal.rs"]
-pub mod removal;
 #[path = "cleanup_space.rs"]
 mod cleanup_space;
-use cleanup_space::{Outcome, Space};
+#[path = "checkout_removal.rs"]
+pub mod removal;
 use super::*;
+use cleanup_space::{Outcome, Space};
 use wumode_core::cleanup::{self as api, Candidate, Preview};
 #[derive(Default)]
 pub struct Session {
@@ -86,7 +86,8 @@ pub async fn quick_inventory(
             if let Some(mut preview) = s.preview.take() {
                 let from = preview.rows.len();
                 report.page = Some(preview.next_temp(&d.dir, live).map_err(|_| ())?);
-                report.files = Some(List { free_delta: None,
+                report.files = Some(List {
+                    free_delta: None,
                     number,
                     rows: preview.rows[from..].to_vec(),
                 });
@@ -109,11 +110,7 @@ pub(super) fn check(w: &tauri::WebviewWindow, d: &Desktop) -> bool {
         return false;
     }
     let j = d.job.lock().unwrap();
-    !j.quitting
-        && !j.paused
-        && !j.draining()
-        && j.grant.is_none()
-        && !j.delegated()
+    !j.quitting && !j.paused && !j.draining() && j.grant.is_none() && !j.delegated()
 }
 fn image() -> Result<Image, String> {
     worker_image().map_err(|_| "unverified worker".to_owned())
@@ -121,21 +118,21 @@ fn image() -> Result<Image, String> {
 fn confirm_deletion(window: &tauri::WebviewWindow, message: &str) -> bool {
     confirm_action(window, message, "确认永久清除 · 无法撤销")
 }
-pub(super) fn confirm_action(
-    window: &tauri::WebviewWindow,
-    message: &str,
-    title: &str,
-) -> bool {
+pub(super) fn confirm_action(window: &tauri::WebviewWindow, message: &str, title: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let original = message;
     let message = crate::language::text(original);
-    let title: Vec<_> = crate::language::text(title).encode_utf16().chain([0]).collect();
+    let title: Vec<_> = crate::language::text(title)
+        .encode_utf16()
+        .chain([0])
+        .collect();
     // Keep No focused. Refuse ambiguous, truncated or bidirectional labels.
-    if [original, message.as_str()].iter().any(|message| message.encode_utf16().count() > 1800
-        || message
-            .chars()
-            .any(|c| matches!(c,'\0'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')))
-    {
+    if [original, message.as_str()].iter().any(|message| {
+        message.encode_utf16().count() > 1800
+            || message
+                .chars()
+                .any(|c| matches!(c,'\0'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    }) {
         return false;
     }
     let Ok(owner) = window.hwnd() else {
@@ -152,7 +149,8 @@ pub(super) fn confirm_action(
     }
 }
 fn confirm(window: &tauri::WebviewWindow, message: String) -> bool {
-    rfd::MessageDialog::new().set_parent(window)
+    rfd::MessageDialog::new()
+        .set_parent(window)
         .set_title(crate::language::text("核对本机文件操作"))
         .set_description(crate::language::text(message))
         .set_buttons(rfd::MessageButtons::OkCancel)
@@ -190,7 +188,8 @@ pub async fn cleanup_probe(
     if !check(&window, &d) {
         return Err("busy".into());
     }
-    let Some(f) = rfd::AsyncFileDialog::new().set_parent(&window)
+    let Some(f) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title(crate::language::text("选择原扫描根目录核对隔离位置"))
         .pick_folder()
         .await
@@ -232,7 +231,8 @@ pub async fn cleanup_pick(
     let path = if title.is_empty() {
         PathBuf::new()
     } else {
-        let Some(f) = rfd::AsyncFileDialog::new().set_parent(&window)
+        let Some(f) = rfd::AsyncFileDialog::new()
+            .set_parent(&window)
             .set_title(crate::language::text(title))
             .pick_folder()
             .await
@@ -328,7 +328,8 @@ pub async fn file_preference(
     if !check(&window, &d) {
         return Err(());
     }
-    let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window)
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title(crate::language::text("选择原扫描根目录以核对文件身份"))
         .pick_folder()
         .await
@@ -374,7 +375,7 @@ fn file_summary(preview: &Preview, rows: &[&Candidate]) -> String {
 type FileProgress = Option<tauri::ipc::Channel<(usize, usize)>>;
 fn file_progress(progress: &FileProgress, done: usize, total: usize) {
     if let Some(channel) = progress
-        && (done % 10 == 0 || done == total)
+        && (done.is_multiple_of(10) || done == total)
     {
         let _ = channel.send((done, total));
     }
@@ -454,7 +455,8 @@ pub async fn completed_estimate(
     if !check(&window, &d) {
         return Err("busy".into());
     }
-    let Some(root) = rfd::AsyncFileDialog::new().set_parent(&window)
+    let Some(root) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title(crate::language::text("选择已完工的单个 Git 工作树根目录"))
         .pick_folder()
         .await
@@ -493,7 +495,8 @@ fn inspect_checkout(
     if !live() {
         return Err("busy".to_owned());
     }
-    let Some(root) = rfd::FileDialog::new().set_parent(window)
+    let Some(root) = rfd::FileDialog::new()
+        .set_parent(window)
         .set_title(crate::language::text("选择已完工的工作树"))
         .pick_folder()
     else {
@@ -502,8 +505,11 @@ fn inspect_checkout(
     if !live() {
         return Ok(None);
     }
-    let Some(main) = rfd::FileDialog::new().set_parent(window)
-        .set_title(crate::language::text("选择对应主仓库，检查主仓库时请重复选择"))
+    let Some(main) = rfd::FileDialog::new()
+        .set_parent(window)
+        .set_title(crate::language::text(
+            "选择对应主仓库，检查主仓库时请重复选择",
+        ))
         .pick_folder()
     else {
         return Ok(None);
@@ -519,10 +525,7 @@ fn inspect_checkout(
         root.display(),
         main.display()
     );
-    if !live()
-        || !confirm_action(window, &question, "工作树状态 · 只读")
-        || !live()
-    {
+    if !live() || !confirm_action(window, &question, "工作树状态 · 只读") || !live() {
         return Ok(None);
     }
     let tree = Selection::finished(&root, true).map_err(|_| "scope")?;
@@ -772,7 +775,8 @@ fn tree_action(
     let (root, main) = if let Some(paths) = pair {
         paths
     } else {
-        let Some(root) = rfd::FileDialog::new().set_parent(&window)
+        let Some(root) = rfd::FileDialog::new()
+            .set_parent(&window)
             .set_title(crate::language::text(if restore {
                 "选择暂存目录，若中断后仍在原位则选择原目录"
             } else {
@@ -785,7 +789,11 @@ fn tree_action(
         if !live() {
             return Ok(None);
         }
-        let Some(main) = rfd::FileDialog::new().set_parent(&window).set_title(crate::language::text("选择主仓库")).pick_folder() else {
+        let Some(main) = rfd::FileDialog::new()
+            .set_parent(&window)
+            .set_title(crate::language::text("选择主仓库"))
+            .pick_folder()
+        else {
             return Ok(None);
         };
         (root, main)
@@ -870,7 +878,8 @@ pub async fn weight_action(
     if !check(&window, &d) {
         return Err(());
     }
-    let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window)
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title(crate::language::text("选择原内容扫描的独立模型目录"))
         .pick_folder()
         .await
@@ -915,18 +924,35 @@ pub async fn space_preview(
     folder: bool,
 ) -> Result<Option<List>, &'static str> {
     let d = state.inner().clone();
-    if !check(&window, &d) || path.is_empty() { return Err("busy"); }
-    let Some(root) = rfd::AsyncFileDialog::new().set_parent(&window)
-        .set_title(crate::language::text("选择原内容扫描的根目录，核对所选项目"))
-        .pick_folder().await else { return Ok(None); };
+    if !check(&window, &d) || path.is_empty() {
+        return Err("busy");
+    }
+    let Some(root) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title(crate::language::text(
+            "选择原内容扫描的根目录，核对所选项目",
+        ))
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = d.cleanup.try_lock().map_err(|_| "busy")?;
-        if !check(&window, &d) { return Err("busy"); }
+        if !check(&window, &d) {
+            return Err("busy");
+        }
         let preview = Preview::inspect_scope(&d.dir, root.path(), id, Some((&path, folder)))
             .map_err(|_| "scope")?;
         session.number += 1;
-        let list = List { free_delta: None, number: session.number, rows: preview.rows.clone() };
+        let list = List {
+            free_delta: None,
+            number: session.number,
+            rows: preview.rows.clone(),
+        };
         session.preview = Some(preview);
         Ok(Some(list))
-    }).await.map_err(|_| "scope")?
+    })
+    .await
+    .map_err(|_| "scope")?
 }

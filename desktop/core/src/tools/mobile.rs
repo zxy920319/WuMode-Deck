@@ -88,13 +88,13 @@ fn turn(
 }
 
 mod delivery;
+pub(crate) mod expectations;
 pub(crate) mod handoff;
 pub(crate) mod history;
 mod instances;
-pub(crate) mod recap;
-pub(crate) mod expectations;
-mod transfer;
 mod project_merge;
+pub(crate) mod recap;
+mod transfer;
 const CODEX_LIMIT: &str = "Codex 额度已耗尽，请在额度恢复后继续原任务。";
 #[cfg(test)]
 mod tests;
@@ -138,7 +138,10 @@ fn legacy_agent() -> String {
 }
 impl Binding {
     pub(crate) fn matches_repository(&self, id: u64, directory: &Path) -> bool {
-        self.github == id && directory.canonicalize().is_ok_and(|p| self.repo.canonicalize().ok() == Some(p))
+        self.github == id
+            && directory
+                .canonicalize()
+                .is_ok_and(|p| self.repo.canonicalize().ok() == Some(p))
     }
     pub(crate) fn approved(&self) -> &str {
         self.authorization
@@ -241,11 +244,18 @@ fn client(thread: &str, args: &[&str], body: Value) -> Result<Value> {
 }
 /// Only preview the CLI's known migration. Do not execute user-supplied scripts.
 pub(crate) fn cursor_preview() -> Option<(String, bool)> {
-    let v = client(&id().ok()?, &["hook", "repair-cursor", "--plan"], Value::Null).ok()?;
+    let v = client(
+        &id().ok()?,
+        &["hook", "repair-cursor", "--plan"],
+        Value::Null,
+    )
+    .ok()?;
     let plan = v["plan"].as_str()?;
-    (v["mode"] == "--plan" && v["target"] == "hooks.sessionStart" &&
-        plan.len() == 64 && plan.bytes().all(|c| c.is_ascii_hexdigit()))
-        .then_some((plan.to_owned(), v["changed"].as_bool()?))
+    (v["mode"] == "--plan"
+        && v["target"] == "hooks.sessionStart"
+        && plan.len() == 64
+        && plan.bytes().all(|c| c.is_ascii_hexdigit()))
+    .then_some((plan.to_owned(), v["changed"].as_bool()?))
 }
 
 fn access(thread: &str, origin: &str) -> Result<Vec<Value>> {
@@ -392,16 +402,32 @@ impl Offer {
         Ok(&self.agent)
     }
     fn check(&self, b: &Binding, v: &Value, exec: Option<&str>) -> Result<()> {
-        Self::check_target(b, v, &self.ticket, &self.snapshot, exec, self.transfer.as_ref().map(|_| self.version))
+        Self::check_target(
+            b,
+            v,
+            &self.ticket,
+            &self.snapshot,
+            exec,
+            self.transfer.as_ref().map(|_| self.version),
+        )
     }
-    fn check_target(b: &Binding, v: &Value, ticket: &str, snapshot: &str, exec: Option<&str>, transfer_version: Option<i64>) -> Result<()> {
+    fn check_target(
+        b: &Binding,
+        v: &Value,
+        ticket: &str,
+        snapshot: &str,
+        exec: Option<&str>,
+        transfer_version: Option<i64>,
+    ) -> Result<()> {
         let c = &v["context"];
         let t = &c["ticket"];
         let assigned = if let Some(e) = exec {
             v["execution_id"] == e && v["state"] == "in_progress" && v["assigned_to_caller"] == true
         } else if let Some(version) = transfer_version {
-            v["state"] == "in_progress" && v["assigned_to_caller"] != true
-                && v["execution_id"].is_null() && v["row_version"] == version
+            v["state"] == "in_progress"
+                && v["assigned_to_caller"] != true
+                && v["execution_id"].is_null()
+                && v["row_version"] == version
         } else {
             v["state"] == "todo"
         };
@@ -682,9 +708,11 @@ impl Binding {
             let Some(sequence) = status["sequence"].as_i64() else {
                 continue;
             };
-            if status["phase"] == "reserved" && sequence == 0
+            if status["phase"] == "reserved"
+                && sequence == 0
                 && status["execution"].as_str().is_some_and(uuid)
-                && info["execution"].is_null() && info["transfer_version"].is_i64()
+                && info["execution"].is_null()
+                && info["transfer_version"].is_i64()
                 && info["tree"].is_object()
             {
                 // The CLI start committed, but its context reply was lost.
@@ -843,7 +871,12 @@ impl Binding {
         }
         let db = crate::store::control(dir)?;
         let resuming = o.sequence > 0;
-        if o.transfer.is_some() && (resuming || o.reply.is_some() || o.permit_project_merge || o.token_budget.unwrap_or_default()>0) {
+        if o.transfer.is_some()
+            && (resuming
+                || o.reply.is_some()
+                || o.permit_project_merge
+                || o.token_budget.unwrap_or_default() > 0)
+        {
             return Err("invalid transfer".into());
         }
         let agent = o.agent()?;
@@ -869,7 +902,9 @@ impl Binding {
             }
         } else if o.delivery {
             info["mergePermission"] = crate::model_settings::assistant::merge_permission(
-                dir, self, o.permit_project_merge,
+                dir,
+                self,
+                o.permit_project_merge,
             )?;
         }
         info["binding"] = serde_json::to_value(self)?;
@@ -1127,7 +1162,8 @@ impl Binding {
                 info["checkout"] = json!(tree.path());
                 info["tree"] = tree.checkpoint();
                 if o.transfer.is_some() {
-                    info["transfer_version"] = json!(o.version.checked_add(2).ok_or("invalid version")?);
+                    info["transfer_version"] =
+                        json!(o.version.checked_add(2).ok_or("invalid version")?);
                     info["pairing"] = claimed["local_pairing"].clone();
                     info["hub_session"] = claimed["session_id"].clone();
                 }
@@ -1183,7 +1219,7 @@ impl Binding {
                 Ok(())
             };
             let mut park = |info: &mut Value, phase: &str, mut data: Value| -> Result<()> {
-                if matches!(phase,"needs_input"|"paused") {
+                if matches!(phase, "needs_input" | "paused") {
                     transfer::attach(&tree, &active, &mut data);
                 }
                 if phase == "waiting" {
@@ -1232,13 +1268,17 @@ impl Binding {
                 let url = field(&packet, "url")?;
                 info["summary"] = if packet["conditional"] == true {
                     stage.set("待审核和检查，通过后按项目策略合并");
-                    json!(format!("已创建 {url}，受保护目标分支审核和检查通过后可自动合并。"))
+                    json!(format!(
+                        "已创建 {url}，受保护目标分支审核和检查通过后可自动合并。"
+                    ))
                 } else if info["mergePermission"]["draftOnly"] == true {
                     stage.set("仅创建草稿 PR");
                     json!(format!("仅创建草稿 {url}，请自行处理合并和关票。"))
                 } else {
                     stage.set("待人工审核与合并");
-                    json!(format!("已创建草稿 {url}，请在 GitHub 审核并合并，电脑将核验关票。"))
+                    json!(format!(
+                        "已创建草稿 {url}，请在 GitHub 审核并合并，电脑将核验关票。"
+                    ))
                 };
                 info["packet"] = packet;
                 db.execute(
@@ -1561,8 +1601,10 @@ impl Binding {
         {
             let _ = change("report", &v, json!({"execution_id":e,"summary":fail}));
         }
-        if result.is_err() && !pending {
-            let detail = result.as_ref().unwrap_err().to_string();
+        if let Err(error) = &result
+            && !pending
+        {
+            let detail = error.to_string();
             let reason = match detail.as_str() {
                 "ticket changed"
                 | "stale"
@@ -1610,9 +1652,11 @@ impl Binding {
         );
         receipt["result"] = json!({"summary":info["packet"]["summary"].as_str().or(info["summary"].as_str()).unwrap_or(""),
            "changes":changes.chars().take(900).collect::<String>(),"commit":info["packet"]["head"],"pr":info["packet"]["url"],"stage":stage.get()});
-        if matches!(phase,"paused" | "retryable") && execution.is_some()
+        if matches!(phase, "paused" | "retryable")
+            && execution.is_some()
             && info["publishHead"].is_null()
-            && let Ok(tree) = TaskTree::reopen_mobile(dir, &self.repo, &info["tree"], &active) {
+            && let Ok(tree) = TaskTree::reopen_mobile(dir, &self.repo, &info["tree"], &active)
+        {
             transfer::attach(&tree, &active, &mut receipt);
         }
         info["sequence"] = receipt["sequence"].clone();
@@ -1626,9 +1670,15 @@ impl Binding {
             "UPDATE mobile_runs SET phase=?,result=?,pid=NULL,birth=NULL WHERE request=?",
             rusqlite::params![local, history::seal(request, &info)?, request],
         )?;
-        if let Ok(ack) = send(receipt) && ack["ok"] == true {
+        if let Ok(ack) = send(receipt)
+            && ack["ok"] == true
+        {
             info["unsent"] = Value::Null;
-            let next = if o.transfer.is_some() && ack["declined"] == true { "failed" } else { local };
+            let next = if o.transfer.is_some() && ack["declined"] == true {
+                "failed"
+            } else {
+                local
+            };
             db.execute(
                 "UPDATE mobile_runs SET result=?,phase=? WHERE request=? AND phase=?",
                 rusqlite::params![history::seal(request, &info)?, next, request, local],

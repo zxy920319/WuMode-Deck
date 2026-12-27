@@ -453,9 +453,9 @@ fn project(input: &Value, hub: bool) -> Value {
         }
         row["usage"] = json!(usage(local));
         row["meterState"] = local["meterState"].clone();
-        if list(row,"tickets").len()>1 {
+        if list(row, "tickets").len() > 1 {
             // Keep the session total for WI-107, never allocate it to either ticket.
-            row["meterState"]=json!("shared");
+            row["meterState"] = json!("shared");
         }
         row["localState"] = json!(title);
         row["localPhase"] = local["phase"].clone();
@@ -469,10 +469,12 @@ fn project(input: &Value, hub: bool) -> Value {
         row["reason"] = json!(reason);
         row["priority"] = json!(priority);
     }
-    items.sort_by_key(|row| (
-        row["priority"].as_u64().unwrap_or(2).min(2),
-        std::cmp::Reverse(row["contact"].as_i64().unwrap_or(0)),
-    ));
+    items.sort_by_key(|row| {
+        (
+            row["priority"].as_u64().unwrap_or(2).min(2),
+            std::cmp::Reverse(row["contact"].as_i64().unwrap_or(0)),
+        )
+    });
     let mut events = items
         .iter()
         .filter(|row| row["time"].as_i64().is_some_and(|t| t > 0))
@@ -672,8 +674,8 @@ mod tests {
         let merged = snapshot(sample.clone(), true);
         assert_eq!(merged["items"][0]["usage"]["total"], 360);
         assert_eq!(merged["items"][0]["source"], "Hub · 本机");
-        assert_eq!(merged["items"][0]["meterState"],"shared");
-        assert_eq!(merged["items"][0]["usage"]["evidence"]["turns"],3);
+        assert_eq!(merged["items"][0]["meterState"], "shared");
+        assert_eq!(merged["items"][0]["usage"]["evidence"]["turns"], 3);
         assert!(!merged.to_string().contains("本地问题"));
         let mut other = sample.clone();
         other["items"][0]["request"] = json!(DEVICE);

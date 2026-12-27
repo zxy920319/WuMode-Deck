@@ -388,10 +388,9 @@ impl<'a> TreeHold<'a> {
         direct: bool,
     ) -> Result<Self> {
         let path = &selected.root;
-        let nested =
-            direct
-                && (path.parent() == Some(repo.root.join(".wumode/worktrees").as_path())
-                    || path.parent() == Some(repo.root.join(".witchup/worktrees").as_path()));
+        let nested = direct
+            && (path.parent() == Some(repo.root.join(".wumode/worktrees").as_path())
+                || path.parent() == Some(repo.root.join(".witchup/worktrees").as_path()));
         let parked = crate::names::parked_path(path);
         let legacy_parked = {
             let mut held = path.as_os_str().to_os_string();
@@ -481,8 +480,8 @@ impl<'a> TreeHold<'a> {
                     || evidence.is_none()
                     || path.parent()
                         != Some(repo.root.join(".wumode").join("worktrees").as_path())
-                    && path.parent()
-                        != Some(repo.root.join(".witchup").join("worktrees").as_path())))
+                        && path.parent()
+                            != Some(repo.root.join(".witchup").join("worktrees").as_path())))
             || path == &repo.root
             || repo.root.starts_with(path)
             || (!nested && path.starts_with(&repo.root))

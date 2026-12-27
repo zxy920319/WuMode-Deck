@@ -305,7 +305,13 @@ mod tests {
         let (active, _, _rx) = l.sync_host(lease.clone()).unwrap();
         l.host_event(probe, Ok(Point::default()));
         assert!(l.timeline(g, 0, 0).unwrap().hub.is_empty());
-        l.host_event(active, Ok(Point { at: 5, ..Point::default() }));
+        l.host_event(
+            active,
+            Ok(Point {
+                at: 5,
+                ..Point::default()
+            }),
+        );
         assert!(l.timeline(g, 0, 0).unwrap().latest.is_some());
         let mut rotated = lease.clone();
         rotated.as_mut().unwrap().1.password = "new".into();

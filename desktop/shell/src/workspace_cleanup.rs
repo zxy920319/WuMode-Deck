@@ -88,10 +88,9 @@ fn request(d: &Desktop, req: Request) -> R<Value> {
             if let Ok(pin) = saved::authorize(dir, choice.id, false, |root| {
                 path = Path::new(root).canonicalize().ok();
                 path.is_some()
-            }) {
-                if let Some(p) = path {
-                    roots.push((p, pin));
-                }
+            }) && let Some(p) = path
+            {
+                roots.push((p, pin));
             }
         }
         let in_scope = |p: &str| {
@@ -279,7 +278,7 @@ mod tests {
             }
         }
         let grant = saved::remember(&state, &repo)?;
-        review::workspace::scan(&state, &[repo.clone()], false, || true)?;
+        review::workspace::scan(&state, std::slice::from_ref(&repo), false, || true)?;
         review::protect(&state, &[label(&repo.join("hold"))])?;
         let d = Desktop::local(state.clone());
         let items = call(&d, json!({"action":"list"}));

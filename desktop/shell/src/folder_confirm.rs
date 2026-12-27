@@ -46,7 +46,7 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
     words.push(10);
     words.extend(wide("Microsoft YaHei UI"));
     let mut item = |class: u16, id: i32, rect: [u16; 4], flags: u32, text: &str| {
-        if words.len() % 2 != 0 {
+        if !words.len().is_multiple_of(2) {
             words.push(0)
         }
         let style = WS_CHILD | WS_VISIBLE | flags;
@@ -61,7 +61,13 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
         100,
         [10, 9, 306, 25],
         0,
-        &if count == 0 { detail.to_owned() } else { crate::language::text("{count} 个目录 · {detail}").replacen("{count}", &count.to_string(), 1).replacen("{detail}", &crate::language::text(detail), 1) },
+        &if count == 0 {
+            detail.to_owned()
+        } else {
+            crate::language::text("{count} 个目录 · {detail}")
+                .replacen("{count}", &count.to_string(), 1)
+                .replacen("{detail}", &crate::language::text(detail), 1)
+        },
     );
     item(
         0x80,
@@ -90,7 +96,9 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
     );
     words.push(0);
     words
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
         .collect()
 }
@@ -145,11 +153,18 @@ pub(super) fn confirm_once(
     for p in excluded {
         names.push(crate::language::text("不扫描 {}").replacen("{}", &path(p)?, 1));
     }
-    let detail = format!("仅扫描一次 · 1 个目录，排除 {} 个子目录。不会保存到常用目录。", excluded.len());
+    let detail = format!(
+        "仅扫描一次 · 1 个目录，排除 {} 个子目录。不会保存到常用目录。",
+        excluded.len()
+    );
     display(window, lines(&names)?, template(0, false, &detail))
 }
 
-fn display(window: &tauri::WebviewWindow, text: Vec<u16>, template: Vec<u32>) -> Result<bool, String> {
+fn display(
+    window: &tauri::WebviewWindow,
+    text: Vec<u16>,
+    template: Vec<u32>,
+) -> Result<bool, String> {
     let owner = window.hwnd().map_err(|_| "请重新打开主窗口")?;
     let response = unsafe {
         DialogBoxIndirectParamW(

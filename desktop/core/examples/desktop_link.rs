@@ -64,7 +64,10 @@ fn main() -> Result<()> {
             }
             return execute(
                 &dir,
-                serde_json::from_str(&wumode_core::names::env_var("WUMODE_LINK_TEST_TARGET", "WITCHUP_LINK_TEST_TARGET")?)?,
+                serde_json::from_str(&wumode_core::names::env_var(
+                    "WUMODE_LINK_TEST_TARGET",
+                    "WITCHUP_LINK_TEST_TARGET",
+                )?)?,
             );
         }
         _ => return Err("test mode required".into()),

@@ -10,7 +10,9 @@ use wumode_core::{
 
 #[test]
 fn repeated_one_shot_queries_follow_monitor_consent() {
-    if let Ok(server) = wumode_core::names::env_var("WUMODE_SUMMARY_FIXTURE_PID", "WITCHUP_SUMMARY_FIXTURE_PID") {
+    if let Ok(server) =
+        wumode_core::names::env_var("WUMODE_SUMMARY_FIXTURE_PID", "WITCHUP_SUMMARY_FIXTURE_PID")
+    {
         std::process::exit(summary::run(server.parse().unwrap()));
     }
     let local = Arc::new(Mutex::new(Local::default()));
@@ -23,10 +25,7 @@ fn repeated_one_shot_queries_follow_monitor_consent() {
                 "repeated_one_shot_queries_follow_monitor_consent",
                 "--nocapture",
             ])
-            .env(
-                "WUMODE_SUMMARY_FIXTURE_PID",
-                std::process::id().to_string(),
-            )
+            .env("WUMODE_SUMMARY_FIXTURE_PID", std::process::id().to_string())
             .output()
             .unwrap();
         let text = String::from_utf8(result.stdout).unwrap();

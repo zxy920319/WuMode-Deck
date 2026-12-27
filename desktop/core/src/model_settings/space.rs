@@ -293,13 +293,23 @@ pub fn explain(
     active: impl Fn() -> bool,
     review: impl FnOnce(&str) -> bool,
 ) -> Result<Record, &'static str> {
-    explain_selected(dir, scan, path, folder, choice, None, active, review)
+    explain_selected(
+        dir,
+        Item { scan, path, folder },
+        choice,
+        None,
+        active,
+        review,
+    )
+}
+pub struct Item<'a> {
+    pub scan: i64,
+    pub path: &'a str,
+    pub folder: bool,
 }
 pub fn explain_selected(
     dir: &Path,
-    scan: i64,
-    path: &str,
-    folder: bool,
+    Item { scan, path, folder }: Item<'_>,
     choice: &str,
     resource: Option<serde_json::Value>,
     active: impl Fn() -> bool,

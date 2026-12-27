@@ -218,7 +218,7 @@ pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
                         Some(("agents", &parent[..end], "工具目录"))
                     }
                     "target" | "dist" | ".next" | ".nuxt" | ".turbo"
-                        if path.len() > 0 && projects.contains(path) =>
+                        if !path.is_empty() && projects.contains(path) =>
                     {
                         Some(("cache", &parent[..end], "构建产物"))
                     }
@@ -363,7 +363,10 @@ pub fn contents(
                 "GGUF"
             } else if lower.ends_with(".safetensors") || category.starts_with("model") {
                 "模型"
-            } else if lower.ends_with(".json") && lower.contains("workflow") && !lower.contains(r"\.github\workflows\") {
+            } else if lower.ends_with(".json")
+                && lower.contains("workflow")
+                && !lower.contains(r"\.github\workflows\")
+            {
                 "工作流候选"
             } else if category == "temporary" {
                 "临时文件候选"
@@ -484,7 +487,10 @@ fn classification_uses_real_scan_and_ignores_nested_dependencies() -> Result<()>
     );
     assert!(!list.iter().any(|(path, _, _)| path.contains("private.txt")));
     assert!(!list.iter().any(|(path, _, _)| path.contains("skip.txt")));
-    assert!(list.iter().any(|(path, _, kind)| path.ends_with("Workflows\\test.json") && kind != "工作流候选"));
+    assert!(
+        list.iter()
+            .any(|(path, _, kind)| path.ends_with("Workflows\\test.json") && kind != "工作流候选")
+    );
     assert_eq!(
         std::fs::canonicalize(&project.path)?,
         std::fs::canonicalize(&base)?

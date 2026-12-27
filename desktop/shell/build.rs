@@ -45,7 +45,10 @@ fn main() {
         );
     }
     let mft = pin("WUMODE_MFT_IMAGE_SHA256").or_else(|| pin("WITCHUP_MFT_IMAGE_SHA256"));
-    assert!(mft.is_none() || cert.is_some(),"MFT requires signed worker policy");
+    assert!(
+        mft.is_none() || cert.is_some(),
+        "MFT requires signed worker policy"
+    );
     let hash = build.or_else(|| {
         fs::read(&path)
             .ok()

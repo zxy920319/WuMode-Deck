@@ -99,17 +99,14 @@ fn inspect(
     }
     let mut candidates = desktop.candidates.try_lock().map_err(|_| ())?;
     let confirm = |message: &str| {
-        visible()
-            && cleanup::confirm_action(&window, message, "本机工具检查")
-            && visible()
+        visible() && cleanup::confirm_action(&window, message, "本机工具检查") && visible()
     };
     let name = tool.name();
     let finding = if tool == Tool::Codebuddy {
         // This route has no pinned package, so candidate selection and
         // recheck do not apply; every action only probes the fixed command.
-        if !confirm(&format!(
-            "检查本机 CodeBuddy 命令行与无头开关？不会启动对话或读取登录信息。"
-        )) {
+        if !confirm("检查本机 CodeBuddy 命令行与无头开关？不会启动对话或读取登录信息。")
+        {
             return Ok(None);
         }
         let ready = wumode_core::tools::harness::codebuddy_available().unwrap_or(false);
@@ -140,7 +137,8 @@ fn inspect(
         describe(tool, package.as_ref())
     } else {
         if matches!(action, Action::Select) {
-            let Some(path) = rfd::FileDialog::new().set_parent(&window)
+            let Some(path) = rfd::FileDialog::new()
+                .set_parent(&window)
                 .set_title(crate::language::text(format!("选择 {name} 候选程序")))
                 .add_filter("本地程序", &["exe", "cmd", "bat"])
                 .pick_file()
@@ -254,8 +252,11 @@ pub async fn selected_capacity(
         if !visible() {
             return Err(());
         }
-        let Some(paths) = rfd::FileDialog::new().set_parent(&window)
-            .set_title(crate::language::text("选择本机目录，仅查询所在盘容量，不扫描内容"))
+        let Some(paths) = rfd::FileDialog::new()
+            .set_parent(&window)
+            .set_title(crate::language::text(
+                "选择本机目录，仅查询所在盘容量，不扫描内容",
+            ))
             .pick_folders()
         else {
             return Ok(None);

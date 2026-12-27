@@ -75,13 +75,19 @@ fn payload(p: &Preference, prompt: String) -> Option<(url::Url, String)> {
         }
     }
     let path = match (p.protocol, url.path().trim_end_matches('/')) {
-        (Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy, _) => "",
+        (
+            Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy,
+            _,
+        ) => "",
         (Protocol::Ollama, "" | "/api") => "/api/chat",
         (Protocol::OpenAiCompatible, "" | "/v1") => "/v1/chat/completions",
         _ => return None,
     };
     url.set_path(path);
-    if matches!(p.protocol, Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy) {
+    if matches!(
+        p.protocol,
+        Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy
+    ) {
         return Some((url, prompt));
     }
     let mut body =
@@ -188,16 +194,22 @@ pub(super) fn reviewed(
 ) -> Result<Assessment, &'static str> {
     use crate::tools::harness;
     let _activity = super::Activity::begin(Use::Explain);
-    reviewed_with(dir, generation, subject, resolve, active, review, |protocol, body, valid| {
-        match protocol {
+    reviewed_with(
+        dir,
+        generation,
+        subject,
+        resolve,
+        active,
+        review,
+        |protocol, body, valid| match protocol {
             Protocol::Codex => harness::codex_json(body, valid),
             Protocol::Dsh => harness::dsh_json(body, valid),
             Protocol::Agy => harness::agy_json(body, valid),
             Protocol::Grok => harness::grok_json(body, valid),
             Protocol::Codebuddy => harness::codebuddy_json(body, valid),
             _ => Err("invalid native route".into()),
-        }
-    })
+        },
+    )
 }
 
 fn reviewed_with(
@@ -290,16 +302,16 @@ fn reviewed_with(
         Protocol::Agy => format!(
             "使用本机 Antigravity 登录和 CLI 默认模型，将以下{label}摘要发送至 Google。仅本次有效。\n\n{body}"
         ),
-        Protocol::Grok => format!(
-            "使用本机 Grok 登录，将以下{label}摘要发送至 xAI。仅本次有效。\n\n{body}"
-        ),
-        Protocol::Codebuddy => format!(
-            "使用本机 CodeBuddy 登录，将以下{label}摘要发送至腾讯。仅本次有效。\n\n{body}"
-        ),
+        Protocol::Grok => {
+            format!("使用本机 Grok 登录，将以下{label}摘要发送至 xAI。仅本次有效。\n\n{body}")
+        }
+        Protocol::Codebuddy => {
+            format!("使用本机 CodeBuddy 登录，将以下{label}摘要发送至腾讯。仅本次有效。\n\n{body}")
+        }
         _ => format!(
             "{label} · 记录 {generation} · 配置版本 {} · 本次有效 60 秒\nPOST {url}\n凭据：{mode}\n\n{body}\n\n请核实此服务是最终处理方。若存在代理转发或去向不明，请取消。确定仅允许本次发送。",
             saved.revision
-        )
+        ),
     };
     let failure = Cell::new("changed");
     let mut attempt = None;
@@ -321,12 +333,20 @@ fn reviewed_with(
                 if timeout.as_millis() == 0 {
                     return Err("expired".into());
                 }
-                if matches!(p.protocol, Protocol::Codex | Protocol::Dsh | Protocol::Agy | Protocol::Grok | Protocol::Codebuddy) {
-                    attempt = super::calls::Attempt::begin(dir, Use::Explain, |(own, rev), current| {
-                        (source != Source::Home || own == override_revision)
-                            && rev == saved.revision
-                            && serde_json::to_vec(current).is_ok_and(|bytes| bytes == stamp)
-                    });
+                if matches!(
+                    p.protocol,
+                    Protocol::Codex
+                        | Protocol::Dsh
+                        | Protocol::Agy
+                        | Protocol::Grok
+                        | Protocol::Codebuddy
+                ) {
+                    attempt =
+                        super::calls::Attempt::begin(dir, Use::Explain, |(own, rev), current| {
+                            (source != Source::Home || own == override_revision)
+                                && rev == saved.revision
+                                && serde_json::to_vec(current).is_ok_and(|bytes| bytes == stamp)
+                        });
                     let text = invoke(p.protocol, &body, &valid).inspect_err(|error| {
                         failure.set(super::calls::failure(error.to_string().as_str()));
                     })?;

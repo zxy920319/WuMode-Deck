@@ -114,7 +114,7 @@ fn consider(source: &str, r: &Value, now: u64) -> Option<Decision> {
         });
     }
     if r["state"] == "running" {
-        return handoff::candidate(r,now);
+        return handoff::candidate(r, now);
     }
     if text(r, "request").is_empty()
         || r["pendingReceipt"] == true

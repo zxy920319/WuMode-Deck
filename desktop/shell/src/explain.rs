@@ -122,9 +122,8 @@ fn handle(
 ) -> Result<Response, ()> {
     let p = &d.explain;
     let valid = || p.valid(&d, &window, generation);
-    let confirm = |msg: &str| {
-        valid() && cleanup::confirm_action(&window, msg, "本机模型") && valid()
-    };
+    let confirm =
+        |msg: &str| valid() && cleanup::confirm_action(&window, msg, "本机模型") && valid();
     if !valid() {
         return Err(());
     }
@@ -209,7 +208,9 @@ fn handle(
             *slot = Some(Arc::new(conversation));
             Ok(Response::Selected { generation, facts })
         }
-        Request::Ask { question, choice, .. } => {
+        Request::Ask {
+            question, choice, ..
+        } => {
             if question.trim().is_empty()
                 || question.encode_utf16().count() > 600
                 || question
@@ -272,20 +273,36 @@ pub async fn local_analysis_sources(
     tauri::async_runtime::spawn_blocking(move || {
         let generation = d.explain.generation.load(Ordering::Acquire);
         let valid = || d.explain.valid(&d, &window, generation);
-        if !valid() { return Err(()); }
+        if !valid() {
+            return Err(());
+        }
         let Some(config) = settings_for(&d.dir, purpose).map_err(|_| ())? else {
             return Ok(serde_json::Value::Null);
         };
         let models = if refresh {
-            if !cleanup::confirm_action(&window, &format!(
-                "为{}查询 127.0.0.1 端口 {} 的可用模型？不发送统计或问题，不使用登录凭据。",
-                purpose.label(), config.endpoint.port
-            ), "本机模型") || !valid() { return Err(()); }
+            if !cleanup::confirm_action(
+                &window,
+                &format!(
+                    "为{}查询 127.0.0.1 端口 {} 的可用模型？不发送统计或问题，不使用登录凭据。",
+                    purpose.label(),
+                    config.endpoint.port
+                ),
+                "本机模型",
+            ) || !valid()
+            {
+                return Err(());
+            }
             config.alternatives(purpose).map_err(|_| ())?
-        } else { Vec::new() };
-        if !valid() || settings_for(&d.dir, purpose).map_err(|_| ())?.as_ref() != Some(&config) { return Err(()); }
+        } else {
+            Vec::new()
+        };
+        if !valid() || settings_for(&d.dir, purpose).map_err(|_| ())?.as_ref() != Some(&config) {
+            return Err(());
+        }
         Ok(serde_json::json!({"config":Choice::from(config),"models":models}))
-    }).await.map_err(|_| ())?
+    })
+    .await
+    .map_err(|_| ())?
 }
 #[tauri::command]
 pub async fn ticket_review(
@@ -314,11 +331,7 @@ pub async fn ticket_review(
                     choice.as_deref(),
                     |note| {
                         valid()
-                            && cleanup::confirm_action(
-                                &window,
-                                note,
-                                "单次本机工单审核",
-                            )
+                            && cleanup::confirm_action(&window, note, "单次本机工单审核")
                             && valid()
                     },
                     valid,
@@ -326,7 +339,9 @@ pub async fn ticket_review(
                 .map_err(|e| match e.to_string().as_str() {
                     "declined" => "已取消，未发送数据。",
                     "configure local model" => "请先单独设置本机审核模型。",
-                    "model unavailable" | "missing model" => "所选本机模型不可用，请刷新列表后重新选择。",
+                    "model unavailable" | "missing model" => {
+                        "所选本机模型不可用，请刷新列表后重新选择。"
+                    }
                     _ => "未生成可核验报告。请检查输入、模型和历史，已有请求不会重复执行。",
                 })?,
             ]
@@ -376,7 +391,6 @@ pub async fn space_panel(
 }
 #[tauri::command]
 pub async fn explain_space(
-    details: State<'_, Arc<crate::choices::DetailIndex>>,
     index: State<'_, Arc<crate::choices::Index>>,
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -389,7 +403,10 @@ pub async fn explain_space(
     if window.label() != "main" {
         return Err("changed");
     }
-    let details = details.inner().clone();
+    let details = window
+        .state::<Arc<crate::choices::DetailIndex>>()
+        .inner()
+        .clone();
     let catalog = index.inner().clone();
     let generation = d.explain.rotate();
     tauri::async_runtime::spawn_blocking(move || {
@@ -427,7 +444,7 @@ pub async fn explain_space(
         };
         let data=if path.starts_with(':'){Some(resource().ok_or("changed")?)}else{None};
         let valid=||active() && (data.is_none()||resource()==data);
-        model_settings::space::explain_selected(&d.dir, id, &path, folder, &choice, data.clone(),valid, |preview| {
+        model_settings::space::explain_selected(&d.dir, model_settings::space::Item {scan:id,path:&path,folder}, &choice, data.clone(),valid, |preview| {
             rfd::MessageDialog::new().set_parent(&window)
                 .set_title(crate::language::text("核对本次空间地图分析与发送内容"))
                 .set_description(crate::language::text(preview))

@@ -40,10 +40,9 @@ fn marker(
         ".git" if directory => "Git 仓库",
         ".git" => "Git 工作树或子模块",
         ".codex" | ".dsh" | ".claude" | ".gemini" | ".opencode" | ".antigravity" | ".grok"
-        | ".codebuddy"
-        | ".codex-home" | ".dsh-home" | ".hermes" | ".cursor" | ".windsurf" | ".cline" | ".roo"
-        | ".aider" | ".continue" | ".kiro" | ".qwen" | ".trae" | ".kilo" | ".copilot"
-        | ".openclaw"
+        | ".codebuddy" | ".codex-home" | ".dsh-home" | ".hermes" | ".cursor" | ".windsurf"
+        | ".cline" | ".roo" | ".aider" | ".continue" | ".kiro" | ".qwen" | ".trae" | ".kilo"
+        | ".copilot" | ".openclaw"
             if directory =>
         {
             "受保护的工具目录"
@@ -85,7 +84,7 @@ impl AgentUsage {
         }
         let mut list = Entries::open(dir)?;
         while let Some(item) = list.next() {
-            if *budget == 0 || (*budget % 256 == 0 && !live()) {
+            if *budget == 0 || ((*budget).is_multiple_of(256) && !live()) {
                 self.incomplete = true;
                 break;
             }
@@ -452,18 +451,18 @@ pub struct Image {
     pub path: PathBuf,
     pub digest: [u8; 32],
 }
-pub mod skill_roots;
 pub mod cache;
 #[path = "cleanup.rs"]
 pub mod cleanup;
+pub mod duplicates;
 pub mod edits;
 mod journal;
 pub mod mft;
 pub mod observer;
 pub mod projects;
 mod quick;
-pub mod duplicates;
 pub mod saved;
+pub mod skill_roots;
 #[derive(Clone)]
 pub struct Grant {
     root: PathBuf,
@@ -784,7 +783,9 @@ impl Grant {
             if skills {
                 !hash && skill_roots::allowed(path)
             } else {
-                !path.components().any(|c| private(&c.as_os_str().to_string_lossy()))
+                !path
+                    .components()
+                    .any(|c| private(&c.as_os_str().to_string_lossy()))
             }
         };
         if !root.is_absolute() || !permitted(root) {
@@ -1232,10 +1233,6 @@ fn run_scan(
         } else {
             Some(launch()?)
         };
-        let mut idx = inventory(dir)?;
-        // Take the writer slot before reading a baseline. Otherwise a cleanup
-        // commit between the first read and write can cause SQLITE_BUSY_SNAPSHOT.
-        let tx = idx.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut summary = Summary {
             id,
             status: "running".into(),
@@ -1245,7 +1242,15 @@ fn run_scan(
             content_check: grant.hash && !grant.quick,
             ..Default::default()
         };
+        // Report the launch before waiting on a competing inventory writer.
+        // The owner can revoke the grant while the database is busy.
         progress(&summary, worker.as_ref());
+        grant.check()?;
+        let mut idx = inventory(dir)?;
+        // Take the writer slot before reading a baseline. Otherwise a cleanup
+        // commit between the first read and write can cause SQLITE_BUSY_SNAPSHOT.
+        let tx = idx.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        grant.check()?;
         if grant.quick {
             // A partial inventory may seed a directory cache, never a comparison.
             let seed = if grant.journal || grant.mft.is_some() {
@@ -1318,7 +1323,9 @@ fn run_scan(
         // Obtain the writer slot before the last grant check: a revoke may have
         // arrived while the control DB was busy. Roll back instead of publishing.
         let publication = c.unchecked_transaction()?;
-        if grant.collection.is_none(){crate::store::remember_drives(&publication,id,&grant.ranges())?;}
+        if grant.collection.is_none() {
+            crate::store::remember_drives(&publication, id, &grant.ranges())?;
+        }
         publication.execute(
             "INSERT INTO scan_policy(id,policy) VALUES(?,?)",
             [id, if grant.quick { 4 } else { 3 }],

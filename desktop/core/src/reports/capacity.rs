@@ -86,7 +86,7 @@ fn check(
                 free as f64 / G as f64
             ));
         }
-        if limit == 20 && free >= 20 * G && free < 50 * G {
+        if limit == 20 && (20 * G..50 * G).contains(&free) {
             level = 1;
             reasons.push("可用空间低于 50 GiB".to_owned());
         }

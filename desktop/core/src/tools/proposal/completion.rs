@@ -318,10 +318,7 @@ fn validate(p: &Packet, t: Target, ctx: &Value) -> Result<Value> {
                         && [&m.head, &m.result]
                             .iter()
                             .all(|v| v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-                }) =>
-        {
-            ()
-        }
+                }) => {}
         Some("general") if p.merges.is_empty() => (),
         _ => return Err("missing merge or unsupported task".into()),
     }
@@ -335,11 +332,18 @@ fn validate(p: &Packet, t: Target, ctx: &Value) -> Result<Value> {
 // or an operation that can submit evidence on behalf of another session.
 fn exchange(t: Target, op: &str, input: &Value, live: &dyn Fn() -> bool) -> Result<Value> {
     let project = uuid(t.project);
-    if crate::compat_option_env!("WUMODE_EVIDENCE_PROJECT", "WITCHUP_EVIDENCE_PROJECT") != Some(project.as_str()) {
+    if crate::compat_option_env!("WUMODE_EVIDENCE_PROJECT", "WITCHUP_EVIDENCE_PROJECT")
+        != Some(project.as_str())
+    {
         return Err("unbound project".into());
     }
-    let device = crate::compat_option_env!("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE").ok_or("device")?;
-    let pin = crate::compat_option_env!("WUMODE_EVIDENCE_CLIENT_SHA256", "WITCHUP_EVIDENCE_CLIENT_SHA256").ok_or("client pin")?;
+    let device = crate::compat_option_env!("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE")
+        .ok_or("device")?;
+    let pin = crate::compat_option_env!(
+        "WUMODE_EVIDENCE_CLIENT_SHA256",
+        "WITCHUP_EVIDENCE_CLIENT_SHA256"
+    )
+    .ok_or("client pin")?;
     let home = profile()?;
     let image = crate::names::cli_image(&home);
     let mut pins = Pins::default();

@@ -53,15 +53,15 @@ pub(super) fn load(path: &str) -> Option<String> {
         DeleteDC(dc);
         DestroyIcon(icon);
     }
-    if pixels.chunks_exact(4).all(|p| p[3] == 0) {
+    if pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
         return None;
     }
-    for p in pixels.chunks_exact_mut(4) {
+    for p in pixels.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
         let a = p[3] as u16;
-        if a > 0 {
+        if let Some(alpha) = std::num::NonZeroU16::new(a) {
             for x in &mut p[..3] {
-                *x = ((*x as u16 * 255 / a).min(255)) as u8;
+                *x = ((*x as u16 * 255 / alpha).min(255)) as u8;
             }
         }
     }

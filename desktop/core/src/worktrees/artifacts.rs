@@ -246,7 +246,7 @@ fn plans(
     for r in &packages {
         groups.entry(&r.package.family).or_default().push(r);
     }
-    let mut plans = obsolete::duplicates(repo,base,roots,&packages,focus,live)?;
+    let mut plans = obsolete::duplicates(repo, base, roots, &packages, focus, live)?;
     for ((product, _, arch), group) in groups {
         let versions = latest(group.iter().map(|r| r.package.version));
         let reason = format!(
@@ -347,7 +347,7 @@ pub(super) fn remove(
         return Err("登记变化或已暂停".into());
     }
     if plan.row["duplicateProgram"] == true {
-        resources(state,&dir,live)?;
+        resources(state, &dir, live)?;
         obsolete::still_retired(&dir)?;
     }
     let row = &plan.row;

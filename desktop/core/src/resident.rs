@@ -132,25 +132,26 @@ impl Loaded {
         active: impl Fn() -> bool,
         confirm: impl FnOnce(&Resident) -> bool,
     ) -> Result<&'static str> {
-        self.release(endpoint(), dir, index, active, confirm)
+        self.release(endpoint(), &INFERENCE, dir, index, active, confirm)
     }
     fn release(
         &self,
         addr: SocketAddr,
+        gate: &std::sync::RwLock<()>,
         dir: &Path,
         index: usize,
         active: impl Fn() -> bool,
         confirm: impl FnOnce(&Resident) -> bool,
     ) -> Result<&'static str> {
         let row = self.models.get(index).ok_or("no model")?;
-        if INFERENCE.try_write().is_err() {
+        if gate.try_write().is_err() {
             return Ok("busy");
         }
         let allowed = || active() && self.at.elapsed().as_secs() < 60;
         if !allowed() || !confirm(row) || !allowed() {
             return Ok("cancelled");
         }
-        let Ok(_exclusive) = INFERENCE.try_write() else {
+        let Ok(_exclusive) = gate.try_write() else {
             return Ok("busy");
         };
         let conn = rusqlite::Connection::open(dir.join("wumode.db"))?;
@@ -255,23 +256,26 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let view = list(addr).unwrap();
+        // Other tests may be running inference against their own fixtures.
+        let gate = std::sync::RwLock::new(());
         assert_eq!(view.models.len(), 2);
         let run = |allow| {
-            view.release(addr, dir.path(), 0, || true, |_| allow)
+            view.release(addr, &gate, dir.path(), 0, || true, |_| allow)
                 .unwrap()
         };
         assert_eq!(run(false), "cancelled");
-        let mut inference = Some(INFERENCE.read().unwrap());
+        let mut inference = Some(gate.read().unwrap());
         assert_eq!(run(true), "busy");
         drop(inference.take());
         assert_eq!(
             view.release(
                 addr,
+                &gate,
                 dir.path(),
                 0,
                 || true,
                 |_| {
-                    inference = Some(INFERENCE.read().unwrap());
+                    inference = Some(gate.read().unwrap());
                     true
                 }
             )

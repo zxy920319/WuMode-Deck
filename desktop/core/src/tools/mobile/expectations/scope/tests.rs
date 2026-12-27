@@ -74,14 +74,12 @@ fn isolated_scope_review() -> Result<()> {
             json!({"type":"token_count","info":{"response_id":id,"last_token_usage":{"input_tokens":n,"output_tokens":5,"cached_input_tokens":1,"reasoning_output_tokens":0}}}),
         )
     };
-    let log=vec![
-        json!({"type":"session_meta","payload":{"id":native}}).to_string(),
+    let log=[json!({"type":"session_meta","payload":{"id":native}}).to_string(),
         json!({"type":"turn_context","payload":{"turn_id":"test","model":"gpt-5"}}).to_string(),
         evt(json!({"type":"exec_command_end","command":["cargo","test","--workspace"],"cwd":"test","call_id":"test","exit_code":0})),
         count("test",1000),
         evt(json!({"type":"patch_apply_end","call_id":"patch","success":true,"changes":{(path.to_str().unwrap()):{"type":"update","unified_diff":"-pub struct Original;\n+pub struct Replacement;"}}})),
-        count("edit",20),
-    ].join("\n");
+        count("edit",20)].join("\n");
     fs::write(&path_log, log)?;
     let meter = crate::meter::execute(dir, &json!({"action":"import"}), Some(&path_log))?;
     assert!(!meter.to_string().contains("Replacement"));

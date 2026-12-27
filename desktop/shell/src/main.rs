@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
-mod language;
-mod install;
 mod duplicates;
+mod install;
+mod language;
 use serde::Serialize;
 use std::{
     path::PathBuf,
@@ -13,10 +13,12 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use wumode_core::model_settings::{self, Preference, Saved, Use};
-use wumode_core::monitor::{Local, Reading};
 use wumode_core::monitor::supervisor::Writer as SyncWriter;
+use wumode_core::monitor::{Local, Reading};
 use wumode_core::tools::bridge::Observation;
-use wumode_core::{Grant, Image, InventoryCleanup, Item, Summary, history, recover_for_startup, scan};
+use wumode_core::{
+    Grant, Image, InventoryCleanup, Item, Summary, history, recover_for_startup, scan,
+};
 include!(concat!(env!("OUT_DIR"), "/worker.rs"));
 fn worker_image() -> wumode_core::Result<Image> {
     let path = std::env::current_exe()?.with_file_name("WuMode-File-Worker.exe");
@@ -30,25 +32,24 @@ fn worker_image() -> wumode_core::Result<Image> {
 mod activity;
 mod applications;
 mod choices;
-mod folder_confirm;
 mod cleanup;
 mod diagnostics;
-mod overview;
-mod owner_access;
-mod project_browser;
-mod meter;
 mod docker;
 mod edits;
 mod explain;
+mod folder_confirm;
 mod legacy;
 mod local_task;
+mod meter;
 mod model_review;
+mod overview;
+mod owner_access;
 mod processes;
+mod project_browser;
 mod project_link;
 mod projects;
 mod proposal;
 mod reports;
-mod worktree_patrol;
 mod resident;
 mod service;
 #[cfg(feature = "smoke")]
@@ -56,6 +57,50 @@ mod smoke;
 mod startup;
 mod vault;
 mod waza;
+mod worktree_patrol;
+
+// Keep the existing flat camelCase wire format. Decode only the declared
+// input fields, while Tauri continues injecting the window and managed state.
+struct FlatArgs<T>(T);
+impl<'de, R: tauri::Runtime, T: serde::de::DeserializeOwned> tauri::ipc::CommandArg<'de, R>
+    for FlatArgs<T>
+{
+    fn from_command(cmd: tauri::ipc::CommandItem<'de, R>) -> Result<Self, tauri::ipc::InvokeError> {
+        let tauri::ipc::InvokeBody::Json(body) = cmd.message.payload() else {
+            return Err(tauri::ipc::InvokeError::from("expected JSON arguments"));
+        };
+        T::deserialize(body)
+            .map(Self)
+            .map_err(|e| tauri::Error::InvalidArgs(cmd.name, cmd.key, e).into())
+    }
+}
+
+#[test]
+fn desktop_commands_accept_existing_flat_arguments() {
+    use crate::cleanup::batch;
+    use serde_json::{from_value, json};
+    let query = from_value::<SpaceQuery>(json!({
+        "id":1, "prefix":"", "filter":"", "modelsOnly":true, "offset":0
+    }))
+    .unwrap();
+    assert!(query.models_only && query.archive.is_none() && query.duplicate_min.is_none());
+    from_value::<choices::Suggestions>(json!({
+        "id":1, "indices":[], "ids":[], "minimum":0, "hash":false, "reconcile":false
+    }))
+    .unwrap();
+    from_value::<batch::SourceFilters>(json!({
+        "id":null,"position":null,"projects":true,"agents":false,
+        "custom":false,"trees":true,"pick":false
+    }))
+    .unwrap();
+    from_value::<batch::LocalSelection>(json!({
+        "revision":1,"indices":[0],"allowUnmerged":false,
+        "lowFiles":[3,[11,12]],"progress":"channel"
+    }))
+    .unwrap();
+    // Missing permission switches must never acquire a default.
+    assert!(from_value::<batch::LocalSelection>(json!({"revision":1,"indices":[0]})).is_err());
+}
 
 #[derive(Default)]
 struct Job {
@@ -136,8 +181,14 @@ impl Job {
 #[test]
 fn maintenance_publishes_changes_without_reloading_history_per_batch() {
     let mut job = Job::default();
-    for phase in [Maintenance::Waiting, Maintenance::Running, Maintenance::Waiting,
-                  Maintenance::Running, Maintenance::Complete, Maintenance::Deferred] {
+    for phase in [
+        Maintenance::Waiting,
+        Maintenance::Running,
+        Maintenance::Waiting,
+        Maintenance::Running,
+        Maintenance::Complete,
+        Maintenance::Deferred,
+    ] {
         let before = job.sequence;
         job.maintenance(phase);
         job.maintenance(phase);
@@ -165,7 +216,11 @@ impl Desktop {
                             return;
                         }
                         let pause = job.grant.is_some() || job.paused || job.draining();
-                        job.maintenance(if pause { Maintenance::Waiting } else { Maintenance::Running });
+                        job.maintenance(if pause {
+                            Maintenance::Waiting
+                        } else {
+                            Maintenance::Running
+                        });
                         pause
                     };
                     if pause {
@@ -192,7 +247,11 @@ impl Desktop {
 
     fn finish_maintenance(&self, deferred: bool) {
         let mut job = self.job.lock().unwrap();
-        job.maintenance(if deferred { Maintenance::Deferred } else { Maintenance::Complete });
+        job.maintenance(if deferred {
+            Maintenance::Deferred
+        } else {
+            Maintenance::Complete
+        });
     }
 
     fn local(dir: PathBuf) -> Self {
@@ -353,8 +412,11 @@ async fn analysis_sources(
         return Err(());
     }
     let dir = state.dir.clone();
-    tauri::async_runtime::spawn_blocking(move || model_settings::space::choices(&dir).map_err(|_| ()))
-        .await.map_err(|_| ())?
+    tauri::async_runtime::spawn_blocking(move || {
+        model_settings::space::choices(&dir).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())?
 }
 #[tauri::command]
 async fn explain_cpu(
@@ -397,14 +459,22 @@ async fn explain_cpu(
             .map_err(|_| "changed")?
             .history(generation)
             .ok_or("changed")?;
-        model_settings::cpu::explain_selected(&worker.dir, generation, &rows, Some(&choice), active, |preview| {
-            rfd::MessageDialog::new().set_parent(&window)
-                .set_title(crate::language::text("核对本次 CPU 分析与数据去向"))
-                .set_description(crate::language::text(preview))
-                .set_buttons(rfd::MessageButtons::OkCancel)
-                .show()
-                == rfd::MessageDialogResult::Ok
-        })
+        model_settings::cpu::explain_selected(
+            &worker.dir,
+            generation,
+            &rows,
+            Some(&choice),
+            active,
+            |preview| {
+                rfd::MessageDialog::new()
+                    .set_parent(&window)
+                    .set_title(crate::language::text("核对本次 CPU 分析与数据去向"))
+                    .set_description(crate::language::text(preview))
+                    .set_buttons(rfd::MessageButtons::OkCancel)
+                    .show()
+                    == rfd::MessageDialogResult::Ok
+            },
+        )
     })
     .await;
     let mut pending = desktop.cpu_request.lock().map_err(|_| "changed")?;
@@ -634,8 +704,11 @@ async fn preview_update(
         return Err(());
     }
     let pin = PIN.ok_or(())?;
-    let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window)
-        .set_title(crate::language::text("选择包含 components.json 的本地版本目录"))
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title(crate::language::text(
+            "选择包含 components.json 的本地版本目录",
+        ))
         .pick_folder()
         .await
     else {
@@ -846,7 +919,10 @@ async fn assistant_connection(
         let mut result =
             model_settings::assistant::settings(&desktop.dir, start, forget).map_err(|_| ())?;
         if let Some(link) = result.as_object_mut() {
-            link.insert("receiverCheck".into(), serde_json::json!(RECEIVER_CHECK.get()));
+            link.insert(
+                "receiverCheck".into(),
+                serde_json::json!(RECEIVER_CHECK.get()),
+            );
         }
         if disconnect {
             desktop.monitor.lock().map_err(|_| ())?.sync_host(None);
@@ -997,7 +1073,9 @@ async fn model_settings_impact(
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         model_settings::change_impact(&dir, purpose).map_err(|_| ())
-    }).await.map_err(|_| ())?
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 #[tauri::command]
@@ -1021,7 +1099,14 @@ async fn model_settings_update(
         SettingsEdit::Clear => None,
     };
     tauri::async_runtime::spawn_blocking(move || {
-        model_settings::update_reviewed(&dir, purpose, expected, preference, acknowledged.unwrap_or(false)).map_err(|_| ())
+        model_settings::update_reviewed(
+            &dir,
+            purpose,
+            expected,
+            preference,
+            acknowledged.unwrap_or(false),
+        )
+        .map_err(|_| ())
     })
     .await
     .map_err(|_| ())?
@@ -1160,7 +1245,7 @@ fn snapshot(state: State<Arc<Desktop>>) -> View {
         patrol_enabled: job.patrol.config.enabled(),
         patrol_persistent: job.patrol.config.persistent,
         patrol_message: job.patrol.summary(),
-        patrol_trends:job.patrol.trends(),
+        patrol_trends: job.patrol.trends(),
         patrol_snoozed: job.patrol.snoozed(),
         patrol_growth: job.patrol.growth.values().cloned().collect(),
         batch,
@@ -1185,7 +1270,9 @@ async fn scans(state: State<'_, Arc<Desktop>>) -> Result<Vec<Summary>, String> {
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut rows = history(&dir).map_err(|_| "无法读取本机历史".to_owned())?;
-        if let Ok(Some(merged))=wumode_core::combined(&dir,&rows){rows.push(merged);}
+        if let Ok(Some(merged)) = wumode_core::combined(&dir, &rows) {
+            rows.push(merged);
+        }
         #[cfg(feature = "smoke")]
         if let Some(s) = rows.first().filter(|s| s.status == "interrupted") {
             smoke::INTERRUPTED_ID.store(s.id, std::sync::atomic::Ordering::Release);
@@ -1196,11 +1283,7 @@ async fn scans(state: State<'_, Arc<Desktop>>) -> Result<Vec<Summary>, String> {
     .map_err(|_| "历史读取中断")?
 }
 #[tauri::command]
-async fn map_file(
-    state: State<'_, Arc<Desktop>>,
-    id: i64,
-    path: String,
-) -> Result<Item, String> {
+async fn map_file(state: State<'_, Arc<Desktop>>, id: i64, path: String) -> Result<Item, String> {
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         wumode_core::map_file(&dir, id, &path).map_err(|_| "文件索引已变化".to_string())
@@ -1209,15 +1292,21 @@ async fn map_file(
     .map_err(|_| "无法读取文件".to_string())?
 }
 #[tauri::command]
-async fn directory_changes(state: State<'_, Arc<Desktop>>, id: i64, root: String) -> Result<Vec<(String, i64)>, ()> {
+async fn directory_changes(
+    state: State<'_, Arc<Desktop>>,
+    id: i64,
+    root: String,
+) -> Result<Vec<(String, i64)>, ()> {
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         wumode_core::directory_changes(&dir, id, &root).map_err(|_| ())
-    }).await.map_err(|_| ())?
+    })
+    .await
+    .map_err(|_| ())?
 }
-#[tauri::command]
-async fn space_map(
-    state: State<'_, Arc<Desktop>>,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceQuery {
     id: i64,
     prefix: String,
     filter: String,
@@ -1225,13 +1314,34 @@ async fn space_map(
     duplicate_min: Option<u64>,
     archive: Option<bool>,
     offset: u32,
+}
+#[tauri::command]
+async fn space_map(
+    state: State<'_, Arc<Desktop>>,
+    args: FlatArgs<SpaceQuery>,
 ) -> Result<Vec<wumode_core::SpaceEntry>, String> {
+    let SpaceQuery {
+        id,
+        prefix,
+        filter,
+        models_only,
+        duplicate_min,
+        archive,
+        offset,
+    } = args.0;
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         wumode_core::space_query(
-            &dir, id, &prefix, &filter, models_only, offset, duplicate_min, archive.unwrap_or(false),
+            &dir,
+            id,
+            &prefix,
+            &filter,
+            models_only,
+            offset,
+            duplicate_min,
+            archive.unwrap_or(false),
         )
-            .map_err(|_| "空间索引不可用，请检查盘点记录".to_owned())
+        .map_err(|_| "空间索引不可用，请检查盘点记录".to_owned())
     })
     .await
     .map_err(|_| "空间统计中断")?
@@ -1295,7 +1405,8 @@ async fn pick_scan(
         return Err("文件组件未验证，请使用原安装包修复后重新启动。".into());
     }
     let image = worker_image().map_err(|_| "文件组件缺失、版本不匹配或签名未受信任")?;
-    let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window)
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title(crate::language::text("选择本次允许扫描的本地目录"))
         .pick_folder()
         .await
@@ -1305,7 +1416,9 @@ async fn pick_scan(
     let Some(private) = private_roots(&window, folder.path(), exclude_private).await else {
         return Ok(false);
     };
-    if hash || reconcile || minimum.unwrap_or_default()!=0{return Err("扫描仅支持文件元数据".into())}
+    if hash || reconcile || minimum.unwrap_or_default() != 0 {
+        return Err("扫描仅支持文件元数据".into());
+    }
     let grant = Grant::inventory(folder.path(), &state.dir, &private, false)
         .map_err(|_| "目录不可用或受保护。排除项必须是所选目录内的子目录。")?;
     let grant = if regular.unwrap_or(false) {
@@ -1313,18 +1426,27 @@ async fn pick_scan(
     } else {
         grant.quick().map_err(|_| "扫描范围不可用")?
     };
-    if !folder_confirm::confirm_once(&window, folder.path(), &private)? || !window.is_visible().unwrap_or(false) {
+    if !folder_confirm::confirm_once(&window, folder.path(), &private)?
+        || !window.is_visible().unwrap_or(false)
+    {
         return Ok(false);
     }
     begin_scan(state.inner().clone(), image, grant, reconcile, None)
 }
-async fn private_roots(window: &tauri::WebviewWindow, root: &std::path::Path, enabled: bool) -> Option<Vec<PathBuf>> {
+async fn private_roots(
+    window: &tauri::WebviewWindow,
+    root: &std::path::Path,
+    enabled: bool,
+) -> Option<Vec<PathBuf>> {
     if !enabled {
         return Some(Vec::new());
     }
-    let items = rfd::AsyncFileDialog::new().set_parent(window)
+    let items = rfd::AsyncFileDialog::new()
+        .set_parent(window)
         .set_directory(root)
-        .set_title(crate::language::text("选择扫描时排除的私密子目录，可多选。取消将放弃本次操作"))
+        .set_title(crate::language::text(
+            "选择扫描时排除的私密子目录，可多选。取消将放弃本次操作",
+        ))
         .pick_folders()
         .await?;
     (!items.is_empty()).then(|| items.iter().map(|i| i.path().to_owned()).collect())
@@ -1346,7 +1468,15 @@ fn begin_selected(
     choice: Option<[u8; 16]>,
     remaining: Vec<([u8; 16], Grant)>,
 ) -> Result<bool, String> {
-    run_selected(state, image, grant, reconcile, choice, remaining, false, |_| {})
+    run_selected(
+        state,
+        image,
+        grant,
+        reconcile,
+        ScanSelection { choice, remaining },
+        false,
+        |_| {},
+    )
 }
 #[cfg(feature = "smoke")]
 fn monitor_begin_scan(
@@ -1356,15 +1486,32 @@ fn monitor_begin_scan(
     reconcile: bool,
     observed: impl FnMut(&Summary) + Send + 'static,
 ) -> Result<bool, String> {
-    run_selected(state, image, grant, reconcile, None, Vec::new(), false, observed)
+    run_selected(
+        state,
+        image,
+        grant,
+        reconcile,
+        ScanSelection {
+            choice: None,
+            remaining: Vec::new(),
+        },
+        false,
+        observed,
+    )
+}
+struct ScanSelection {
+    choice: Option<[u8; 16]>,
+    remaining: Vec<([u8; 16], Grant)>,
 }
 fn run_selected(
     state: Arc<Desktop>,
     image: Image,
     mut grant: Grant,
     reconcile: bool,
-    choice: Option<[u8; 16]>,
-    mut remaining: Vec<([u8; 16], Grant)>,
+    ScanSelection {
+        choice,
+        mut remaining,
+    }: ScanSelection,
     patrolling: bool,
     mut observed: impl FnMut(&Summary) + Send + 'static,
 ) -> Result<bool, String> {
@@ -1399,12 +1546,21 @@ fn run_selected(
             };
             // Query outside the job lock. Recheck authorization before publishing.
             let rule = {
-                let j=desktop.job.lock().unwrap();
+                let j = desktop.job.lock().unwrap();
                 j.patrol.rule(j.saved_root)
             };
-            let growth = res.as_ref().ok()
-                .filter(|s| s.status=="complete" && !s.quick && s.errors==0 && s.offline==0 && s.links==0 && grant.active())
-                .and_then(|s| rule.map(|rule| reports::evaluate(&desktop.dir,rule,s.id)));
+            let growth = res
+                .as_ref()
+                .ok()
+                .filter(|s| {
+                    s.status == "complete"
+                        && !s.quick
+                        && s.errors == 0
+                        && s.offline == 0
+                        && s.links == 0
+                        && grant.active()
+                })
+                .and_then(|s| rule.map(|rule| reports::evaluate(&desktop.dir, rule, s.id)));
             let model_list = if collecting {
                 res.as_ref().ok().and_then(|s| {
                     wumode_core::saved::ModelList::capture(&desktop.dir, &grant, s).ok()
@@ -1414,8 +1570,11 @@ fn run_selected(
             };
             let mut j = desktop.job.lock().unwrap();
             if grant.active() && !j.quitting {
-                if let Some(result) = growth {j.patrol.publish(result);}
-                else if j.patrol.running {j.patrol.message=Some("巡检未完成，稍后重试，仍保留上次有效记录。".into());}
+                if let Some(result) = growth {
+                    j.patrol.publish(result);
+                } else if j.patrol.running {
+                    j.patrol.message = Some("巡检未完成，稍后重试，仍保留上次有效记录。".into());
+                }
             }
             if let (Some(id), Some(list)) = (j.saved_root, model_list) {
                 j.model_lists.push((id, list))
@@ -1468,7 +1627,9 @@ fn run_selected(
 }
 fn stop(d: &Desktop) {
     let mut j = d.job.lock().unwrap();
-    if let Some(run) = &j.duplicate { run.stop(); }
+    if let Some(run) = &j.duplicate {
+        run.stop();
+    }
     if let Some(generation) = j.active_scan() {
         j.cancel_scan(generation);
     }
@@ -1604,7 +1765,9 @@ fn tray_action(app: &AppHandle, action: &str) {
             j.paused = !j.paused;
             if j.paused {
                 meter::revoke(&mut j);
-                if let Some(run) = &j.duplicate { run.stop(); }
+                if let Some(run) = &j.duplicate {
+                    run.stop();
+                }
                 let _ = wumode_core::tools::proposal::completion::pause(&d.dir);
                 d.local_task.stop();
             }
@@ -1791,19 +1954,24 @@ fn main() {
         ));
     }
     #[cfg(feature = "local-rc")]
-    let _identity = match WORKER_CERT
-        .and_then(|cert| wumode_core::tools::package::signed_desktop(cert).ok())
-    {
-        Some(pins) if worker_image().is_ok() => pins,
-        _ => std::process::exit(86),
-    };
+    let _identity =
+        match WORKER_CERT.and_then(|cert| wumode_core::tools::package::signed_desktop(cert).ok()) {
+            Some(pins) if worker_image().is_ok() => pins,
+            _ => std::process::exit(86),
+        };
     if product_enabled() && std::env::args_os().skip(1).eq(["--project-status"]) {
         std::process::exit(project_browser::cli());
     }
     if product_enabled() && std::env::args_os().skip(1).eq(["--agy-usage"]) {
         match wumode_core::tools::harness::usage::antigravity(|| true) {
-            Ok(data) => {println!("{data}");std::process::exit(0)},
-            Err(_) => {println!(r#"{{"status":"unavailable"}}"#);std::process::exit(45)},
+            Ok(data) => {
+                println!("{data}");
+                std::process::exit(0)
+            }
+            Err(_) => {
+                println!(r#"{{"status":"unavailable"}}"#);
+                std::process::exit(45)
+            }
         }
     }
     #[cfg(feature = "local-rc")]
@@ -1816,7 +1984,9 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--upgrade-login")) {
         let args: Vec<_> = std::env::args_os().skip(2).collect();
         let ok = args.len() == 1
-            && args[0].to_str().is_some_and(|v| startup::upgrade_login(v).is_ok());
+            && args[0]
+                .to_str()
+                .is_some_and(|v| startup::upgrade_login(v).is_ok());
         std::process::exit(if ok { 0 } else { 46 });
     }
     #[cfg(feature = "smoke")]

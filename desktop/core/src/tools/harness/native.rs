@@ -485,7 +485,9 @@ pub fn concurrent_native_cancel() -> Result<()> {
                 + 180,
         }
     }
-    if crate::names::env_var("WUMODE_TEST_NATIVE_PAIR", "WITCHUP_TEST_NATIVE_PAIR").as_deref() != Ok("codex-agy") {
+    if crate::names::env_var("WUMODE_TEST_NATIVE_PAIR", "WITCHUP_TEST_NATIVE_PAIR").as_deref()
+        != Ok("codex-agy")
+    {
         return Err("consent required".into());
     }
     let state = tempfile::tempdir()?;
@@ -594,10 +596,21 @@ mod tests {
         assert!(account.contains("provider: deepseek-account\n    model: deepseek-flash"));
         let write = write_overlay();
         assert!(write.contains("provider: deepseek-account\n    model: deepseek-flash"));
-        for id in ["tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search", "tool-todo"] {
+        for id in [
+            "tool-pwsh",
+            "tool-jobs",
+            "tool-fs",
+            "tool-fs-search",
+            "tool-todo",
+        ] {
             assert!(!write.contains(&format!("- id: {id}\n  disabled: true")));
         }
-        for id in ["tool-web", "typert-gateway", "remote-access", "agent-instructions"] {
+        for id in [
+            "tool-web",
+            "typert-gateway",
+            "remote-access",
+            "agent-instructions",
+        ] {
             assert!(write.contains(&format!("- id: {id}\n  disabled: true")));
         }
     }

@@ -71,12 +71,16 @@ pub(super) fn local_frame(d: &Desktop, frame: &[u8]) -> Reply {
         return reply;
     }
     {
-        let mut j=d.job.lock().unwrap();
-        if let Some(update)=j.service.layout_query(frame) {
-            let mut reply=call(&mut j,br#"{"action":"capabilities"}"#);
-            if j.paused || j.quitting {reply.code="denied";}
-            else if let Ok(value)=wumode_core::overview::layout::access(&d.dir, update){reply.workspace=Some(value)}
-            else {reply.code="conflict";}
+        let mut j = d.job.lock().unwrap();
+        if let Some(update) = j.service.layout_query(frame) {
+            let mut reply = call(&mut j, br#"{"action":"capabilities"}"#);
+            if j.paused || j.quitting {
+                reply.code = "denied";
+            } else if let Ok(value) = wumode_core::overview::layout::access(&d.dir, update) {
+                reply.workspace = Some(value)
+            } else {
+                reply.code = "conflict";
+            }
             return reply;
         }
     }
@@ -144,16 +148,21 @@ fn workspace_protocol_current_pull_decisions() -> wumode_core::Result<()> {
     let input = serde_json::json!({"action":"workspace_pulls","epoch":epoch}).to_string();
     let mut out = Vec::new();
     serve(input.as_bytes(), &mut out, |frame| local_frame(&d, frame))?;
-    let v:serde_json::Value=serde_json::from_slice(&out)?;
-    assert_eq!(v["code"],"ok");
-    let w=&v["workspace"];
-    let pr=w["items"].as_array().ok_or("missing items")?;
-    let decisions=w["decisions"].as_array().ok_or("missing decisions")?;
-    eprintln!("PRs={} decisions={} partial={}",pr.len(),decisions.len(),w["partial"]);
-    assert_eq!(w["partial"],false);
+    let v: serde_json::Value = serde_json::from_slice(&out)?;
+    assert_eq!(v["code"], "ok");
+    let w = &v["workspace"];
+    let pr = w["items"].as_array().ok_or("missing items")?;
+    let decisions = w["decisions"].as_array().ok_or("missing decisions")?;
+    eprintln!(
+        "PRs={} decisions={} partial={}",
+        pr.len(),
+        decisions.len(),
+        w["partial"]
+    );
+    assert_eq!(w["partial"], false);
     for row in decisions {
-        assert!(pr.iter().any(|r|r["url"]==row["targets"][0]["url"] &&
-            (r["mine"]==true || r["requested"]==true)));
+        assert!(pr.iter().any(|r| r["url"] == row["targets"][0]["url"]
+            && (r["mine"] == true || r["requested"] == true)));
     }
     Ok(())
 }
@@ -173,9 +182,12 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
     assert_eq!(update["panels"].as_array().unwrap().len(), 5);
     update["panels"][0]["hidden"] = true.into();
     let edit = serde_json::json!({"action":"workspace_layout","epoch":epoch,"update":update});
-    assert_eq!(local_frame(&d, edit.to_string().as_bytes()).code,"ok");
-    assert_eq!(request("workspace_layout", epoch)["workspace"]["panels"][0]["hidden"],true);
-    assert!(request("workspace_layout", epoch+1)["workspace"].is_null());
+    assert_eq!(local_frame(&d, edit.to_string().as_bytes()).code, "ok");
+    assert_eq!(
+        request("workspace_layout", epoch)["workspace"]["panels"][0]["hidden"],
+        true
+    );
+    assert!(request("workspace_layout", epoch + 1)["workspace"].is_null());
     let v = request("workspace_trees", epoch);
     assert_eq!(v["code"], "ok");
     assert_eq!(v["workspace"]["items"], serde_json::json!([]));
@@ -196,10 +208,13 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
             > 0
     );
     let handoff = serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":"decision_handoff","mode":"copy","source":"sessions","token":"a".repeat(64),"confirm":true}});
-    assert_eq!(local_frame(&d,handoff.to_string().as_bytes()).code,"denied");
+    assert_eq!(
+        local_frame(&d, handoff.to_string().as_bytes()).code,
+        "denied"
+    );
     for action in ["scope_review", "scope_feedback"] {
-        let q=serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":action,"request":"11111111-1111-1111-1111-111111111111","confirm":true}});
-        assert_eq!(local_frame(&d,q.to_string().as_bytes()).code,"denied");
+        let q = serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":action,"request":"11111111-1111-1111-1111-111111111111","confirm":true}});
+        assert_eq!(local_frame(&d, q.to_string().as_bytes()).code, "denied");
     }
     assert!(request("workspace_sessions", epoch)["workspace"].is_null());
     d.job.lock().unwrap().paused = true;
@@ -208,7 +223,11 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
     d.job.lock().unwrap().paused = false;
     let fresh = request("restart", epoch)["epoch"].as_u64().unwrap();
     assert!(update(epoch, "decision_restore").workspace.is_none());
-    assert!(local_frame(&d,handoff.to_string().as_bytes()).workspace.is_none());
+    assert!(
+        local_frame(&d, handoff.to_string().as_bytes())
+            .workspace
+            .is_none()
+    );
     let flags = update(fresh, "decision_restore").workspace.unwrap();
     assert_eq!(flags["later"], 0);
     assert_eq!(flags["seen"], true);

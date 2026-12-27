@@ -57,8 +57,8 @@ fn main() -> Result<()> {
     }
     let dir = tempfile::tempdir()?;
     if env::args().nth(1).as_deref() == Some("--finished") {
-        let summary = wumode_core::review::Selection::finished(&root, true)?
-            .estimate(dir.path(), || true)?;
+        let summary =
+            wumode_core::review::Selection::finished(&root, true)?.estimate(dir.path(), || true)?;
         println!("{}", serde_json::to_string(&summary)?);
         return Ok(());
     }

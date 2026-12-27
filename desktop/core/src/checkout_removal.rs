@@ -25,15 +25,14 @@ fn inventory(
     {
         return Err("unsafe entry".into());
     }
-    if let Err(err) = crate::file_checks::single_stream(path) {
-        if !directory
+    if let Err(err) = crate::file_checks::single_stream(path)
+        && (!directory
             || err
                 .downcast_ref::<io::Error>()
                 .and_then(io::Error::raw_os_error)
-                != Some(38)
-        {
-            return Err(err);
-        }
+                != Some(38))
+    {
+        return Err(err);
     }
     if let Some(base) = admin {
         let rel = path.strip_prefix(base)?.to_str().ok_or("admin name")?;

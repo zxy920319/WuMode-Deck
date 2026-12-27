@@ -422,7 +422,7 @@ impl Binding {
             .trim_end()
             .to_owned())
         };
-        let pr = locator.check(&get)?;
+        let pr = locator.check(get)?;
         if pr.state == "open"
             && p["conditional"] == true
             && project_merge::enabled(dir, self, info)?
@@ -430,10 +430,12 @@ impl Binding {
             let current = call("context", json!({"ticket_id":o.ticket}))?;
             o.check(self, &current, Some(e))?;
             project_merge::attempt(
-                self,
-                info,
-                &current,
-                &locator,
+                project_merge::MergeRequest {
+                    binding: self,
+                    info,
+                    current: &current,
+                    locator: &locator,
+                },
                 &get,
                 || Ok(active() && project_merge::enabled(dir, self, info)?),
                 || {

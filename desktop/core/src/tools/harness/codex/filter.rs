@@ -56,7 +56,8 @@ impl Tree {
         if !cfg!(debug_assertions) {
             return Err("local test builds only".into());
         }
-        let base = crate::compat_option_env!("WUMODE_CODEX_BASE", "WITCHUP_CODEX_BASE").ok_or("no authorized source revision")?;
+        let base = crate::compat_option_env!("WUMODE_CODEX_BASE", "WITCHUP_CODEX_BASE")
+            .ok_or("no authorized source revision")?;
         if base.len() != 40 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid head".into());
         }

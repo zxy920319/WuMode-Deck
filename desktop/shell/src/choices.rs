@@ -173,7 +173,8 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
             ) {
                 return Err("已取消导出".into());
             }
-            let Some(path) = rfd::FileDialog::new().set_parent(w)
+            let Some(path) = rfd::FileDialog::new()
+                .set_parent(w)
                 .set_file_name("WuMode-folders.json")
                 .add_filter("JSON", &["json"])
                 .save_file()
@@ -196,7 +197,8 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
         }
         Action::Import => {
             use std::io::Read;
-            let Some(path) = rfd::FileDialog::new().set_parent(w)
+            let Some(path) = rfd::FileDialog::new()
+                .set_parent(w)
                 .add_filter("JSON", &["json"])
                 .pick_file()
             else {
@@ -233,7 +235,8 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
             .map_err(|_| "未导入。请核对目录是否可访问、身份是否变化及 512 项上限。原范围保留。")?;
         }
         Action::Add => {
-            let Some(path) = rfd::FileDialog::new().set_parent(w)
+            let Some(path) = rfd::FileDialog::new()
+                .set_parent(w)
                 .set_title(crate::language::text("选择常用扫描目录"))
                 .pick_folder()
             else {
@@ -347,36 +350,66 @@ fn start(
     if !confirm_scan(w, &names, hash, reconcile)? {
         return Ok(false);
     }
-    begin_combined(&d, image, combined.quick().map_err(|_|"仅支持元数据扫描")?, reconcile, ids.to_vec())
+    begin_combined(
+        &d,
+        image,
+        combined.quick().map_err(|_| "仅支持元数据扫描")?,
+        reconcile,
+        ids.to_vec(),
+    )
 }
 fn unavailable(paths: &[String]) -> String {
-    format!("unavailable:{}", serde_json::to_string(paths).unwrap_or_default())
+    format!(
+        "unavailable:{}",
+        serde_json::to_string(paths).unwrap_or_default()
+    )
 }
 
-fn checked_saved(d: &Desktop, ids: &[[u8; 16]], hash: bool, names: &mut Vec<String>) -> Result<Vec<Grant>,String> {
+fn checked_saved(
+    d: &Desktop,
+    ids: &[[u8; 16]],
+    hash: bool,
+    names: &mut Vec<String>,
+) -> Result<Vec<Grant>, String> {
     // Collect the exact labels for a single native prompt. No worker starts
     // until every saved identity and the combined scope have been verified.
     saved::batch(&d.dir, ids, hash, |name| {
         names.push(name.to_owned());
         true
-    }).map_err(|_| {
-        let failed: Vec<_> = names.iter().zip(ids).filter(|(_,id)| {
-            saved::authorize(&d.dir, **id, hash, |_| true).is_err()
-        }).map(|(name,_)| name.clone()).collect();
-        if failed.is_empty() { "目录重叠或选择已变化，请刷新常用目录后重试。".into() }
-        else { unavailable(&failed) }
+    })
+    .map_err(|_| {
+        let failed: Vec<_> = names
+            .iter()
+            .zip(ids)
+            .filter(|(_, id)| saved::authorize(&d.dir, **id, hash, |_| true).is_err())
+            .map(|(name, _)| name.clone())
+            .collect();
+        if failed.is_empty() {
+            "目录重叠或选择已变化，请刷新常用目录后重试。".into()
+        } else {
+            unavailable(&failed)
+        }
     })
 }
 
-fn confirm_scan(w: &tauri::WebviewWindow, names: &[String], hash: bool, reconcile: bool) -> Result<bool, String> {
+fn confirm_scan(
+    w: &tauri::WebviewWindow,
+    names: &[String],
+    hash: bool,
+    reconcile: bool,
+) -> Result<bool, String> {
     let detail = match (hash, reconcile) {
         (false, _) => "本次只查看文件信息，不会修改文件或保存新目录。",
         (true, false) => "读取文件内容查重，不会修改文件。",
         (true, true) => "读取文件内容查重并增量复核一次，不会修改文件。",
     };
-    if !visible(w) { return Err("请回到主窗口后重试。".into()); }
+    if !visible(w) {
+        return Err("请回到主窗口后重试。".into());
+    }
     let approved = folder_confirm::confirm(w, names, false, detail)?;
-    if !visible(w) { return Err("窗口已隐藏，未启动扫描。".into()); }
+    if !visible(w) {
+        return Err("窗口已隐藏，未启动扫描。".into());
+    }
     Ok(approved)
 }
 
@@ -442,9 +475,9 @@ pub async fn batch_models(
 }
 
 #[derive(Default)]
-pub(super) struct DetailIndex{
-    pub git:std::sync::Mutex<Option<(i64,usize,Vec<serde_json::Value>)>>,
-    pub agents:std::sync::Mutex<Vec<serde_json::Value>>,
+pub(super) struct DetailIndex {
+    pub git: std::sync::Mutex<Option<(i64, usize, Vec<serde_json::Value>)>>,
+    pub agents: std::sync::Mutex<Vec<serde_json::Value>>,
 }
 pub(super) type Index = std::sync::Mutex<Option<(i64, Arc<wumode_core::discovery::Catalog>)>>;
 #[tauri::command]
@@ -466,7 +499,8 @@ pub async fn discover(
         {
             return Ok(value.clone());
         }
-        let mut catalog = wumode_core::discovery::catalog(&dir, id).map_err(|_| "扫描明细不可用，请重新盘点")?;
+        let mut catalog =
+            wumode_core::discovery::catalog(&dir, id).map_err(|_| "扫描明细不可用，请重新盘点")?;
         wumode_core::skill_roots::append(&dir, &mut catalog);
         let value = Arc::new(catalog);
         if !visible(&window) {
@@ -480,11 +514,11 @@ pub async fn discover(
 }
 #[tauri::command]
 pub async fn agent_usage(
-    details: State<'_,Arc<DetailIndex>>,
+    details: State<'_, Arc<DetailIndex>>,
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
 ) -> Result<Option<serde_json::Value>, ()> {
-    let details=details.inner().clone();
+    let details = details.inner().clone();
     let d = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
         let live=||cleanup::check(&window,&d);
@@ -498,7 +532,6 @@ pub async fn agent_usage(
 }
 #[tauri::command]
 pub async fn group_detail(
-    details: State<'_,Arc<DetailIndex>>,
     state: State<'_, Arc<Desktop>>,
     index: State<'_, Arc<Index>>,
     window: tauri::WebviewWindow,
@@ -507,7 +540,7 @@ pub async fn group_detail(
     offset: u32,
     git: bool,
 ) -> Result<serde_json::Value, String> {
-    let details=details.inner().clone();
+    let details = window.state::<Arc<DetailIndex>>().inner().clone();
     let d = state.inner().clone();
     let cache = index.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
@@ -576,35 +609,54 @@ pub async fn use_groups(
         let data =
             serde_json::to_vec(&FolderBackup { version: 1, paths }).map_err(|_| "路径无效")?;
         let labels = parse_backup(&data)?;
-        if !visible(&window) {return Err("窗口已隐藏".into())}
+        if !visible(&window) {
+            return Err("窗口已隐藏".into());
+        }
         if save {
-            let failed: Vec<_> = labels.iter().filter(|name|
-                wumode_core::skill_roots::grant(&d.dir,std::path::Path::new(name),false).is_err()
-            ).cloned().collect();
-            if !failed.is_empty() {return Err(unavailable(&failed))}
-            if !folder_confirm::confirm(&window, &labels, true, "只保存目录位置，不会开始扫描或开启自动巡检。")? {
+            let failed: Vec<_> = labels
+                .iter()
+                .filter(|name| {
+                    wumode_core::skill_roots::grant(&d.dir, std::path::Path::new(name), false)
+                        .is_err()
+                })
+                .cloned()
+                .collect();
+            if !failed.is_empty() {
+                return Err(unavailable(&failed));
+            }
+            if !folder_confirm::confirm(
+                &window,
+                &labels,
+                true,
+                "只保存目录位置，不会开始扫描或开启自动巡检。",
+            )? {
                 return Err("已取消保存".into());
             }
-            if !visible(&window) {return Err("窗口已隐藏，未保存目录。".into())}
+            if !visible(&window) {
+                return Err("窗口已隐藏，未保存目录。".into());
+            }
         }
         let paths = labels
             .into_iter()
             .map(std::path::PathBuf::from)
             .collect::<Vec<_>>();
         if save {
-            let categories: Vec<_> = indices.iter().map(|&i| match snapshot.groups[i].kind {
-                "projects" => "开发项目",
-                "models" => "模型与绘画",
-                "agents" | "skills" | "plugins" | "mcp" => "AI 工具目录",
-                "cache" => "开发工具",
-                _ => "",
-            }).collect();
+            let categories: Vec<_> = indices
+                .iter()
+                .map(|&i| match snapshot.groups[i].kind {
+                    "projects" => "开发项目",
+                    "models" => "模型与绘画",
+                    "agents" | "skills" | "plugins" | "mcp" => "AI 工具目录",
+                    "cache" => "开发工具",
+                    _ => "",
+                })
+                .collect();
             saved::remember_typed(&d.dir, &paths, &categories)
                 .map_err(|_| "未保存。请检查目录可用性、受保护范围和 512 项上限")?;
         } else {
             let _grant = Grant::local(&paths[0], std::slice::from_ref(&d.dir), false)
                 .map_err(|_| "目录已变化、受保护或不可访问")?;
-            wumode_core::discovery::open_local_folder(&paths[0],crate::vault::open_directory)
+            wumode_core::discovery::open_local_folder(&paths[0], crate::vault::open_directory)
                 .map_err(|_| "无法定位目录")?;
         }
         Ok(())
@@ -613,11 +665,9 @@ pub async fn use_groups(
     .map_err(|_| "操作中断")?
 }
 
-#[tauri::command]
-pub async fn scan_suggestions(
-    state: State<'_, Arc<Desktop>>,
-    index: State<'_, Arc<Index>>,
-    window: tauri::WebviewWindow,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestions {
     id: i64,
     indices: Vec<usize>,
     ids: Vec<[u8; 16]>,
@@ -625,12 +675,29 @@ pub async fn scan_suggestions(
     hash: bool,
     reconcile: bool,
     problem: Option<usize>,
+}
+#[tauri::command]
+pub async fn scan_suggestions(
+    state: State<'_, Arc<Desktop>>,
+    index: State<'_, Arc<Index>>,
+    window: tauri::WebviewWindow,
+    args: FlatArgs<Suggestions>,
 ) -> Result<bool, String> {
+    let Suggestions {
+        id,
+        indices,
+        ids,
+        minimum,
+        hash,
+        reconcile,
+        problem,
+    } = args.0;
     let d = state.inner().clone();
     let cache = index.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = d.candidates.try_lock().map_err(|_| "请先完成当前确认")?;
-        if !visible(&window) || indices.len() + ids.len() > saved::MAX_CHOICES || reconcile && !hash {
+        if !visible(&window) || indices.len() + ids.len() > saved::MAX_CHOICES || reconcile && !hash
+        {
             return Err("请核对范围，最多选择 512 个位置".into());
         }
         let catalog = cache
@@ -665,16 +732,22 @@ pub async fn scan_suggestions(
         }
         let mut failed = Vec::new();
         for p in paths {
-            match wumode_core::skill_roots::grant(&d.dir,&p,hash) {
+            match wumode_core::skill_roots::grant(&d.dir, &p, hash) {
                 Ok(grant) => roots.push(grant),
                 Err(_) => failed.push(p.display().to_string()),
             }
             names.push(p.display().to_string());
         }
         if !failed.is_empty() {
-            return Err(if problem.is_some() { "该位置不可访问或受保护，请检查后再试。".into() } else { unavailable(&failed) });
+            return Err(if problem.is_some() {
+                "该位置不可访问或受保护，请检查后再试。".into()
+            } else {
+                unavailable(&failed)
+            });
         }
-        let grant = Grant::combine(roots, minimum).and_then(Grant::quick).map_err(|_| "所选目录重叠或不可用")?;
+        let grant = Grant::combine(roots, minimum)
+            .and_then(Grant::quick)
+            .map_err(|_| "所选目录重叠或不可用")?;
         if !confirm_scan(&window, &names, hash, reconcile)? {
             return Ok(false);
         }

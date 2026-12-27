@@ -101,9 +101,7 @@ fn evaluate(
             && d.job.lock().is_ok_and(|j| !j.paused && !j.quitting)
     };
     let confirm = |msg: &str| {
-        live()
-            && cleanup::confirm_action(&window, msg, "本机任务 · 核对授权")
-            && live()
+        live() && cleanup::confirm_action(&window, msg, "本机任务 · 核对授权") && live()
     };
     if !live() {
         return Err("授权已结束".to_owned());
@@ -181,7 +179,8 @@ fn evaluate(
             if slot.is_some() {
                 return Err("请先结束上一次任务".into());
             }
-            let repo = rfd::FileDialog::new().set_parent(&window)
+            let repo = rfd::FileDialog::new()
+                .set_parent(&window)
                 .set_title(crate::language::text("选择可信的 Git 主仓库核对失效登记"))
                 .pick_folder()
                 .ok_or("已取消")?;
@@ -207,12 +206,16 @@ fn evaluate(
                 return Err("请先结束上一次任务".into());
             }
             *slot = None;
-            let repo = rfd::FileDialog::new().set_parent(&window)
+            let repo = rfd::FileDialog::new()
+                .set_parent(&window)
                 .set_title(crate::language::text("选择可信的 Git 主仓库"))
                 .pick_folder()
                 .ok_or("已取消")?;
-            let parent = rfd::FileDialog::new().set_parent(&window)
-                .set_title(crate::language::text("选择存放目录。仓内仅支持 .wumode/worktrees，专用于委托建树"))
+            let parent = rfd::FileDialog::new()
+                .set_parent(&window)
+                .set_title(crate::language::text(
+                    "选择存放目录。仓内仅支持 .wumode/worktrees，专用于委托建树",
+                ))
                 .pick_folder()
                 .ok_or("已取消")?;
             if parent == repo.join(".wumode").join("worktrees")

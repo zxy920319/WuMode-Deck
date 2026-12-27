@@ -16,10 +16,16 @@ fn tool_counts(row: &Value) -> Value {
     let mut counts = json!({});
     if let Some(tools) = row["tools"].as_array() {
         for tool in tools {
-            let name = match tool.as_str() {
-                Some(t @ ("read" | "search" | "edit" | "shell" | "agent" | "mcp")) => t,
-                _ => "other",
-            };
+            // Tool names outside this vocabulary can contain arbitrary session data.
+            let name = tool
+                .as_str()
+                .filter(|name| {
+                    matches!(
+                        *name,
+                        "read" | "search" | "edit" | "shell" | "agent" | "mcp"
+                    )
+                })
+                .unwrap_or("other");
             counts[name] = json!(counts[name].as_u64().unwrap_or_default() + 1);
         }
     }

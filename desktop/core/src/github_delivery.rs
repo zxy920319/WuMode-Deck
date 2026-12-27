@@ -276,9 +276,13 @@ impl PullRequest {
         Ok(remote)
     }
     pub fn lookup(&self, pin: [u8; 32], live: impl Fn() -> bool) -> Result<RemoteEvidence> {
-        Self::with_api(pin,&live,|get| self.check(get))
+        Self::with_api(pin, &live, |get| self.check(get))
     }
-    pub(crate) fn with_api<T>(pin:[u8;32],live:&dyn Fn()->bool,query:impl FnOnce(&dyn Fn(&str,&str)->Result<String>)->Result<T>)->Result<T>{
+    pub(crate) fn with_api<T>(
+        pin: [u8; 32],
+        live: &dyn Fn() -> bool,
+        query: impl FnOnce(&dyn Fn(&str, &str) -> Result<String>) -> Result<T>,
+    ) -> Result<T> {
         if !cfg!(debug_assertions) || !live() {
             return Err("disabled".into());
         }
@@ -361,7 +365,10 @@ impl PullRequest {
         };
         query(&get)
     }
-    pub(crate) fn check(&self, get: impl Fn(&str, &str) -> Result<String>) -> Result<RemoteEvidence> {
+    pub(crate) fn check(
+        &self,
+        get: impl Fn(&str, &str) -> Result<String>,
+    ) -> Result<RemoteEvidence> {
         let prefix = format!("repos/{}", self.repo);
         let pr = format!("{prefix}/pulls/{}", self.number);
         let first = get(&pr, PR)?;
@@ -751,11 +758,11 @@ mod tests {
         assert!(!crate::tools::proposal::evidence::matches(
             &repo, &trace, p.number, &e
         ));
-        let draft = PullRequest::parse(&crate::names::env_var("WUMODE_TEST_DRAFT", "WITCHUP_TEST_DRAFT")?)?.hub_delivery(
-            pin,
-            &key,
-            || true,
-        )?;
+        let draft = PullRequest::parse(&crate::names::env_var(
+            "WUMODE_TEST_DRAFT",
+            "WITCHUP_TEST_DRAFT",
+        )?)?
+        .hub_delivery(pin, &key, || true)?;
         assert_eq!(draft.state, "draft");
         assert!(draft.hub_ticket.is_none());
         Ok(())
@@ -765,7 +772,9 @@ mod tests {
     fn read_known_pulls() -> Result<()> {
         let pin = Sha256::digest(fs::read(GH)?).into();
         for n in [2, 3] {
-            let p = PullRequest::parse(&format!("https://github.com/zxy920319/WuMode-Deck/pull/{n}"))?;
+            let p = PullRequest::parse(&format!(
+                "https://github.com/zxy920319/WuMode-Deck/pull/{n}"
+            ))?;
             assert!(p.lookup(pin, || false).is_err());
             let dir = tempfile::tempdir()?;
             let e = p.delivery(pin, dir.path(), || true)?;
