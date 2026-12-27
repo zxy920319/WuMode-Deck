@@ -1,4 +1,10 @@
 {
+  "运行前估算工作量": "Estimate effort before running",
+  "约 {0}–{1} 分钟 · {2}–{3}k Token": "About {0}–{1} min · {2}–{3}k tokens",
+  "每两句任务描述算一步，共 {0} 步。": "Allowing one step per two task statements gives {0} steps.",
+  "涉及高风险或跨系统操作，增加两轮验证。": "Sensitive or cross-system work adds two verification rounds.",
+  "按 {0}–{1} 轮、每轮 5–15 分钟和 5–20k Token 粗估。模型、上下文和重试会影响结果。": "Assuming {0}–{1} rounds at 5–15 minutes and 5–20k tokens each. Actual usage depends on the model, context and retries.",
+  "任务细节不足，暂时无法可靠估算。可直接运行。": "Insufficient detail for a range. You can still run the task.",
   "!文件被占用，请关闭使用它的程序": "!File in use, please close the program using it",
   "!无法访问，请检查磁盘和文件状态": "!Cannot access, please check disk and file status",
   "!权限不足，请检查访问权限": "!Insufficient permissions, please check access permissions",

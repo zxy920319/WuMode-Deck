@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, onBeforeUnmount } from "vue";
+import { computed, ref, onBeforeUnmount } from "vue";
+import { estimateWork } from "./estimate";
 import { invoke } from "@tauri-apps/api/core";
 type Answer = {
   request: string;
@@ -12,6 +13,7 @@ type Answer = {
 const props = defineProps<{ answers?: Answer[] }>();
 const source = ref<Answer>();
 const prompt = ref("");
+const estimate = computed(() => estimateWork(prompt.value));
 const promptLength = () => new TextEncoder().encode(prompt.value).length;
 async function fill(request: string) {
   const row = props.answers?.find((a) => a.request === request);
@@ -206,6 +208,17 @@ async function run(
           />
         </label>
         <small>{{ tr('{0} / 1500 字节', promptLength()) }}</small>
+        <details v-if="prompt.trim()" data-estimate>
+          <summary>{{ tr('运行前估算工作量') }}</summary>
+          <template v-if="estimate">
+            <strong>{{ tr('约 {0}–{1} 分钟 · {2}–{3}k Token', estimate.rounds * 5, estimate.high * 15, estimate.rounds * 5, estimate.high * 20) }}</strong>
+            <p>{{ tr('每两句任务描述算一步，共 {0} 步。', estimate.units) }}
+              <span v-if="estimate.risk">{{ tr('涉及高风险或跨系统操作，增加两轮验证。') }}</span>
+            </p>
+            <small>{{ tr('按 {0}–{1} 轮、每轮 5–15 分钟和 5–20k Token 粗估。模型、上下文和重试会影响结果。', estimate.rounds, estimate.high) }}</small>
+          </template>
+          <p v-else>{{ tr('任务细节不足，暂时无法可靠估算。可直接运行。') }}</p>
+        </details>
         <button
           data-run-codex
           :disabled="!prompt.trim() || promptLength() > 1500"
