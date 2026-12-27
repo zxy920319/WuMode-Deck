@@ -142,8 +142,23 @@ pub fn review(
     confirm: impl FnOnce(&str) -> bool,
     live: impl Fn() -> bool,
 ) -> Result<Record> {
+    review_selected(dir, raw, None, confirm, live)
+}
+pub fn review_selected(
+    dir: &Path,
+    raw: &str,
+    choice: Option<&str>,
+    confirm: impl FnOnce(&str) -> bool,
+    live: impl Fn() -> bool,
+) -> Result<Record> {
     let (job, clean) = parse(raw)?;
-    let provider = settings_for(dir, Purpose::Review)?.ok_or("configure local model")?;
+    let binding = settings_for(dir, Purpose::Review)?.ok_or("configure local model")?;
+    if !live() {
+        return Err("stopped".into());
+    }
+    let provider = binding
+        .for_request(Purpose::Review, choice)
+        .map_err(|_| "model unavailable")?;
     provider.validate()?;
     if !confirm(&format!(
         "仅将标题、说明、范围和验收条件送至本机模型，结果保存在此 Windows 用户下。不会提交 Hub。\n{} · {}\n127.0.0.1:{} · {}\n{} 字节",
@@ -156,7 +171,7 @@ pub fn review(
         return Err("declined".into());
     }
     let valid =
-        || live() && settings_for(dir, Purpose::Review).ok().flatten().as_ref() == Some(&provider);
+        || live() && settings_for(dir, Purpose::Review).ok().flatten().as_ref() == Some(&binding);
     let addr = provider.endpoint.addr()?;
     if !valid() || !provider.endpoint.list(addr)?.contains(&provider.model) {
         return Err("model unavailable".into());

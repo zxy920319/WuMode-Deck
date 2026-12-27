@@ -1,4 +1,4 @@
-//! A single reviewed CPU summary. The page supplies only the subscription ID.
+//! A single reviewed CPU summary. The caller cannot supply endpoints or credentials.
 //! All local scopes below refer to the current desktop profile, never a Hub grant.
 #[cfg(test)]
 mod tests;
@@ -124,6 +124,17 @@ pub fn explain(
     active: impl Fn() -> bool,
     review: impl FnOnce(&str) -> bool,
 ) -> Result<Assessment, &'static str> {
+    explain_selected(dir, generation, rows, None, active, review)
+}
+
+pub fn explain_selected(
+    dir: &Path,
+    generation: u64,
+    rows: &[Reading],
+    choice: Option<&str>,
+    active: impl Fn() -> bool,
+    review: impl FnOnce(&str) -> bool,
+) -> Result<Assessment, &'static str> {
     let facts = summary(rows, generation).ok_or("samples")?;
     let Facts::Cpu {
         samples,
@@ -148,7 +159,13 @@ pub fn explain(
             question: QUESTION,
             prompt,
         },
-        || effective(dir, Use::Explain),
+        || {
+            let (own, saved) = effective(dir, Use::Explain)?;
+            match choice {
+                Some(id) => Ok((own, super::space::selected(dir, id)?.1)),
+                None => Ok((own, saved)),
+            }
+        },
         active,
         review,
     )

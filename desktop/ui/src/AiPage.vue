@@ -474,6 +474,7 @@ async function choose(p: Use, source: string) {
     <Bot class="model-icon" :size="48" aria-hidden="true" />
     <div class="wu-grow">
       <h2>{{ tr('默认 AI · {0}', name("default")) }}</h2>
+      <p>{{ tr('整次盘点解释和手动粘贴工单审核各自设置本机模型，不跟随这里的默认 AI。') }}</p>
       <p>
         {{ saved.default?.preference ? displayMessage(describe(saved.default.preference)) : tr('选择用于分析和审核的模型') }}
       </p>

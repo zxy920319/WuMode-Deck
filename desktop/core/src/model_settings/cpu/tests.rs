@@ -34,6 +34,69 @@ fn settings(server: &TcpListener, protocol: Protocol) -> Preference {
     }
 }
 #[test]
+fn temporary_model_does_not_replace_agent_or_fall_back() -> crate::Result<()> {
+    use super::super::{catalog, open, read, space};
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    assert!(space::choices(dir)?.is_empty());
+    // An isolated account fixture. Listing it must never launch a process.
+    let agent = Preference {
+        protocol: Protocol::Codex,
+        endpoint: "codex://local".into(),
+        model: "Codex (OpenAI)".into(),
+        credential: Credential::Anonymous,
+        timeout_seconds: 90,
+    };
+    let db = open(dir)?;
+    db.execute(
+        "INSERT INTO model_preferences VALUES('ticket_review',1,?)",
+        [serde_json::to_string(&agent)?],
+    )?;
+    assert!(space::choices(dir)?.is_empty());
+    db.execute(
+        "INSERT INTO model_preferences VALUES('default',1,?)",
+        [serde_json::to_string(&agent)?],
+    )?;
+    let only = space::choices(dir)?;
+    assert_eq!(only.len(), 1);
+    assert!(only[0].preferred && only[0].destination == "OpenAI");
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let model = settings(&server, Protocol::Ollama);
+    db.execute(
+        "INSERT INTO ai_catalog(preference) VALUES(?)",
+        [serde_json::to_string(&model)?],
+    )?;
+    let both = space::choices(dir)?;
+    assert_eq!(both.len(), 2);
+    assert!(both[0].preferred && !both[1].preferred);
+    assert_eq!(both[1].destination, "回环服务，可能转发");
+    let id = &both[1].id;
+    let answer = json!({"decision":"ok","limits":"none","evidence":"sample","next":"wait"});
+    let worker = super::super::tests::reply_once(
+        server,
+        json!({"message":{"content":answer.to_string()}}).to_string(),
+    );
+    let result = explain_selected(
+        dir,
+        8,
+        &rows(),
+        Some(id),
+        || true,
+        |p| p.contains("127.0.0.1") && p.contains("demo:7b"),
+    )?;
+    assert_eq!(result.decision, "ok");
+    assert!(worker.join().unwrap().contains("demo:7b"));
+    assert_eq!(read(dir, Use::Default)?.revision, 1);
+    assert_eq!(read(dir, Use::Explain)?.revision, 0);
+    catalog(dir, Some(model))?;
+    assert_eq!(
+        explain_selected(dir, 8, &rows(), Some(id), || true, |_| panic!("fallback")).err(),
+        Some("settings")
+    );
+    assert_eq!(space::choices(dir)?[0].id, only[0].id);
+    Ok(())
+}
+#[test]
 fn explicit_review_sends_exact_preview_to_one_loopback_provider() -> crate::Result<()> {
     for (protocol, space) in [
         (Protocol::Ollama, false),
@@ -50,8 +113,8 @@ fn explicit_review_sends_exact_preview_to_one_loopback_provider() -> crate::Resu
             Some(settings(&server, protocol)),
         )?;
         let preview = std::cell::RefCell::new(String::new());
-        let content = json!({"decision":"ok","limits":"none","evidence":"sample","next":"wait"})
-            .to_string();
+        let content =
+            json!({"decision":"ok","limits":"none","evidence":"sample","next":"wait"}).to_string();
         let body = if protocol == Protocol::Ollama {
             json!({"message":{"content":content}})
         } else {
@@ -126,9 +189,12 @@ fn explicit_review_sends_exact_preview_to_one_loopback_provider() -> crate::Resu
             "POST /v1/chat/completions "
         }));
         assert!(!head.to_lowercase().contains("authorization:"));
-        if protocol==Protocol::OpenAiCompatible{
-            let payload:serde_json::Value=serde_json::from_str(body)?;
-            assert_eq!(payload["response_format"]["json_schema"]["schema"]["required"],json!(["decision","evidence","limits","next"]));
+        if protocol == Protocol::OpenAiCompatible {
+            let payload: serde_json::Value = serde_json::from_str(body)?;
+            assert_eq!(
+                payload["response_format"]["json_schema"]["schema"]["required"],
+                json!(["decision", "evidence", "limits", "next"])
+            );
         }
         assert!(
             preview.borrow().contains(body)
@@ -235,9 +301,15 @@ fn fenced_reply_and_failure_reasons() {
     let ok = r#"{"decision":"工具","evidence":"名称","limits":"未知","next":"保留"}"#;
     let message = json!({"content":ok});
     let duplicate = format!(r#"{{"done":false,"done":true,"message":{message}}}"#);
-    assert_eq!(decode(Protocol::Ollama, duplicate.as_bytes()).err(), Some("invalid"));
+    assert_eq!(
+        decode(Protocol::Ollama, duplicate.as_bytes()).err(),
+        Some("invalid")
+    );
     let tool = json!({"choices":[{"message":{"content":ok,"tool_calls":[{}]}}]});
-    assert_eq!(decode(Protocol::OpenAiCompatible, tool.to_string().as_bytes()).err(), Some("invalid"));
+    assert_eq!(
+        decode(Protocol::OpenAiCompatible, tool.to_string().as_bytes()).err(),
+        Some("invalid")
+    );
     assert!(parse_answer(&format!("```json\r\n{ok}\r\n```")).is_ok());
     assert!(parse_answer(&format!("{ok} trailing")).is_err());
     assert_eq!(parse_answer("{}").err(), Some("fields"));

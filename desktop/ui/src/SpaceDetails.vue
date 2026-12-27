@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import AskIcon from "./AskIcon.vue";
+import AnalysisSource from "./AnalysisSource.vue";
+import { useAnalysisSources, type SourceChoice } from "./analysisSources";
 import FolderButton from "./FolderButton.vue";
 
 import { nextTick, ref, onMounted, onBeforeUnmount, computed } from "vue";
@@ -33,47 +35,28 @@ type Analysis = {
   generated: number;
   stale: boolean;
 };
-type Choice = { id: string; label: string };
 const answer = ref<Analysis>();
-const choices = ref<Choice[]>([]);
-const choice = ref("");
+const sources = useAnalysisSources("space-map.model");
+const { choices, selected: choice } = sources;
 const loading = ref(false);
-const preferenceKey = "space-map.model";
-function remember() {
-  try {
-    localStorage.setItem(preferenceKey, choice.value);
-  } catch {
-    /* Storage may be disabled. */
-  }
-}
-async function loadPanel() {
+async function loadPanel(ask = false) {
   loading.value = true;
   failure.value = "";
   try {
-    const panel = await invoke<{ choices: Choice[]; cached: Analysis | null }>(
+    const panel = await invoke<{ choices: SourceChoice[]; cached: Analysis | null }>(
       "space_panel",
       args,
     );
     if (!live) return;
-    choices.value = panel.choices;
+    sources.load(panel.choices);
     answer.value = panel.cached ?? undefined;
-    let last = "";
-    try {
-      last = localStorage.getItem(preferenceKey) ?? "";
-    } catch {
-      /* Use configured default. */
-    }
-    choice.value =
-      choices.value.find((c) => c.id === last)?.id ??
-      choices.value[0]?.id ??
-      "";
   } catch {
     failure.value = "load";
   } finally {
     loading.value = false;
-    if (props.ask && live && !answer.value && choice.value && !failure.value) {
+    if (ask && live && !answer.value && choice.value && !failure.value) {
       await nextTick();
-      if (live) await ask();
+      if (live) await requestAnalysis();
     }
   }
 }
@@ -124,7 +107,7 @@ const errors: Record<string, string> = {
 let live = true;
 onMounted(async () => {
   dialog.value?.showModal();
-  if (!store.archived) void loadPanel();
+  if (!store.archived) void loadPanel(props.ask);
   if (!props.folder && !restricted.value) {
     try {
       item.value = await invoke("map_file", { id: props.id, path: props.path });
@@ -139,7 +122,7 @@ onBeforeUnmount(() => {
   if (pending.value) void invoke("close_explanation").catch(() => {});
   dialog.value?.close();
 });
-async function ask() {
+async function requestAnalysis() {
   if (pending.value || !choice.value || loading.value) return;
   pending.value = true;
   failure.value = "";
@@ -152,6 +135,7 @@ async function ask() {
   } catch (e) {
     failure.value = String(e);
   } finally {
+    sources.reset();
     pending.value = false;
   }
 }
@@ -198,22 +182,12 @@ async function preview() {
       <div class="tools">
         <template v-if="!store.archived">
           <span v-if="loading" role="status">{{ tr('正在读取本地分析…') }}</span>
-          <template v-else-if="choices.length">
-            <select
-              :aria-label="tr('分析模型')"
-              v-model="choice"
-              :disabled="pending"
-              @change="remember"
-            >
-              <option v-for="c in choices" :key="c.id" :value="c.id">
-                {{ displayMessage(c.label) }}
-              </option>
-            </select>
-            <AskIcon v-if="!pending && !answer && !failure" @click="ask" />
-            <button v-else :disabled="pending" @click="ask">
+          <AnalysisSource v-else-if="choices.length" :sources="sources" :busy="pending">
+            <AskIcon v-if="!pending && !answer && !failure" :disabled="!choice" @click="requestAnalysis" />
+            <button v-else :disabled="pending || !choice" @click="requestAnalysis">
               {{ pending ? tr('等待确认或回复…') : answer ? tr('重新分析') : tr('重试分析') }}
             </button>
-          </template>
+          </AnalysisSource>
           <button v-else-if="!failure" @click="emit('settings')">{{ tr(' 配置分析模型 ') }}</button>
         </template>
         <FolderButton v-if="!label" :id="id" :path="path" :folder="folder" />
@@ -233,7 +207,7 @@ async function preview() {
         {{ displayMessage(errors[failure] ?? errors.provider) }}
         <button
           v-if="failure === 'settings' || failure === 'load'"
-          @click="loadPanel"
+          @click="loadPanel()"
         >{{ tr(' 刷新模型列表 ') }}</button>
       </p>
       <template v-if="answer">

@@ -141,8 +141,8 @@ const details = {
   ask: true,
 };
 const choices = [
-  { id: "a", label: "Codex" },
-  { id: "b", label: "Ollama" },
+  { id: "a", label: "Codex", destination: "OpenAI", preferred:true },
+  { id: "b", label: "Ollama", destination:"回环服务，可能转发", preferred:false },
 ];
 const cached = {
   model: "Codex",
@@ -181,15 +181,17 @@ it("restores analysis, switches locally, preserves it on failure and replaces on
     choice: "b",
   });
   expect(v.text()).toContain("构建输出");
+  expect(v.get("select").element.value).toBe("a");
+  expect(localStorage.getItem("space-map.model")).toBeNull();
   await v.get(".tools button").trigger("click");
   await tick();
   expect(v.text()).toContain("更新结果");
   expect(v.text()).not.toContain("扫描信息已变化");
   v.unmount();
   call.mockResolvedValueOnce({ choices, cached: null });
-  const next = mount(Details, { props: details });
+  const next = mount(Details, { props: {...details,ask:false} });
   await tick();
-  expect(next.get("select").element.value).toBe("b");
+  expect(next.get("select").element.value).toBe("a");
   expect(next.get('button[aria-label="这是什么"]').attributes("title")).toBe("这是什么");
   next.unmount();
   localStorage.clear();

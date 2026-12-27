@@ -2,6 +2,9 @@
 import { tr, displayMessage } from "./messages";
 import { ref, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import LocalSource from "./LocalSource.vue";
+const once = ref("");
+const sourceReady = ref(false);
 const props = defineProps<{
   id?: number;
   started?: number;
@@ -47,11 +50,12 @@ const server = ref(0),
 const chosen = ref<Config | null>(null),
   menu = ref<Menu>(),
   sample = ref<Stats>(),
-  turns = ref<{ question: string; answer: Reply }[]>([]);
+  turns = ref<{ question: string; answer: Reply; temporary: boolean }[]>([]);
 let turn = 0,
   timer = 0,
   opened = false;
 function clear() {
+  once.value = "";
   ++turn;
   clearTimeout(timer);
   busy.value = false;
@@ -85,6 +89,7 @@ async function load(kind: string, id?: number, started?: number) {
     index.value = -1;
   }
   const prompt = question.value.trim();
+  const temporary = kind === "ask" && once.value;
   busy.value = true;
   error.value = "";
   try {
@@ -106,6 +111,7 @@ async function load(kind: string, id?: number, started?: number) {
                   kind,
                   generation: sample.value?.generation,
                   question: prompt,
+                  ...(temporary ? {choice:temporary} : {}),
                 };
     const result = await invoke<Config | Menu | Stats | Reply | null>(
       "explain_local",
@@ -137,7 +143,7 @@ async function load(kind: string, id?: number, started?: number) {
     } else {
       turns.value = [
         ...turns.value,
-        { question: prompt, answer: result as Reply },
+        { question: prompt, answer: result as Reply, temporary: !!temporary },
       ].slice(-3);
       question.value = "";
     }
@@ -154,7 +160,10 @@ async function load(kind: string, id?: number, started?: number) {
             ? "未取得有效回答。请核对快照、模型和服务后重试，或清空后重新选择。"
             : "无法确认设置或读取本机服务。请检查端口、模型及是否要求认证。不会借用其他工具的密钥。";
   } finally {
-    if (token === turn) busy.value = false;
+    if (token === turn) {
+      busy.value = false;
+      if (temporary) once.value = "";
+    }
   }
 }
 function toggle(e: Event) {
@@ -259,12 +268,14 @@ onBeforeUnmount(() => {
       <p>{{ tr(' 文件 {0} · 逻辑字节 {1} · 分配字节 {2} · 排除 {3} · 链接 {4} · 离线 {5} · 错误 {6}', sample.facts.Inventory.files, sample.facts.Inventory.bytes, sample.facts.Inventory.allocated ?? tr('未知'), sample.facts.Inventory.excluded, sample.facts.Inventory.links, sample.facts.Inventory.offline, sample.facts.Inventory.errors) }}
       </p>
       <article v-for="(turn, i) in turns" :key="i">
+        <small v-if="turn.temporary">{{ tr('仅本次，不带入后续追问') }}</small>
         <strong>{{ turn.question }}</strong>
         <p>{{ tr('是否需要处理 · {0}', displayMessage(turn.answer.decision)) }}</p>
         <p>{{ tr('依据 · {0}', turn.answer.evidence) }}</p>
         <p>{{ tr('未知项 · {0}', turn.answer.limits) }}</p>
         <p>{{ tr('下一步 · {0}', turn.answer.next) }}</p>
       </article>
+      <LocalSource purpose="inventory" v-model="once" :current="chosen ?? undefined" :busy="busy" @ready="sourceReady = $event" />
       <textarea
         v-model="question"
         maxlength="600"
@@ -274,7 +285,7 @@ onBeforeUnmount(() => {
       />
       <button
         data-ask
-        :disabled="busy || !question.trim() || question.length > 600"
+        :disabled="busy || !sourceReady || !question.trim() || question.length > 600"
         @click="load('ask')"
       >
         {{ turns.length ? tr('追问') : tr('请求解释') }}
