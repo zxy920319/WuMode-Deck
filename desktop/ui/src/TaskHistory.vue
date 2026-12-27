@@ -7,6 +7,7 @@ import { useDevelopment } from "./development";
 const dev = useDevelopment();
 import AutoFinish, { type Choice } from "./AutoFinish.vue";
 import CheckoutRemoval from "./CheckoutRemoval.vue";
+import ExecutionContext from "./ExecutionContext.vue";
 import { taskSnapshot } from "./taskSnapshot";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -382,6 +383,7 @@ function locate(id: string) {
                 </li>
               </ol>
             </details>
+            <ExecutionContext :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
             <CheckoutRemoval
               v-if="t.checkout === 'released'"
               :cursor="t.cursor"

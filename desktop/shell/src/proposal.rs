@@ -745,6 +745,35 @@ pub fn start(d: Arc<Desktop>, input: Option<wumode_core::tools::proposal::LocalI
     });
 }
 #[tauri::command]
+pub async fn task_context(
+    cursor: [u8; 16],
+    remote: bool,
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> Result<serde_json::Value, &'static str> {
+    let d = state.inner().clone();
+    let available = || {
+        window.label() == "main"
+            && window.is_visible().unwrap_or(false)
+            && d.job.lock().is_ok_and(|j| !j.paused && !j.quitting)
+    };
+    if !available() {
+        return Err("unavailable");
+    }
+    let dir = d.dir.clone();
+    let value = tauri::async_runtime::spawn_blocking(move || {
+        wumode_core::coordinator::context_view::read(&dir, Some(cursor), remote)
+            .map_err(|_| "unavailable")
+    })
+    .await
+    .map_err(|_| "unavailable")??;
+    if !available() {
+        return Err("unavailable");
+    }
+    Ok(value)
+}
+
+#[tauri::command]
 pub fn recent_tasks(
     state: State<Arc<Desktop>>,
     window: tauri::WebviewWindow,
