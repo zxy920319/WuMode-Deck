@@ -210,3 +210,47 @@ fn codex_connected_receipt() -> Result<()> {
     child.wait()?;
     result
 }
+
+#[test]
+fn second_view_and_revocation_during_resume_cannot_send() -> Result<()> {
+    let id = uuid([12; 16]);
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let (mut owner, r) = fixture(dir, &id)?;
+    let ids = [id.as_str()];
+    let mut dispatched = 0;
+    let result = checked(
+        dir,
+        r,
+        &ids,
+        VERSION,
+        || true,
+        |op, _| {
+            match op {
+                "thread/read" => {}
+                "thread/resume" => {
+                    dispatched += 1;
+                    let other = checked(
+                        dir,
+                        r,
+                        &ids,
+                        VERSION,
+                        || true,
+                        |_, _| panic!("duplicate request"),
+                    )?;
+                    assert_eq!(other["status"], "requested");
+                    owner.revoke(r.grant)?;
+                }
+                _ => panic!("cannot send after revocation"),
+            }
+            Ok(json!({"thread":{"id":id,"status":{"type":"idle"}}}))
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(dispatched, 1);
+    assert_eq!(
+        receipt(&reader(dir)?, target().execution)?["status"],
+        "unknown"
+    );
+    Ok(())
+}

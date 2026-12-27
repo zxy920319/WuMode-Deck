@@ -3,12 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { ref, watch, onBeforeUnmount } from "vue";
 import { tr, language } from "./messages";
 import { animate, pointer, type Receipt } from "./handoff";
+import { reason, type Review } from "./delegationReview";
 
 const props = defineProps<{
   cursor: number[];
   phase: string;
   pending: number;
   labels: Record<string, string>;
+  expected?: { request: string; epoch?: number; review?: Review };
 }>();
 interface Context {
   payload: {
@@ -19,6 +21,9 @@ interface Context {
       pending: number[];
       epoch: number;
       execution: string;
+      request?: string;
+      manual_pointer?: boolean;
+      review?: Review;
       pointer?: { project_id: string; ticket_id: string };
       adapters?: { tool: string; reviewed_version?: string; result: string }[];
       handoff?: Receipt;
@@ -103,7 +108,10 @@ async function copy() {
       now.epoch !== row.epoch ||
       now.state !== row.state ||
       pointer(now.pointer) !== pointer(row.pointer) ||
-      !["observed", "pending"].includes(now.state)
+      now.request !== row.request ||
+      now.review?.category !== row.review?.category ||
+      now.handoff?.status !== row.handoff?.status ||
+      !(now.manual_pointer ?? ["observed", "pending"].includes(now.state))
     )
       throw Error();
     await navigator.clipboard.writeText(pointer(now.pointer));
@@ -144,6 +152,18 @@ async function load(remote = false) {
       remote,
     });
     if (seq === generation) {
+      const actual = reply.payload.local;
+      if (
+        props.expected &&
+        (props.expected.request !== actual.request ||
+          props.expected.epoch !== actual.epoch ||
+          props.expected.review?.category !== actual.review?.category ||
+          props.expected.review?.receipt !== actual.review?.receipt ||
+          props.expected.review?.last_at !== actual.review?.last_at ||
+          props.phase !== actual.phase ||
+          props.pending !== actual.pending.length)
+      )
+        throw Error();
       view.value = reply.payload;
       const row = reply.payload.local;
       if (row.handoff) animate(row.handoff, row.execution);
@@ -188,6 +208,9 @@ onBeforeUnmount(reset);
           }}
         </p>
         <p>{{ tr(local[view.local.state]) }}</p>
+        <p v-if="expected && view.local.review">
+          {{ tr(reason(view.local.review)) }}
+        </p>
         <p v-if="view.local.pending.length">
           {{ tr("待补报序号 {0}", view.local.pending.join(", ")) }}
         </p>
@@ -204,7 +227,8 @@ onBeforeUnmount(reset);
         <details
           v-if="
             pointer(view.local.pointer) &&
-            ['observed', 'pending'].includes(view.local.state)
+            (view.local.manual_pointer ??
+              ['observed', 'pending'].includes(view.local.state))
           "
         >
           <summary>{{ tr("手动交接") }}</summary>

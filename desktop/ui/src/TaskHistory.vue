@@ -8,6 +8,8 @@ const dev = useDevelopment();
 import AutoFinish, { type Choice } from "./AutoFinish.vue";
 import CheckoutRemoval from "./CheckoutRemoval.vue";
 import ExecutionContext from "./ExecutionContext.vue";
+import DelegationReview from "./DelegationReview.vue";
+import type { Review } from "./delegationReview";
 import { taskSnapshot } from "./taskSnapshot";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -29,6 +31,7 @@ const checkNames = {
   integration: "集成测试",
 };
 type Task = {
+  review?: Review;
   completion?: Choice;
   change?: boolean;
   checks?: Record<keyof typeof checkNames, "NotRun" | "Passed"> | null;
@@ -164,6 +167,16 @@ watch(
 onMounted(refresh);
 onMounted(() => void dev.refresh());
 const view = ref(0);
+watch(view, (next) => {
+  if (next === 3) void refresh();
+});
+function refreshPage() {
+  if (view.value !== 3) {
+    inventory.refresh(true);
+    dev.refresh(true);
+  }
+  void refresh();
+}
 defineExpose({
   locate(request: string) {
     view.value = 2;
@@ -190,7 +203,7 @@ onMounted(() => {
   let ticks = 0;
   timer = window.setInterval(() => {
     clock.value = Date.now();
-    if (++ticks % 3 === 0) void dev.refresh();
+    if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
   }, 1000);
 });
 onUnmounted(() => clearInterval(timer));
@@ -227,28 +240,25 @@ function locate(id: string) {
         </div>
         <button
           class="outline"
-          :disabled="loading || dev.busy"
-          @click="
-            inventory.refresh(true);
-            dev.refresh(true);
-            refresh();
-          "
+          :disabled="loading || (view!==3 && dev.busy)"
+          @click="refreshPage"
         >
-          <RefreshCw />{{ loading || dev.busy ? tr('核对中…') : tr('刷新') }}
+          <RefreshCw />{{ loading || (view!==3 && dev.busy) ? tr('核对中…') : tr('刷新') }}
         </button>
       </header>
       <div class="wu-tabs" role="group" :aria-label="tr('任务状态')">
         <button
-          v-for="(label, i) in ['需处理', '进行中', '历史记录']"
+          v-for="(label, i) in ['需处理', '进行中', '历史记录','委托核对']"
           :key="i"
           :aria-pressed="view === i"
           @click="view = i"
         >
           {{ displayMessage(label) }}
-          {{ i === 2 ? "" : (current?.filter(([, p]) => needs(p) === (i === 0)).length ?? 0) + (i === 0 ? dev.pending.length : dev.active.length) }}
+          {{ i >= 2 ? "" : (current?.filter(([, p]) => needs(p) === (i === 0)).length ?? 0) + (i === 0 ? dev.pending.length : dev.active.length) }}
         </button>
       </div>
-      <Feedback v-if="view !== 2 && (!connected || inventory.state.paused)"
+      <DelegationReview v-if="view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
+      <Feedback v-else-if="view !== 2 && (!connected || inventory.state.paused)"
         class="task-feedback" tone="warning"
         :title="inventory.state.paused ? tr('已暂停接收新任务') : tr('尚未确认 Hub 连接')"
         :detail="dev.error ? tr('这里只显示本机任务。开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。') : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
@@ -256,7 +266,7 @@ function locate(id: string) {
       </Feedback>
       <Feedback v-else-if="dev.error" class="task-feedback" tone="info"
         :title="tr('开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。')" />
-      <div v-if="view !== 2" class="wu-panel task-list">
+      <div v-if="view < 2" class="wu-panel task-list">
         <DevelopmentRun v-for="r in mobile" :key="r.request" :run="r" />
         <div v-if="view === 0 && dev.active.length" class="wu-row">
           <button class="wu-link" @click="view = 1">{{ tr(' 查看正在执行的 {0} 项开发任务 → ', dev.active.length) }}</button>

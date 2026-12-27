@@ -36,7 +36,7 @@ pub(super) fn setup_tool(
         grant,
         request: t.execution,
         approval: [10; 16],
-        worktree: [11; 32],
+        worktree: [t.workspace[0] + 10; 32],
         baseline: [12; 32],
         input: [13; 32],
     };
@@ -216,5 +216,102 @@ fn cli_preview_contract() -> Result<()> {
     let v = projection(&bytes, target()).ok_or("projection rejected")?;
     assert_eq!(v["status"], "complete");
     assert!(!v.to_string().contains("private-canary"));
+    Ok(())
+}
+
+#[test]
+fn mixed_restart_is_read_only_and_late_receipts_remove_actions() -> Result<()> {
+    use crate::tools::proposal::{completion, recent};
+    let d = tempfile::tempdir()?;
+    let dir = d.path();
+    let mut owners = Vec::new();
+    let mut saved = None;
+    for n in 1u8..=8 {
+        let t = Target {
+            workspace: [if n == 8 { 1 } else { n }; 16],
+            execution: [n + 50; 16],
+            ..target()
+        };
+        let (mut l, desk, r) = setup_tool(dir, t, Capability::CodexNativeCheck)?;
+        owners.push(desk);
+        let k = r.intent()?;
+        if n == 8 {
+            continue;
+        }
+        l.record(&k, Event::Approved, [7; 32], || true)?;
+        l.receipt(
+            &k,
+            Launch {
+                pid: 77,
+                created: 9,
+            },
+            [3; 32],
+            || true,
+        )?;
+        match n {
+            1 | 2 => l.record(&k, Event::Cancelled, [4; 32], || true)?,
+            3 => l.record(&k, Event::Unknown, [5; 32], || true)?,
+            _ => {
+                l.save_answer(&k, Some([6; 32]), 42, || true)?;
+                if n == 7 {
+                    saved = Some(r);
+                    continue;
+                }
+                for (seq, _) in l.pending(&k)? {
+                    l.acknowledge(&k, seq)?
+                }
+                completion::select(dir, t.execution, 0, true, |_| true)?;
+                let state = match n {
+                    4 => "done",
+                    5 => "waiting",
+                    _ => "verify",
+                };
+                l.0.execute(
+                    "UPDATE auto_finish SET attempts=1,state=? WHERE execution=?",
+                    params![state, t.execution],
+                )?;
+            }
+        }
+    }
+    let rows = || -> Result<Value> { Ok(serde_json::to_value(recent(dir)?)?) };
+    let first = rows()?;
+    let actual = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["review"]["category"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            "approval",
+            "pending",
+            "unknown",
+            "recovered",
+            "done",
+            "unknown",
+            "interrupted",
+            "newer"
+        ]
+    );
+    let l = reader(dir)?;
+    let count = || {
+        l.0.query_row("SELECT count(*) FROM turn_events", [], |row| {
+            row.get::<_, usize>(0)
+        })
+    };
+    let before = count()?;
+    assert_eq!(rows()?, first);
+    assert_eq!(count()?, before);
+    let r = saved.unwrap();
+    let k = r.intent()?;
+    let writer = Ledger::open(dir)?;
+    for (seq, _) in writer.pending(&k)? {
+        writer.acknowledge(&k, seq)?
+    }
+    assert_eq!(rows()?[1]["review"]["category"], "ready");
+    owners[6].revoke(r.grant)?;
+    assert_eq!(rows()?[1]["review"]["category"], "historical");
+    assert_eq!(count()?, before);
     Ok(())
 }

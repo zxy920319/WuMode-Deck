@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 const BUDGET: usize = 32_000;
 pub mod handoff;
+mod review;
+pub(crate) use review::summary;
 
 fn reader(dir: &Path) -> Result<Ledger> {
     Ok(Ledger(Connection::open_with_flags(
@@ -55,6 +57,9 @@ pub(crate) fn delivery(db: &Ledger, id: [u8; 16]) -> Result<Value> {
 
 fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     let _tx = db.history_snapshot()?;
+    snapshot(db, id)
+}
+fn snapshot(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
     let frame = db.desktop_frame(id)?;
     let req = Request::parse(&frame)?;
     let k = req.intent()?;
@@ -108,7 +113,9 @@ fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
         "unknown"
     };
     let delivery = delivery(db, id)?;
-    let local = json!({
+    let mut local = json!({
+        "manual_pointer": current && !superseded && k.expires>at && req.grant.issued<=at
+            && last.1<=at && at-last.1<=120 && (eligible || matches!(last.0.as_str(),"stopped"|"uncertain")),
         "adapters":handoff::profiles(target.device),
         "handoff":handoff::receipt(db,id)?,
         "delivery":delivery,"pointer":{"project_id":uuid(target.project),"ticket_id":uuid(target.ticket)},
@@ -118,6 +125,7 @@ fn observe(db: &Ledger, id: [u8; 16]) -> Result<Observation> {
         "last_event":last.0,"last_at":last.1,"pending":pending.iter().map(|(seq,_)|seq).collect::<Vec<_>>(),
         "result_recorded":events.iter().any(|e|e.0=="result"),"events":events
     });
+    local["review"] = review::classify(db, &req, &local)?;
     Ok(Observation {
         request: req,
         local,

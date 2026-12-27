@@ -71,6 +71,15 @@ fn birth(p: HANDLE) -> Option<u64> {
     }
     Some((u64::from(t[0].dwHighDateTime) << 32) | u64::from(t[0].dwLowDateTime))
 }
+/// Query only the process in a launch receipt. A missing handle is not proof
+/// of termination (for example access may have been withdrawn).
+pub(crate) fn same_live_process(pid: u32, created: u64) -> bool {
+    pid != 0
+        && created != 0
+        && handle(pid, false).is_some_and(|p| {
+            birth(p.0) == Some(created) && unsafe { WaitForSingleObject(p.0, 0) } == WAIT_TIMEOUT
+        })
+}
 fn image(p: HANDLE) -> Option<String> {
     let mut buf = [0u16; 2048];
     let mut n = buf.len() as u32;
