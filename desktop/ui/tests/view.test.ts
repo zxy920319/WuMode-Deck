@@ -909,6 +909,16 @@ it("filters receipts locally and decrypts only an explicitly opened result", asy
   await view.get('[aria-label="搜索开发和受托任务"]').setValue("ABC");
   expect(view.findAll("article")).toHaveLength(1);
   expect(view.get("ol").text()).toContain("正常退出 · 已送达");
+  try {
+    setLanguage("en-US");
+    await flushPromises();
+    expect(view.get("ol").text()).toContain("Exited normally");
+  } finally {
+    setLanguage("zh-CN");
+    localStorage.removeItem("wumode.deck.language");
+  }
+  await flushPromises();
+  expect(view.get("ol").text()).toContain("正常退出 · 已送达");
   mock.mockResolvedValueOnce({ ...task, answer: "<img>\nlocal" });
   const openAnswer = view.get("[data-open-answer]");
   expect(openAnswer.text()).toBe("查看结果");

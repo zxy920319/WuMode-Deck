@@ -182,6 +182,7 @@ watch(
 onMounted(refresh);
 onMounted(() => void dev.refresh());
 const view = ref(0);
+const historyHidden = () => view.value !== 2;
 watch(view, (next) => {
   if (next === 3) void refresh();
 });
@@ -368,6 +369,7 @@ function locate(id: string) {
         <article
           v-for="t in filtered.slice(page * 10, page * 10 + 10)"
           :key="t.cursor.join('-')"
+          v-memo="[t, language()]"
         >
           <div>
             <b
@@ -413,7 +415,7 @@ function locate(id: string) {
             <ExecutionContext :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
             <CheckoutRemoval
               v-if="t.checkout === 'released'"
-              :hidden="view !== 2"
+              :hidden="historyHidden"
               :cursor="t.cursor"
             />
           </div>
