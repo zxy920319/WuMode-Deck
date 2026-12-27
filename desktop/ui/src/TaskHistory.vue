@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -91,7 +91,7 @@ const phases: Record<string, string> = {
   complete: "本机完成",
   unknown: "状态待核实",
 };
-const tasks = ref<Task[]>([]),
+const tasks = shallowRef<Task[]>([]),
   query = ref(""),
   tool = ref(""),
   filter = ref(""),
@@ -364,7 +364,7 @@ function locate(id: string) {
         >
           {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
-        <DevelopmentRun v-for="r in matches" :key="r.request" :run="r" />
+        <DevelopmentRun v-for="r in matches" :key="r.request" v-memo="[r]" :run="r" />
         <article
           v-for="t in filtered.slice(page * 10, page * 10 + 10)"
           :key="t.cursor.join('-')"
