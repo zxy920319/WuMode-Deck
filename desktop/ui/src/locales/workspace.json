@@ -1086,5 +1086,10 @@
   "废弃测试浏览器目录": "Disposable test browser profile",
   "仅移除隔离测试浏览器目录，清理前后验证当前库的恢复副本": "Remove only the isolated test profile. Check a restored copy of the active database before and after cleanup.",
   "测试目录含其他资料，保留": "Test folder contains other data and was kept",
-  "无法验证恢复副本": "Could not verify the restored copy"
+  "无法验证恢复副本": "Could not verify the restored copy",
+  "旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。": "Index cleanup failed. Saved history is available. Check disk space and restart Deck to retry.",
+  "旧索引整理完成，可查看保留的盘点明细。": "Index cleanup finished. Retained inventory details are available.",
+  "旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。": "Index cleanup is waiting for the scan to finish or tasks to resume. Saved history is available.",
+  "· 已处理 {0} 批": "· Processed {0} batches",
+  "明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。": "Comparisons require an available index. A new scan provides new details and cannot restore expired entries."
 }
