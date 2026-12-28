@@ -14,12 +14,28 @@ pub async fn project_browser(
     let visible = move || {
         window.label() == "main" && window.is_visible().unwrap_or(false) && product_enabled()
     };
-    if !visible() || (open.is_some() && (pick || query.task.is_none() || query.check.is_none())) {
+    let board = open.as_deref() == Some("board");
+    if board && (pick || query.device.is_none() || query.project.is_none() || query.choice.is_some()
+        || query.task.is_some() || query.check.is_some() || query.locate) {
+        return Err(());
+    }
+    if !visible() || (!board && open.is_some() && (pick || query.task.is_none() || query.check.is_none())) {
         return Err(());
     }
     let d = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = d.tree_query.try_lock().map_err(|_| ())?;
+        if board {
+            let mut list = query;
+            let project = list.project.take().ok_or(())?;
+            let result = projects::read(&d.dir, list, None, None).map_err(|_| ())?;
+            if !visible() || !result["projects"].as_array().is_some_and(|ids| ids.iter().any(|id| id == &project)) {
+                return Ok(result);
+            }
+            let origin = result["origin"].as_str().ok_or(())?;
+            crate::overview::open_verified(&format!("{origin}/app/#board?project={project}"))?;
+            return Ok(result);
+        }
         let picked = if pick {
             if query.choice.is_some() || query.project.is_none() {
                 return Err(());

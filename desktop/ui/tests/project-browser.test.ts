@@ -168,3 +168,24 @@ it("shows only the current tool observations and rechecks the same scope",async(
  expect(invoke.mock.calls.at(-1)?.[1].query).toMatchObject({project:"alpha",check:{operation:"manual",tool:"codex"}});
  w.unmount();
 });
+
+it("keeps listed projects available after summary denial and retries only on request", async () => {
+  invoke.mockReset().mockResolvedValueOnce({state:"listed",projects})
+    .mockResolvedValueOnce({state:"summary_denied",projects})
+    .mockResolvedValueOnce({state:"listed",projects})
+    .mockResolvedValueOnce({state:"ready",projects,summary:{project_id:"beta",name:"Next"}});
+  const w = mount(ProjectBrowser,{props});
+  await w.get("button").trigger("click");
+  await flushPromises();
+  await w.get("select").setValue("beta");
+  await flushPromises();
+  expect(w.text()).toContain("这台电脑能看到项目");
+  expect(w.text()).not.toContain("授权已收回");
+  await w.get(".primary").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenLastCalledWith("project_browser",expect.objectContaining({open:"board",query:expect.objectContaining({project:"beta"})}));
+  await w.findAll("button").find(b=>b.text()==="重新读取")!.trigger("click");
+  await flushPromises();
+  expect(w.text()).toContain("Next");
+  w.unmount();
+});

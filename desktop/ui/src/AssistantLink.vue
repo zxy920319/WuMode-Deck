@@ -305,7 +305,11 @@ onUnmounted(() => {
       </div>
       <div v-if="verified && link && (link.development || (connected && !paused))">
         <p v-if="link.development">{{ tr('已允许 Hub 派发 · {0} · {1}', link.developmentAgent ?? "codex", link.development) }}</p>
-        <label v-else>{{ tr('允许手机派发给 ') }}<select v-model="developmentAgent">
+        <template v-else>
+          <b>{{tr('从手机发起开发任务')}}</b>
+          <p>{{tr('选定这台电脑上的 Git 仓库并确认后，手机就能让下方 AI 在该仓库中修改代码。只查看项目或审核工单时，无需设置。')}}</p>
+        </template>
+        <label v-if="!link.development">{{ tr('执行任务的 AI ') }}<select v-model="developmentAgent">
             <option value="codex">Codex</option>
             <option value="dsh">DeepSeek Harness</option>
             <option value="agy">Antigravity</option>
@@ -314,7 +318,7 @@ onUnmounted(() => {
           </select>
         </label>
         <button class="outline" :disabled="configuring || busy" @click="configureDevelopment">
-          {{ configuring ? tr('正在核对…') : link.development ? tr('关闭手机开发授权') : tr('选择开发仓库') }}
+          {{ configuring ? tr('正在核对…') : link.development ? tr('关闭手机开发授权') : tr('选择仓库并核对授权') }}
         </button>
         <div v-if="link.development && link.mergeMode">
           <label>{{ tr('此项目的 PR 策略') }}

@@ -87,7 +87,8 @@ const ids = ref<string[]>([]),
   data = ref<Snapshot>(),
   busy = ref(false);
 const errors: Record<string, string> = {
-  denied: "没有项目摘要读取权限，或授权已收回。请在 Hub 的电脑设置中核对。",
+  denied: "当前设备无法访问此项目，请刷新列表并核对设备权限。",
+  summary_denied: "这台电脑能看到项目，但 Hub 拒绝了读取项目名称、仓库和协作设置的请求。请在项目看板的设备设置中核对读取权限。",
   changed: "项目或设备已变化，请刷新项目。",
   unpaired: "本机连接已断开。",
   unsupported: "当前 Hub 暂不支持项目摘要，仍可使用项目列表和看板。",
@@ -122,7 +123,25 @@ function resetCheck(keep = false) {
   if (data.value)
     data.value = { ...data.value, readiness: undefined, task: undefined };
 }
+const boardFailed = ref(false);
+async function openBoard() {
+  const id = seq;
+  busy.value = true;
+  boardFailed.value = false;
+  try {
+    const list = await invoke<Snapshot>("project_browser", {
+      query: {device:props.device, project:selected.value, locate:false}, pick:false, open:"board"
+    });
+    if(id === seq && !list.projects?.includes(selected.value)) {
+      forget();
+      data.value = {state:list.state === "listed" ? "denied" : list.state};
+    }
+  } catch {
+    if(id === seq) boardFailed.value = true;
+  } finally { if(id === seq) busy.value = false; }
+}
 async function read(mode = "list", choice?: string) {
+  boardFailed.value = false;
   const previous = data.value;
   const target = mode === "task" || mode === "open";
   if (mode === "list" || mode === "summary") {
@@ -196,6 +215,11 @@ async function read(mode = "list", choice?: string) {
       {{ displayMessage(errors[data.state]) }}
     </p>
     <p v-else-if="data?.state === 'listed' && !ids.length">{{ tr('没有可见项目。') }}</p>
+    <div v-if="data?.state==='summary_denied' && selected" class="wu-actions">
+      <button class="primary" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
+      <button class="outline" :disabled="busy" @click="read('summary')">{{tr('重新读取')}}</button>
+      <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
+    </div>
     <template v-if="data?.summary">
       <h3>{{ data.summary.name }}</h3>
       <p v-if="!data.summary.repository">{{ tr('此项目没有绑定仓库，无需选择目录。') }}</p>

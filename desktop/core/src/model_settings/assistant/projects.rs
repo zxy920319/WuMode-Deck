@@ -240,6 +240,9 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
                 return Ok(json!({"state":"changed"}));
             }
             out["state"] = error(e)["state"].clone();
+            if out["state"] == "denied" {
+                out["state"] = json!("summary_denied");
+            }
             if out["state"] == "unsupported"
                 && let Some(check) = &check
             {

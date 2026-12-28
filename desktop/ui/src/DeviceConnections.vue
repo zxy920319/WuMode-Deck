@@ -287,7 +287,7 @@ defineExpose({ sync });
       @refresh="check"
     />
   </div>
-  <section v-show="!needsPair">
+  <div v-show="!needsPair" class="task-settings">
   <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
   <div class="wu-panel workspace-rows">
     <div class="wu-row">
@@ -339,7 +339,7 @@ defineExpose({ sync });
       @refresh="emit('refresh')"
     />
   </div>
-  </section>
+  </div>
   <dialog
     ref="guide"
     class="wu-dialog connect-guide"
@@ -412,6 +412,8 @@ defineExpose({ sync });
   </dialog>
 </template>
 <style scoped>
+.task-settings, .workspace-lead + .wu-panel { margin-top: 20px; }
+#local-execution :deep(.project-browser) { margin-top: 18px; }
 .disconnect { color: #a43731; }
 .workspace-lead {
   margin-bottom: 0;

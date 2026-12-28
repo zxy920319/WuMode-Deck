@@ -69,7 +69,7 @@ it("requires a local action to enable development independent of the review mode
   await flushPromises();
   expect(invoke).toHaveBeenCalledTimes(1);
   await v.get("select").setValue("grok");
-  for (const [label, enable] of [["选择开发仓库", true], ["关闭手机开发授权", false]] as const) {
+  for (const [label, enable] of [["选择仓库并核对授权", true], ["关闭手机开发授权", false]] as const) {
     await v.findAll("button").find(b => b.text() === label)!.trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenCalledWith("mobile_development", {device:"fixture",enable,agent:"grok"});
@@ -89,7 +89,7 @@ it.each([
   invoke.mockReset().mockResolvedValueOnce(link).mockRejectedValueOnce(code);
   const v = mount(AssistantLink, { props: { check: "verified" } });
   await flushPromises();
-  await v.findAll("button").find(b => b.text() === "选择开发仓库")!.trigger("click");
+  await v.findAll("button").find(b => b.text() === "选择仓库并核对授权")!.trigger("click");
   await flushPromises();
   expect(v.text()).toContain(hint);
   expect(v.text()).not.toMatch(/private diagnostic|关闭手机开发授权/);
