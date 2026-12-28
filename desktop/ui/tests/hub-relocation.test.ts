@@ -23,36 +23,33 @@ it("keeps the recovery entry available while offline",async()=>{
   expect(view.getComponent(HubRelocation).get("button").attributes("disabled")).toBeUndefined();
   view.unmount();
 });
-it("invalidates preview on edit and never submits a cancelled move",async()=>{
+it("never submits on edit or replays a cancelled native preview",async()=>{
   const view=await open();
-  const button=(s:string)=>view.findAll("button").find(b=>b.text().includes(s))!;
-  for(const cancel of [true,false]){
-    await view.get("input").setValue(target);
-    invoke.mockResolvedValueOnce({origin:route.project.origin,target,hub:"verified",remembered:true,products:{memory:"unauthorized",cli:"verified_preview"}});
-    await button("测试并预览").trigger("click");
-    await flushPromises();
-    expect(view.text()).toContain("可信身份已匹配");
-    expect(view.text()).toContain("授权已失效");
-    if(cancel)await button("放弃预览").trigger("click");
-    else await view.get("input").setValue("https://other.invalid");
-    expect(button("确认换址")).toBeUndefined();
-  }
-  expect(invoke.mock.calls.slice(1).every(([,args])=>args.request.action.kind==="preview")).toBe(true);
+  const input=view.get("input");
+  await input.setValue(target);
+  await input.setValue("https://other.invalid");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  invoke.mockRejectedValueOnce("cancelled");
+  await view.findAll("button").find(b=>b.text().includes("预览并确认换址"))!.trigger("click");
+  await flushPromises();
+  expect(view.text()).toContain("已取消，未更改连接");
+  expect(invoke.mock.calls[1][1].request.action).toEqual({kind:"apply",target:"https://other.invalid"});
+  await input.setValue(target);
+  expect(view.text()).not.toContain("已取消");
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(view.emitted("refresh")).toBeUndefined();
   view.unmount();
 });
 it("separates the receipt and permission from the CLI result",async()=>{
   const view=await open();
   const button=(s:string)=>view.findAll("button").find(b=>b.text().includes(s))!;
   await view.get("input").setValue(target);
-  invoke.mockResolvedValueOnce({target,hub:"verified",remembered:true});
-  await button("测试并预览").trigger("click");
-  await flushPromises();
   invoke.mockResolvedValueOnce({origin:target,hub:"verified",remembered:true,project:"verified",products:{cli:"applied"}})
     .mockResolvedValueOnce([{...route,key:"new",previous:route.project.origin,project:{...route.project,origin:target}}])
     .mockResolvedValueOnce({receiver:"inactive",permission:"not_configured"});
-  await button("确认换址").trigger("click");
+  await button("预览并确认换址").trigger("click");
   await flushPromises();
-  expect(invoke.mock.calls[2][1].request).toEqual({kind:"run",key:"route",action:{kind:"apply",target}});
+  expect(invoke.mock.calls[1][1].request).toEqual({kind:"run",key:"route",action:{kind:"apply",target}});
   expect(view.text()).toContain("已换址");
   expect(view.text()).toContain("授权已失效");
   expect(view.text()).toContain("未配置");
@@ -77,12 +74,13 @@ it("checks Vault independently without overwriting receiver and project results"
   await tap("重新核对连接");
   expect(view.text()).toContain("已登记");
   for (const [kind,label,state,text] of [
+    ["memory","仅重试 Memory","unauthorized","授权已失效"],
     ["vault_check","只读核对保险库","verified_preview","原授权可用"],
     ["vault","仅重试保险库","unauthorized","授权已失效"],
     ["vault","仅重试保险库","applied","已换址"]
   ]) {
     invoke.mockClear();
-    invoke.mockResolvedValueOnce({origin:route.project.origin,hub:"verified",remembered:true,products:{vault:state}});
+    invoke.mockResolvedValueOnce({origin:route.project.origin,hub:"verified",remembered:true,products:{[kind==="memory"?"memory":"vault"]:state}});
     await tap(label);
     expect(invoke).toHaveBeenCalledExactlyOnceWith("hub_relocation",{request:{kind:"run",key:route.key,action:{kind}}});
     expect(view.text()).toContain(text);

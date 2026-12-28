@@ -84,6 +84,7 @@ let generation = 0;
 async function request(
   kind: "list" | "select" | "folder" | "sync" | "bind",
   unlink = false,
+  switching = false,
 ) {
   if (busy.value || !props.enabled) return false;
   const seq = ++generation;
@@ -93,7 +94,8 @@ async function request(
       : {
           kind,
           revision: view.value.revision,
-          index: kind === "sync" ? current.value : index.value,
+          index: kind === "sync" && !switching ? current.value : index.value,
+          ...(switching ? { select: true } : {}),
           ...(kind === "bind" ? { unlink } : {}),
         };
   busy.value = true;
@@ -126,8 +128,8 @@ async function request(
     failed.value = true;
     message.value = problems[code] || problems.unavailable;
     if (kind === "sync") {
-      retry.value = true;
-      message.value = "同步未完成。" + message.value;
+      retry.value = !switching;
+      message.value = tr("同步未完成核对，请先刷新项目列表。{0}", displayMessage(message.value));
     }
     if (kind === "list" || kind === "sync" || kind === "select")
       emit("refresh");
@@ -164,9 +166,8 @@ async function apply(unlink = false) {
   const project = chosen.value;
   if (!project || (binding.value && !folder.value)) return;
   const sync = !binding.value && project.business_access && project.access_pending;
-  if (!(await request(binding.value ? "bind" : "select", unlink))) return;
-  if (sync && pending.value && !document.hidden && dialog.value?.open &&
-      sameRoute(project, view.value.selected) && !(await request("sync"))) return;
+  if (sync && (document.hidden || !dialog.value?.open)) return;
+  if (!(await request(binding.value ? "bind" : sync ? "sync" : "select", unlink, sync))) return;
   dialog.value?.close();
 }
 function returned() {

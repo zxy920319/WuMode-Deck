@@ -118,6 +118,17 @@ pub struct Report {
     last_verified: Option<Snapshot>,
 }
 
+impl Report {
+    pub fn ready_workspace(&self) -> bool {
+        self.connection == Connection::Online
+            && self.last_verified.is_some_and(|s| {
+                s.access == Access::Workspace
+                    && s.access_pending == Some(false)
+                    && s.action == Action::Available
+            })
+    }
+}
+
 #[derive(Default)]
 pub struct Monitor {
     generation: u64,

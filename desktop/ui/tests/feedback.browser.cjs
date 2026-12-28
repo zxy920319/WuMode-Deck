@@ -644,8 +644,13 @@ const { pathToFileURL } = require("node:url");
               key: "route", label: "Demo", checked: 1, previous: null,
               project: { origin, project_id: "demo", workspace_id: "test", device_id: "desktop" },
             }];
-            if (args.request.action?.kind === "preview")
-              return { origin, target: args.request.action.target, hub: "verified", remembered: true };
+            if (args.request.kind === "health")
+              return { receiver: "registered", permission: "not_configured" };
+            if (args.request.action?.kind === "apply") {
+              const target = args.request.action.target;
+              if (target === "https://cancel.invalid") throw "cancelled";
+              return { origin: target, hub: "verified", remembered: true, products: { cli: "applied" } };
+            }
           }
           if (op === "preview_update") return {
             decision: "review_source", current: "0.1.67", target: "0.1.68",
@@ -674,9 +679,12 @@ const { pathToFileURL } = require("node:url");
       await enter(".waza-settings .wu-row:first-child button", play);
       await click(".settings-tabs button:nth-child(3)");
       await click(".move > button");
+      await p.fill(".move input", "https://cancel.invalid");
+      await enter(".move .details > button", ".move input");
+      assert(await p.locator(".move [role=alert]").isVisible());
       await p.fill(".move input", "https://new.invalid");
       await enter(".move .details > button", ".move [role=status][tabindex]");
-      await enter(".move .controls .primary + button", ".move input");
+      assert.equal(await p.locator(".move [role=alert]").count(), 0);
       await click(".settings-tabs button:nth-child(4)");
       await click("details:has([data-compare]) > summary");
       await enter("[data-compare]", "[data-compare]");

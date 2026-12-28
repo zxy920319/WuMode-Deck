@@ -536,9 +536,7 @@ async fn clear_monitor_history(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
 ) -> Result<(), ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
+    require_main(&window)?;
     let desktop = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         desktop
@@ -758,9 +756,7 @@ async fn update_drain(
     state: State<'_, Arc<Desktop>>,
     enable: Option<bool>,
 ) -> Result<DrainStatus, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
+    require_main(&window)?;
     {
         let mut job = state.job.try_lock().map_err(|_| ())?;
         if job.quitting {
@@ -782,33 +778,37 @@ async fn update_drain(
     let draining = state.job.try_lock().map_err(|_| ())?.draining();
     Ok(DrainStatus { draining, activity })
 }
+fn require_main(window: &tauri::WebviewWindow) -> Result<(), ()> {
+    (window.label() == "main" && window.is_visible().unwrap_or(false))
+        .then_some(())
+        .ok_or(())
+}
+
+async fn run_from_main<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    work: impl FnOnce() -> wumode_core::Result<T> + Send + 'static,
+) -> Result<T, ()> {
+    require_main(window)?;
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
 #[tauri::command]
 async fn local_models(window: tauri::WebviewWindow, port: u16) -> Result<Vec<String>, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        model_settings::assistant::discover(port).map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, move || model_settings::assistant::discover(port)).await
 }
 #[tauri::command]
 async fn assistant_boards(window: tauri::WebviewWindow) -> Result<Vec<String>, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) || !product_enabled() {
+    if !product_enabled() {
         return Err(());
     }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::bridge::assistant_boards().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::bridge::assistant_boards).await
 }
 #[tauri::command]
 fn assistant_pause(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
+    require_main(&window)?;
     tray_action(&app, "pause");
     Ok(())
 }
@@ -841,11 +841,8 @@ async fn project_merge_policy(
     revision: String,
     mode: String,
 ) -> Result<(), ()> {
-    if window.label() != "main"
-        || !window.is_visible().unwrap_or(false)
-        || (mode == "conditional"
-            && (!product_enabled() || RECEIVER_CHECK.get() != Some(&"verified")))
-    {
+    require_main(&window)?;
+    if mode == "conditional" && (!product_enabled() || RECEIVER_CHECK.get() != Some(&"verified")) {
         return Err(());
     }
     let dir = state.dir.clone();
@@ -910,7 +907,8 @@ async fn assistant_connection(
     forget: Option<String>,
     open: bool,
 ) -> Result<model_settings::assistant::Status, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) || !product_enabled() {
+    require_main(&window)?;
+    if !product_enabled() {
         return Err(());
     }
     let desktop = state.inner().clone();
@@ -936,20 +934,7 @@ async fn assistant_connection(
             if !url.starts_with("https://") {
                 return Err(());
             }
-            let wide = url.encode_utf16().chain([0]).collect::<Vec<_>>();
-            let ok = unsafe {
-                windows_sys::Win32::UI::Shell::ShellExecuteW(
-                    std::ptr::null_mut(),
-                    windows_sys::w!("open"),
-                    wide.as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                )
-            };
-            if (ok as isize) <= 32 {
-                return Err(());
-            }
+            overview::open_verified(url)?;
         }
         Ok(result)
     })
@@ -961,65 +946,28 @@ fn show_tray_menu(
     window: tauri::WebviewWindow,
     menu: State<'_, Menu<tauri::Wry>>,
 ) -> Result<(), ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
+    require_main(&window)?;
     window.popup_menu(menu.inner()).map_err(|_| ())
 }
 #[tauri::command]
 async fn codex_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::harness::codex_available().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::harness::codex_available).await
 }
 #[tauri::command]
 async fn dsh_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::harness::dsh_available().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::harness::dsh_available).await
 }
 #[tauri::command]
 async fn agy_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::harness::agy_available().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::harness::agy_available).await
 }
 #[tauri::command]
 async fn grok_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::harness::grok_available().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::harness::grok_available).await
 }
 #[tauri::command]
 async fn codebuddy_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        wumode_core::tools::harness::codebuddy_available().map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, wumode_core::tools::harness::codebuddy_available).await
 }
 #[tauri::command]
 async fn ai_catalog(
@@ -1027,15 +975,8 @@ async fn ai_catalog(
     window: tauri::WebviewWindow,
     remove: Option<Preference>,
 ) -> Result<Vec<Preference>, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
     let dir = state.dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        model_settings::catalog(&dir, remove).map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, move || model_settings::catalog(&dir, remove)).await
 }
 #[tauri::command]
 async fn model_settings_read(
@@ -1043,15 +984,8 @@ async fn model_settings_read(
     window: tauri::WebviewWindow,
     purpose: Use,
 ) -> Result<model_settings::calls::View, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
     let dir = state.dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        model_settings::calls::view(&dir, purpose).map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    run_from_main(&window, move || model_settings::calls::view(&dir, purpose)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -1067,15 +1001,11 @@ async fn model_settings_impact(
     window: tauri::WebviewWindow,
     purpose: Use,
 ) -> Result<bool, ()> {
-    if window.label() != "main" || !window.is_visible().unwrap_or(false) {
-        return Err(());
-    }
     let dir = state.dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        model_settings::change_impact(&dir, purpose).map_err(|_| ())
+    run_from_main(&window, move || {
+        model_settings::change_impact(&dir, purpose)
     })
     .await
-    .map_err(|_| ())?
 }
 
 #[tauri::command]
@@ -1087,10 +1017,8 @@ async fn model_settings_update(
     edit: SettingsEdit,
     acknowledged: Option<bool>,
 ) -> Result<Option<Saved>, ()> {
-    if window.label() != "main"
-        || !window.is_visible().unwrap_or(false)
-        || state.job.lock().map_err(|_| ())?.quitting
-    {
+    require_main(&window)?;
+    if state.job.lock().map_err(|_| ())?.quitting {
         return Err(());
     }
     let dir = state.dir.clone();
@@ -1862,20 +1790,7 @@ fn open_wumode_repository(window: tauri::WebviewWindow) -> Result<(), ()> {
     if !matches!(window.label(), "main" | "worktrees") || !window.is_visible().unwrap_or(false) {
         return Err(());
     }
-    let result = unsafe {
-        windows_sys::Win32::UI::Shell::ShellExecuteW(
-            std::ptr::null_mut(),
-            windows_sys::w!("open"),
-            windows_sys::w!("https://github.com/zxy920319/WuMode-Deck"),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        )
-    };
-    if (result as isize) <= 32 {
-        return Err(());
-    }
-    Ok(())
+    overview::open_verified("https://github.com/zxy920319/WuMode-Deck")
 }
 #[tauri::command]
 fn quit_desktop(window: tauri::WebviewWindow) {

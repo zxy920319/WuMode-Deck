@@ -19,6 +19,8 @@ pub struct Route {
     checked: i64,
     previous: Option<String>,
     pending: Option<String>,
+    #[serde(default)]
+    selected_at: Option<i64>,
 }
 
 fn db(dir: &Path) -> Result<Connection> {
@@ -29,44 +31,47 @@ fn db(dir: &Path) -> Result<Connection> {
     .map_err(|_| "storage")?;
     Ok(c)
 }
-fn save(dir: &Path, r: &Route) -> Result<()> {
-    let slot = format!(
+fn slot(p: &Project) -> Vec<u8> {
+    Sha256::digest(format!(
         "{}:{}:{}:{}",
-        r.project.workspace_id,
-        r.project.project_id,
-        r.project.device_id,
-        r.project.use_device_flag
-    );
+        p.workspace_id, p.project_id, p.device_id, p.use_device_flag
+    ))
+    .to_vec()
+}
+fn save(dir: &Path, r: &Route) -> Result<()> {
+    let data = serde_json::to_vec(r).map_err(|_| "storage")?;
+    let sealed = local_data(entropy(), &data, true).map_err(|_| "storage")?;
     db(dir)?
         .execute(
             "INSERT OR REPLACE INTO hub_routes VALUES(?,?)",
-            params![
-                Sha256::digest(slot.as_bytes()).to_vec(),
-                local_data(
-                    entropy(),
-                    &serde_json::to_vec(r).map_err(|_| "storage")?,
-                    true
-                )
-                .map_err(|_| "storage")?
-            ],
+            params![slot(&r.project), sealed],
         )
         .map_err(|_| "storage")?;
     Ok(())
 }
 pub fn routes(dir: &Path) -> Result<Vec<Route>> {
+    read(dir, None)
+}
+fn read(dir: &Path, key: Option<Vec<u8>>) -> Result<Vec<Route>> {
     let c = db(dir)?;
-    let mut stmt = c
-        .prepare("SELECT route FROM hub_routes ORDER BY rowid DESC")
-        .map_err(|_| "storage")?;
+    let sql = if key.is_some() {
+        "SELECT slot,route FROM hub_routes WHERE slot=?"
+    } else {
+        "SELECT slot,route FROM hub_routes ORDER BY rowid DESC"
+    };
+    let mut stmt = c.prepare(sql).map_err(|_| "storage")?;
     let rows = stmt
-        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .query_map(rusqlite::params_from_iter(key), |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
         .map_err(|_| "storage")?;
     rows.map(|s| {
-        let data =
-            local_data(entropy(), &s.map_err(|_| "storage")?, false).map_err(|_| "storage")?;
+        let (key, sealed) = s.map_err(|_| "storage")?;
+        let data = local_data(entropy(), &sealed, false).map_err(|_| "storage")?;
         let r: Route = serde_json::from_slice(&data).map_err(|_| "storage")?;
         let p = &r.project;
-        if !valid(&p.device_id)
+        if key != slot(p)
+            || !valid(&p.device_id)
             || !valid(&p.workspace_id)
             || !valid(&p.project_id)
             || !trusted_origin(&p.origin)
@@ -79,41 +84,49 @@ pub fn routes(dir: &Path) -> Result<Vec<Route>> {
     .collect()
 }
 
-// Called only after live selection (including status + capabilities + overview).
-pub fn observed(dir: &Path, p: &Project) -> Result<()> {
-    let label = p.name.clone().ok_or("invalid")?;
-    let old = routes(dir)?.into_iter().find(|r| {
-        let mut candidate = r.project.clone();
-        candidate.origin.clone_from(&p.origin);
-        candidate.same(p)
-    });
-    let mut previous = None;
-    let mut pending = None;
-    let mut key = thread()?;
-    if let Some(r) = old {
-        if p.origin == r.project.origin {
-            previous = r.previous;
-            pending = r.pending;
-            key = r.key;
-        } else if r.pending.as_ref() == Some(&p.origin) {
-            previous = Some(r.project.origin);
-        }
+// A hint can nominate one live candidate, never authorize it or fall back to another.
+pub fn preferred(dir: &Path, projects: &[Project]) -> Option<usize> {
+    let entries = routes(dir).ok()?;
+    let last = entries.iter().filter_map(|r| r.selected_at).max()?;
+    let mut matches = entries.iter().filter(|r| r.selected_at == Some(last));
+    let route = matches.next()?;
+    if matches.next().is_some() || route.pending.is_some() {
+        return None;
     }
-    let checked = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "storage")?
-        .as_secs() as i64;
-    save(
-        dir,
-        &Route {
-            key,
+    projects
+        .iter()
+        .position(|p| p.business_access && !p.access_pending && p.same(&route.project))
+}
+
+// Only an explicit choice changes the preference. Checks and reconnects keep it.
+pub fn observed(dir: &Path, p: &Project, selected: bool) -> Result<()> {
+    let now = time::OffsetDateTime::now_utc();
+    let mut r = match read(dir, Some(slot(p)))?.pop() {
+        Some(mut old) if old.project.same(p) || old.pending.as_ref() == Some(&p.origin) => {
+            if old.project.origin != p.origin {
+                old.previous = Some(old.project.origin);
+                old.pending = None;
+                old.key = thread()?;
+            }
+            old.project = p.clone();
+            old
+        }
+        _ => Route {
+            key: thread()?,
             project: p.clone(),
-            label,
-            checked,
-            previous,
-            pending,
+            label: String::new(),
+            checked: 0,
+            previous: None,
+            pending: None,
+            selected_at: None,
         },
-    )
+    };
+    r.label = p.name.clone().ok_or("invalid")?;
+    r.checked = now.unix_timestamp();
+    if selected {
+        r.selected_at = Some((now.unix_timestamp_nanos() / 1000) as i64);
+    }
+    save(dir, &r)
 }
 
 #[derive(Deserialize)]
@@ -206,11 +219,15 @@ fn verified(thread: &str, p: &Project) -> Result<Project> {
     Ok(row)
 }
 
-pub fn health(dir: &Path, key: &str) -> Result<Value> {
-    let r = routes(dir)?
+fn route(dir: &Path, key: &str) -> Result<Route> {
+    routes(dir)?
         .into_iter()
         .find(|r| r.key == key)
-        .ok_or("changed")?;
+        .ok_or("changed")
+}
+
+pub fn health(dir: &Path, key: &str) -> Result<Value> {
+    let r = route(dir, key)?;
     assistant::health(dir, &r.project.project_id, &r.project.origin).map_err(|_| "unavailable")
 }
 
@@ -226,10 +243,7 @@ pub fn run(
     action: Action,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<Outcome> {
-    let mut r = routes(dir)?
-        .into_iter()
-        .find(|r| r.key == key)
-        .ok_or("changed")?;
+    let mut r = route(dir, key)?;
     let thread = thread()?;
     let tmp = tempfile::tempdir().map_err(|_| "directory")?;
     let client = Client::local(&thread, tmp.path())?;
@@ -304,7 +318,7 @@ fn execute(
             }
             out.view["remembered"] = json!(true);
         }
-        observed(dir, &row)?;
+        observed(dir, &row, false)?;
         out.view["hub"] = json!("verified");
         out.view["project"] = json!("verified");
         out.refreshed = Some(row);
@@ -383,7 +397,21 @@ fn execute(
         Some("cli") => "仅重试 Deck 接单连接？",
         _ => "更改此项目的 Hub 地址并同步已有连接？",
     };
-    if !confirm(&format!("{title}\n{source} → {target}\n{identity}")) {
+    let mut prompt = format!("{title}\n{source} → {target}\n{identity}");
+    if only.is_none() {
+        for name in ["cli", "memory", "vault"] {
+            let state = match out.view["products"][name].as_str() {
+                Some("verified_preview") => "预览通过",
+                Some("unchanged" | "not_selected") => "无需更改",
+                Some("not_configured") => "未配置",
+                Some("unauthorized") => "授权已失效或被拒绝",
+                Some("different_binding") => "属于其他连接",
+                _ => "未通过核对",
+            };
+            prompt.push_str(&format!("\n{state} · {name}"));
+        }
+    }
+    if !confirm(&prompt) {
         return Err("cancelled");
     }
     let deck = only.is_none() || only == Some("cli");
@@ -394,7 +422,9 @@ fn execute(
     };
     // Repeat the proof after native consent, before any use of the assistant grant.
     let proof = cli(&args)?;
-    products(&p, source, target, false, &proof)?;
+    if products(&p, source, target, false, &proof)? != out.view["products"] {
+        return Err("changed");
+    }
     let (change, deck_state) = if deck {
         assistant::prepare(dir, &p.project_id, source, target).map_err(|e| {
             if crate::model_settings::assistant::connection_failure(e.as_ref()) == "unconfirmed" {
@@ -437,7 +467,7 @@ fn execute(
     match verify(&r.project) {
         Ok(row) => {
             out.view["project"] = json!("verified");
-            let _ = observed(dir, &row);
+            let _ = observed(dir, &row, false);
             out.refreshed = Some(row);
         }
         Err(e) => out.view["project"] = json!(e),
@@ -460,6 +490,52 @@ mod tests {
             name: Some("demo".into()),
         }
     }
+    #[test]
+    fn only_a_chosen_live_exact_route_can_resume() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let a = project();
+        let b = project();
+        let live = [a.clone(), b.clone()];
+        observed(dir, &a, false).unwrap();
+        assert_eq!(preferred(dir, &live), None);
+        observed(dir, &b, true).unwrap();
+        observed(dir, &a, false).unwrap();
+        assert_eq!(preferred(dir, &live), Some(1));
+        for other in [
+            Project {
+                origin: a.origin.replace("old", "new"),
+                ..b.clone()
+            },
+            Project {
+                device_id: a.device_id.clone(),
+                ..b.clone()
+            },
+            Project {
+                workspace_id: a.workspace_id.clone(),
+                ..b.clone()
+            },
+            Project {
+                use_device_flag: false,
+                ..b.clone()
+            },
+            Project {
+                business_access: false,
+                ..b.clone()
+            },
+            Project {
+                access_pending: true,
+                ..b.clone()
+            },
+        ] {
+            assert_eq!(preferred(dir, &[a.clone(), other]), None);
+        }
+        let mut saved = read(dir, Some(slot(&b))).unwrap().pop().unwrap();
+        saved.pending = Some("https://new.invalid".into());
+        save(dir, &saved).unwrap();
+        assert_eq!(preferred(dir, &live), None);
+        assert_eq!(preferred(dir, std::slice::from_ref(&a)), None);
+    }
     fn local(p: &Project) -> Value {
         json!({"state":"local","scope":"selected_cli_profile","origin":p.origin,"project_id":p.project_id,"device_id":p.device_id,"remembered":true,"pending_writes":0})
     }
@@ -470,7 +546,7 @@ mod tests {
     fn offline_preview_is_read_only_and_refuses_stale_or_unsafe_routes() {
         let dir = tempfile::tempdir().unwrap();
         let p = project();
-        observed(dir.path(), &p).unwrap();
+        observed(dir.path(), &p, false).unwrap();
         let mut r = routes(dir.path()).unwrap().remove(0);
         let target = "https://new.invalid";
         let mut probe = preview(&p, target);
@@ -490,7 +566,16 @@ mod tests {
                 dir.path(),
                 &mut r,
                 action,
-                |_| false,
+                |prompt| {
+                    for identity in [&p.origin, &p.project_id, &p.device_id, &p.workspace_id] {
+                        assert!(prompt.contains(identity));
+                    }
+                    assert!(
+                        prompt.contains(target) && prompt.contains("授权已失效或被拒绝 · memory")
+                    );
+                    assert!(prompt.contains("预览通过 · cli") && prompt.contains("未配置 · vault"));
+                    false
+                },
                 |args| {
                     assert!(!args.contains(&"--confirm"));
                     if args == ["location"] {
@@ -546,10 +631,43 @@ mod tests {
     }
 
     #[test]
+    fn changed_product_after_preview_never_writes_or_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project();
+        observed(dir.path(), &p, true).unwrap();
+        let mut r = routes(dir.path()).unwrap().remove(0);
+        let target = "https://new.invalid";
+        let mut calls = Vec::new();
+        let outcome = execute(
+            dir.path(),
+            &mut r,
+            Action::Apply {
+                target: target.into(),
+            },
+            |_| true,
+            |args| {
+                assert!(!args.contains(&"--confirm"));
+                calls.push(args[0].to_owned());
+                if args == ["location"] {
+                    return Ok(local(&p));
+                }
+                let mut answer = preview(&p, target);
+                if calls.len() == 3 {
+                    answer["products"]["memory"] = json!("verified_preview");
+                }
+                Ok(answer)
+            },
+            |_| panic!("never contact the old host"),
+        );
+        assert!(matches!(outcome, Err("changed")));
+        assert_eq!(calls, ["location", "products", "products"]);
+        assert!(routes(dir.path()).unwrap()[0].pending.is_none());
+    }
+    #[test]
     fn interrupted_move_recovers_the_exact_slot_only() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = project();
-        observed(dir.path(), &p).unwrap();
+        observed(dir.path(), &p, false).unwrap();
         let mut r = routes(dir.path()).unwrap().remove(0);
         let key = r.key.clone();
         let before = p.origin.clone();
@@ -580,7 +698,7 @@ mod tests {
     fn vault_retry_does_not_confirm_or_switch_profiles_when_access_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         let p = project();
-        observed(dir.path(), &p).unwrap();
+        observed(dir.path(), &p, false).unwrap();
         let mut r = routes(dir.path()).unwrap().remove(0);
         r.previous = Some("https://original.invalid".into());
         for state in [
@@ -704,7 +822,7 @@ mod tests {
             target,
             fixture["model"].as_str().unwrap(),
         )?;
-        observed(&dir, &p)?;
+        observed(&dir, &p, false)?;
         let mut r = routes(&dir)?.remove(0);
         let tmp = tempfile::tempdir()?;
         let thread = thread()?;

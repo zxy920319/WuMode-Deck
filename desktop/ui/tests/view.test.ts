@@ -742,6 +742,32 @@ it("rechecks only the original binding after reconnect and ignores delayed disco
   window.dispatchEvent(new Event("online"));
   expect(invalidations).toBe(2);
 });
+it("defers one read of the original binding until a hidden reconnect becomes visible", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  mock.mockImplementation(async (cmd) => {
+    if (cmd === "snapshot") return { ...init, sequence: 4, startup_check: "matched" };
+    if (cmd === "invalidate_binding") return 3;
+    return [];
+  });
+  const v = mount(App);
+  try {
+    await flushPromises();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+    await flushPromises();
+    const reads = () => mock.mock.calls.filter(([cmd]) => cmd === "recheck_binding");
+    expect(reads()).toHaveLength(0);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(reads()).toEqual([["recheck_binding"]]);
+  } finally {
+    v.unmount();
+    hidden.mockRestore();
+  }
+});
 it("filters model candidates before pagination and labels filename precision", async () => {
   const store = useInventory();
   store.modelsOnly = true;

@@ -15,27 +15,22 @@ interface Route {
 interface Report {
   origin: string;
   remembered: boolean;
-  target?: string;
   partial?: boolean;
   hub?: string;
   project?: string;
   products?: Record<string, string>;
 }
-type Action = "check" | "remember" | "preview" | "apply" | "memory" | "deck" | "vault_check" | "vault";
+type Action = "check" | "remember" | "apply" | "memory" | "deck" | "vault_check" | "vault";
 const props = defineProps<{ disabled: boolean }>();
 const emit = defineEmits<{ pair: []; advanced: []; refresh: [] }>();
 const open = ref(false), busy = ref(false), routes = ref<Route[]>([]);
 const key = ref(""), target = ref(""), error = ref("");
 const route = computed(() => routes.value.find(r => r.key === key.value));
 const report = ref<Report>(), health = ref<Record<string,string>>();
-const preview = ref("");
 const trigger = ref<HTMLButtonElement>();
+const submit = ref<HTMLButtonElement>();
 const addressInput = ref<HTMLInputElement>();
 const resultPanel = ref<HTMLElement>();
-function discard() {
-  reset();
-  void restoreFocus(() => addressInput.value);
-}
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 const states: Record<string, string> = {
@@ -64,7 +59,7 @@ function reset() {
   clearTimeout(timer);
   report.value = undefined;
   health.value = undefined;
-  error.value = preview.value = "";
+  error.value = "";
 }
 onBeforeUnmount(reset);
 function request<T>(kind: string, extra = {}) {
@@ -105,42 +100,39 @@ async function poll(seq: number, tries = 10) {
 async function run(kind: Action) {
   if (busy.value || props.disabled || !route.value) return;
   const address = target.value.trim().replace(/\/$/, "");
-  if (kind === "apply" && (!preview.value || preview.value !== address)) return;
-  const move = kind === "preview" || kind === "apply";
-  const vault = kind === "vault_check" || kind === "vault";
-  if (vault) {
+  if (kind === "apply" && !address) return;
+  const retry = kind === "vault_check" ? "vault" : ["vault","memory","deck"].includes(kind) ? kind : null;
+  if (retry) {
     error.value = "";
-    if (report.value?.products) delete report.value.products.vault;
+    if (report.value?.products) delete report.value.products[retry];
   } else reset();
   const seq = generation;
   busy.value = true;
   try {
     const result = await request<Report>("run", {
-      key: key.value, action: { kind, ...(move ? { target: address } : {}) },
+      key: key.value, action: { kind, ...(kind === "apply" ? { target: address } : {}) },
     });
     if (seq !== generation) return;
-    if (vault) {
-      const state = result.products?.vault;
+    if (retry && !result.partial) {
+      const state = result.products?.[retry];
       report.value = {
-        ...result, ...report.value, hub: result.hub,
+        ...report.value, ...result,
         products: { ...report.value?.products,
-          vault: kind === "vault_check" && state === "verified_preview" ? "vault_verified" : state || "unavailable" },
+          [retry]: kind === "vault_check" && state === "verified_preview" ? "vault_verified" : state || "unavailable" },
       };
-      return;
+      if (retry !== "deck") return;
+    } else {
+      report.value = result;
+      await load();
     }
-    report.value = result;
-    if (kind === "preview" && result.target === address && result.hub === "verified") {
-      preview.value = address;
-      return;
-    }
-    await load();
     if (kind === "apply" || result.partial || kind === "deck" || kind === "check") emit("refresh");
     if (key.value) void poll(seq);
   } catch (e) { error.value = describe(String(e)); }
   finally {
     busy.value = false;
     if (seq === generation)
-      void restoreFocus(() => (error.value ? addressInput.value : resultPanel.value) ?? trigger.value);
+      void restoreFocus(() => (error.value ? addressInput.value : resultPanel.value) ?? trigger.value,
+        kind === "apply" ? submit.value : undefined);
   }
 }
 </script>
@@ -167,15 +159,10 @@ async function run(kind: Action) {
           <input ref="addressInput" v-model="target" type="url" autocomplete="off" spellcheck="false" placeholder="https://hub.example.com" :disabled="busy" @input="reset"/>
         </label>
         <p>{{ tr("仅同步此项目已有的连接，不会增加权限。") }}</p>
-        <button v-if="!preview" class="outline" :disabled="!target.trim() || busy || disabled" @click="run('preview')">{{ tr("测试并预览") }}</button>
+        <button ref="submit" class="outline" :disabled="!target.trim() || busy || disabled" @click="run('apply')">{{ tr("预览并确认换址") }}</button>
         <div v-if="report" ref="resultPanel" role="status" tabindex="-1">
           <p>{{ report.remembered ? tr("已保存 Hub 身份") : tr("未保存 Hub 身份") }}</p>
           <p v-if="report.partial" class="wu-warn">{{ tr("CLI 已换址，请分别重试其他连接。") }}</p>
-          <template v-if="preview">
-            <strong>{{ tr("可信身份已匹配。请核对项目和设备。") }}</strong>
-            <p>{{ route.label }} · {{ route.project.workspace_id }}</p>
-            <p>{{ report.origin }} → {{ preview }}</p>
-          </template>
           <dl>
             <template v-if="report.hub"><dt>Hub</dt><dd>{{ describe(report.hub) }}</dd></template>
             <template v-if="report.project"><dt>{{ tr("项目连接") }}</dt><dd>{{ describe(report.project) }}</dd></template>
@@ -188,17 +175,13 @@ async function run(kind: Action) {
             </template>
           </dl>
         </div>
-        <div v-if="preview" class="controls">
-          <button class="primary" :disabled="busy || disabled" @click="run('apply')">{{ tr("确认换址") }}</button>
-          <button class="outline" @click="discard">{{ tr("放弃预览") }}</button>
-        </div>
-        <div v-else-if="route.previous" class="controls">
+        <div v-if="route.previous" class="controls">
           <button class="wu-link" :disabled="busy || disabled" @click="run('deck')">{{ tr("仅重试 Deck") }}</button>
           <button class="wu-link" :disabled="busy || disabled" @click="run('memory')">{{ tr("仅重试 Memory") }}</button>
           <button class="wu-link" :disabled="busy || disabled" @click="run('vault_check')">{{ tr("只读核对保险库") }}</button>
           <button class="wu-link" :disabled="busy || disabled" @click="run('vault')">{{ tr("仅重试保险库") }}</button>
         </div>
-        <p v-if="route.previous && !preview">{{ tr("只使用保险库已有授权。不会新增目录、盘点或清理文件。") }}</p>
+        <p v-if="route.previous">{{ tr("只使用保险库已有授权。不会新增目录、盘点或清理文件。") }}</p>
       </template>
       <p v-else-if="!busy && !error">{{ tr("先在连接正常时选中项目并保存 Hub 身份。没有可信记录时，请重新配对。") }}</p>
       <p v-if="busy" role="status">{{ tr("正在核对连接…") }}</p>

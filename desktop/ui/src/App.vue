@@ -506,8 +506,10 @@ const masked = computed(
     offline.value || store.stale || store.state.sequence < bindingFloor.value,
 );
 let transition = 0;
+let resumeBinding = false;
 async function connectionChanged(event?: Event) {
   const token = ++transition;
+  resumeBinding = false;
   offline.value = event ? event.type === "offline" : !navigator.onLine;
   bindingFloor.value = Infinity;
   try {
@@ -520,8 +522,10 @@ async function connectionChanged(event?: Event) {
     )
       return;
     bindingFloor.value = sequence;
-    if (!offline.value && store.state.startup_check && !document.hidden)
-      await invoke("recheck_binding");
+    if (!offline.value && store.state.startup_check) {
+      if (document.hidden) resumeBinding = true;
+      else await invoke("recheck_binding");
+    }
     if (active && token === transition) void store.refresh(true);
   } catch {
     // Keep an unconfirmed barrier masked. Local controls stay independent.
@@ -712,6 +716,10 @@ function keys(e: KeyboardEvent) {
 }
 function visibilityChanged() {
   store.invalidateSnapshot();
+  if (resumeBinding && !document.hidden) {
+    resumeBinding = false;
+    void invoke("recheck_binding").catch(() => {});
+  }
   startVisibleReads();
 }
 function startVisibleReads() {
