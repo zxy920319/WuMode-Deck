@@ -602,3 +602,14 @@ it("tests the selected agent only on demand and keeps settings when cancelled or
   expect(invoke.mock.calls.some(([op])=>["model_settings_update","login_codex"].includes(op))).toBe(false);
   v.unmount();
 });
+
+it("puts the AI repair action on the failing receiver row", async () => {
+  invoke.mockReset().mockResolvedValueOnce({ projects: 1, device: "demo", model: "" });
+  const v = mount(AssistantLink, { props: { check: "verified", collapsed: true } });
+  await flushPromises();
+  const row = v.findAll(".wu-row").find(r => r.text().includes("Hub 任务接收"))!;
+  expect(row.text()).toContain("请选择审核 AI");
+  await row.get("button").trigger("click");
+  expect(v.emitted("ai")).toHaveLength(1);
+  v.unmount();
+});

@@ -18,9 +18,9 @@ async function open(){
   await flushPromises();
   return view;
 }
-it("keeps the recovery entry available while offline",async()=>{
+it("does not offer an address change even while offline",async()=>{
   const view=mount(DeviceConnections,{props:{offline:true}});
-  expect(view.getComponent(HubRelocation).get("button").attributes("disabled")).toBeUndefined();
+  expect(view.findComponent(HubRelocation).exists()).toBe(false);
   view.unmount();
 });
 it("never submits on edit or replays a cancelled native preview",async()=>{

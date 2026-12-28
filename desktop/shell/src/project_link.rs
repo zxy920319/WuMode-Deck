@@ -14,6 +14,7 @@ pub async fn workspace_access(
     target: Target,
 ) -> Result<Report, &'static str> {
     let d = state.inner().clone();
+    if deck_hub(&d.dir).map_err(|_| "unavailable")?.as_deref() == Some("") { return Err("unconfigured"); }
     let probe = active_job(&d, &window)?
         .workspace_access
         .begin(target)
@@ -28,6 +29,20 @@ pub async fn workspace_access(
 }
 
 use onboarding::{Binding, Project};
+use wumode_core::model_settings::assistant::{deck_hub, set_deck_hub};
+
+#[tauri::command]
+pub fn disconnect_deck_hub(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow, device: Option<String>) -> onboarding::Result<()> {
+    if !available(&window) { return Err("unavailable"); }
+    let mut job = state.job.lock().map_err(|_| "unavailable")?;
+    if PAIRING.load(Ordering::SeqCst) != 0 { return Err("busy"); }
+    set_deck_hub(&state.dir, "", device.as_deref()).map_err(|_| "changed")?;
+    job.project_catalog = Catalog { revision: job.project_catalog.revision + 1, ..Default::default() };
+    job.workspace_access.invalidate();
+    drop(job);
+    state.monitor.lock().map_err(|_| "unavailable")?.sync_host(None);
+    Ok(())
+}
 use std::sync::atomic::{AtomicU8, Ordering};
 
 // One active pairing per application. Cancellation stops future polls.
@@ -71,6 +86,10 @@ pub async fn pair_hub(
                     && d.job.lock().is_ok_and(|j| !j.quitting && !j.paused)
             },
         );
+        let result = result.and_then(|device| {
+            set_deck_hub(&d.dir, &origin, None).map_err(|_| "changed")?;
+            Ok(device)
+        });
         PAIRING.store(0, Ordering::SeqCst);
         result
     })
@@ -186,6 +205,8 @@ fn execute(
     let _lock = d.candidates.try_lock().map_err(|_| "busy")?;
     ready(&d, &window)?;
     let thread = onboarding::thread()?;
+    let scope = deck_hub(&d.dir).map_err(|_| "unavailable")?;
+    if scope.as_deref() == Some("") { return Err("unconfigured"); }
     let get = |revision, index| {
         d.job
             .lock()
@@ -255,6 +276,10 @@ fn execute(
                 }
                 Err(e) => return Err(e),
             };
+            if let Some(hub) = &scope {
+                projects.retain(|p| p.origin == *hub);
+                if projects.is_empty() { return Err("empty"); }
+            }
             let resume = syncing.is_none() && previous.is_none() && projects.len() > 1;
             let mut selected = match syncing.as_ref().or(previous.as_ref()) {
                 Some(old) => projects.iter().position(|p| old.same(p)),
@@ -313,6 +338,7 @@ fn execute(
                 other => other?,
             };
             let mut j = active_job(&d, &window)?;
+            if deck_hub(&d.dir).map_err(|_| "unavailable")? != scope { return Err("changed"); }
             let access = report
                 .map(|r| j.workspace_access.finish(r).ok_or("changed"))
                 .transpose()?;

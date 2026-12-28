@@ -15,6 +15,7 @@ const props = withDefaults(
   defineProps<{
     enabled: boolean;
     autoload?: boolean;
+    statusOnly?: boolean;
     currentAccess?: "ready" | "pending" | "legacy" | "unverified";
   }>(),
   { autoload: true },
@@ -217,13 +218,18 @@ defineExpose({
   choose: () => show(false),
   hasProjects: computed(() => rows.value.length > 0),
   projectCount,
+  origin: computed(() => view.value.selected?.origin || rows.value[0]?.origin),
+  empty: computed(() => failed.value && message.value === problems.empty),
+  failure: computed(() => failed.value ? message.value : ""),
+  pending,
+  syncCurrent: () => request("sync"),
   needsPair: computed(() => failed.value && message.value === problems.unconfigured),
   busy,
   failed,
 });
 </script>
 <template>
-  <div class="wu-row project-picker">
+  <div v-if="!statusOnly" class="wu-row project-picker">
     <FolderKanban aria-hidden="true" />
     <div class="wu-grow">
       <b>{{ view.selected?.name || tr('Hub 项目') }}</b>

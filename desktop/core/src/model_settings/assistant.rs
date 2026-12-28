@@ -446,6 +446,55 @@ pub fn development(
     }
     Ok(())
 }
+// None preserves the existing profile. Empty means explicitly disconnected.
+fn hub_scope(c: &rusqlite::Connection) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    if !c.table_exists(None, "deck_hub")? { return Ok(None); }
+    Ok(c.query_row("SELECT origin FROM deck_hub WHERE id=1", [], |r| r.get(0)).optional()?)
+}
+pub fn deck_hub(dir: &Path) -> Result<Option<String>> {
+    hub_scope(&db(dir)?)
+}
+pub fn set_deck_hub(dir: &Path, origin: &str, expected: Option<&str>) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let mut c = db(dir)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let raw: Option<Vec<u8>> = tx.query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |r| r.get(0)).optional()?;
+    if let Some(raw) = raw {
+        let link: Link = serde_json::from_slice(&local_data(entropy(), &raw, false)?)?;
+        if origin.is_empty() {
+            if Some(link.device.as_str()) != expected { return Err("changed".into()); }
+            tx.execute("DELETE FROM assistant_link WHERE id=1", [])?;
+            if tx.table_exists(None, "automation_pending")? {
+                tx.execute("DELETE FROM automation_pending", [])?;
+            }
+        } else if link.origin != origin { return Err("changed".into()); }
+    }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_hub(id INTEGER PRIMARY KEY, origin TEXT NOT NULL)")?;
+    tx.execute("INSERT OR REPLACE INTO deck_hub VALUES(1,?)", [origin])?;
+    tx.commit()?;
+    if origin.is_empty() { *STATUS.lock().unwrap() = None; }
+    Ok(())
+}
+
+#[test]
+fn deck_disconnect_survives_reopen_and_rejects_stale_device() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    assert_eq!(deck_hub(dir)?, None);
+    let url = format!("https://example.invalid/app/#board?project={}", id()?);
+    let link = settings(dir, Some(url.clone()), None)?;
+    assert!(set_deck_hub(dir, "", Some("wrong")).is_err());
+    assert_eq!(settings(dir, None, None)?["device"], link["device"]);
+    set_deck_hub(dir, "", link["device"].as_str())?;
+    assert!(settings(dir, None, None)?.is_null());
+    assert_eq!(deck_hub(dir)?.as_deref(), Some(""));
+    assert!(settings(dir, Some(url), None).is_err());
+    set_deck_hub(dir, "https://new.invalid", None)?;
+    assert_eq!(deck_hub(dir)?.as_deref(), Some("https://new.invalid"));
+    Ok(())
+}
+
 pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Result<Value> {
     if let Some(expected) = forget {
         let c = db(dir)?;
@@ -467,6 +516,9 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
     }
     if let Some(input) = start {
         let (origin, root) = target(&input)?;
+        let mut connection = db(dir)?;
+        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if hub_scope(&tx)?.is_some_and(|hub| hub != origin) { return Err("changed".into()); }
         let link = Link {
             development: None,
             merge_policy: MergePolicy::default(),
@@ -476,7 +528,8 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
             token: format!("{:x}", Sha256::digest(random::<32>()?)),
         };
         let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
-        db(dir)?.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+        tx.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+        tx.commit()?;
     }
     let Some(l) = load(dir)? else {
         return Ok(Value::Null);

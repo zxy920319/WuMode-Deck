@@ -166,6 +166,8 @@ function probeKey(m: Model) {
 }
 function result(m: Model) {return results[probeKey(m)]}
 function probeText(m: Model) {
+  if(!probing.value && result(m)==="login" && m.protocol!=="codex" && native.has(m.protocol))
+    return "请在 "+native.get(m.protocol)!.name+" 中重新登录，完成后点“重新测试”。";
   return probing.value===probeKey(m) ? "正在测试连接…" : probeMessages[result(m)] || "";
 }
 async function probe(m: Model) {
@@ -589,7 +591,7 @@ async function choose(p: Use, source: string) {
       <button v-if="tool.protocol==='codex' && result(tool.model)==='login'" class="primary" @click="login(tool)">{{tr('去登录')}}</button>
       <button v-else-if="['missing','installation'].includes(result(tool.model))" class="wu-link" @click="locate(tool)">{{tr('检查安装位置')}}</button>
       <button v-else-if="['unsupported','signing'].includes(result(tool.model))" class="wu-link" @click="checkTool(tool)">{{tr('重新检测')}}</button>
-      <button class="wu-link" :aria-label="tr('测试连接')+' · '+tool.name" :disabled="busy || !!probing || tool.checking" @click="probe(tool.model)">{{tr('测试连接')}}</button>
+      <button class="wu-link" :aria-label="tr('测试连接')+' · '+tool.name" :disabled="busy || !!probing || tool.checking" @click="probe(tool.model)">{{result(tool.model) && result(tool.model)!=="ok" ? tr("重新测试") : tr("测试连接")}}</button>
       <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
     </div>
     <div
@@ -611,7 +613,7 @@ async function choose(p: Use, source: string) {
         v-if="active(m)"
         class="wu-link"
         @click="open('model', active(m))"
-      >{{ tr(' 管理 ') }}</button>
+      >{{ result(m) && result(m)!=='ok' ? tr('检查配置') : tr(' 管理 ') }}</button>
       <button v-else class="wu-link" :disabled="busy || !!removing || !!removalFailed" @click="remove(m)">
         {{ removing && same(removing, m) ? tr('正在移除…') : tr('移除') }}
       </button>

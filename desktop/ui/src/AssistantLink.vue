@@ -201,7 +201,13 @@ async function configureDevelopment() {
     configuring.value = false;
   }
 }
-defineExpose({ sync, ready, connected, development: computed(() => link.value ? !!link.value.development : undefined), title });
+defineExpose({ sync, ready, connected,
+  device: computed(() => link.value?.device),
+  origin: computed(() => link.value?.origin),
+  projects: computed(() => link.value?.projects),
+  missing: computed(() => link.value === null),
+  resuming, unavailable,
+  problem: computed(() => link.value?.reviewProblem ? reviewProblems[link.value.reviewProblem] : ""), development: computed(() => link.value ? !!link.value.development : undefined), title });
 const configured = ref("正在读取…");
 async function readModel() {
   type Profile = { invalid: boolean; preference?: { model: string } };
@@ -374,25 +380,31 @@ onUnmounted(() => {
       <Boxes />
       <div class="wu-grow">
         <b>{{ tr('任务连接组件') }}</b>
-        <p>{{ verified ? tr('已通过兼容性检查') : tr('当前版本未通过核验') }}</p>
+        <p>{{ verified ? tr('已通过兼容性检查') : displayMessage(receiverMessage(check) || '当前版本未通过核验，请检查安装包和文件组件。') }}</p>
       </div>
-      <span :class="verified ? 'wu-ok' : 'wu-warn'">{{ verified ? tr('正常') : tr('需要检查') }}</span>
+      <button v-if="!verified" class="wu-link" @click="emit('advanced')">{{tr('检查组件')}}</button>
+      <span v-else class="wu-ok">{{tr('正常')}}</span>
     </div>
     <div class="wu-row">
       <ShieldCheck />
       <div class="wu-grow">
         <b>{{ connected ? tr('Hub 已连接') : tr('Hub 连接') }}</b>
-        <p>{{ tr('包含之后新建的项目，不更改本机文件访问范围') }}</p>
+        <p>{{ connected ? tr('包含之后新建的项目，不更改本机文件访问范围') : unavailable || link === undefined ? tr('请检查网络和 Hub 服务，原有连接已保留。') : resuming ? tr('正在恢复连接，无需重复配对。') : link ? tr('请在 Hub 确认这台电脑。') : tr('尚未开启工单审核。') }}</p>
       </div>
-      <span class="wu-muted">{{ connected ? tr('{0} 个项目', link?.projects) : unavailable || link === undefined ? tr('待核对') : resuming ? tr('核对中') : tr('待连接') }}</span>
+      <button v-if="!connected && (unavailable || resuming || link === undefined)" class="wu-link" :disabled="busy" @click="sync()">{{tr('重试连接')}}</button>
+      <button v-else-if="!connected && link" class="wu-link" :disabled="busy" @click="sync('open')">{{tr('去 Hub 确认')}}</button>
+      <button v-else-if="link === null" class="wu-link" :disabled="busy" @click="sync('discover')">{{tr('开启工单审核')}}</button>
+      <span v-else class="wu-muted">{{ connected ? tr('{0} 个项目', link?.projects) : unavailable || link === undefined ? tr('待核对') : resuming ? tr('核对中') : tr('待连接') }}</span>
     </div>
     <div class="wu-row">
       <Cloud />
       <div class="wu-grow">
         <b>{{ tr('Hub 任务接收') }}</b>
-        <p>{{ link?.origin || tr('连接后自动接收工单审核') }}</p>
+        <p>{{ !verified ? tr('请先修复任务连接组件。') : paused ? tr('新任务已暂停。') : !connected ? tr('等待上方连接恢复。') : link?.reviewProblem ? displayMessage(reviewProblems[link.reviewProblem]) : !ready ? tr('请选择审核 AI 并检查登录状态。') : link?.origin }}</p>
       </div>
-      <span :class="ready ? 'wu-ok' : 'wu-muted'">{{ ready ? tr('可接收') : paused ? tr('已暂停') : tr('未就绪') }}</span>
+      <button v-if="verified && paused" class="wu-link" :disabled="busy" @click="sync('pause')">{{tr('恢复接收')}}</button>
+      <button v-else-if="verified && connected && (!ready || link?.reviewProblem)" class="wu-link" @click="emit('ai')">{{tr('检查审核 AI')}}</button>
+      <span v-else-if="ready" class="wu-ok">{{tr('可接收')}}</span>
     </div>
   </div>
   <ProjectBrowser @tasks="emit('tasks')" v-if="link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
@@ -407,7 +419,7 @@ onUnmounted(() => {
       <button class="wu-link" @click="emit('ai')">{{ tr('AI 与模型') }}</button>
     </div>
   </div>
-  <details v-if="link && (verified || manual || !connected)" class="wu-sheet">
+  <details v-if="collapsed === undefined && link && (verified || manual || !connected)" class="wu-sheet">
     <summary>{{ tr('管理连接') }}</summary>
     <p>{{ tr('停止 Hub 派发请先在 Hub 断开这台电脑。忘记连接仅移除本机记录。') }}</p>
     <button v-if="!forget" class="outline" @click="forget = true">{{ tr(' 忘记本机连接') }}</button
