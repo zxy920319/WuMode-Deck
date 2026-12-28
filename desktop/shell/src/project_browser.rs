@@ -95,3 +95,12 @@ pub fn cli() -> i32 {
         }
     }
 }
+
+pub(super) fn verified_project_directory(dir: &std::path::Path, project: &str) -> Result<std::path::PathBuf, &'static str> {
+    let v = projects::read(dir, Query { project: Some(project.into()), ..Default::default() }, GH_PIN, None)
+        .map_err(|_| "project")?;
+    if v["summary"]["project_id"] != project || v["match"] != "verified" {
+        return Err("project");
+    }
+    v["directory"].as_str().map(std::path::PathBuf::from).ok_or("repository")
+}

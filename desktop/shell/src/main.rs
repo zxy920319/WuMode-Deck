@@ -867,6 +867,9 @@ async fn mobile_development(
     window: tauri::WebviewWindow,
     device: String,
     agent: String,
+    project: Option<String>,
+    repository: Option<String>,
+    revision: Option<String>,
     enable: bool,
 ) -> Result<(), &'static str> {
     if window.label() != "main" || !window.is_visible().unwrap_or(false) || !product_enabled() {
@@ -877,7 +880,9 @@ async fn mobile_development(
     }
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = if enable {
+        let repo = if enable && let Some(p) = project.as_deref() {
+            Some(project_browser::verified_project_directory(&dir, p)?)
+        } else if enable {
             let Some(path) = rfd::FileDialog::new().set_parent(&window)
                 .set_title(crate::language::text("选择已绑定的本地 Git 仓库"))
                 .pick_folder()
@@ -888,11 +893,11 @@ async fn mobile_development(
         } else {
             None
         };
-        wumode_core::model_settings::assistant::development(&dir, &device, repo, &agent, |remote| {
+        wumode_core::model_settings::assistant::development(&dir, &device, repo, project.as_deref(), repository.as_deref().zip(revision.as_deref()), &agent, |remote| {
             rfd::MessageDialog::new().set_parent(&window)
                 .set_title(crate::language::text("允许手机派发给这个工具？"))
                 .set_description(crate::language::text(format!(
-                    "{remote}\n允许已配对 Hub 的该项目使用该工具当前本机账户，含后续同一系统用户的登录变更。任务、指令、规格与代码上下文会发送到该工具的模型服务商进行评审和开发，可能计费。工作树不提供文件隔离，结果摘要和待决问题回到工单。派发时勾选交付可推送新分支、创建草稿 PR，并在人工合并后核验关票。不会自动合并或发布。每次派发无需电脑确认。"
+                    "{remote}\n\n允许这个 Hub 项目使用本机 AI 账号修改代码，后续派发无需再次确认。切换 AI 登录账号后仍有效。任务和相关代码会发送给模型服务商，可能计费。结果会回到工单。\n\n允许交付时可推送新分支、创建草稿 PR。默认由你审核合并。"
                 )))
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show() == rfd::MessageDialogResult::Yes

@@ -98,7 +98,7 @@ pub(crate) fn health(dir: &Path, project: &str, origin: &str) -> Result<Value> {
     if link.root != project || link.origin != origin {
         return Ok(json!({"receiver":"different_binding","permission":"different_binding"}));
     }
-    let permission = match link.development.as_ref() {
+    let permission = match link.for_project(project).or(link.development.as_ref()) {
         Some(b) if b.project != project => "different_binding",
         Some(b) if b.advertised().is_some() => "verified",
         Some(_) => "unavailable",

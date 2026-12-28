@@ -47,15 +47,15 @@ it("keeps the previous merge policy until Deck confirms a scoped change", async 
     .mockResolvedValueOnce(null).mockResolvedValueOnce({...link, mergeMode: "conditional", mergeRevision: "after"});
   const v = mount(AssistantLink, { props: { check: "verified" } });
   await flushPromises();
-  const select = v.get("select");
-  expect(select.element.value).toBe("manual");
-  await select.setValue("conditional");
+  const select = v.get('[data-mode="conditional"]');
+  expect(v.get('[data-mode="manual"]').attributes("aria-pressed")).toBe("true");
+  await select.trigger("click");
   await flushPromises();
   expect(invoke).toHaveBeenCalledWith("project_merge_policy", {device:"device",repository:"demo.git",revision:"before",mode:"conditional"});
-  expect(select.element.value).toBe("manual");
-  await select.setValue("conditional");
+  expect(select.attributes("aria-pressed")).toBe("false");
+  await select.trigger("click");
   await flushPromises();
-  expect(select.element.value).toBe("conditional");
+  expect(select.attributes("aria-pressed")).toBe("true");
   expect(v.text()).toContain("目标分支须受保护");
   v.unmount();
 });
@@ -69,11 +69,11 @@ it("requires a local action to enable development independent of the review mode
   await flushPromises();
   expect(invoke).toHaveBeenCalledTimes(1);
   await v.get("select").setValue("grok");
-  for (const [label, enable] of [["选择仓库并核对授权", true], ["关闭手机开发授权", false]] as const) {
+  for (const [label, enable] of [["选择仓库并核对授权", true], ["关闭此项目的手机开发", false]] as const) {
     await v.findAll("button").find(b => b.text() === label)!.trigger("click");
     await flushPromises();
-    expect(invoke).toHaveBeenCalledWith("mobile_development", {device:"fixture",enable,agent:"grok"});
-    expect(v.text().includes("demo.git")).toBe(enable);
+    expect(invoke).toHaveBeenCalledWith("mobile_development", {device:"fixture",enable,agent:"grok",...(!enable ? {repository:"demo.git",revision:""} : {})});
+    expect(v.text().includes("demo")).toBe(enable);
   }
   v.unmount();
 });
@@ -611,5 +611,28 @@ it("puts the AI repair action on the failing receiver row", async () => {
   expect(row.text()).toContain("请选择审核 AI");
   await row.get("button").trigger("click");
   expect(v.emitted("ai")).toHaveLength(1);
+  v.unmount();
+});
+
+it("removes only the selected repository and keeps other delivery options visible", async () => {
+  const grants = ["one", "two", "three"].map((project, i) => ({
+    project, repository: "https://github.com/test/" + project + ".git",
+    mode: ["manual", "draft", "conditional"][i], delivery: true, revision: project, agent: "codex",
+  }));
+  const link = { device: "computer", projects: 3, grants, development: grants[0].repository };
+  invoke.mockReset().mockResolvedValueOnce(link).mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({...link, grants:[grants[0],grants[2]]});
+  const v = mount(AssistantLink, { props: { check: "verified", collapsed: true } });
+  await flushPromises();
+  const projects = v.findAll(".grant-item");
+  expect(projects).toHaveLength(3);
+  expect(projects[1].get("summary").text()).toContain("只交草稿");
+  await projects[1].get(".remove-grant").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("mobile_development", expect.objectContaining({
+    enable:false, repository:grants[1].repository, revision:"two"
+  }));
+  expect(v.findAll(".grant-item")).toHaveLength(2);
+  expect(v.text()).not.toContain("test/two");
   v.unmount();
 });

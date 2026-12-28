@@ -174,7 +174,7 @@ async function read(mode = "list", choice?: string) {
       query: {
         device: props.device,
         project,
-        locate: mode === "locate",
+        locate: mode === "locate" || (!!props.workspace && mode === "summary" && !!project),
         choice: choice ?? null,
         task: target ? ticket.value.trim().toUpperCase() : null,
         check:
@@ -223,7 +223,7 @@ async function read(mode = "list", choice?: string) {
       :aria-label="tr('浏览项目')"
       @change="read('summary')"
     >
-      <option value="">{{ tr('选择项目查看摘要') }}</option>
+      <option value="">{{ tr('选择项目，查看仓库和开发设置') }}</option>
       <option v-for="p in visibleIds" :key="p" :value="p">
         {{ data?.summary?.project_id === p ? data.summary.name : names?.[p] || p }}
       </option>
@@ -252,22 +252,23 @@ async function read(mode = "list", choice?: string) {
         <p v-if="data.directory">{{ tr('已核实本机目录 · {0}', data.directory) }}</p>
         <p v-if="data.match === 'unverified'" role="status">{{ tr(' 未能核实 GitHub 仓库编号，请检查所选目录和 GitHub CLI 登录。原记录未变。 ') }}</p>
         <div class="wu-actions">
-          <button class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
+          <button v-if="!data.directory" class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
           <button class="outline" @click="read('pick')">{{ tr('选择本机仓库') }}</button>
         </div>
-        <p v-if="data.partial">{{ tr('本机盘点不完整，也可以手动选择。') }}</p>
+        <slot v-if="data.directory" name="development" :project="selected" />
+        <p v-if="data.partial && !data.directory">{{ tr('本机盘点不完整，也可以手动选择。') }}</p>
         <p v-if="data.candidates?.length === 0">{{ tr('已盘点的目录中没有匹配项。') }}</p>
-        <p v-if="(data.candidates?.length ?? 0) > 1">{{ tr(' 有多个工作树，请选择一个。 ') }}</p>
+        <p v-if="!data.directory && (data.candidates?.length ?? 0) > 1">{{ tr('找到多个仓库，请选择本机目录。') }}</p>
         <button
-          v-for="c in data.candidates"
+          v-for="c in data.directory ? [] : data.candidates"
           :key="c.id"
           class="wu-link"
           @click="read('choose', c.id)"
-        >{{ tr(' 核对 {0} · {1}', c.branch, c.path) }}
+        >{{ c.path }}
         </button>
       </template>
     </template>
-    <div
+    <details
       v-if="
         selected &&
         ids.includes(selected) &&
@@ -275,14 +276,14 @@ async function read(mode = "list", choice?: string) {
       "
       class="checks"
     >
-      <strong>{{ tr('本机就绪检查') }}</strong>
+      <summary>{{ tr('排查工单无法执行的问题') }}</summary>
       <div class="wu-actions">
         <select
           :aria-label="tr('要检查的操作')"
           v-model="operation"
           @change="resetCheck()"
         >
-          <option value="manual">{{ tr('手动接入') }}</option>
+          <option value="manual">{{ tr('手动打开工单') }}</option>
           <option value="development">{{ tr('受管开发') }}</option>
           <option value="hook">{{ tr('Hook 接入') }}</option>
         </select>
@@ -319,7 +320,7 @@ async function read(mode = "list", choice?: string) {
       </details>
       <template v-if="operation !== 'hook'">
         <label
-          >{{ tr('原工单号 ') }}<input
+          >{{ tr('要排查的工单号 ') }}<input
             v-model="ticket"
             :aria-label="tr('原工单号')"
             maxlength="64"
@@ -406,8 +407,8 @@ async function read(mode = "list", choice?: string) {
           />
         </div>
       </template>
-    </div>
-    <label v-if="selected && ids.includes(selected)"
+    </details>
+    <label v-if="!workspace && selected && ids.includes(selected)"
       >{{ data?.task ? tr('原票地址（可复制）') : tr('Hub 看板地址') }}
       <input
         readonly
@@ -418,6 +419,8 @@ async function read(mode = "list", choice?: string) {
   </section>
 </template>
 <style scoped>
+.project-browser .wu-actions > strong { font-size: 17px; }
+.checks > summary { cursor:pointer; font-size:14px; color:var(--wu-muted); }
 .project-browser {
   display: grid;
   gap: 10px;

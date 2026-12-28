@@ -312,7 +312,11 @@ impl Binding {
     pub(crate) fn target_branch(&self) -> &str {
         &self.target
     }
+    #[cfg(test)]
     pub fn bind(repo: PathBuf, origin: &str) -> std::result::Result<Self, &'static str> {
+        Self::bind_project(repo, origin, None)
+    }
+    pub fn bind_project(repo: PathBuf, origin: &str, project: Option<&str>) -> std::result::Result<Self, &'static str> {
         let thread = id().map_err(|_| "client")?;
         crate::scan::local_directory(&repo).map_err(|_| "repository")?;
         if !repo.join(".git").is_dir() {
@@ -326,6 +330,7 @@ impl Binding {
         let mut result = None;
         let mut incomplete = false;
         for v in access(&thread, origin).map_err(|_| "client")? {
+            if project.is_some_and(|p| v["project_id"] != p) { continue; }
             let mut b = Self {
                 project: field(&v, "project_id").map_err(|_| "client")?.into(),
                 device: field(&v, "device_id").map_err(|_| "client")?.into(),

@@ -164,7 +164,7 @@ fn inspect(
         "manual" if out["state"] == "ready" => json!({"state":"checked"}),
         "manual" => json!({"state":"copy"}),
         "development" if out["state"] == "ready" && out["readiness"]["state"] == "ready" => {
-            let Some(b) = l.development.as_ref().filter(|b| b.project == p) else {
+            let Some(b) = l.for_project(p) else {
                 return Err("binding".into());
             };
             b.inspect_ticket(dir, &l.origin, &l.device, key, &check.tool)
@@ -376,10 +376,15 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
     let explicit = picked.is_some() || q.choice.is_some();
     let mut candidate = picked.or(existing);
     out["match"] = json!("unchecked");
-    if q.locate || q.choice.is_some() {
-        let view = trees::query(dir)?;
+    if (q.locate && (candidate.is_none() || unified.is_none())) || q.choice.is_some() {
+        let view = if unified.is_some() {
+            trees::matching_main(dir, &repo.full_name)?
+        } else { trees::query(dir)? };
         let rows = list(&view, &repo.full_name);
         out["partial"] = view["partial"].clone();
+        if unified.is_some() && candidate.is_none() && rows.len() == 1 && q.choice.is_none() && view["partial"] != true {
+            candidate = rows[0]["path"].as_str().map(PathBuf::from);
+        }
         if let Some(choice) = q.choice {
             let Some(row) = rows.iter().find(|r| r["id"] == choice) else {
                 return Ok(json!({"state":"changed"}));
@@ -425,7 +430,7 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
         {
             return Ok(json!({"state":"changed"}));
         }
-        if explicit && let Some(path) = out["directory"].as_str() {
+        if (explicit || unified.is_some() && q.locate) && let Some(path) = out["directory"].as_str() {
             remember(dir, &k, Path::new(path))?
         }
     }
@@ -449,6 +454,7 @@ mod tests {
             root: id()?,
             token: "hidden".into(),
             development: None,
+            additional: Vec::new(),
             merge_policy: Default::default(),
         };
         let tmp = tempfile::tempdir()?;

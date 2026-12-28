@@ -33,7 +33,7 @@ pub(crate) fn read(request: &str, blob: &[u8]) -> Result<Value> {
 }
 // A dispatch receipt is not ticket acceptance. Refresh only through the bound
 // project's Client, and never query a ticket supplied by the webview.
-pub(crate) fn history(dir: &Path, binding: Option<&Binding>) -> Result<Value> {
+pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value> {
     let db = crate::store::control(dir)?;
     if !db.table_exists(None, "mobile_runs")? {
         return Ok(json!([]));
@@ -65,7 +65,9 @@ pub(crate) fn history(dir: &Path, binding: Option<&Binding>) -> Result<Value> {
         if info["unsent"].is_object() {
             phase = "pending".into()
         }
-        if let Some(b) = binding
+        if let Some(b) = bindings.and_then(|all| all.iter().copied().find(|b| {
+            info["project"] == b.project || (info["project"].is_null() && all.len() == 1)
+        }))
             && !active
             && !info["unsent"].is_object()
             && info.is_object()

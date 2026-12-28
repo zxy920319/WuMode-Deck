@@ -135,6 +135,7 @@ function connectHub() {
 const local = ref<HTMLElement>();
 const toggle = ref<HTMLButtonElement>();
 const expanded = ref(false);
+const projectAgent = ref("codex");
 const opening = ref(false);
 const openFailed = ref(false);
 const enabled = computed(
@@ -294,7 +295,23 @@ defineExpose({ sync });
   </div>
   <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
     :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"
-    :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()" />
+    :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()">
+    <template #development="{ project }">
+      <strong v-if="assistant?.grants?.some(g => g.project === project)" class="wu-ok">{{tr('已开启手机开发')}}</strong>
+      <div v-else-if="assistant?.connected && !paused && props.check === 'verified'" class="wu-actions">
+        <label>{{ tr("允许此项目使用") }}
+          <select v-model="projectAgent">
+            <option value="codex">Codex</option>
+            <option value="dsh">DeepSeek Harness</option>
+            <option value="agy">Antigravity</option>
+            <option value="grok">{{ tr('Grok（关闭沙箱）') }}</option>
+            <option value="codebuddy">{{ tr('CodeBuddy（自动批准）') }}</option>
+          </select>
+        </label>
+        <button class="primary" :disabled="assistant.configuring" @click="assistant.configureDevelopment(undefined, project, projectAgent)">{{ tr("开启手机开发") }}</button>
+      </div>
+    </template>
+  </ProjectBrowser>
   <div v-show="!needsPair" class="task-settings">
   <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
   <div class="wu-panel workspace-rows">
@@ -322,19 +339,16 @@ defineExpose({ sync });
         :aria-expanded="expanded"
         @click="toggleLocal"
       >
-        <Settings2 aria-hidden="true" />{{ expanded ? tr('收起设置') : tr('本机设置') }}
+        <Settings2 aria-hidden="true" />{{ expanded ? tr('收起设置') : tr('接收设置') }}
       </button>
     </div>
   </div>
   <div
     id="local-execution"
-    v-show="expanded"
     tabindex="-1"
     ref="local"
-    @keydown.esc="closeLocal"
+    @keydown.esc="expanded && closeLocal"
   >
-    <h2 class="wu-title">{{ tr('本机设置') }}</h2>
-    <p>{{ tr(' 工作区授权不会自动派发任务。目录访问、会话读取、工具执行、模型外发及外部服务计费仍须分别核验。 ') }}</p>
     <AssistantLink
       v-if="props.check && !disconnected"
       ref="assistant"
