@@ -4,6 +4,7 @@ import { ui, locale } from "./i18n";
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Ellipsis,
   Boxes,
   GitPullRequest,
   GitBranch,
@@ -108,6 +109,7 @@ const defaults = (): Panel[] => (["journal", "decisions", ...sources] as Tile[])
   .map(id => ({ id, hidden: false, wide: false }));
 const layout = ref<Layout>({ revision: 0, panels: defaults() });
 const editing = ref(false);
+const moreOpen = ref(false);
 const layoutButton = ref<HTMLButtonElement>();
 function closeLayout() {
   editing.value = false;
@@ -212,7 +214,8 @@ const status = (s: Source) =>
     ? "正在核对…"
     : data.value[s]
       ? [
-          data.value[s]?.partial ? tr("部分结果") : "",
+          data.value[s]?.partial ? (s === "trees" ? tr("部分工作树未查完，数量和占用可能偏低") : tr("部分结果")) : "",
+          data.value[s]?.decisionsUnavailable ? tr("待处理事项未能更新，请刷新重试") : "",
           s === "pulls"
             ? data.value[s]?.login
             : s === "sessions"
@@ -241,7 +244,8 @@ async function load(
   shared = s === "pulls" && !!data.value.pulls?.shared,
 ) {
   if (!props.active || busy.value[s] || document.hidden) return;
-  reset(s);
+  if(s!=="trees") reset(s);
+  else {generation[s]++;delete errors.value[s];}
   const id = generation[s];
   busy.value[s] = true;
   try {
@@ -353,12 +357,12 @@ function sync() {
       manageOrigin = null;
       returnTree = "";
     }
-    for (const s of sources) reset(s);
+    for (const s of sources) if(s!=="trees") reset(s);
     project.value = device.value = focusRef.value = message.value = "";
     last.value = {};
   } else {
     void load("sessions");
-    void load("trees");
+    if(!data.value.trees) void load("trees");
   }
 }
 watch(() => props.active, sync);
@@ -476,11 +480,14 @@ onUnmounted(() => {
           >
             <RefreshCw :size="16" />
           </button>
-          <button ref="layoutButton" :disabled="saving" :aria-expanded="editing" @click="draft = layout.panels.map(p => ({ ...p })); editing = !editing">{{ tr('自定义布局') }}</button>
           <button v-if="!shown.some(p => p.id === 'decisions')" :aria-expanded="showDecisions" @click="showDecisions = !showDecisions">{{ tr('待处理事项') }}</button>
           <button class="ws-manage" @click="manage()">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
+          <div class="ws-options" @keydown.esc="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
+            <button ref="layoutButton" class="ws-icon" :aria-label="tr('更多操作')" :title="tr('更多操作')" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Ellipsis :size="18" /></button>
+            <button v-if="moreOpen" class="ws-option" :disabled="saving" @click="moreOpen = false; draft = layout.panels.map(p => ({ ...p })); editing = !editing; layoutButton?.focus()">{{ editing ? tr('取消') : tr('自定义布局') }}</button>
+          </div>
         </div>
       </div>
       <form class="ws-box ws-layout" v-if="editing" @submit.prevent="loadLayout({revision: layout.revision, panels: draft})">
@@ -629,14 +636,14 @@ onUnmounted(() => {
               <span>{{ preview(s, r) }}</span><ArrowUpRight :size="14" />
             </button>
             <p v-if="data[s] && !count(s)" class="ws-note">
-              {{ s === "trees" ? tr('还没有可见的工作树，可到空间管理核对盘点范围。') : tr('当前范围没有记录') }}
+              {{ s === "trees" ? tr('还没有可见的工作树，可到空间管理核对盘点范围。') : s === 'sessions' ? tr('暂无本机会话') : tr('当前范围没有记录') }}
             </p>
             <p v-if="s === 'sessions' && count(s)" class="ws-note">{{ tr(' Token 计量覆盖 {0} / {1} 个会话 ', displayMessage(coverage), count(s)) }}</p>
-            <p v-if="s === 'sessions' && hubNotice" class="ws-note">
+            <p v-if="s === 'sessions' && loadedHub && hubNotice" class="ws-note">
               {{ displayMessage(hubNotice) }}
             </p>
             <button
-              v-if="s === 'sessions' && !loadedHub"
+              v-if="s === 'sessions' && !loadedHub && count(s)"
               class="ws-link"
               :disabled="busy[s]"
               @click="load('sessions', true)"
@@ -721,3 +728,8 @@ onUnmounted(() => {
     </div>
   </main>
 </template>
+
+<style scoped>
+.ws-options { position: relative; }
+.ws-options .ws-option { position: absolute; top: calc(100% + 6px); right: 0; z-index: 8; white-space: nowrap; padding: 10px 16px; background: Canvas; color: CanvasText; box-shadow: 0 4px 16px #0002; }
+</style>

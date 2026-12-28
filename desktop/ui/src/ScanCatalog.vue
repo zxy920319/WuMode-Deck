@@ -1,10 +1,30 @@
+<script lang="ts">
+type Group = {
+  relative: string;
+  kind: string;
+  path: string;
+  marker: string;
+  files: number;
+  bytes: number;
+  models: number;
+  flows: number;
+  small: number;
+};
+type Catalog = {
+  groups: Group[];
+  omitted: number;
+  problems?: [string, string][];
+};
+const recent = new WeakMap<object, { id: number; pending: Promise<Catalog>; mapped?: boolean }>();
+</script>
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
+import RegisteredTrees from "./RegisteredTrees.vue";
 import AskIcon from "./AskIcon.vue";
 import SpaceDetails from "./SpaceDetails.vue";
 
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import {
   FolderOpen,
@@ -42,22 +62,6 @@ const emit = defineEmits<{
   quick: [];
   models: [boolean];
 }>();
-type Group = {
-  relative: string;
-  kind: string;
-  path: string;
-  marker: string;
-  files: number;
-  bytes: number;
-  models: number;
-  flows: number;
-  small: number;
-};
-type Catalog = {
-  groups: Group[];
-  omitted: number;
-  problems?: [string, string][];
-};
 type Usage = {
   name: string;
   files: number;
@@ -108,7 +112,7 @@ async function measure() {
     const rows = await invoke<Usage[] | null>("agent_usage");
     if (rows && token === seq) usage.value = rows;
   } catch {
-    if (token === seq) msg.value = "无法检查用户目录，请确认没有扫描在运行。";
+    if (token === seq && tab.value === "agents") msg.value = "无法检查用户目录，请确认没有扫描在运行。";
   } finally {
     if (token === seq) busy.value = false;
   }
@@ -146,7 +150,7 @@ defineExpose({
     tab.value = "cache";
   },
 });
-const catalog = ref<Catalog>(),
+const catalog = shallowRef<Catalog>(),
   query = ref(""),
   page = ref(0),
   msg = ref(""),
@@ -170,9 +174,24 @@ async function load() {
   const n = seq;
   loading.value = true;
   try {
-    const result = await invoke<Catalog>("discover", { id: props.id });
+    const id = props.id;
+    let entry = recent.get(store);
+    if (entry?.id !== id) {
+      const pending = invoke<Catalog>("discover", { id }).then(result => {
+        if (!result?.groups) throw new Error("Missing catalog");
+        return result;
+      }).catch(e => {
+        if (recent.get(store)?.pending === pending) recent.delete(store);
+        throw e;
+      });
+      entry = { id, pending };
+      recent.set(store, entry);
+    }
+    const result = await entry.pending;
     if (n === seq && result?.groups) {
       catalog.value = result;
+      if (entry.mapped) return;
+      entry.mapped = true;
       const names: Record<string, string> = {
         projects: "Git 仓库",
         models: "模型与绘画",
@@ -200,8 +219,7 @@ async function load() {
   }
 }
 function visible() {
-  if (document.hidden) clear();
-  else void load();
+  if (!document.hidden && !loading.value && !catalog.value && !msg.value) void load();
 }
 document.addEventListener("visibilitychange", visible);
 onBeforeUnmount(() => {
@@ -363,17 +381,19 @@ async function use(indices: number[], save: boolean) {
 }
 </script>
 <template>
-  <dialog ref="popup" aria-labelledby="drill-title" class="inv-dialog drill" @close="info = undefined">
+  <dialog ref="popup" aria-labelledby="drill-title" class="inv-dialog drill" :class="{ 'git-dialog': info?.git }" @close="info = undefined">
     <template v-if="info">
       <div class="inv-bar">
         <h2 id="drill-title">{{ info.git ? tr('本地 Git 登记') : tr('文件明细') }}</h2>
         <button class="outline" @click="popup?.close()">{{ tr('关闭') }}</button>
       </div>
-      <p>{{ all[info.index]?.path }}</p>
-      <p class="notice">
-        {{ info.git ? tr('此处显示当前磁盘上的登记，不代表历史状态，最多显示 256 个关联工作树。未检查本地修改、合并状态或是否仍在使用。') : tr('按扫描时的逻辑大小排列，标记为候选的文件仍需核对。') }}
-      </p>
+      <p class="repo-path">{{ all[info.index]?.path }}</p>
+      <p v-if="!info.git" class="notice">{{ tr('按扫描时的逻辑大小排列，标记为候选的文件仍需核对。') }}</p>
       <p v-if="!info.items.length">{{ tr('没有可用明细。') }}</p>
+      <RegisteredTrees v-if="info.git" :catalog="[props.id,info.index]" :items="info.items" :details="all.filter(g=>g.kind==='projects')" :size="size" :archived="store.archived">
+        <template #default="{index,path}"><AskIcon v-if="!store.archived" @click="analyze(':git:' + info!.index + ':' + index, '工作树 · ' + path)" /></template>
+      </RegisteredTrees>
+      <template v-else>
       <div
         class="entry"
         v-for="([path, value, kind], i) in info.items.slice(0, 40)"
@@ -396,6 +416,7 @@ async function use(indices: number[], save: boolean) {
           "
         />
       </div>
+      </template>
       <footer v-if="!info.git">
         <button
           :disabled="!info.offset || busy"
@@ -467,14 +488,21 @@ async function use(indices: number[], save: boolean) {
     v-show="tab === 'docker'"
     :auto="autoDocker"
   />
+  <KeepAlive v-if="!store.archived">
+    <CacheInventory
+      v-if="tab === 'cache'"
+      @analyze="analyze"
+      :rows="shown"
+      :size="size"
+      @locate="use([$event], false)"
+    />
+  </KeepAlive>
   <template v-if="tab === 'docker' && !store.archived"></template>
   <p v-else-if="tab === 'docker'">{{ tr(' 历史文件快照不包含实时 Docker 状态。请返回最新结果读取。 ') }}</p>
   <template v-else-if="tab !== 'map'">
     <section
       class="live-agent"
-      v-if="
-        !store.archived && ['agents', 'skills', 'plugins', 'mcp'].includes(tab)
-      "
+      v-if="!store.archived && tab === 'agents'"
     >
       <div class="inv-bar">
         <b>{{ tr('本机 AI 工具 · 用户目录') }}</b
@@ -500,13 +528,6 @@ async function use(indices: number[], save: boolean) {
         >
       </div>
     </section>
-    <CacheInventory
-      @analyze="analyze"
-      v-if="tab === 'cache' && !store.archived"
-      :rows="shown"
-      :size="size"
-      @locate="use([$event], false)"
-    />
     <h2 v-if="tab === 'cache'" style="margin-top: 24px">{{ tr(' 扫描发现的缓存和依赖位置 ') }}</h2>
     <div class="tools">
       <button
@@ -564,7 +585,7 @@ async function use(indices: number[], save: boolean) {
     <p class="notice" v-if="tab === 'projects'">{{ tr(' 按项目清单和 Git 入口归纳。只识别 .git 的类型，工作树归属和合并状态需另行核实。 ') }}</p>
     <p
       class="notice"
-      v-if="['agents', 'skills', 'plugins', 'mcp'].includes(tab)"
+      v-if="tab === 'agents'"
     >{{ tr(' 仅统计本次可见的目录和配置文件。私密 Agent 目录、会话正文、凭据均不读取。未发现不代表未安装。 ') }}</p>
     <p v-if="catalog?.omitted" role="alert">{{ tr(' 分类数量超限，部分路径未汇总。请缩小范围后重扫。 ') }}</p>
     <section v-if="catalog" class="summary">
@@ -797,6 +818,9 @@ small,
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.drill.git-dialog {width: 920px; max-height: 88vh; padding: 22px 24px; border-radius: 16px;}
+.git-dialog .repo-path {margin: 0 0 14px; color: #675e76; font-size: 13px;}
+.git-dialog .inv-bar {position:static;padding:0 0 5px;}
 .drill h2 {
   margin: 0;
 }

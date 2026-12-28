@@ -194,9 +194,34 @@ pub fn path(dir: &Path, id: [u8; 16]) -> Result<PathBuf> {
 }
 
 pub fn forget(dir: &Path, id: [u8; 16]) -> Result<()> {
-    if db(dir)?.execute("DELETE FROM scan_choices WHERE id=?", [id])? != 1 {
-        return Err("unknown choice".into());
+    forget_records(dir, &[id], false)
+}
+
+pub fn missing_folder(path: &Path) -> bool {
+    // An absent drive, denied access or a replaced root is not a deleted folder.
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && path.parent().is_some_and(|parent| parent.is_dir())
+}
+
+pub fn forget_missing(dir: &Path, ids: &[[u8; 16]]) -> Result<()> {
+    forget_records(dir, ids, true)
+}
+
+fn forget_records(dir: &Path, ids: &[[u8; 16]], only_missing: bool) -> Result<()> {
+    if !(1..=MAX_CHOICES).contains(&ids.len()) {
+        return Err("invalid selection".into());
     }
+    let mut conn = db(dir)?;
+    let tx = conn.transaction()?;
+    for &id in ids {
+        if only_missing && !missing_folder(&read(&tx, id)?.0.path) {
+            return Err("folder state changed".into());
+        }
+        if tx.execute("DELETE FROM scan_choices WHERE id=?", [id])? != 1 {
+            return Err("unknown choice".into());
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 pub fn authorize(
@@ -234,7 +259,32 @@ pub fn batch(
     dir: &Path,
     ids: &[[u8; 16]],
     hash: bool,
+    confirm: impl FnMut(&str) -> bool,
+) -> Result<Vec<Grant>> {
+    check_batch(dir, ids, hash, confirm, None)
+}
+
+/// For a single combined confirmation, collect every unavailable label.
+/// Never return partial grants or continue past an interactive refusal.
+pub fn preview_batch(
+    dir: &Path,
+    ids: &[[u8; 16]],
+    hash: bool,
+    names: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) -> Result<Vec<Grant>> {
+    check_batch(dir, ids, hash, |name| {
+        names.push(name.to_owned());
+        true
+    }, Some(failed))
+}
+
+fn check_batch(
+    dir: &Path,
+    ids: &[[u8; 16]],
+    hash: bool,
     mut confirm: impl FnMut(&str) -> bool,
+    mut failed: Option<&mut Vec<String>>,
 ) -> Result<Vec<Grant>> {
     if !(1..=MAX_CHOICES).contains(&ids.len())
         || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
@@ -243,7 +293,22 @@ pub fn batch(
     }
     let mut selected: Vec<Grant> = Vec::new();
     for &id in ids {
-        let grant = authorize(dir, id, hash, &mut confirm)?;
+        let mut name = None;
+        let grant = match authorize(dir, id, hash, |label| {
+            if failed.is_some() {
+                name = Some(label.to_owned());
+            }
+            confirm(label)
+        }) {
+            Ok(grant) => grant,
+            Err(err) => match (failed.as_deref_mut(), name) {
+                (Some(paths), Some(path)) => {
+                    paths.push(path);
+                    continue;
+                }
+                _ => return Err(err),
+            },
+        };
         if selected
             .iter()
             .any(|g| g.root.starts_with(&grant.root) || grant.root.starts_with(&g.root))
@@ -251,6 +316,9 @@ pub fn batch(
             return Err("overlapping roots".into());
         }
         selected.push(grant);
+    }
+    if selected.len() != ids.len() {
+        return Err("unavailable roots".into());
     }
     let choices = list(dir)?;
     for (id, g) in ids.iter().zip(&selected) {
@@ -393,6 +461,35 @@ mod tests {
         );
         crate::recover(dir)?;
         assert!(list(dir)?.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn preview_reports_all_missing_choices_before_retry() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let mut ids = Vec::new();
+        for name in ["missing-a", "keep", "missing-b"] {
+            let path = root.path().join(name);
+            std::fs::create_dir(&path)?;
+            ids.push(remember(d.path(), &path)?);
+            if name != "keep" {
+                std::fs::remove_dir(path)?;
+            }
+        }
+        let mut names = vec![];
+        let mut failed = vec![];
+        assert!(preview_batch(d.path(), &ids, false, &mut names, &mut failed).is_err());
+        assert_eq!(names.len(), 3);
+        assert_eq!(failed, [names[0].clone(), names[2].clone()]);
+        assert_eq!(preview_batch(d.path(), &ids[1..2], false, &mut vec![], &mut vec![])?.len(), 1);
+        assert_eq!(list(d.path())?.len(), 3);
+        assert!(forget_missing(d.path(), &ids).is_err());
+        assert_eq!(list(d.path())?.len(), 3);
+        forget_missing(d.path(), &[ids[0], ids[2]])?;
+        assert_eq!(list(d.path())?[0].id, ids[1]);
+        assert_eq!(list(d.path())?.len(), 1);
+        assert!(root.path().join("keep").is_dir());
+        assert!(!missing_folder(&root.path().join("offline/child")));
         Ok(())
     }
     #[test]

@@ -242,12 +242,12 @@ onUnmounted(() => {
     </div>
     <div class="decision-controls">
       <button
-        v-if="!snapshots.sessions?.hub"
+        v-if="!data && !snapshots.sessions?.hub"
         :disabled="!!(loading || pending)"
         @click="load('hub')"
       >{{ tr(' 核对 Hub ') }}</button>
       <button
-        v-if="!snapshots.pulls"
+        v-if="!data && !snapshots.pulls"
         :disabled="!!(loading || pending)"
         @click="load('pulls')"
       >{{ tr(' 核对 GitHub ') }}</button>
@@ -259,9 +259,9 @@ onUnmounted(() => {
         {{ snapshots.pulls.shared ? tr('仅默认范围') : tr('含协作仓库') }}
       </button>
       <span v-if="loading">{{ tr('正在核对…') }}</span>
-      <span v-else-if="!shown.length && !issues.length && !expired">{{ showLater ? tr('暂无暂缓项') : tr('已核对范围暂无待办') }}</span>
-      <span v-if="expired || issues.length" class="decision-warning" role="status"
-        >{{ issues.length ? tr('{0} 部分不可用。', issues.map((item) => displayMessage(item)).join(language() === "en-US" ? ", " : "、")) : "" }}{{ expired ? tr('部分证据过期，请刷新。') : "" }}</span
+      <span v-else-if="!shown.length && (!issues.length || data) && !expired">{{ showLater ? tr('暂无暂缓项') : data ? tr('已读取的记录中暂无待处理事项') : tr('已核对范围暂无待办') }}</span>
+      <span v-if="expired || (!data && issues.length)" class="decision-warning" role="status"
+        >{{ !data && issues.length ? tr('{0} 部分不可用。', issues.map((item) => displayMessage(item)).join(language() === "en-US" ? ", " : "、")) : "" }}{{ expired ? tr('部分证据过期，请刷新。') : "" }}</span
       >
     </div>
     <div v-if="message" role="status">{{ displayMessage(message) }}</div>

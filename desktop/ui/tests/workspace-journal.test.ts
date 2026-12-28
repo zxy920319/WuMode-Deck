@@ -79,7 +79,10 @@ it("requires explicit remote reads and rejects late responses after hiding", asy
   finish(secret);
   await flushPromises();
   expect(v.text()).not.toContain("old account");
-  expect(v.text()).not.toContain("work 0");
+  expect(v.text()).toContain("work 0");
+  await v.setProps({active:true});
+  await flushPromises();
+  expect(call.mock.calls.filter(([cmd,args])=>cmd==="workspace_read" && (args as any).source==="trees")).toHaveLength(1);
   v.unmount();
 });
 it("marks only rendered foreground rows and never marks a failed or background page", async () => {
@@ -126,7 +129,11 @@ it("reorders, resizes and hides panels without acknowledging a hidden journal", 
   });
   const create = () => mount(WorkspaceOverview, {props:{active:true}});
   let v = create();
-  const edit = () => v.get(".ws-actions [aria-expanded]").trigger("click");
+  const edit = async () => {
+    expect(v.find(".ws-option").exists()).toBe(false);
+    await v.get(".ws-options button").trigger("click");
+    await v.get(".ws-option").trigger("click");
+  };
   await flushPromises();
   await edit();
   await v.get('[data-tile="journal"]').setValue(false);

@@ -12,12 +12,15 @@ pub fn query(dir: &Path, hub: bool) -> Result<Value, String> {
         if hub {
             "无法核对 Hub 授权或会话，请检查连接，或只读本机。"
         } else {
-            "无法核对本机开发授权，请检查设备连接。"
+            "暂时读不到本机会话，请刷新重试。"
         }
         .to_owned()
     })?;
     if source.is_null() {
-        return Err("没有有效的开发授权，请在设备连接中核对项目绑定。".into());
+        if hub {
+            return Err("暂时无法读取远程开发会话，可在设备连接中查看手机开发状态。".into());
+        }
+        return Ok(project(&json!({"scope":"local-empty","items":[],"sources":[]}), false));
     }
     attach_local(dir, &mut source);
     Ok(project(&source, hub))
@@ -779,9 +782,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_grant_is_not_a_valid_empty_snapshot() {
+    fn missing_mobile_grant_allows_only_an_empty_local_view() {
         let d = tempfile::tempdir().unwrap();
-        assert!(query(d.path(), false).is_err());
+        let local = query(d.path(), false).unwrap();
+        assert_eq!(local["items"], json!([]));
+        assert_eq!(local["events"], json!([]));
+        assert_eq!(local["scope"], "local-empty");
+        assert_eq!(local["hub"], false);
+        assert_eq!(local["partial"], false);
         assert!(query(d.path(), true).is_err());
         assert!(!crate::names::db_path(d.path()).exists());
         assert_eq!(

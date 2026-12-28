@@ -17,6 +17,27 @@ fn label(p: &Path) -> String {
 }
 pub(super) static NEXT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 static PROGRESS: Mutex<Option<Value>> = Mutex::new(None);
+static BATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn request_stop(progress: &mut Option<Value>, id: &str) -> bool {
+    if let Some(p) = progress
+        && p["cleaning"] == true
+        && p["batch"].as_str() == Some(id)
+    {
+        p["stopping"] = json!(true);
+        return true;
+    }
+    false
+}
+
+#[test]
+fn stop_targets_only_the_active_batch() {
+    let mut p = Some(json!({"cleaning":true,"batch":"2"}));
+    assert!(!request_stop(&mut p, "1"));
+    assert!(request_stop(&mut p, "2"));
+    assert_eq!(p.unwrap()["stopping"], true);
+}
+
 static APPDATA_PREVIEW: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 fn appdata_message(rows: &[Value], tokens: &[String]) -> Result<String, String> {
@@ -40,8 +61,9 @@ fn appdata_message(rows: &[Value], tokens: &[String]) -> Result<String, String> 
         size as f64 / 1073741824.,
         paths.join("\n")
     );
-    if paths.is_empty() || message.encode_utf16().count() > 1800 {
-        return Err("请选择较少的项目，分批核对路径".into());
+    if paths.is_empty(){return Err("请选择要清理的项目".into());}
+    if message.encode_utf16().count() > 1500 {
+        return Ok(format!("处理已勾选的 {} 项，预计释放 {:.2} GiB。完整路径见已选清单。盘点库只整理空闲页，其他所选产物将永久删除。",paths.len(),size as f64/1073741824.));
     }
     Ok(message)
 }
@@ -123,6 +145,8 @@ fn confirm_item(row: &Value) -> Value {
         "merge": row["merge"].clone(),
         "modified": row["modified"].clone(),
         "ignored": row["ignored"].clone(),
+        "taskFiles": row["taskFiles"].clone(),
+        "reviewPaths": if row["kind"].is_string() && row["pending"] == true { &row["reviewPaths"] } else { &Value::Null },
         "bytes": row_bytes(row),
         "estimate": row["facts"]["estimate"].clone(),
         "files": row["facts"]["selectedFiles"].as_u64().or_else(||row["facts"]["files"].as_u64()),
@@ -183,16 +207,7 @@ fn selection_message(rows: &[Value], pending: bool) -> Result<String, String> {
     let artifacts = rows.iter().filter(|v| v["artifact"] == true).count();
     let bytes = rows.iter().map(row_bytes).sum::<u64>();
     let warning = if pending {
-        if rows.iter().any(|r| r["facts"].is_null()) {
-            return Err("存在未核实的目录，请逐项确认".into());
-        }
-        format!(
-            "可能永久丢失未提交或独有文件。保留 Git 分支。请逐项核对以下路径，路径过多时请分批选择。\n{}",
-            rows.iter()
-                .filter_map(|r| r["path"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
+        "未提交的改动和本地文件将一起删除，保留 Git 分支。".to_owned()
     } else {
         let npm = if rows.iter().any(|r| r["kind"] == "npm 依赖") {
             "npm 依赖需联网运行 npm ci 恢复，包内改动会丢失。"
@@ -210,22 +225,30 @@ fn selection_message(rows: &[Value], pending: bool) -> Result<String, String> {
         "清理 {count} 项，估算约 {amount}？\nGit 工作树 {git} 个，临时副本 {copies} 个，开发缓存 {} 个，历史产物 {artifacts} 组。\n{warning}\n操作无法撤销。",
         count - git - copies - artifacts
     );
-    if message.encode_utf16().count() > 1800 {
-        return Err("请减少选择数量，以便完整核对路径".into());
-    }
     Ok(message)
 }
+
+fn selection_binding(rows: &[Value], pending: bool) -> Result<String, String> {
+    selection_message(rows,pending)?;
+    // Store the exact native selection. A changed row must not invalidate its neighbours.
+    serde_json::to_string(rows).map_err(|_| "无法保存所选目录".into())
+}
+
 fn inspect(d: &Desktop, config: &Config, execute: bool) -> Vec<String> {
     inspect_mode(d, config, execute, false)
 }
 fn inspect_mode(d: &Desktop, config: &Config, execute: bool, scheduled: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let live = || {
+        if scheduled && !cfg!(test) && !reports::input_idle() {
+            return false;
+        }
         let j = d.job.lock().unwrap();
         d.local_task.idle()
             && !j.quitting
             && !j.paused
-            && j.patrol.config == *config
+            && j.workspace_waiters == 0
+            && (!scheduled || j.patrol.config == *config)
             && (!execute || j.patrol.config.recycle)
     };
     let Ok(mut choices) = saved::list(&d.dir) else {
@@ -421,18 +444,17 @@ fn selected_rows(panel: &Value, tokens: &[String], pending: bool) -> Result<Vec<
                 .iter()
                 .find(|r| r["token"] == *t && selectable(r, pending))
                 .ok_or("选择已变化，刷新后重试")?;
-            if pending && v["kind"].is_null() {
-                if v["reason"] == "尚未合入" || v["facts"]["nested"] == true || v["facts"].is_null()
-                {
-                    return Err("工作树尚未合入、含嵌套仓库或无法核验，请逐项检查".into());
-                }
-                if tokens.len() > 1
-                    && (v["modified"] != 0 || v["ignored"] != 0 || v["facts"]["local"] != 0)
-                {
-                    return Err(
-                        "工作树含本地修改、暂存、未跟踪或忽略文件。请单独核对，不能批量丢弃。"
-                            .into(),
-                    );
+            let mut selected = v.clone();
+            if pending && !v["facts"].is_object() {
+                selected["skipReason"]=json!("目录信息已失效，请刷新列表");
+            } else if pending && v["kind"].is_null() {
+                if v["facts"]["nested"] == true || v["external"] == true {
+                    selected["skipReason"]=json!("含嵌套仓库或外部检出，请在 Git 登记中单独处理");
+                } else {
+                    match review::discard_files(v){
+                        Ok(files)=>selected["taskFiles"]=json!(files),
+                        Err(error)=>selected["skipReason"]=json!(error.to_string()),
+                    }
                 }
             }
             let path = PathBuf::from(
@@ -449,11 +471,11 @@ fn selected_rows(panel: &Value, tokens: &[String], pending: bool) -> Result<Vec<
                 return Err("重复目录或父子目录重叠，请分别选择".into());
             }
             seen.push(path);
-            Ok(v.clone())
+            Ok(selected)
         })
         .collect()
 }
-fn workspace_live(d: &Desktop, visible: &impl Fn() -> bool) -> bool {
+pub(super) fn workspace_live(d: &Desktop, visible: &impl Fn() -> bool) -> bool {
     // is_visible can synchronously wait for the UI thread, which needs job
     // for snapshot(). Check it first, then sample the current job state.
     if !visible() {
@@ -492,6 +514,12 @@ fn run_selection(
     let state = &d.dir;
     let live = || workspace_live(d, visible);
     let _progress = Scanning;
+    let batch_id = BATCH_SEQ
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .to_string();
+    *PROGRESS.lock().unwrap() = Some(
+        json!({"batch":batch_id,"done":0,"total":rows.len(),"cleaning":true,"stage":"核对目录授权","folder":""}),
+    );
     let mut removed = 0;
     let mut bytes = 0u64;
     let mut skips = vec![];
@@ -507,12 +535,33 @@ fn run_selection(
         }
     }
     scopes.sort_by_key(|(p, _, _)| p.components().count());
+    let mut batch = patrol::SelectionBatch::default();
     for (i, row) in rows.iter().enumerate() {
         let path = row["path"].as_str().ok_or("目录失效")?;
         let token = row["token"].as_str().ok_or("快照失效")?;
-        *PROGRESS.lock().unwrap() =
-            Some(json!({"done":i,"total":rows.len(),"folder":path,"cleaning":true}));
-        let attempt = || -> wumode_core::Result<()> {
+        {
+            let mut progress = PROGRESS.lock().unwrap();
+            if progress.as_ref().is_some_and(|p| p["stopping"] == true) {
+                skips.extend(
+                    rows[i..]
+                        .iter()
+                        .map(|r| json!({"path":r["path"],"reason":"已停止，未处理"})),
+                );
+                break;
+            }
+            let stage = if row["kind"].is_null() {
+                "删除工作树"
+            } else if row["cache"] == true {
+                "清理缓存"
+            } else {
+                "清理目录"
+            };
+            *progress = Some(
+                json!({"batch":batch_id,"done":i,"total":rows.len(),"folder":path,"cleaning":true,"stage":stage}),
+            );
+        }
+        let mut attempt = || -> wumode_core::Result<()> {
+            if let Some(reason)=row["skipReason"].as_str(){return Err(reason.to_owned().into());}
             if !live() {
                 return Err("已暂停或任务占用".into());
             }
@@ -551,7 +600,10 @@ fn run_selection(
                     return Err("已保护或已保留".into());
                 }
                 if current["kind"].is_null() {
-                    review::check_discard(&current, rows.len() == 1)?;
+                    let verified = review::discard_files(&current)?;
+                    if json!(verified) != row["taskFiles"] {
+                        return Err("文件清单已变化，请重新确认".into());
+                    }
                 }
                 if !review::manual(state, token, false, live, |_| {
                     live() && review::current(state, token).is_ok_and(|v| selectable(&v, true))
@@ -562,7 +614,7 @@ fn run_selection(
                 review::workspace::selected_scoped(state, row, scope, &live)?;
             } else {
                 let policy = Policy::detect(*id, scope, &repo)?;
-                patrol::selected_git(state, &policy, scope, GH_PIN, row, live)?;
+                patrol::selected_git(&mut batch, state, &policy, scope, GH_PIN, row, live)?;
             }
             Ok(())
         };
@@ -604,14 +656,14 @@ fn batch(
         return Err("巡检已暂停或有任务正在运行".into());
     }
     let mut message = selection_message(&rows, pending)?;
-    if !pending {
-        for row in &rows {
-            message.push('\n');
-            message.push_str(row["path"].as_str().ok_or("目录失效")?);
+    for (i,row) in rows.iter().enumerate(){
+        let path=row["path"].as_str().ok_or("目录失效")?;
+        if message.encode_utf16().count()+path.encode_utf16().count()>1600{
+            message.push_str(&format!("\n另有 {} 项，见勾选列表。",rows.len()-i));
+            break
         }
-        if message.encode_utf16().count() > 1800 {
-            return Err("请分批选择，以便完整核对路径".into());
-        }
+        message.push('\n');
+        message.push_str(path);
     }
     let action_label = if pending {
         "永久删除所选目录"
@@ -644,16 +696,43 @@ fn batch(
         .map_err(|e| e.to_string())
 }
 
+// Yield at the next traversal checkpoint. Never hold the job mutex while
+// waiting for the scanner, and keep preview and commit independently serialized.
+fn manual_selection(
+    d: &Desktop,
+) -> Result<std::sync::MutexGuard<'_, wumode_core::tools::Registry>, String> {
+    d.job.lock().unwrap().workspace_waiters += 1;
+    let guard = d.candidates.lock();
+    d.job.lock().unwrap().workspace_waiters -= 1;
+    guard.map_err(|_| "目录状态不可用".into())
+}
+
+#[test]
+fn preview_interrupts_inspection_before_taking_the_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = Desktop::local(tmp.path().to_owned());
+    let scan = d.candidates.lock().unwrap();
+    std::thread::scope(|scope| {
+        let preview = scope.spawn(|| drop(manual_selection(&d).unwrap()));
+        let start = Instant::now();
+        while d.job.lock().unwrap().workspace_waiters == 0 {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::yield_now();
+        }
+        assert!(!preview.is_finished());
+        drop(scan);
+        preview.join().unwrap();
+        assert_eq!(d.job.lock().unwrap().workspace_waiters, 0);
+    });
+}
+
 fn single_confirm_preview(
     d: &Desktop,
     visible: &impl Fn() -> bool,
     action: &str,
     token: &str,
 ) -> Result<Value, String> {
-    let _lock = d
-        .candidates
-        .try_lock()
-        .map_err(|_| "巡检正在运行，请稍后再试")?;
+    let _lock = manual_selection(d)?;
     let state = &d.dir;
     let row = review::current(state, token).map_err(|e| e.to_string())?;
     let dir = Path::new(row["path"].as_str().ok_or("路径不可用")?)
@@ -728,10 +807,7 @@ fn single_confirm_preview(
 }
 
 fn batch_confirm_preview(d: &Desktop, tokens: &[String], pending: bool) -> Result<Value, String> {
-    let _lock = d
-        .candidates
-        .try_lock()
-        .map_err(|_| "巡检正在运行，请稍后再试")?;
+    let _lock = manual_selection(d)?;
     let state = &d.dir;
     let panel = review::panel(state).map_err(|e| e.to_string())?;
     let rows = selected_rows(&panel, tokens, pending)?;
@@ -760,7 +836,7 @@ fn batch_confirm_preview(d: &Desktop, tokens: &[String], pending: bool) -> Resul
             "clean",
             format!("清理这 {} 项开发缓存？", rows.len()),
             "清理所选缓存",
-            "仅删除通过复核的缓存文件，下次构建可能更慢",
+            "删除所选缓存文件，下次构建可能更慢",
             vec!["项目源码", "共享文件", "未知输出", "工作树和 Git 分支"],
         )
     } else {
@@ -768,11 +844,11 @@ fn batch_confirm_preview(d: &Desktop, tokens: &[String], pending: bool) -> Resul
             "clean",
             format!("清理这 {} 个目录？", rows.len()),
             "清理所选目录",
-            "只处理已勾选且通过复核的工作树和缓存，保留本地与远端分支",
+            "删除所选工作树和缓存，保留分支",
             vec!["本地及远端分支", "待确认项", "受保护目录", "未选中的目录"],
         )
     };
-    let id = remember_confirm(action, tokens, &message);
+    let id = remember_confirm(action, tokens, &selection_binding(&rows, pending)?);
     Ok(confirmation_json(
         id,
         action,
@@ -784,9 +860,9 @@ fn batch_confirm_preview(d: &Desktop, tokens: &[String], pending: bool) -> Resul
         &keep,
         "无法撤销",
         if pending {
-            "可能永久丢失未提交或独有文件。请核对下面列出的每一个目录。"
+            "未提交的改动和本地文件会一起删除。"
         } else {
-            "只会处理复核通过的目录，但删除后无法撤销。"
+            "删除后无法撤销。"
         },
     ))
 }
@@ -800,10 +876,7 @@ fn commit_confirmed(
     let action = intent.action.clone();
     match action.as_str() {
         "remove" | "outputs" => {
-            let _lock = d
-                .candidates
-                .try_lock()
-                .map_err(|_| "巡检正在运行，请稍后再试")?;
+            let _lock = manual_selection(d)?;
             let only = action == "outputs";
             let token = intent.tokens.first().ok_or("请选择目录")?;
             let row = review::open_item(state, token).map_err(|e| e.to_string())?;
@@ -853,21 +926,25 @@ fn commit_confirmed(
             Ok((Value::Null, notes))
         }
         "discard" | "clean" => {
-            let _lock = d
-                .candidates
-                .try_lock()
-                .map_err(|_| "巡检正在运行，请稍后再试")?;
+            let _lock = manual_selection(d)?;
             let pending = action == "discard";
             let panel = review::panel(state).map_err(|e| e.to_string())?;
-            let rows = selected_rows(&panel, &intent.tokens, pending)?;
+            let selected:Vec<Value>=serde_json::from_str(&intent.expected).map_err(|_|"所选目录已失效，请重新选择")?;
             if d.job.lock().unwrap().paused || !d.local_task.idle() {
-                return Err("巡检已暂停或有任务正在运行".into());
+                return Err("请先恢复工作区或结束当前任务".into());
             }
-            if selection_message(&rows, pending)? != intent.expected {
-                return Err("预览已变化，请重新选择".into());
+            let mut rows=Vec::new();
+            let mut changed=Vec::new();
+            for row in selected{
+                let Some(token)=row["token"].as_str() else{return Err("所选目录已失效，请重新选择".into())};
+                if !intent.tokens.iter().any(|t|t==token){return Err("所选目录不匹配".into())}
+                if panel["items"].as_array().is_some_and(|items|items.iter().any(|r|r["token"]==token&&r["path"]==row["path"]&&selectable(r,pending))){
+                    rows.push(row);
+                }else{changed.push(json!({"path":row["path"],"reason":"目录已变化或已受保护，请刷新列表"}));}
             }
-            let outcome = patrol::cleanup_task(true, || run_selection(d, &rows, pending, visible))
+            let mut outcome = patrol::cleanup_task(true, || run_selection(d, &rows, pending, visible))
                 .map_err(|e| e.to_string())?;
+            if let Some(skips)=outcome["skips"].as_array_mut(){skips.extend(changed)}
             Ok((outcome, vec![]))
         }
         _ => Err("未知确认操作".into()),
@@ -1113,6 +1190,7 @@ pub async fn worktree_manager(
                 outcome = result;
                 notes = fresh_notes;
             }
+            "stop_batch" => return Ok(json!(request_stop(&mut PROGRESS.lock().unwrap(),first()?))),
             "progress" => return Ok(PROGRESS.lock().unwrap().clone().unwrap_or_else(||{let j=d.job.lock().unwrap();json!({"enabled":j.patrol.config.recycle,"paused":j.paused,"next":NEXT.load(std::sync::atomic::Ordering::Relaxed)})})),
             "clean"|"discard"=>{
                 outcome=batch(&d,&window,&values,action=="discard")?;
@@ -1311,6 +1389,8 @@ fn appdata_confirmation_is_bound_to_the_selected_paths() {
     assert!(message.contains("first") && !message.contains("second"));
     assert!(appdata_message(&rows, &["a".into(), "a".into()]).is_err());
     assert!(appdata_message(&rows, &["missing".into()]).is_err());
+    let long=vec![json!({"token":"long","estimate":10,"path":"x".repeat(1900)})];
+    assert!(appdata_message(&long,&["long".into()]).unwrap().contains("已勾选的 1 项"));
 }
 
 #[test]
@@ -1440,7 +1520,11 @@ fn checkout_case(
     fs::write(tree.join("test.txt"), "fixture")?;
     git(&tree, &["add", "."]);
     git(&tree, &["commit", "-m", "test"]);
-    git(&repo, &["merge", "--ff-only", "topic"]);
+    if confirmed==Some("discard") {
+        fs::write(tree.join("test.txt"),"unpublished change")?;
+    } else {
+        git(&repo, &["merge", "--ff-only", "topic"]);
+    }
     if pending {
         fs::write(tree.join("local.py"), "local")?;
     }
@@ -1515,7 +1599,9 @@ fn checkout_case(
         assert_eq!(audit["pathAfter"], false);
         assert!(audit["freeBefore"].is_number() && audit["freeAfter"].is_number());
         assert_eq!(res["removed"], 1, "{res}");
-        assert!(!tree.exists() && repo.join("test.txt").is_file());
+        assert!(!tree.exists());
+        assert_eq!(repo.join("test.txt").is_file(),confirmed!=Some("discard"));
+        git(&repo,&["rev-parse","--verify","refs/heads/topic"]);
         assert_eq!(patrol::history(&state)?[0]["manual"], true);
         return Ok(());
     }
@@ -1690,7 +1776,7 @@ fn manual_cleanup_revalidates_and_never_widens_selection() -> wumode_core::Resul
 }
 
 #[test]
-fn batch_refuses_overlaps_stale_registrations_and_local_edits() {
+fn batch_refuses_overlaps_and_stale_registrations_but_isolates_missing_paths() {
     let panel = json!({"items":[
         {"path":"D:/project","token":"parent","eligible":true},
         {"path":"d:/PROJECT/cache","token":"child","eligible":true},
@@ -1701,8 +1787,8 @@ fn batch_refuses_overlaps_stale_registrations_and_local_edits() {
     ]});
     assert!(selected_rows(&panel, &["parent".into(), "child".into()], false).is_err());
     assert!(selected_rows(&panel, &["stale".into()], false).is_err());
-    assert!(selected_rows(&panel, &["dirty".into(), "new".into()], true).is_err());
-    assert!(selected_rows(&panel, &["branch".into()], true).is_err());
+    assert!(selected_rows(&panel, &["dirty".into(), "new".into()], true).unwrap().iter().all(|v|v["skipReason"].is_string()));
+    assert!(selected_rows(&panel, &["branch".into()], true).unwrap()[0]["skipReason"].is_string());
     assert_eq!(
         selected_rows(&panel, &["child".into()], false)
             .unwrap()

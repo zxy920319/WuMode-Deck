@@ -344,6 +344,19 @@ pub async fn file_preference(
  Ok(changed)
  }).await.map_err(|_|())?
 }
+fn file_failure(error:impl std::fmt::Display)->String {
+    match error.to_string().as_str(){
+        "expired temp selection" => "临时文件清单已过期，请更新预览",
+        "rules changed" | "protected" | "not eligible" => "保护规则或文件状态已变化，请更新预览",
+        "changed" | "digest" => "文件已变化，请重新选择",
+        "conflict" => "原位置出现同名文件或大小已变化，请查看隔离记录",
+        "delegated checkout reserved" => "文件正在被任务使用，结束任务后可重试",
+        s if s.contains("os error 32") => "文件正在使用中，请关闭占用它的程序",
+        s if s.contains("os error 5") => "没有访问权限，请检查文件权限",
+        s if s.contains("os error 2)") || s.contains("os error 3)") => "原文件或目录已不存在，请刷新列表",
+        _ => "未能完成文件操作，请查看清理记录",
+    }.into()
+}
 fn file_summary(preview: &Preview, rows: &[&Candidate]) -> String {
     let bytes = rows.iter().map(|r| r.bytes as u128).sum::<u128>();
     let mut msg = format!(
@@ -396,20 +409,22 @@ pub async fn cleanup_hold(
         }
         let preview = s.preview.take().ok_or("expired")?;
         let permanent=permanent==Some(true);
-        let rows=preview.selected_files(&entries,permanent).ok_or("changed")?;
+        let rows=preview.selected_files(&entries,false).ok_or("changed")?;
         let summary=file_summary(&preview,&rows);
         let confirmed=if permanent {
-            confirm_deletion(&window,&format!("{summary}\n\n永久清除所选低风险文件，不进入回收站。请确认所选内容可以安全删除，删除后将无法恢复。"))
+            confirm_deletion(&window,&format!("{summary}\n\n永久清除所选文件，包括近期修改的文件。不进入回收站，无法恢复。"))
         }else{confirm(&window, format!("{summary}\n\n核对后将所选文件移至同卷隔离区，可恢复，不释放空间。"))};
         if !confirmed {
             for r in rows {
                 preview.cancel(&d.dir, r).map_err(|_| "audit")?;
             }
+            s.preview=Some(preview);
             return Ok(None);
         }
         let confirmed_at=std::time::Instant::now();
         let worker = image()?;
         let mut failed = Vec::new();
+        let mut reasons=std::collections::BTreeMap::new();
         let total=rows.len();
         let mut skipped=0;
         let space=if permanent{Space::start([preview.root()])}else{None};
@@ -418,20 +433,21 @@ pub async fn cleanup_hold(
             if !check(&window, &d) {
                 preview.cancel(&d.dir, r).map_err(|_| "audit")?;
                 skipped+=1;
+                reasons.insert(r.entry as usize,"任务已暂停，未执行".to_owned());
                 failed.push(r.entry)
             } else {
                 let result=preview.apply_batch(&d.dir,&worker,r,confirmed_at).and_then(|id|{
                     if permanent {
-                        api::Disposal::review(&d.dir,preview.root(),id,api::Mode::LowRisk)?
+                        api::Disposal::review(&d.dir,preview.root(),id,if r.kind=="low"{api::Mode::LowRisk}else{api::Mode::Held})?
                             .confirmed(&worker,||check(&window,&d))?;
                     }
                     Ok(())
                 });
-                if result.is_err(){failed.push(r.entry)}
+                if let Err(e)=result{reasons.insert(r.entry as usize,file_failure(e));failed.push(r.entry)}
             }
         }
         file_progress(&progress,total,total);
-        Ok(Some(Outcome{items:failed,skipped,free_delta:space.and_then(Space::delta)}))
+        Ok(Some(Outcome{items:failed,reasons,skipped,free_delta:space.and_then(Space::delta)}))
     })
     .await
     .map_err(|_| "interrupted")?

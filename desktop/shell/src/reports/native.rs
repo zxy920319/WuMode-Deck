@@ -18,6 +18,16 @@ pub fn quiet() -> bool {
             || !matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP)
     }
 }
+pub(super) fn input_idle() -> bool {
+    let mut input = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    unsafe {
+        GetLastInputInfo(&mut input) != 0 && GetTickCount().wrapping_sub(input.dwTime) >= 300_000
+    }
+}
+
 #[derive(Default)]
 pub struct Idle {
     last: Option<(u64, u64)>,
@@ -28,10 +38,6 @@ impl Idle {
         if self.disk.get_or_insert_with(DiskLoad::new).busy() {
             return false;
         }
-        let mut input = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
         let mut power = SYSTEM_POWER_STATUS::default();
         let (mut idle, mut kernel, mut user) = (
             FILETIME::default(),
@@ -57,9 +63,7 @@ impl Idle {
             {
                 return false;
             }
-            if GetLastInputInfo(&mut input) == 0
-                || GetTickCount().wrapping_sub(input.dwTime) < 300_000
-            {
+            if !input_idle() {
                 return false;
             }
             let mut state = 0;

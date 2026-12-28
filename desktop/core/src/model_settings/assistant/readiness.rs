@@ -78,7 +78,7 @@ pub(super) fn inspect(
     let client = crate::tools::proposal::task_client_status();
     let repo = &view["summary"]["repository"];
     let location = view["directory"].as_str();
-    let binding = link.development.as_ref().filter(|b| b.project == project);
+    let binding = link.for_project(project);
     let same = binding.is_some_and(|b| {
         location.is_some_and(|path| {
             repo["id"]

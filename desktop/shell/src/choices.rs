@@ -98,6 +98,7 @@ pub enum Action {
     Import,
     Add,
     Remove { id: [u8; 16] },
+    RemoveMissing { ids: Vec<[u8; 16]> },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -273,26 +274,24 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
             ) && visible(w)
             {
                 saved::forget(&d.dir, id).map_err(|_| "未能保存移除操作，请重试")?;
-                {
-                    let mut j = d.job.lock().unwrap();
-                    if j.model_lists.iter().any(|(root, _)| *root == id) {
-                        j.model_lists.clear();
-                        if let Some(grant) = &j.grant {
-                            grant.revoke()
-                        }
-                        j.sequence += 1;
-                    }
-                    if j.patrol.rule(Some(id)).is_some() {
-                        j.patrol.remove(id);
-                        j.sequence += 1;
-                    }
-                    if (j.saved_root == Some(id) || j.pending_roots.contains(&id))
-                        && let Some(grant) = &j.grant
-                    {
-                        grant.revoke();
-                        j.sequence += 1;
-                    }
-                }
+                invalidate_removed(d, id);
+            }
+        }
+        Action::RemoveMissing { ids } => {
+            if !(1..=saved::MAX_CHOICES).contains(&ids.len()) {
+                return Err("目录选择已变化，请重新检查。".into());
+            }
+            let rows = list()?;
+            let names = ids.iter().map(|id| {
+                rows.iter().find(|r| r.id == *id).and_then(|r| r.label.clone())
+                    .ok_or("目录选择已变化，请重新检查。")
+            }).collect::<Result<Vec<_>, _>>()?;
+            if !folder_confirm::confirm_removal(w, &names)? || !visible(w) {
+                return list();
+            }
+            saved::forget_missing(&d.dir, &ids).map_err(|_| "目录状态已变化，未移除记录，请重新检查。")?;
+            for id in ids {
+                invalidate_removed(d, id);
             }
         }
     }
@@ -300,6 +299,27 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
         return Err("窗口已隐藏".into());
     }
     list()
+}
+
+fn invalidate_removed(d: &Desktop, id: [u8; 16]) {
+    let mut j = d.job.lock().unwrap();
+    if j.model_lists.iter().any(|(root, _)| *root == id) {
+        j.model_lists.clear();
+        if let Some(grant) = &j.grant {
+            grant.revoke()
+        }
+        j.sequence += 1;
+    }
+    if j.patrol.rule(Some(id)).is_some() {
+        j.patrol.remove(id);
+        j.sequence += 1;
+    }
+    if (j.saved_root == Some(id) || j.pending_roots.contains(&id))
+        && let Some(grant) = &j.grant
+    {
+        grant.revoke();
+        j.sequence += 1;
+    }
 }
 
 #[tauri::command]
@@ -345,7 +365,11 @@ fn start(
     }
     let image = worker_image().map_err(|_| "文件组件未验证")?;
     let mut names = Vec::new();
-    let grant = checked_saved(&d, ids, hash, &mut names)?;
+    let mut failed = Vec::new();
+    let grant = checked_saved(&d, ids, hash, &mut names, &mut failed)?;
+    if !failed.is_empty() {
+        return Err(scan_unavailable(&failed));
+    }
     let combined = Grant::combine(grant, minimum).map_err(|_| "目录不可合并")?;
     if !confirm_scan(w, &names, hash, reconcile)? {
         return Ok(false);
@@ -358,6 +382,11 @@ fn start(
         ids.to_vec(),
     )
 }
+fn scan_unavailable(paths: &[String]) -> String {
+    let missing: Vec<_> = paths.iter().filter(|p| saved::missing_folder(std::path::Path::new(p))).collect();
+    format!("unavailable:{}", serde_json::json!({"paths": paths, "missing": missing}))
+}
+
 fn unavailable(paths: &[String]) -> String {
     format!(
         "unavailable:{}",
@@ -370,26 +399,14 @@ fn checked_saved(
     ids: &[[u8; 16]],
     hash: bool,
     names: &mut Vec<String>,
+    failed: &mut Vec<String>,
 ) -> Result<Vec<Grant>, String> {
-    // Collect the exact labels for a single native prompt. No worker starts
-    // until every saved identity and the combined scope have been verified.
-    saved::batch(&d.dir, ids, hash, |name| {
-        names.push(name.to_owned());
-        true
-    })
-    .map_err(|_| {
-        let failed: Vec<_> = names
-            .iter()
-            .zip(ids)
-            .filter(|(_, id)| saved::authorize(&d.dir, **id, hash, |_| true).is_err())
-            .map(|(name, _)| name.clone())
-            .collect();
-        if failed.is_empty() {
-            "目录重叠或选择已变化，请刷新常用目录后重试。".into()
-        } else {
-            unavailable(&failed)
-        }
-    })
+    match saved::preview_batch(&d.dir, ids, hash, names, failed) {
+        Ok(grants) => Ok(grants),
+        // Still check any recommendations before reporting the full list.
+        Err(_) if !failed.is_empty() => Ok(vec![]),
+        Err(_) => Err("目录重叠或选择已变化，请刷新常用目录后重试。".into()),
+    }
 }
 
 fn confirm_scan(
@@ -549,14 +566,14 @@ pub async fn group_detail(
         let group=catalog.groups.get(position).ok_or("已失效")?;
         let value=if git{
             if group.marker!="Git 仓库" || !cleanup::check(&window,&d){return Err("仓库不可用".into())}
-            if !cleanup::confirm_action(&window,&format!("只读查看该仓库的本地分支与工作树登记？不运行 Git，不读取工作区内容，不联网。\n{}",group.path),"查看 Git 登记"){return Err("已取消".into())}
+            if !cleanup::confirm_action(&window,&format!("只读查看工作树登记、检查目录是否可访问，并通过本机 Git 核对分支、最后提交和是否合入本地 main？不读取工作区文件正文，不联网。\n{}",group.path),"查看 Git 登记"){return Err("已取消".into())}
             let rows=wumode_core::review::registrations(std::path::Path::new(&group.path)).map_err(|_|"无法读取本地 Git 登记")?;
             let summaries=rows.iter().map(|(path,branch,locked)|serde_json::json!({
                 "Git 工作树":std::path::Path::new(path).file_name().and_then(|v|v.to_str()),
                 "分支":branch,"锁定":locked
             })).collect();
             *details.git.lock().map_err(|_|"登记不可用")?=Some((id,position,summaries));
-            serde_json::json!(rows)
+            crate::registered::describe(&d.dir,std::path::Path::new(&group.path),&rows)
         }else{
             let rows=wumode_core::discovery::contents(&d.dir,id,group,offset).map_err(|_|"明细不可用，请核对扫描范围")?;
             serde_json::json!(rows)
@@ -709,10 +726,11 @@ pub async fn scan_suggestions(
             .1
             .clone();
         let mut names = vec![];
+        let mut failed = Vec::new();
         let mut roots = if ids.is_empty() {
             vec![]
         } else {
-            checked_saved(&d, &ids, hash, &mut names)?
+            checked_saved(&d, &ids, hash, &mut names, &mut failed)?
         };
         let mut paths = vec![];
         if let Some(i) = problem {
@@ -730,7 +748,6 @@ pub async fn scan_suggestions(
                 ))
             }
         }
-        let mut failed = Vec::new();
         for p in paths {
             match wumode_core::skill_roots::grant(&d.dir, &p, hash) {
                 Ok(grant) => roots.push(grant),
@@ -742,7 +759,7 @@ pub async fn scan_suggestions(
             return Err(if problem.is_some() {
                 "该位置不可访问或受保护，请检查后再试。".into()
             } else {
-                unavailable(&failed)
+                scan_unavailable(&failed)
             });
         }
         let grant = Grant::combine(roots, minimum)

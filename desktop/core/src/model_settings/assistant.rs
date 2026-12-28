@@ -22,6 +22,8 @@ struct Link {
     #[serde(default)]
     development: Option<Binding>,
     #[serde(default)]
+    additional: Vec<(Binding, MergePolicy)>,
+    #[serde(default)]
     merge_policy: MergePolicy,
     origin: String,
     root: String,
@@ -45,14 +47,58 @@ struct MergePolicy {
     revision: String,
 }
 
+impl Link {
+    // Keep the first grant in the original slot so existing pairings need no migration.
+    fn grants(&self) -> impl Iterator<Item = (&Binding, &MergePolicy)> {
+        self.development.iter().map(|b| (b, &self.merge_policy))
+            .chain(self.additional.iter().map(|(b, policy)| (b, policy)))
+    }
+    fn for_project(&self, project: &str) -> Option<&Binding> {
+        self.grants().find(|(b, _)| b.project == project).map(|(b, _)| b)
+    }
+    fn add_grant(&mut self, b: Binding) -> std::result::Result<(), &'static str> {
+        if self.grants().any(|(old, _)| old.project == b.project || old.name() == b.name()) {
+            return Err("duplicate");
+        }
+        let policy = MergePolicy { revision: id().map_err(|_| "storage")?, ..Default::default() };
+        if self.development.is_none() {
+            self.development = Some(b);
+            self.merge_policy = policy;
+        } else {
+            self.additional.push((b, policy));
+        }
+        Ok(())
+    }
+    fn remove_grant(&mut self, repo: &str, revision: &str) -> std::result::Result<(), &'static str> {
+        if self.development.as_ref().is_some_and(|b| b.name() == repo)
+            && self.merge_policy.revision == revision {
+            if self.additional.is_empty() {
+                self.development = None;
+                self.merge_policy = MergePolicy::default();
+            } else {
+                let (next, policy) = self.additional.remove(0);
+                self.development = Some(next);
+                self.merge_policy = policy;
+            }
+        } else {
+            let at = self.additional.iter().position(|(b, m)| b.name() == repo && m.revision == revision)
+                .ok_or("connection")?;
+            self.additional.remove(at);
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn merge_permission(dir: &Path, binding: &Binding, permit: bool) -> Result<Value> {
     let Some(link) = load(dir)? else {
         return Ok(Value::Null);
     };
-    if link.development.as_ref() != Some(binding) || !binding.allow_delivery {
+    if !binding.allow_delivery {
         return Ok(Value::Null);
     }
-    let policy = link.merge_policy;
+    let Some((_, policy)) = link.grants().find(|(b, _)| *b == binding) else {
+        return Ok(Value::Null);
+    };
     Ok(match policy.mode {
         MergeMode::Draft => json!({"draftOnly":true}),
         MergeMode::Conditional if permit && !policy.revision.is_empty() => {
@@ -75,11 +121,13 @@ pub fn change_merge_policy(
         r.get(0)
     })?;
     let mut link: Link = serde_json::from_slice(&local_data(entropy(), &raw, false)?)?;
-    let b = link.development.as_ref().ok_or("no development binding")?;
+    let (b, policy) = link.development.as_ref().map(|b| (b, &mut link.merge_policy)).into_iter()
+        .chain(link.additional.iter_mut().map(|(b, m)| (&*b, m)))
+        .find(|(b, _)| b.name() == repository).ok_or("no development binding")?;
     if link.device != device
         || b.name() != repository
         || !b.allow_delivery
-        || link.merge_policy.revision != revision
+        || policy.revision != revision
     {
         return Err("binding changed".into());
     }
@@ -93,7 +141,7 @@ pub fn change_merge_policy(
     {
         return Ok(());
     }
-    link.merge_policy = MergePolicy {
+    *policy = MergePolicy {
         mode,
         revision: id()?,
     };
@@ -111,7 +159,7 @@ pub fn change_merge_policy(
 use crate::monitor::mqtt::{self, Broker};
 struct Heartbeat {
     root_registered: bool,
-    development_project: Option<String>,
+    development_project: Vec<String>,
     monitor: Option<Broker>,
     no_lease_reply: bool,
     device: String,
@@ -250,7 +298,7 @@ fn read_instances(dir: &Path, refresh: bool, overview: bool) -> Result<Value> {
             status.as_ref().is_none_or(|s| {
                 s.device != link.device
                     || s.failure == Some("unavailable")
-                    || s.development_project.as_ref() == Some(&binding.project)
+                    || s.development_project.contains(&binding.project)
             })
         })
     };
@@ -348,7 +396,7 @@ fn merge_policy_binds_consent_to_the_project_and_revision() -> Result<()> {
         |_| true,
     )?;
     assert_ne!(merge_permission(dir, &binding, true)?, old);
-    development(dir, &device, None, "", |_| panic!())?;
+    development(dir, &device, None, None, Some((repo, &load(dir)?.unwrap().merge_policy.revision)), "", |_| panic!())?;
     assert!(merge_permission(dir, &binding, true)?.is_null());
     Ok(())
 }
@@ -378,9 +426,9 @@ fn instances_hide_everything_after_local_revocation() -> Result<()> {
         view["scope"],
         crate::overview::sessions::query(path, false)?["scope"]
     );
-    development(path, &device, None, "", |_| false)?;
+    development(path, &device, None, None, Some((load(path)?.unwrap().development.unwrap().name(), "")), "", |_| false)?;
     assert!(tool_instances(path, false)?.is_null());
-    assert!(crate::overview::sessions::query(path, false).is_err());
+    assert_eq!(crate::overview::sessions::query(path, false)?["items"], json!([]));
     Ok(())
 }
 
@@ -392,17 +440,16 @@ pub(crate) fn budget_binding(dir: &Path) -> Result<Option<Binding>> {
     Ok(load(dir)?.and_then(|l| l.development))
 }
 pub fn development_history(dir: &Path, sync: bool) -> Result<Value> {
-    let binding = if sync {
-        load(dir)?.and_then(|l| l.development)
-    } else {
-        None
-    };
-    crate::tools::mobile::history(dir, binding.as_ref())
+    let link = if sync { load(dir)? } else { None };
+    let bindings: Vec<_> = link.iter().flat_map(|l| l.grants().map(|(b, _)| b)).collect();
+    crate::tools::mobile::history(dir, Some(&bindings))
 }
 pub fn development(
     dir: &Path,
     device: &str,
     repo: Option<std::path::PathBuf>,
+    project: Option<&str>,
+    removal: Option<(&str, &str)>,
     agent: &str,
     confirm: impl FnOnce(&str) -> bool,
 ) -> std::result::Result<(), &'static str> {
@@ -418,21 +465,21 @@ pub fn development(
     if link.device != device {
         return Err("connection");
     }
-    link.development = match repo {
-        None => None,
-        Some(path) => {
-            let mut b = Binding::bind(path, &link.origin)?;
-            let description = b.grant(agent)?;
-            if !confirm(&format!("{}\n{}", b.name(), description)) {
-                return Ok(());
-            }
-            Some(b)
+    if let Some(path) = repo {
+        let mut b = Binding::bind_project(path.clone(), &link.origin, project)?;
+        if project.is_some_and(|p| p != b.project) { return Err("project"); }
+        if link.grants().any(|(old, _)| old.project == b.project || old.name() == b.name()) {
+            return Err("duplicate");
         }
-    };
-    link.merge_policy = MergePolicy {
-        revision: id().map_err(|_| "storage")?,
-        ..Default::default()
-    };
+        let description = b.grant(agent)?;
+        if !confirm(&format!("{}\n{}\n{}", b.name(), path.display(), description)) {
+            return Ok(());
+        }
+        link.add_grant(b)?;
+    } else {
+        let (repo, revision) = removal.ok_or("connection")?;
+        link.remove_grant(repo, revision)?;
+    }
     let body = serde_json::to_vec(&link).map_err(|_| "storage")?;
     let sealed = local_data(entropy(), &body, true).map_err(|_| "storage")?;
     if c.execute(
@@ -446,6 +493,60 @@ pub fn development(
     }
     Ok(())
 }
+// None preserves the existing profile. Empty means explicitly disconnected.
+fn hub_scope(c: &rusqlite::Connection) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    if !c.table_exists(None, "deck_hub")? { return Ok(None); }
+    Ok(c.query_row("SELECT origin FROM deck_hub WHERE id=1", [], |r| r.get(0)).optional()?)
+}
+pub fn deck_hub(dir: &Path) -> Result<Option<String>> {
+    hub_scope(&db(dir)?)
+}
+pub fn set_deck_hub(dir: &Path, origin: &str, expected: Option<&str>) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let mut c = db(dir)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let raw: Option<Vec<u8>> = tx.query_row("SELECT sealed FROM assistant_link WHERE id=1", [], |r| r.get(0)).optional()?;
+    if let Some(raw) = raw {
+        let link: Link = serde_json::from_slice(&local_data(entropy(), &raw, false)?)?;
+        if origin.is_empty() {
+            if Some(link.device.as_str()) != expected { return Err("changed".into()); }
+            tx.execute("DELETE FROM assistant_link WHERE id=1", [])?;
+            if tx.table_exists(None, "automation_pending")? {
+                tx.execute("DELETE FROM automation_pending", [])?;
+            }
+        } else if link.origin != origin { return Err("changed".into()); }
+    }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_registration(id INTEGER PRIMARY KEY, origin TEXT NOT NULL, device TEXT NOT NULL, workspace TEXT NOT NULL);
+        DELETE FROM deck_registration")?;
+    if !origin.is_empty() && let Some(device) = expected {
+        tx.execute("INSERT INTO deck_registration VALUES(1,?,?,'')", [origin,device])?;
+    }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_hub(id INTEGER PRIMARY KEY, origin TEXT NOT NULL)")?;
+    tx.execute("INSERT OR REPLACE INTO deck_hub VALUES(1,?)", [origin])?;
+    tx.commit()?;
+    if origin.is_empty() { *STATUS.lock().unwrap() = None; }
+    Ok(())
+}
+
+#[test]
+fn deck_disconnect_survives_reopen_and_rejects_stale_device() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    assert_eq!(deck_hub(dir)?, None);
+    let url = format!("https://example.invalid/app/#board?project={}", id()?);
+    let link = settings(dir, Some(url.clone()), None)?;
+    assert!(set_deck_hub(dir, "", Some("wrong")).is_err());
+    assert_eq!(settings(dir, None, None)?["device"], link["device"]);
+    set_deck_hub(dir, "", link["device"].as_str())?;
+    assert!(settings(dir, None, None)?.is_null());
+    assert_eq!(deck_hub(dir)?.as_deref(), Some(""));
+    assert!(settings(dir, Some(url), None).is_err());
+    set_deck_hub(dir, "https://new.invalid", None)?;
+    assert_eq!(deck_hub(dir)?.as_deref(), Some("https://new.invalid"));
+    Ok(())
+}
+
 pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Result<Value> {
     if let Some(expected) = forget {
         let c = db(dir)?;
@@ -467,8 +568,12 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
     }
     if let Some(input) = start {
         let (origin, root) = target(&input)?;
+        let mut connection = db(dir)?;
+        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if hub_scope(&tx)?.is_some_and(|hub| hub != origin) { return Err("changed".into()); }
         let link = Link {
             development: None,
+            additional: Vec::new(),
             merge_policy: MergePolicy::default(),
             origin,
             root,
@@ -476,7 +581,8 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
             token: format!("{:x}", Sha256::digest(random::<32>()?)),
         };
         let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
-        db(dir)?.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+        tx.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+        tx.commit()?;
     }
     let Some(l) = load(dir)? else {
         return Ok(Value::Null);
@@ -504,6 +610,7 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
     Ok(
         json!({"monitor":recent.is_some_and(|v|v.monitor.is_some() && v.failure.is_none()),"device":l.device,"origin":l.origin,"projects":count,"model":model,"phase":phase,
  "reviewProblem":recent.and_then(|v| v.review_problem),
+ "grants":l.grants().map(|(b,m)| json!({"project":b.project,"repository":b.name(),"agent":b.approved(),"mode":m.mode,"revision":m.revision,"delivery":b.allow_delivery})).collect::<Vec<_>>(),
  "development":l.development.as_ref().map(Binding::name),"developmentAgent":l.development.as_ref().map(Binding::approved),
  "mergeMode":l.merge_policy.mode,"mergeRevision":l.merge_policy.revision,
  "code":format!("{} {} {}",&check[..4],&check[4..8],&check[8..12]),
@@ -574,23 +681,33 @@ pub struct Receiver {
     job: Option<std::thread::JoinHandle<()>>,
     review_problem: Arc<Mutex<Option<&'static str>>>,
     review_model: Option<ReviewModel>,
+    workers: HashMap<String, ProjectWorker>,
+    enabled: bool,
+}
+#[derive(Default)]
+struct ProjectWorker {
     mobile: Option<std::thread::JoinHandle<()>>,
     until: Arc<AtomicU64>,
-    enabled: bool,
     next_settle: u64,
 }
 impl Receiver {
+    fn stop_workers(&mut self) {
+        for worker in self.workers.values() {
+            worker.until.store(0, Ordering::Release);
+        }
+        self.workers.clear();
+    }
     pub fn allow_development(&mut self, enabled: bool) {
         self.enabled = enabled;
         if !enabled {
-            self.until.store(0, Ordering::Release)
+            self.stop_workers()
         }
     }
     pub fn tick(&mut self, dir: &Path, active: impl Fn() -> bool) -> Result<()> {
         let _guard = relocation::ROUTE.lock().map_err(|_| "busy")?;
-        let Some(l) = load(dir)? else { return Ok(()) };
+        let Some(l) = load(dir)? else { self.stop_workers(); return Ok(()) };
         if l.device != self.device || l.origin != self.origin {
-            self.until.store(0, Ordering::Release);
+            self.stop_workers();
             self.origin = l.origin.clone();
             self.instance = id()?;
             self.device = l.device.clone();
@@ -631,10 +748,15 @@ impl Receiver {
         dir: &Path,
         l: &Link,
         active: impl Fn() -> bool,
-    ) -> Result<(usize, String, Option<String>, bool)> {
+    ) -> Result<(usize, String, Vec<String>, bool)> {
         let projects: Vec<String> =
             serde_json::from_value(l.call(&self.instance, &l.root, "projects", json!({}))?)?;
         self.leases.retain(|p, _| projects.contains(p));
+        self.workers.retain(|p, worker| {
+            let keep = projects.contains(p) && l.for_project(p).is_some();
+            if !keep { worker.until.store(0, Ordering::Release); }
+            keep
+        });
         let model = local_model(dir).ok();
         if model != self.review_model {
             self.review_model = model.clone();
@@ -644,7 +766,7 @@ impl Receiver {
             .as_ref()
             .map_or(("local", String::new()), ReviewModel::advertise);
         let mut count = 0;
-        let mut development_project = None;
+        let mut development_project = Vec::new();
         let has_projects = !projects.is_empty();
         for p in projects {
             if !active()
@@ -671,10 +793,7 @@ impl Receiver {
                 .remove("transferVersion")
                 == Some(json!(1));
             data["provider"] = json!(provider);
-            let binding = l
-                .development
-                .as_ref()
-                .filter(|b| self.enabled && b.project == p);
+            let binding = l.for_project(&p).filter(|_| self.enabled);
             let version = data["version"].as_u64().unwrap_or(1);
             let binding = binding.filter(|b| {
                 b.advertised()
@@ -725,20 +844,21 @@ impl Receiver {
                 }
                 self.leases.insert(p.clone(), renewal);
                 if let Some(b) = binding {
-                    development_project = Some(b.project.clone());
+                    let worker = self.workers.entry(p.clone()).or_default();
+                    development_project.push(b.project.clone());
                     if op == "register" {
-                        self.until.store(0, Ordering::Release);
-                        self.until = Arc::default();
+                        worker.until.store(0, Ordering::Release);
+                        worker.until = Arc::default();
                     }
-                    self.until.store(now() + 22, Ordering::Release);
-                    if self.mobile.as_ref().is_none_or(|j| j.is_finished())
+                    worker.until.store(now() + 22, Ordering::Release);
+                    if worker.mobile.as_ref().is_none_or(|j| j.is_finished())
                         && active()
                         && let Ok(raw) = call("reserve", lease.clone())
-                        && (raw["idle"] != true || now() >= self.next_settle)
+                        && (raw["idle"] != true || now() >= worker.next_settle)
                     {
                         let offer = serde_json::from_value::<Offer>(raw).ok();
                         if offer.is_none() {
-                            self.next_settle = now() + 60;
+                            worker.next_settle = now() + 60;
                         }
                         let (dir, instance, link, b, lease, until) = (
                             dir.to_owned(),
@@ -746,9 +866,9 @@ impl Receiver {
                             l.clone(),
                             b.clone(),
                             lease.clone(),
-                            self.until.clone(),
+                            worker.until.clone(),
                         );
-                        self.mobile = Some(std::thread::spawn(move || {
+                        worker.mobile = Some(std::thread::spawn(move || {
                             let checked = std::cell::Cell::new(0);
                             let active = || {
                                 let time = now();
@@ -759,7 +879,7 @@ impl Receiver {
                                     if !load(&dir).ok().flatten().is_some_and(|s| {
                                         s.device == link.device
                                             && s.origin == link.origin
-                                            && s.development.as_ref() == Some(&b)
+                                            && s.for_project(&b.project) == Some(&b)
                                             && b.advertised().is_some()
                                     }) {
                                         until.store(0, Ordering::Release);
@@ -1308,5 +1428,44 @@ fn live_codex_review() -> Result<()> {
         || true,
     )?;
     assert!(!report["evidence"].as_array().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn three_mobile_projects_keep_independent_grants_after_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path();
+    let device = id()?;
+    let mut link: Link = serde_json::from_value(json!({
+        "origin":"https://example.invalid", "root":id()?, "device":device, "token":"test"
+    }))?;
+    let mut projects = vec![];
+    for n in 1..=3 {
+        let binding: Binding = serde_json::from_value(json!({
+            "project":id()?, "device":id()?, "grant":id()?, "repo":format!("repo{n}"),
+            "remote":format!("https://github.com/test/example{n}.git"), "target":"main",
+            "github":n, "allow_delivery":true
+        }))?;
+        link.add_grant(binding.clone())?;
+        assert_eq!(link.add_grant(binding.clone()), Err("duplicate"));
+        projects.push(binding);
+    }
+    let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
+    db(path)?.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+    let saved = settings(path, None, None)?;
+    let grants = saved["grants"].as_array().unwrap();
+    assert_eq!(grants.len(), 3);
+    let revision = |i: usize| grants[i]["revision"].as_str().unwrap();
+    change_merge_policy(path, &device, projects[1].name(), revision(1), "draft", |_| panic!())?;
+    assert_eq!(merge_permission(path, &projects[1], true)?["draftOnly"], true);
+    assert!(merge_permission(path, &projects[0], true)?.is_null());
+    assert!(development(path, &device, None, None, Some((projects[1].name(), revision(1))), "", |_| false).is_err());
+    development(path, &device, None, None, Some((projects[0].name(), revision(0))), "", |_| false)?;
+    let loaded = load(path)?.unwrap();
+    assert!(loaded.for_project(&projects[0].project).is_none());
+    assert!(loaded.for_project(&projects[2].project) == Some(&projects[2]));
+    assert_eq!(merge_permission(path, &projects[1], true)?["draftOnly"], true);
+    development(path, &device, None, None, Some((projects[2].name(), revision(2))), "", |_| false)?;
+    assert_eq!(load(path)?.unwrap().grants().count(), 1);
     Ok(())
 }

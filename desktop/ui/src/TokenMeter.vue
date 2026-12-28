@@ -391,7 +391,7 @@ const analyze = () => {
     <div class="tm-line tm-title">
       <div>
         <h2>{{ tr('Token 用量') }}</h2>
-        <p>{{ tr('文件统计仅使用你选择的 Codex JSONL。远程开发预算使用本机受托调用的计量。') }}</p>
+        <p>{{ tr('开始跟踪会自动统计本机最近更新的一个 Codex 会话。关窗后继续，停止或退出后结束。') }}</p>
       </div>
       <div class="tm-actions">
         <select
@@ -421,13 +421,14 @@ const analyze = () => {
           v-if="!tracking?.active"
           class="primary"
           :disabled="!!busy"
-          @click="load('track_start')"
+          @click="load('track_start', { latest: true })"
         >{{ tr(' 开始跟踪 ') }}</button>
         <button v-else :disabled="!!busy" @click="stopTracking">{{ tr(' 停止跟踪 ') }}</button>
       </div>
     </div>
     <details class="tm-sources">
       <summary>{{tr('计量来源与限制')}}</summary>
+      <button v-if="!tracking?.active" :disabled="!!busy" @click="load('track_start')">{{tr('手动选择其他会话跟踪')}}</button>
       <p>{{tr('本机命令只用于核对安装。活动、心跳和时长不提供 Token，也不授予暂停权限。请到工具实例核对受管执行。')}}</p>
       <button type="button" :disabled="inspecting" @click="inspectSources">{{tr('核对本机工具')}}</button>
       <p v-for="s in capabilities" :key="s.tool">{{s.tool}} · {{s.version || tr('版本未知')}} · {{tr(s.status)}} · {{new Date(s.checked*1000).toLocaleString(language())}}</p>
@@ -451,7 +452,7 @@ const analyze = () => {
     <p v-if="busy || message" role="status">
       {{ busy === "analyze" ? tr('正在本机分析，统计仍可查看…') : busy === "cancel" ? tr('正在取消分析…') : busy ? tr('正在读取…') : displayMessage(message) }}
     </p>
-    <p v-if="!data && !busy" class="tm-empty">{{ tr(' 选择一份会话文件，查看分项统计、问题分布和每轮明细。无需启动模型。 ') }}</p>
+    <p v-if="!data && !busy" class="tm-empty">{{ tr(' 点击「开始跟踪」查看用量和每轮明细，无需启动模型。 ') }}</p>
     <template v-if="data">
       <section v-if="live" class="tm-live" :aria-label="tr('本次跟踪')">
         <div class="tm-line">

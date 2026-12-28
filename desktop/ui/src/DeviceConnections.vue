@@ -4,17 +4,18 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ExternalLink,
-  FolderOpen,
-  Plug,
+
   RefreshCw,
   Settings2,
   Terminal,
   X,
 } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
+import { receiverMessage } from "./receiver";
+import ProjectBrowser from "./ProjectBrowser.vue";
 import AssistantLink from "./AssistantLink.vue";
 import HubProjectPicker from "./HubProjectPicker.vue";
-import HubRelocation from "./HubRelocation.vue";
+
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 
 const props = defineProps<{
@@ -92,16 +93,17 @@ async function pair() {
         progress,
       });
     }
+    disconnected.value = false;
     fingerprint.value = "";
     const result = await picker.value?.refreshPaired(
       address.value,
       paired.value,
     );
     loaded.value = !!result;
-    if (result === "ready" && authorized.value && !action.value) {
+    if (result && (authorized.value || chooseProject.value) && !action.value && !pending.value) {
       guide.value?.close();
     } else if (loaded.value) {
-      notice.value = "连接成功。请选择要使用的项目。";
+      notice.value = "设备已授权，请在 Hub 核对项目访问权限。";
     } else {
       notice.value =
         "设备已授权，暂未读取到新设备的项目。请刷新列表，无需重新配对。";
@@ -133,6 +135,7 @@ function connectHub() {
 const local = ref<HTMLElement>();
 const toggle = ref<HTMLButtonElement>();
 const expanded = ref(false);
+const projectAgent = ref("codex");
 const opening = ref(false);
 const openFailed = ref(false);
 const enabled = computed(
@@ -140,9 +143,7 @@ const enabled = computed(
 );
 const {
   selection,
-  connection,
   checking,
-  checked,
   authorized,
   title,
   note,
@@ -155,36 +156,59 @@ const {
   enabled,
   computed(() => !!props.offline),
 );
+const catalogReady = computed(() => !!(enabled.value && picker.value?.hasProjects && !picker.value.failed));
+const chooseProject = computed(() => !selection.value && catalogReady.value);
+const disconnected = ref(false);
+const confirming = ref(false);
+const disconnecting = ref(false);
+const failure = ref("");
+const origin = computed(() => selection.value?.origin || picker.value?.origin || assistant.value?.origin);
+const needsPair = computed(() => disconnected.value || (picker.value?.needsPair && assistant.value?.missing));
+const linked = computed(() => !needsPair.value && !!(origin.value || assistant.value?.connected || picker.value?.empty || picker.value?.accessLost));
+async function disconnect() {
+  if (disconnecting.value) return;
+  disconnecting.value = true;
+  failure.value = "";
+  try {
+    await invoke("disconnect_deck_hub", {device: assistant.value?.device ?? null});
+    disconnected.value = true;
+    confirming.value = expanded.value = false;
+    select(null);
+    emit("refresh");
+    await picker.value?.refresh();
+  } catch {
+    failure.value = "未能断开，请重新检查连接后再试。";
+    sync();
+  } finally { disconnecting.value = false; }
+}
 const state = computed(() => {
-  if (connection.value === "offline") return "已离线";
+  if (needsPair.value) return "未连接 Hub";
+  if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";
-  if (!props.check || checking.value || picker.value?.busy) return "核对中";
-  if (!selection.value && picker.value?.failed) return "连接待核实";
-  if (access.value === "revoked" || access.value === "expired")
-    return "登记已失效";
-  if (connection.value === "online") return "已连接";
-  if (connection.value === "client_unavailable") return "Client 不可用";
-  if (connection.value === "credential_inactive") return "凭据失效";
-  return selection.value ? "连接待核实" : "未选择项目";
+  if (picker.value?.accessLost) return "工作区授权待核对";
+  if (chooseProject.value || assistant.value?.connected) return "Hub 已连接";
+  if (!props.check || picker.value?.busy) return "正在检查连接";
+  return picker.value?.empty ? "工作区暂无项目" : "暂时无法连接 Hub";
 });
 const receiver = computed(() => {
   if (props.paused) return "已暂停接收新任务";
-  if (props.offline) return "任务接收状态待核实";
+  if (props.offline) return "网络已断开，联网后自动重试。";
+  if (receiverMessage(props.check)) return receiverMessage(props.check);
+  if (assistant.value?.problem) return assistant.value.problem;
+  if (assistant.value?.missing) return "开启后，这台电脑会用你选择的 AI 审核 Hub 工单。";
+  if (assistant.value?.unavailable) return "无法访问 Hub，请检查网络后重试。";
   if (assistant.value?.ready) return "可接收工单审核";
   return assistant.value?.title || "正在核对任务接收状态";
 });
 async function manage() {
-  const origin = selection.value?.origin;
+  const address = origin.value;
   openFailed.value = false;
-  if (!origin || access.value === "revoked") {
-    connectHub();
-    return;
-  }
+  if (!address) return;
   opening.value = true;
   try {
-    await invoke("open_workspace_access", { origin });
+    await invoke("open_workspace_access", { origin: address });
   } catch {
-    if (selection.value?.origin === origin) openFailed.value = true;
+    if (origin.value === address) openFailed.value = true;
   } finally {
     opening.value = false;
   }
@@ -216,68 +240,44 @@ function closeLocal(event: KeyboardEvent) {
 defineExpose({ sync });
 </script>
 <template>
-  <h2 class="wu-title">{{ tr('Hub 工作区授权') }}</h2>
+  <h2 class="wu-title">{{ tr('设备连接') }}</h2>
   <div class="wu-lead workspace-lead">
-    <DeviceArt :ok="authorized" :paused="checking || paused" />
+    <DeviceArt :ok="authorized || chooseProject" :paused="checking || paused" />
     <div class="wu-grow">
       <div class="identity">
-        <h2>{{ tr('{0}上的 Codex', computer || tr('这台电脑')) }}</h2>
-        <span class="access-state" :data-access="access" role="status">{{ displayMessage(title) }}</span>
+        <h2>{{ computer || tr('这台电脑') }}</h2>
+        <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ !needsPair && selection && !picker?.accessLost ? displayMessage(title) : displayMessage(state) }}</span>
       </div>
-      <p
-        v-if="selection"
-        class="workspace-name"
-        :title="selection.target.workspace_id"
-      >
-        {{ tr('{0} · 工作区 {1}', selection.origin, selection.target.workspace_id.slice(0, 8)) }}
+      <p v-if="linked">{{ origin }}<template v-if="picker?.hasProjects"> · {{ tr('已找到 {0} 个项目', picker.businessDevice ? Object.keys(picker.names).length : picker.projectCount) }}</template></p>
+      <p v-if="picker?.businessDevice && picker.projectCount > Object.keys(picker.names).length" class="wu-muted">
+        {{ tr('另有 {0} 条本机记录暂时无法从 Hub 核实，已从可选项目中隐藏。', picker.projectCount - Object.keys(picker.names).length) }}
       </p>
-      <p>
-        {{ !props.check ? tr('正在读取本机连接状态。') : !selection && picker?.failed ? tr('暂时无法核对授权。请查看下方的连接与同步信息，已有连接无需重复配对。') : displayMessage(note) }}
-      </p>
+      <p v-if="!needsPair && selection && !authorized">{{ access === 'revoked' ? tr('授权已撤销。请先断开连接，再重新连接 Hub。') : displayMessage(note) }}</p>
+      <p v-if="!needsPair && action" class="wu-warn">{{ displayMessage(action) }}</p>
+      <p v-if="!needsPair && picker?.failure && !picker.needsPair" role="alert">{{ displayMessage(picker.failure) }}</p>
+      <p v-if="openFailed || failure" role="alert">{{ tr(failure || '无法打开浏览器，请在 Hub 的访问管理中核对设备授权。') }}</p>
     </div>
-    <button
-      :class="authorized ? 'outline' : 'primary'"
-      :disabled="opening || (!selection && !enabled)"
-      @click="manage"
-    >
-      <ExternalLink aria-hidden="true" />{{ selection && access !== 'revoked' ? tr('去 Hub 管理') : tr('连接 Hub') }}
-    </button>
+    <button v-if="needsPair" class="primary" :disabled="!enabled || pairing || disconnecting" @click="connectHub">{{ tr('连接 Hub') }}</button>
+    <button v-else-if="origin && (selection || picker?.origin)" class="outline" :disabled="opening" @click="manage"><ExternalLink />{{ tr('去 Hub 管理') }}</button>
+    <button v-if="!needsPair" class="wu-link" :disabled="picker?.busy || disconnecting" @click="sync(); emit('refresh')"><RefreshCw />{{ tr('重新检查') }}</button>
+    <button v-if="linked && !confirming" class="wu-link disconnect" @click="confirming = true">{{ tr('断开连接') }}</button>
   </div>
-  <p v-if="openFailed" class="wu-warn" role="alert">{{ tr(' 无法打开浏览器。请核对连接后，在对应 Hub 的「访问管理 → 设备授权」中查看。 ') }}</p>
-  <h2 class="wu-title">{{ tr('连接与同步') }}</h2>
-  <div class="wu-panel workspace-rows">
-    <div class="wu-row">
-      <Plug aria-hidden="true" />
-      <div class="wu-grow">
-        <b>WuMode Hub · {{ displayMessage(state) }}</b>
-        <p>
-          {{ checked ? tr('上次核对 {0}', displayMessage(checked)) : tr('暂无核对记录') }}
-        </p>
-        <p v-if="action" class="wu-warn">{{ displayMessage(action) }}</p>
-      </div>
-      <button v-if="selection && access !== 'revoked'" class="wu-link" :disabled="!enabled" @click="connectHub">{{ tr('连接 Hub') }}</button>
-      <button
-        v-if="connection === 'client_unavailable'"
-        class="wu-link"
-        @click="emit('advanced')"
-      >{{ tr(' 检查组件 ') }}</button>
-      <button
-        v-else
-        class="wu-link"
-        :disabled="!enabled || picker?.busy"
-        @click="picker?.refresh()"
-      >
-        <RefreshCw aria-hidden="true" />{{ tr('刷新列表 ') }}</button>
+  <div v-if="confirming && linked" class="wu-panel wu-row" role="group">
+    <div class="wu-grow"><b>{{tr('断开这台电脑与 Hub 的连接？')}}</b>
+      <p>{{tr('Deck 将停止读取项目和接收新任务。保留本地文件、目录绑定和独立 CLI 授权。')}}</p>
     </div>
-    <HubRelocation
-      :disabled="!!paused || pairing"
-      @pair="connectHub"
-      @advanced="emit('advanced')"
-      @refresh="emit('refresh'); sync()"
-    />
+    <button class="outline" :disabled="disconnecting" @click="confirming = false">{{tr('取消')}}</button>
+    <button class="primary" :disabled="disconnecting" @click="disconnect">{{tr(disconnecting ? '正在断开…' : '确认断开')}}</button>
+  </div>
+  <div v-if="!needsPair && pending" class="wu-row project-actions">
+    <span class="wu-grow">{{tr('项目待同步')}}</span>
+    <button v-if="picker?.pending" class="wu-link" :disabled="picker.busy" @click="picker.syncCurrent()">{{tr('同步项目')}}</button>
+  </div>
+  <div>
     <HubProjectPicker
       v-if="props.check"
       ref="picker"
+      status-only
       :autoload="!pairing"
       :enabled="enabled"
       :current-access="
@@ -293,36 +293,45 @@ defineExpose({ sync });
       @refresh="check"
     />
   </div>
-  <h2 class="wu-title">{{ tr('本机资源与执行') }}</h2>
-  <div class="wu-panel workspace-rows">
-    <div class="wu-row">
-      <FolderOpen aria-hidden="true" />
-      <div class="wu-grow">
-        <b>{{ tr('项目目录') }}</b>
-        <p class="directory">
-          {{ selection?.directory || tr('尚未核对本机目录') }}<template v-if="selection?.directory && selection.name">
-            · {{ selection.name }}</template
-          >
-        </p>
+  <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
+    :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"
+    :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()">
+    <template #development="{ project }">
+      <strong v-if="assistant?.grants?.some(g => g.project === project)" class="wu-ok">{{tr('已开启手机开发')}}</strong>
+      <div v-else-if="assistant?.connected && !paused && props.check === 'verified'" class="project-enable">
+        <label>{{ tr("允许此项目使用") }}
+          <select v-model="projectAgent">
+            <option value="codex">Codex</option>
+            <option value="dsh">DeepSeek Harness</option>
+            <option value="agy">Antigravity</option>
+            <option value="grok">{{ tr('Grok（关闭沙箱）') }}</option>
+            <option value="codebuddy">{{ tr('CodeBuddy（自动批准）') }}</option>
+          </select>
+        </label>
+        <button class="primary" :disabled="assistant.configuring" @click="assistant.configureDevelopment(undefined, project, projectAgent)">{{ tr("开启手机开发") }}</button>
       </div>
-      <button
-        class="wu-link"
-        :disabled="!enabled || picker?.busy"
-        @click="picker?.open()"
-      >
-        {{ selection?.directory ? tr('管理绑定') : tr('绑定目录') }}
-      </button>
-    </div>
+    </template>
+  </ProjectBrowser>
+  <div v-show="!needsPair" class="task-settings">
+  <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
+  <div class="wu-panel workspace-rows">
     <div class="wu-row">
       <Terminal aria-hidden="true" />
       <div class="wu-grow">
-        <b>{{ tr('工具与受托任务') }}</b>
-        <p>{{ tr(' 工具按范围确认 · ') }}{{ displayMessage(receiver) }}<template v-if="assistant?.development !== undefined">
+        <b>{{ tr('工单审核与开发') }}</b>
+        <p>{{ displayMessage(receiver) }}<template v-if="assistant?.connected"> · {{tr('接收范围 {0} 个项目', assistant.projects || 0)}}</template><template v-if="assistant?.development !== undefined">
             ·
             {{ assistant.development ? tr('已允许手机开发派发') : tr('未开启手机开发派发') }}</template
           >
         </p>
       </div>
+      <button v-if="props.check && props.check !== 'verified' && !paused" class="primary" @click="emit('advanced')">{{tr('检查组件')}}</button>
+      <button v-else-if="assistant?.connected && (!assistant.ready || assistant.problem) && !paused" class="primary" @click="emit('ai')">{{tr('配置 AI')}}</button>
+      <button v-else-if="paused" class="primary" @click="assistant?.sync('pause')">{{tr('恢复接收')}}</button>
+      <button v-else-if="assistant?.missing" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('discover')">{{tr('开启工单审核')}}</button>
+      <button v-else-if="assistant?.unavailable || assistant?.resuming || !assistant?.device && !assistant?.connected" class="wu-link" @click="sync">{{tr('重试连接')}}</button>
+      <button v-else-if="!assistant?.connected" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('open')">{{tr('去 Hub 确认')}}</button>
+      <button v-else-if="assistant?.ready" class="wu-link" @click="emit('tasks')">{{tr('查看任务')}}</button>
       <button
         ref="toggle"
         class="wu-link"
@@ -330,23 +339,21 @@ defineExpose({ sync });
         :aria-expanded="expanded"
         @click="toggleLocal"
       >
-        <Settings2 aria-hidden="true" />{{ expanded ? tr('收起设置') : tr('本机设置') }}
+        <Settings2 aria-hidden="true" />{{ expanded ? tr('收起设置') : tr('接收设置') }}
       </button>
     </div>
   </div>
   <div
     id="local-execution"
-    v-show="expanded"
     tabindex="-1"
     ref="local"
-    @keydown.esc="closeLocal"
+    @keydown.esc="expanded && closeLocal"
   >
-    <h2 class="wu-title">{{ tr('本机设置') }}</h2>
-    <p>{{ tr(' 工作区授权不会自动派发任务。目录访问、会话读取、工具执行、模型外发及外部服务计费仍须分别核验。 ') }}</p>
     <AssistantLink
-      v-if="props.check"
+      v-if="props.check && !disconnected"
       ref="assistant"
       :collapsed="!expanded"
+      :workspace-browser="!!picker?.businessDevice || !!picker?.failed && !picker.needsPair"
       :check="props.check"
       :paused="paused"
       @tasks="emit('tasks')"
@@ -354,6 +361,7 @@ defineExpose({ sync });
       @ai="emit('ai')"
       @refresh="emit('refresh')"
     />
+  </div>
   </div>
   <dialog
     ref="guide"
@@ -427,8 +435,14 @@ defineExpose({ sync });
   </dialog>
 </template>
 <style scoped>
+.project-enable, .project-enable label { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0; }
+.project-enable select, .project-enable button { width:auto; margin:0; min-height:38px; }
+.task-settings, .workspace-lead + .wu-panel { margin-top: 20px; }
+.project-browser, #local-execution :deep(.project-browser) { margin-top: 18px; }
+.disconnect { color: #a43731; }
 .workspace-lead {
   margin-bottom: 0;
+  flex-wrap: wrap;
 }
 .identity {
   display: flex;
@@ -438,11 +452,8 @@ defineExpose({ sync });
 }
 .identity h2,
 .workspace-name,
-.directory {
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 .workspace-lead p {
+  overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.6;
 }

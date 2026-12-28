@@ -83,7 +83,7 @@ pub async fn quick_docker(
         {
             return Err(());
         }
-        let view = s.loaded.lock().map_err(|_| ())?.take().ok_or(())?;
+        let view = s.loaded.lock().map_err(|_| ())?.clone().ok_or(())?;
         if images
             .iter()
             .enumerate()
@@ -91,30 +91,34 @@ pub async fn quick_docker(
         {
             return Err(());
         }
-        let mut results = vec![];
-        let confirm = |msg: &str| {
-            valid() && cleanup::confirm_action(&window, msg, "确认本机 Docker 操作") && valid()
-        };
+        let mut prompt = format!("永久删除所选 {} 个本机 Docker 镜像，无法恢复。不会删除卷或容器。",images.len());
         if let Some(n) = days {
-            let outcome = view
-                .prune(&d.dir, n, valid, confirm)
-                .unwrap_or("unconfirmed");
-            results.push(outcome);
-            if outcome != "pruned" {
-                return Ok(results);
-            }
+            prompt.push_str(&format!("\n清除超过 {n} 天未使用的可回收构建缓存。"));
+        }
+        for &index in &images {
+            let id = view.quick_image_id(index).ok_or(())?;
+            if id.len()>80 {return Err(());}
+            prompt.push('\n');
+            prompt.push_str(id);
+        }
+        if !valid() || !cleanup::confirm_action(&window,&prompt,"确认清理 Docker 资源") {
+            return Ok(vec!["cancelled";images.len()+usize::from(days.is_some())]);
+        }
+        {
+            let mut slot = s.loaded.lock().map_err(|_| ())?;
+            if !valid() || !slot.as_ref().is_some_and(|v| Arc::ptr_eq(v,&view)) {return Err(());}
+            *slot=None;
+        }
+        // Consent is bound to this immutable inventory, these image IDs and the displayed age.
+        let confirm = |_: &str| valid();
+        let mut results = vec![];
+        if let Some(n) = days {
+            results.push(view.prune(&d.dir, n, valid, confirm).unwrap_or("unconfirmed"));
         }
         for index in images {
-            if !valid() {
-                break;
-            }
-            let outcome = view
-                .apply(&d.dir, Some(index), valid, confirm)
-                .unwrap_or("unconfirmed");
-            results.push(outcome);
-            if outcome != "removed" {
-                break;
-            }
+            results.push(if valid() {
+                view.apply(&d.dir, Some(index), valid, confirm).unwrap_or("unconfirmed")
+            } else {"expired"});
         }
         Ok(results)
     })
@@ -144,9 +148,14 @@ pub async fn docker_action(
             return Err(());
         }
         let view = s.loaded.lock().map_err(|_| ())?.take().ok_or(())?;
-        let (index, days) = match action {
-            Action::Remove { index } => (Some(index), 30),
-            Action::PruneCache { days } => (None, days.unwrap_or(30)),
+        let maintain = |index, days| {
+            view.maintain(&d.dir, index, days, valid, |message| {
+                cleanup::confirm_action(&window, message, "确认本机 Docker 操作")
+            }).map_err(|_| ())
+        };
+        let outcome = match action {
+            Action::Remove { index } => maintain(Some(index), 30)?,
+            Action::PruneCache { days } => maintain(None, days.unwrap_or(30))?,
             Action::Protect { index, locked } => {
                 let status = view
                     .protect(&d.dir, index, locked, |message| {
@@ -155,18 +164,21 @@ pub async fn docker_action(
                             && valid()
                     })
                     .map_err(|_| ())?;
-                return Ok(ActionResult {
+                // Only preferences changed. Keep the original inventory timestamp and
+                // rotate the generation through the same gate as a refreshed report.
+                wumode_core::tools::docker::Maintenance {
                     status,
                     before: vec![],
-                    report: None,
-                });
+                    after: Some(Arc::unwrap_or_clone(view.clone())),
+                }
             }
         };
-        let outcome = view
-            .maintain(&d.dir, index, days, valid, |message| {
-                cleanup::confirm_action(&window, message, "确认本机 Docker 操作")
-            })
-            .map_err(|_| ())?;
+        if outcome.status=="cancelled" && outcome.after.is_none() {
+            let mut slot=s.loaded.lock().map_err(|_|())?;
+            if !valid(){return Err(());}
+            *slot=Some(view.clone());
+            return Ok(ActionResult{status:"cancelled",before:vec![],report:Some((generation,view))});
+        }
         let report = if let Some(mut after) = outcome.after {
             after.load_protection(&d.dir).map_err(|_| ())?;
             if !valid() {
@@ -198,11 +210,9 @@ pub(super) fn read_snapshot(
     window: &tauri::WebviewWindow,
     prompt: bool,
 ) -> Result<Option<(u64, Arc<Inventory>)>, ()> {
-    d.docker.clear();
-    let id = d.docker.next.load(Ordering::Acquire);
-
     let s = &d.docker;
     let _lock = s.operation.try_lock().map_err(|_| ())?;
+    let id = s.next.load(Ordering::Acquire);
     let valid = || s.valid(d, window, id);
     if !valid()
         || (prompt
@@ -220,9 +230,11 @@ pub(super) fn read_snapshot(
     let view = Arc::new(snapshot);
     let rows = view.clone();
     let mut slot = s.loaded.lock().map_err(|_| ())?;
-    if s.next.load(Ordering::Acquire) != id {
+    // Rotate only on success. A cancelled refresh never consumes the current report.
+    let next = id.wrapping_add(1);
+    if !valid() || s.next.compare_exchange(id,next,Ordering::AcqRel,Ordering::Acquire).is_err(){
         return Ok(None);
     }
     *slot = Some(view);
-    Ok(Some((id, rows)))
+    Ok(Some((next, rows)))
 }

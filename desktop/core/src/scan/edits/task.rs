@@ -6,7 +6,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<String> {
+    use std::os::windows::process::CommandExt;
     let out = Command::new(r"C:\Program Files\Git\cmd\git.exe")
+        .creation_flags(0x08000000)
         .current_dir(repo)
         .env_clear()
         .env("SystemRoot", std::env::var("SystemRoot")?)
@@ -186,10 +188,16 @@ impl TaskTree {
         crate::review::CheckoutRemoval::created(state, &tree.root, repo, tree.identity)?;
         Ok(tree.root)
     }
+    pub(crate) fn target_commit(repo: &Path, target: &str) -> Result<String> {
+        let reference = format!("refs/remotes/origin/{target}");
+        git(repo, &["check-ref-format", &reference])?;
+        git(repo, &["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
+    }
+
     pub(crate) fn mobile(
         state: &Path,
         repo: &Path,
-        base: &str,
+        (base, target): (&str, &str),
         branch: &str,
         claim: impl FnOnce() -> Result<()>,
         live: impl Fn() -> bool,
@@ -209,7 +217,7 @@ impl TaskTree {
             |_| claim().map(|_| true),
             live,
             true,
-            Some((base, branch)),
+            Some((base, branch, target)),
         )?;
         // A mobile dispatch never grants cleanup rights. Retain the checkout for review.
         Ok(tree)
@@ -285,7 +293,7 @@ impl TaskTree {
         confirm: impl FnOnce(&str) -> Result<bool>,
         live: impl Fn() -> bool,
         nested: bool,
-        mobile: Option<(&str, &str)>,
+        mobile: Option<(&str, &str, &str)>,
     ) -> Result<Self> {
         if !cfg!(any(debug_assertions, feature = "local-rc"))
             || !live()
@@ -317,7 +325,12 @@ impl TaskTree {
         }
         pins.extend(local_directory(&repo.join(".git"))?);
         let cfg = config(repo)?;
-        let head = git(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        // Mobile jobs use the project's tracking ref, even in a dirty feature checkout.
+        let resolve = || match mobile {
+            Some((_, _, target)) => Self::target_commit(repo, target),
+            None => git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]),
+        };
+        let head = resolve()?;
         if head.len() != 40
             || !head.bytes().all(|b| b.is_ascii_hexdigit())
             || git(repo, &["rev-parse", "--is-inside-work-tree"])? != "true"
@@ -326,7 +339,7 @@ impl TaskTree {
         }
         let id: String =
             control(state)?.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-        let branch = if let Some((base, name)) = mobile {
+        let branch = if let Some((base, name, _)) = mobile {
             if base != head
                 || !name.starts_with("codex/")
                 || name.len() > 120
@@ -351,7 +364,7 @@ impl TaskTree {
             repo.display()
         ))? || !live()
             || root.try_exists()?
-            || git(repo, &["rev-parse", "HEAD"])? != head
+            || resolve()? != head
         {
             return Err("cancelled or changed".into());
         }

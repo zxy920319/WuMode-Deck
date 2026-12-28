@@ -342,6 +342,39 @@ impl Project {
         }
     }
 
+    pub fn business_summary(&self) -> Result<Value> {
+        let thread = thread()?;
+        let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+        let client = Client::local(&thread, tmp.path())?;
+        self.summary_with(&thread, |op| {
+            let mut args = self.args(op);
+            if op == "business" {
+                args.push("assistant.project-summary");
+                return parse_reply(client.run(&args, b"{}", 45)?);
+            }
+            client.invoke(&args)
+        })
+    }
+
+    fn summary_with(&self, thread: &str, mut read: impl FnMut(&str) -> Result<Value>) -> Result<Value> {
+        if !self.business_access || self.access_pending { return Err("restricted"); }
+        let status = read("status")?;
+        let caps = read("capabilities")?;
+        self.check(thread, &status, &caps)?;
+        let op = &caps["context"]["operations"]["assistant.project-summary"];
+        match op["status"].as_str() {
+            Some("available" | "conditional") => (),
+            Some("denied") => return Err("restricted"),
+            _ => return Err("unsupported"),
+        }
+        let reply = read("business")?;
+        if reply["device_id"] != self.device_id || reply["session_id"] != status["session_id"]
+            || reply["context"]["project_id"] != self.project_id {
+            return Err("changed");
+        }
+        Ok(reply["context"].clone())
+    }
+
     fn name_for(&self, view: &Value) -> Result<String> {
         if view["device_id"] != self.device_id || view["context"]["ID"] != self.project_id {
             return Err("changed");
@@ -499,6 +532,33 @@ mod tests {
         }
         r
     }
+    #[test]
+    fn business_summary_is_bound_to_registration_session_and_project() {
+        let mut p = project();
+        p.access_pending = false;
+        let response = |op: &str| {
+            if op == "business" {
+                return json!({"device_id":DEVICE,"session_id":SESSION,"context":{"project_id":PROJECT,"name":"Home"}});
+            }
+            let mut r = reply(op);
+            r["context"]["access_pending"] = false.into();
+            r["context"]["operations"]["assistant.project-summary"]["status"] = "conditional".into();
+            r
+        };
+        assert_eq!(p.summary_with("chat", |op| Ok(response(op))).unwrap()["name"], "Home");
+        for (command, path) in [("status","/context/business_access"), ("status","/authorization"),
+            ("capabilities","/context/operations/assistant.project-summary/status"),
+            ("business","/session_id"),("business","/device_id"),("business","/context/project_id")] {
+            assert!(p.summary_with("chat", |op| {
+                let mut r = response(op);
+                if op == command { *r.pointer_mut(path).unwrap() = "denied".into(); }
+                Ok(r)
+            }).is_err());
+        }
+        p.business_access = false;
+        assert!(p.summary_with("chat", |_| panic!()).is_err());
+    }
+
     #[test]
     fn rejects_ambiguous_routes_and_untrusted_origins() {
         assert!(project().name.is_none());

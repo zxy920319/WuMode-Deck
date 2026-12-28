@@ -133,6 +133,7 @@ it("follows a live report, drills into new failures and stops the selected grant
     expect(asked().some((q) => q.action === "track_start")).toBe(false);
     await button(v, "开始跟踪").trigger("click");
     await flushPromises();
+    expect(asked()).toContainEqual(expect.objectContaining({ action: "track_start", latest: true }));
     expect(v.text()).toContain("尚未识别");
     expect(v.text()).toContain("待计量");
     await vi.advanceTimersByTimeAsync(2000);

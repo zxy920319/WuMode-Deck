@@ -15,6 +15,7 @@ const props = withDefaults(
   defineProps<{
     enabled: boolean;
     autoload?: boolean;
+    statusOnly?: boolean;
     currentAccess?: "ready" | "pending" | "legacy" | "unverified";
   }>(),
   { autoload: true },
@@ -34,6 +35,7 @@ const dialog = ref<HTMLDialogElement>(),
   binding = ref(false),
   index = ref(-1);
 const rows = computed(() => view.value.projects);
+const projectCount = computed(() => new Set(rows.value.map(p => JSON.stringify([p.origin,p.workspace_id,p.project_id]))).size);
 const current = computed(() =>
   rows.value.findIndex((p) => sameRoute(p, view.value.selected)),
 );
@@ -77,8 +79,8 @@ const details = computed(() => {
   if (pending.value) return "已授权 · 项目待同步";
   if (current.value >= 0 && !rows.value[current.value].business_access)
     return "旧版授权 · 仅原范围内的项目可用。";
-  if (!view.value.selected) return "选择工作目标不会修改目录绑定。";
-  return "当前项目 · " + rows.value.length + " 个可用项目";
+  if (!view.value.selected) return "按需选择当前项目。";
+  return "当前项目 · " + projectCount.value + " 个可用项目";
 });
 let generation = 0;
 async function request(
@@ -214,12 +216,23 @@ defineExpose({
   refresh,
   refreshPaired,
   choose: () => show(false),
+  hasProjects: computed(() => rows.value.length > 0),
+  projectCount,
+  businessDevice: computed(() => rows.value.find(p=>p.business_access)?.device_id),
+  names: computed(() => Object.fromEntries(rows.value.filter(p=>p.business_access && p.name).map(p=>[p.project_id,p.name!]))),
+  origin: computed(() => view.value.selected?.origin || rows.value[0]?.origin),
+  empty: computed(() => failed.value && message.value === problems.empty),
+  accessLost: computed(() => failed.value && [problems.inactive,problems.restricted].includes(message.value)),
+  failure: computed(() => failed.value ? message.value : ""),
+  pending,
+  syncCurrent: () => request("sync"),
+  needsPair: computed(() => failed.value && message.value === problems.unconfigured),
   busy,
   failed,
 });
 </script>
 <template>
-  <div class="wu-row project-picker">
+  <div v-if="!statusOnly" class="wu-row project-picker">
     <FolderKanban aria-hidden="true" />
     <div class="wu-grow">
       <b>{{ view.selected?.name || tr('Hub 项目') }}</b>

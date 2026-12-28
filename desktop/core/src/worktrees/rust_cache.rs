@@ -6,6 +6,12 @@ use std::io::Read;
 mod dependencies;
 use dependencies::family;
 
+pub(super) fn rebuildable_python(file: &Path) -> bool {
+    file.parent().is_some_and(|dir| {
+        name(dir) == "__pycache__" && ordinary(file) && dependencies::python(dir, file).is_some()
+    })
+}
+
 fn ordinary(p: &Path) -> bool {
     fs::symlink_metadata(p)
         .is_ok_and(|m| m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)

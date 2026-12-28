@@ -46,6 +46,43 @@ pub async fn cache_apply(
 }
 
 #[tauri::command]
+pub async fn cache_apply_batch(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    kinds: Vec<cache::Kind>,
+) -> Result<Option<Vec<Result<cache::Receipt,&'static str>>>, &'static str> {
+    let d=Arc::clone(state.inner());
+    let generation=d.app_generation.load(std::sync::atomic::Ordering::Acquire);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard=d.candidates.try_lock().map_err(|_|"unavailable")?;
+        let live=||generation==d.app_generation.load(std::sync::atomic::Ordering::Acquire)
+            && visible(&window,&d) && d.job.lock().is_ok_and(|j|!j.delegated());
+        if !(2..=4).contains(&kinds.len()) || !live(){return Err("unavailable");}
+        let image=worker_image().map_err(|_|"unavailable")?;
+        let mut prompt=String::from("运行以下本机缓存命令？清除后可能需要重新下载。");
+        for (i,&kind) in kinds.iter().enumerate(){
+            if kinds[..i].iter().any(|k| k.location()==kind.location()){return Err("changed");}
+            let command=match kind {
+                cache::Kind::Pip=>"pip cache purge · 清空下载和构建缓存",
+                cache::Kind::Npm=>"npm cache verify · 回收无用缓存",
+                cache::Kind::Pnpm=>"pnpm store prune · 清理未引用的包",
+                cache::Kind::Uv=>"uv cache prune · 删除未使用条目",
+            };
+            prompt.push_str(&format!("\n{command} · {}",kind.location()));
+        }
+        if !cleanup::confirm_action(&window,&prompt,"清理所选工具缓存"){return Ok(None);}
+        let mut results=vec![];
+        for kind in kinds{
+            let permitted=||wumode_core::cleanup::cache_permitted(&d.dir,kind).unwrap_or(false);
+            results.push(if !live(){Err("unavailable")}else if !permitted(){Err("protected")}else{
+                cache::apply(kind,&image,live,|_| live()&&permitted()).map_err(cache_error).and_then(|r|r.ok_or("changed"))
+            });
+        }
+        Ok(Some(results))
+    }).await.map_err(|_|"unavailable")?
+}
+
+#[tauri::command]
 pub async fn cache_preview(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,

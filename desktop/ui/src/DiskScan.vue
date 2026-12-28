@@ -10,6 +10,7 @@ import { watch, computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useInventory } from "./inventory";
 const props = defineProps<{
+  inactive?: boolean;
   hash: boolean;
   reconcile: boolean;
   size: (n: number | null) => string;
@@ -55,7 +56,7 @@ function initial() {
     .map((d) => d.letter + d.token);
 }
 async function refresh() {
-  if (loading.value || starting.value || document.hidden) return;
+  if (props.inactive || loading.value || starting.value || document.hidden) return;
   loading.value = true;
   try {
     const rows = await invoke<Disk[]>("list_disks");
@@ -220,8 +221,12 @@ onMounted(() => {
   void refresh();
   if (Object.values(folders.value).some((ids) => ids.length))
     void directories("list");
-  timer = window.setInterval(refresh, 30000);
+  if (!props.inactive) timer = window.setInterval(refresh, 30000);
   document.addEventListener("visibilitychange", refresh);
+});
+watch(()=>props.inactive,(inactive)=>{
+  clearInterval(timer);
+  if(!inactive) timer=window.setInterval(refresh,30000);
 });
 onBeforeUnmount(() => {
   ended = true;
@@ -308,7 +313,7 @@ onBeforeUnmount(() => {
       <label
         ><input type="checkbox" v-model="sessions" />{{ tr('核对 Codex 会话索引（手动提供）') }}</label
       >
-      <ExternalIndex v-if="sessions" /><label
+      <ExternalIndex v-if="sessions && !inactive" /><label
         ><input
           type="checkbox"
           v-model="catalog"

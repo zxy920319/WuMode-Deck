@@ -427,3 +427,43 @@ fn offline_native_analysis_discards_bad_and_late_results_then_recovers() -> crat
     }
     Ok(())
 }
+
+#[test]
+fn connection_probe_only_sends_fixed_content_after_consent() -> crate::Result<()> {
+    for protocol in [Protocol::Ollama, Protocol::OpenAiCompatible] {
+        let dir = tempfile::tempdir()?;
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let pref = || settings(&server, protocol);
+        super::super::update(dir.path(), Use::Default, 0, Some(pref()))?;
+        assert_eq!(
+            super::super::connection::check(
+                dir.path(),
+                pref(),
+                Some(Use::Default),
+                || true,
+                |_| false
+            ),
+            Err("denied")
+        );
+        let selected = pref();
+        let reply = json!({"decision":"OK","evidence":"OK","next":"OK","limits":"OK"}).to_string();
+        let body = if protocol == Protocol::Ollama {
+            json!({"message":{"content":reply}})
+        } else {
+            json!({"choices":[{"message":{"content":reply}}]})
+        };
+        let worker = super::super::tests::reply_once(server, body.to_string());
+        super::super::connection::check(
+            dir.path(),
+            selected,
+            Some(Use::Default),
+            || true,
+            |preview| preview.contains("demo:7b") && preview.contains("Return only"),
+        )?;
+        let payload = worker.join().unwrap();
+        assert!(payload.contains("Return only"));
+        assert!(!payload.contains("process_count"));
+        assert_eq!(super::super::read(dir.path(), Use::Default)?.revision, 1);
+    }
+    Ok(())
+}

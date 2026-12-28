@@ -49,7 +49,7 @@ function report(
 function open(
   read: () => unknown,
   check: string | undefined = "verified",
-  catalog = view,
+  catalog: Omit<typeof view, "selected"> & {selected: typeof project | null} = view,
 ) {
   invoke.mockImplementation(async (op) => {
     if (op === "hub_projects") return structuredClone(catalog);
@@ -72,7 +72,7 @@ it("reads local settings when the status arrives after mount, and only sends the
   const v = open(() => report("workspace", "online", "occupied"), "");
   await v.setProps({ check: "verified" });
   await flushPromises();
-  expect(v.get(".workspace-lead").text()).toContain("书房电脑上的 Codex已授权");
+  expect(v.get(".workspace-lead").text()).toContain("书房电脑已授权");
   expect(v.text()).toContain("任务正由其他会话处理");
   expect(v.text()).toContain("项目待同步");
   expect(v.text()).toContain("已允许手机开发派发");
@@ -137,9 +137,11 @@ it("never keeps an online grant after disconnect, then reflects revocation witho
   await v.setProps({ offline: false });
   await flushPromises();
   expect(v.get(".access-state").text()).toBe("已撤销");
-  expect(v.get(".project-picker input").attributes("disabled")).toBeDefined();
-  expect(v.get(".project-actions").text()).not.toContain("同步项目");
-  expect(v.text()).toContain("D:/Studio");
+  expect(v.find(".project-picker").exists()).toBe(false);
+  expect(v.text()).not.toContain("同步项目");
+  expect(v.text()).not.toContain("D:/Studio");
+  const picker = v.getComponent({ name: "HubProjectPicker" });
+  expect(picker.emitted("selected")?.at(-1)?.[0]).toMatchObject({ directory: "D:/Studio" });
   expect(v.text()).toContain("已允许手机开发派发");
   expect(v.text()).not.toContain("进程已停");
   expect(
@@ -180,7 +182,8 @@ it("ignores an earlier project's response and expires the current legacy scope",
   resolve(report());
   await flushPromises();
   expect(v.get(".access-state").text()).toBe("旧版授权");
-  expect(v.get(".directory").text()).not.toContain("D:/Studio");
+  expect(v.text()).not.toContain("D:/Studio");
+  expect(selection({ ...view, selected: { ...project, project_id: "other" } })?.directory).toBeUndefined();
   await vi.advanceTimersByTimeAsync(2100);
   expect(v.get(".access-state").text()).toBe("已过期");
   v.unmount();
@@ -199,7 +202,7 @@ it("removes a stale sync action on revocation, then rechecks when connectivity r
   window.dispatchEvent(new Event("online"));
   await flushPromises();
   expect(v.get(".access-state").text()).toBe("已撤销");
-  expect(v.get(".project-actions").text()).not.toContain("同步项目");
+  expect(v.text()).not.toContain("同步项目");
   expect(
     invoke.mock.calls
       .filter(([op]) => op === "hub_projects")
@@ -208,28 +211,44 @@ it("removes a stale sync action on revocation, then rechecks when connectivity r
   v.unmount();
 });
 
+async function disconnectedView() {
+  const v = open(() => report());
+  await flushPromises();
+  expect(v.find(".workspace-lead .primary").exists()).toBe(false);
+  await v.get(".disconnect").trigger("click");
+  expect(invoke.mock.calls.some(([op])=>op==="disconnect_deck_hub")).toBe(false);
+  invoke.mockImplementation(async op => {
+    if(op==="hub_projects") throw "unconfigured";
+    return null;
+  });
+  await v.get("[role=group] .primary").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("disconnect_deck_hub",{device:null});
+  expect(v.get(".workspace-lead .primary").text()).toBe("连接 Hub");
+  return v;
+}
 it.each(["workspace", "expired", "revoked", "legacy"])("finishes pairing only for one verified ready target (%s)", async access => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  const v = open(() => report());
+  const v = await disconnectedView();
   await flushPromises();
   invoke.mockClear();
   invoke.mockImplementation(async op => op === "pair_hub" ? project.device_id : { ...view, access: report(access) });
-  await v.get(".workspace-rows .wu-link").trigger("click");
+  await v.get(".workspace-lead .primary").trigger("click");
   const dialog = v.get<HTMLDialogElement>(".connect-guide");
   await dialog.get("input").setValue(project.origin);
   await dialog.get("form").trigger("submit");
   await flushPromises();
   expect(dialog.element.open).toBe(access !== "workspace");
-  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["pair_hub", "hub_projects"]);
+  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["pair_hub", "hub_projects", "assistant_connection"]);
   v.unmount();
 });
 it("pairs from an HTTPS origin, then requires the new device in the refreshed list", async () => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
-  const v = open(() => report());
+  const v = await disconnectedView();
   await flushPromises();
-  await v.get(".workspace-rows .wu-link").trigger("click");
+  await v.get(".workspace-lead .primary").trigger("click");
   const dialog = v.get(".connect-guide");
   await dialog.get("input").setValue("https://user:pw@demo.invalid");
   await dialog.get("form").trigger("submit");
@@ -268,7 +287,60 @@ it("pairs from an HTTPS origin, then requires the new device in the refreshed li
   newDevice = true;
   await dialog.get("form").trigger("submit");
   await flushPromises();
-  expect(dialog.text()).toContain("连接成功");
+  expect((dialog.element as HTMLDialogElement).open).toBe(false);
   expect(invoke.mock.calls.filter(([op]) => op === "pair_hub")).toHaveLength(1);
+  v.unmount();
+});
+
+it("offers the existing Hub projects without requiring another pairing or a folder", async () => {
+  const v = open(() => report(), "verified", {
+    ...view, selected: null, projects: [project, {...project, device_id:"other"}],
+  });
+  await flushPromises();
+  expect(v.get(".workspace-lead").text()).toContain("Hub 已连接");
+  expect(v.get(".workspace-lead").text()).toContain("已找到 1 个项目");
+  expect(v.text()).not.toMatch(/连接其他 Hub|更改 Hub 地址|当前工作目标/);
+  expect(v.findAll("button").some(b => b.text() === "选择项目")).toBe(false);
+  expect(v.get(".disconnect").text()).toBe("断开连接");
+  expect(v.find(".directory").exists()).toBe(false);
+  expect(invoke.mock.calls.map(([op])=>op)).not.toContain("pair_hub");
+  v.unmount();
+});
+
+it("takes the user directly to component diagnostics when the task client fails", async()=>{
+  const v=open(()=>report(),"CLIENT_HASH_MISMATCH");
+  await flushPromises();
+  const action=v.findAll(".workspace-rows button").find(b=>b.text()==="检查组件");
+  expect(action).toBeDefined();
+  await action!.trigger("click");
+  expect(v.emitted("advanced")).toHaveLength(1);
+  expect(v.text()).toContain("版本不匹配");
+  v.unmount();
+});
+
+it("browses workspace projects without a receiver or a per-project switch", async () => {
+  invoke.mockReset();
+  invoke.mockImplementation(async (op) => {
+    if (op === "assistant_connection") return null;
+    if (op === "hub_projects") return {...view, selected:null,projects:[project,{...project,name:null,project_id:"hidden-id"}]};
+    if (op === "project_browser") return {state:"listed", projects:[project.project_id],business:true,receiver:false};
+  });
+  const v = mount(DeviceConnections,{ props:{check:"verified"} });
+  await flushPromises();
+  expect(v.findAll(".project-browser")).toHaveLength(1);
+  const browser = v.get(".project-browser");
+  expect(browser.get(".project-list").text()).toContain("春季计划");
+  expect(browser.get(".project-list").text()).not.toContain("hidden-id");
+  expect(v.text()).toContain("另有 1 条本机记录");
+  expect(invoke.mock.calls.some(([op])=>op==="project_browser")).toBe(false);
+  await browser.get(".project-list button").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenLastCalledWith("project_browser",expect.objectContaining({query:expect.objectContaining({device:project.device_id})}));
+  expect(browser.get(".project-list").text()).toContain(project.name);
+  invoke.mockImplementation(async op => {if(op==="hub_projects")throw "inactive";return null;});
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(v.find(".project-browser").exists()).toBe(false);
+  expect(v.text()).not.toContain(project.name);
   v.unmount();
 });

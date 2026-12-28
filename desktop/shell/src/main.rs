@@ -32,6 +32,7 @@ fn worker_image() -> wumode_core::Result<Image> {
 mod activity;
 mod applications;
 mod choices;
+mod registered;
 mod cleanup;
 mod diagnostics;
 mod docker;
@@ -128,6 +129,7 @@ struct Job {
     startup_check: Option<Observation>,
     grant: Option<Grant>,
     scan_generation: u64,
+    workspace_waiters: usize,
     saved_root: Option<[u8; 16]>,
     pending_roots: Vec<[u8; 16]>,
     model_lists: Vec<([u8; 16], wumode_core::saved::ModelList)>,
@@ -865,6 +867,9 @@ async fn mobile_development(
     window: tauri::WebviewWindow,
     device: String,
     agent: String,
+    project: Option<String>,
+    repository: Option<String>,
+    revision: Option<String>,
     enable: bool,
 ) -> Result<(), &'static str> {
     if window.label() != "main" || !window.is_visible().unwrap_or(false) || !product_enabled() {
@@ -875,7 +880,9 @@ async fn mobile_development(
     }
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = if enable {
+        let repo = if enable && let Some(p) = project.as_deref() {
+            Some(project_browser::verified_project_directory(&dir, p)?)
+        } else if enable {
             let Some(path) = rfd::FileDialog::new().set_parent(&window)
                 .set_title(crate::language::text("选择已绑定的本地 Git 仓库"))
                 .pick_folder()
@@ -886,11 +893,11 @@ async fn mobile_development(
         } else {
             None
         };
-        wumode_core::model_settings::assistant::development(&dir, &device, repo, &agent, |remote| {
+        wumode_core::model_settings::assistant::development(&dir, &device, repo, project.as_deref(), repository.as_deref().zip(revision.as_deref()), &agent, |remote| {
             rfd::MessageDialog::new().set_parent(&window)
                 .set_title(crate::language::text("允许手机派发给这个工具？"))
                 .set_description(crate::language::text(format!(
-                    "{remote}\n允许已配对 Hub 的该项目使用该工具当前本机账户，含后续同一系统用户的登录变更。任务、指令、规格与代码上下文会发送到该工具的模型服务商进行评审和开发，可能计费。工作树不提供文件隔离，结果摘要和待决问题回到工单。派发时勾选交付可推送新分支、创建草稿 PR，并在人工合并后核验关票。不会自动合并或发布。每次派发无需电脑确认。"
+                    "{remote}\n\n允许这个 Hub 项目使用本机 AI 账号修改代码，后续派发无需再次确认。切换 AI 登录账号后仍有效。任务和相关代码会发送给模型服务商，可能计费。结果会回到工单。\n\n允许交付时可推送新分支、创建草稿 PR。默认由你审核合并。"
                 )))
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show() == rfd::MessageDialogResult::Yes
@@ -968,6 +975,35 @@ async fn grok_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
 #[tauri::command]
 async fn codebuddy_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
     run_from_main(&window, wumode_core::tools::harness::codebuddy_available).await
+}
+#[tauri::command]
+async fn login_codex(window:tauri::WebviewWindow)->Result<(),()> {
+    run_from_main(&window.clone(),move ||{
+        if !cleanup::confirm_action(&window,"打开 Codex 自带的登录流程？登录完成后回到这里重新检查。","登录 Codex"){return Ok(())}
+        model_settings::connection::login_codex()
+    }).await
+}
+#[tauri::command]
+async fn test_ai_connection(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    preference: Preference,
+    purpose: Option<Use>,
+) -> Result<(), &'static str> {
+    require_main(&window).map_err(|_| "changed")?;
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        static CHECK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = CHECK.try_lock().map_err(|_| "busy")?;
+        model_settings::connection::check(&dir, preference, purpose, || require_main(&window).is_ok(), |preview| {
+            require_main(&window).is_ok() && rfd::MessageDialog::new()
+                .set_parent(&window)
+                .set_title(crate::language::text("测试连接 · 可能消耗 AI 额度"))
+                .set_description(preview)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show() == rfd::MessageDialogResult::Ok
+        })
+    }).await.map_err(|_| "provider")?
 }
 #[tauri::command]
 async fn ai_catalog(
@@ -1446,6 +1482,9 @@ fn run_selected(
     remaining.reverse();
     {
         let mut j = state.job.lock().unwrap();
+        if patrolling && !j.patrol.config.enabled() {
+            return Err("巡检已关闭".into());
+        }
         j.admit_scan(grant.clone())?;
         j.scan_job.begin();
         j.model_lists.clear();
@@ -1501,7 +1540,7 @@ fn run_selected(
                 if let Some(result) = growth {
                     j.patrol.publish(result);
                 } else if j.patrol.running {
-                    j.patrol.message = Some("巡检未完成，稍后重试，仍保留上次有效记录。".into());
+                    j.patrol.message = Some("巡检未完成，保留上次有效记录。".into());
                 }
             }
             if let (Some(id), Some(list)) = (j.saved_root, model_list) {
@@ -1547,6 +1586,9 @@ fn run_selected(
             j.grant = None;
             j.pending_roots.clear();
             j.saved_root = None;
+            if !patrolling {
+                j.patrol.manual_finished();
+            }
             j.patrol.running = false;
             break;
         }
@@ -2320,12 +2362,13 @@ fn main() {
             local_models,
             project_browser::project_browser,
             assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history, project_merge_policy,
+            project_link::disconnect_deck_hub,
             project_link::pair_hub,
             project_link::cancel_pairing,
             project_link::hub_projects,
             project_link::hub_relocation,
             project_link::workspace_access,
-            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, ai_catalog, model_settings_read,
+            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read,
             model_settings_impact,
             model_settings_update,
             invalidate_binding,
@@ -2334,6 +2377,7 @@ fn main() {
             open_wumode_repository,
             quit_desktop,
             processes::read_processes,
+            processes::explain_process,
             processes::process_action,
             processes::close_processes,
             resident::read_models,
@@ -2414,6 +2458,7 @@ fn main() {
             choices::discover,
             choices::agent_usage,
             choices::group_detail,
+            registered::registered_action,
             choices::use_groups,
             choices::list_disks,
             choices::scan_disks,
@@ -2442,6 +2487,7 @@ fn main() {
             choices::scan_suggestions,
             applications::cache_preview,
             applications::cache_apply,
+            applications::cache_apply_batch,
             applications::clear_installed,
             start_local,
             read_local,

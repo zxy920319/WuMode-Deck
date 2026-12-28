@@ -7,7 +7,7 @@ use std::{
 };
 
 type R<T> = Result<T, String>;
-fn git(dir: &Path, args: &[&str]) -> R<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> R<String> {
     use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(r"C:\Program Files\Git\cmd\git.exe");
     cmd.creation_flags(0x08000000);
@@ -45,6 +45,33 @@ fn git(dir: &Path, args: &[&str]) -> R<String> {
         .map(|s| s.trim_end_matches(['\r', '\n']).to_owned())
         .map_err(|_| "non-utf8".into())
 }
+/// Read local branch tips in two passes regardless of checkout count. No fetch.
+pub fn branch_facts(repo: &Path) -> Value {
+    let mut facts = json!({});
+    let list = |merged: bool| {
+        let mut args = vec!["for-each-ref", "--format=%(refname:strip=2)%09%(committerdate:unix)%09%(objectname)"];
+        if merged { args.push("--merged=refs/heads/main"); }
+        args.push("refs/heads/");
+        git(repo, &args)
+    };
+    if let Ok(rows) = list(false) {
+        let merged = list(true).ok();
+        let included: std::collections::HashSet<_> = merged.as_deref().unwrap_or("").lines().collect();
+        for row in rows.lines() {
+            let mut fields = row.split('\t');
+            if let (Some(branch), Some(date), Some(hash)) = (fields.next(), fields.next(), fields.next()) {
+                facts[branch] = json!({"time":date.parse::<u64>().ok(),"head":hash,
+                    "merged":merged.as_ref().map(|_|included.contains(row))});
+            }
+        }
+    }
+    facts
+}
+
+pub fn check_tree_protection(state:&Path,path:&Path) -> R<()> {
+    patrol::review::guard(state,path)
+}
+
 fn real(p: &Path) -> R<PathBuf> {
     p.canonicalize().map_err(|_| "missing-path".into())
 }
@@ -383,6 +410,18 @@ mod delivery;
 mod integration;
 pub mod patrol;
 pub fn preview(repo: &Path, branch: &str, scope: &Path, prior: Value) -> R<Value> {
+    preview_for(repo, branch, scope, prior, None)
+}
+
+// Read the authoritative registration list on every pass. A focused pass keeps
+// the primary row and all branch identities, but opens only the selected tree.
+fn preview_for(
+    repo: &Path,
+    branch: &str,
+    scope: &Path,
+    prior: Value,
+    selected: Option<&str>,
+) -> R<Value> {
     let root = real(repo)?;
     let target = format!("refs/heads/{branch}");
     git(&root, &["check-ref-format", &target])?;
@@ -401,7 +440,14 @@ pub fn preview(repo: &Path, branch: &str, scope: &Path, prior: Value) -> R<Value
     };
     let list = git(&root, &["worktree", "list", "--porcelain", "-z"])?;
     let mut rows = Vec::new();
+    let mut siblings = Vec::new();
     for (i, row) in list.split("\0\0").filter(|s| !s.is_empty()).enumerate() {
+        if i != 0 && selected.is_some_and(|path| field(row, "worktree ") != Some(path)) {
+            if let Some(branch) = field(row, "branch ") {
+                siblings.push((branch, field(row, "HEAD ").unwrap_or("")));
+            }
+            continue;
+        }
         let mut value = json!({"path":field(row,"worktree "), "branch":field(row,"branch "), "head":field(row,"HEAD "), "usage":"unknown","action":"keep"});
         value["reason"] = match scan.inspect(row, i == 0, &mut value) {
             Ok(v) => json!(v),
@@ -414,7 +460,97 @@ pub fn preview(repo: &Path, branch: &str, scope: &Path, prior: Value) -> R<Value
         ));
         rows.push(value)
     }
-    Ok(json!({"preview":true,"target":scan.target,"tip":scan.tip,"rows":rows}))
+    let mut result = json!({"preview":true,"target":scan.target,"tip":scan.tip,"rows":rows});
+    if selected.is_some() {
+        if result["rows"].as_array().map(Vec::len) != Some(2) {
+            return Err("登记已变化".into());
+        }
+        result["siblings"] = json!(siblings);
+    }
+    Ok(result)
+}
+
+#[test]
+fn focused_preview_matches_full_and_rejects_missing_checkout() {
+    use std::{os::windows::process::CommandExt, time::Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let scope = temp.path();
+    let repo = scope.join("root");
+    let run = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .creation_flags(0x08000000)
+            .current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", "NUL")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+    };
+    run(scope, &["init", "-b", "main", "root"]);
+    run(&repo, &["commit", "--allow-empty", "-m", "base"]);
+    for i in 0..8 {
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &format!("topic{i}"),
+                &format!("../tree{i}"),
+            ],
+        );
+    }
+    let facts=branch_facts(&repo);
+    assert_eq!(facts["topic0"]["merged"],true);
+    assert!(facts["topic0"]["time"].as_u64().unwrap()>0);
+    run(&scope.join("tree0"), &["commit","--allow-empty","-m","ahead"]);
+    assert_eq!(branch_facts(&repo)["topic0"]["merged"],false);
+    let start = Instant::now();
+    let full = preview(&repo, "main", scope, Value::Null).unwrap();
+    let full_time = start.elapsed();
+    let expected = &full["rows"][4];
+    let path = expected["path"].as_str().unwrap();
+    let start = Instant::now();
+    let one = preview_for(&repo, "main", scope, Value::Null, Some(path)).unwrap();
+    eprintln!(
+        "8 checkouts: full {full_time:?}, focused {:?}",
+        start.elapsed()
+    );
+    assert_eq!(one["rows"][1], *expected);
+    assert_eq!(one["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(one["siblings"].as_array().unwrap().len(), 7);
+    assert!(preview_for(&repo, "main", scope, Value::Null, Some("absent")).is_err());
+    fs::write(Path::new(path).join("new.txt"), "untracked").unwrap();
+    let changed = preview_for(&repo, "main", scope, Value::Null, Some(path)).unwrap();
+    assert_ne!(changed["rows"][1], *expected);
+    let state=scope.join("state");
+    fs::create_dir(&state).unwrap();
+    let dir=scope.join("tree0");
+    fs::create_dir(dir.join("desktop")).unwrap();
+    fs::write(dir.join("desktop/local.txt"),"local").unwrap();
+    run(&dir,&["add","desktop/local.txt"]);
+    fs::write(dir.join("desktop/local.txt"),"changed").unwrap();
+    let facts=branch_facts(&repo);
+    let tip=facts["topic0"]["head"].as_str().unwrap();
+    let preview=||crate::review::ManualCheckout::preview(&state,&repo,&dir,"topic0",tip);
+    let plan=preview().unwrap();
+    assert!(plan.changes>0);
+    assert!(plan.remove(&state,||false).is_err());
+    assert!(crate::review::ManualCheckout::preview(&state,&repo,&repo,"main",tip).is_err());
+    run(&repo,&["worktree","lock","../tree0"]);
+    assert!(plan.remove(&state,||true).is_err());
+    run(&repo,&["worktree","unlock","../tree0"]);
+    plan.remove(&state,||true).unwrap();
+    assert!(!dir.exists()&&repo.is_dir()&&scope.join("tree1").is_dir());
+    assert_eq!(branch_facts(&repo)["topic0"]["head"],tip);
+
 }
 
 // A later edit is normal. If a changed path is back at its pre-merge

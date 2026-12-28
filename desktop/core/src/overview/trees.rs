@@ -496,6 +496,14 @@ pub(super) fn budget_alerts(dir: &Path, now: u64) -> crate::Result<Vec<Value>> {
 }
 
 pub fn query(dir: &Path) -> Result<Value, String> {
+    inventory(dir, None)
+}
+
+pub(crate) fn matching_main(dir: &Path, github: &str) -> Result<Value, String> {
+    inventory(dir, Some(github))
+}
+
+fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
     let until = Instant::now() + Duration::from_secs(18);
     let mut view = View::default();
     let mut roots = vec![];
@@ -556,6 +564,16 @@ pub fn query(dir: &Path) -> Result<Value, String> {
         if view.items.len() >= MAX_TREES || Instant::now() >= until {
             view.partial = true;
             break;
+        }
+        if let Some(name) = name {
+            // Only inspect known primary checkouts. Never enumerate their linked worktrees.
+            if repo.join(".git").is_dir()
+                && crate::worktrees::project_origin(&repo).is_some_and(|v| v.eq_ignore_ascii_case(name))
+            {
+                view.items.push(json!({"path":display(&repo),"github":name,
+                    "id":digest(&key.to_string_lossy()),"main":true}));
+            }
+            continue;
         }
         if source.repo(&repo, &mut view).is_none() {
             view.partial = true;
@@ -726,12 +744,15 @@ mod tests {
             &root.join("demo"),
             &["commit", "--allow-empty", "-m", "example"],
         );
+        run(&root.join("demo"), &["remote","add","origin","https://github.com/example/demo.git"]);
         let grant = saved::remember(&dir, &root)?;
         assert_eq!(query(&dir)?["items"], json!([]));
         review::workspace::scan(&dir, &[root], false, || true)?;
         let data = query(&dir)?;
         assert_eq!(data["items"][0]["main"], true, "{data}");
         assert_eq!(data["events"][0]["title"], "example");
+        assert_eq!(matching_main(&dir, "example/demo")?["items"].as_array().unwrap().len(), 1);
+        assert_eq!(matching_main(&dir, "example/other")?["items"], json!([]));
         saved::forget(&dir, grant)?;
         assert_eq!(query(&dir)?["items"], json!([]));
         Ok(())

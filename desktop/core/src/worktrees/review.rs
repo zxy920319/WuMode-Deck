@@ -407,9 +407,9 @@ pub(super) fn describe(repo: &Path, target: &str, row: &Value, msg: &str) -> Opt
             || reason.contains("另一个常用目录") && row["modified"].as_u64().unwrap_or(0) > 0);
     let merge = merge_fact(repo, row, target);
     let token = hash(&json!([row, facts, reason, target]));
-    Some(
-        json!({"size":size_hint(dir,&facts),"outputs":row["outputs"],"reviewPaths":row["reviewPaths"],"eligible":reason=="可回收","merge":merge,"modified":row["modified"],"ignored":row["ignored"],"proof":row["proof"],"path":row["path"],"repo":repo.to_string_lossy().trim_start_matches(r"\\?\"),"branch":row["branch"].as_str().unwrap_or("分离 HEAD").trim_start_matches("refs/heads/"),"head":row["head"],"target":target,"reason":reason,"facts":facts,"token":token,"pending":pending,"key":key(dir).ok(),"active":active}),
-    )
+    let mut result = json!({"size":size_hint(dir,&facts),"outputs":row["outputs"],"reviewPaths":row["reviewPaths"],"eligible":reason=="可回收","merge":merge,"modified":row["modified"],"ignored":row["ignored"],"proof":row["proof"],"path":row["path"],"repo":repo.to_string_lossy().trim_start_matches(r"\\?\"),"branch":row["branch"].as_str().unwrap_or("分离 HEAD").trim_start_matches("refs/heads/"),"head":row["head"],"target":target,"reason":reason,"facts":facts,"token":token,"pending":pending,"key":key(dir).ok(),"active":active});
+    classify_review(&mut result);
+    Some(result)
 }
 pub fn finish_scan(state: &Path, repos: &[PathBuf], summary: Value) -> crate::Result<()> {
     let mut c = db(state)?;
@@ -459,6 +459,7 @@ pub fn panel(state: &Path) -> crate::Result<Value> {
                 row["eligible"] = json!(false);
                 row["pending"] = json!(false)
             }
+            classify_review(&mut row);
             items.push(row);
         }
     }
@@ -727,42 +728,238 @@ pub fn new_alerts(state: &Path) -> crate::Result<usize> {
     Ok(count)
 }
 
-// A pending batch is a distinct, explicit discard. The ordinary cleanup
-// queue never accepts a dirty tree. Keep the existing single-item decision
-// for an explicitly reviewed untracked file, never for a staged edit.
-pub fn check_discard(row: &Value, single: bool) -> crate::Result<()> {
-    let dir = checked_dir(Path::new(row["path"].as_str().ok_or("目录失效")?))?;
-    let head = row["head"].as_str().ok_or("提交未知")?;
-    let target = format!(
-        "refs/heads/{}",
-        row["target"].as_str().ok_or("集成分支未知")?
-    );
-    git(&dir, &["merge-base", "--is-ancestor", head, &target])
-        .map_err(|_| "未核实合并，保留工作树和分支")?;
-    let status = git(
+fn known_output(
+    dir: &Path,
+    raw: &str,
+    builds: &mut BTreeMap<String, String>,
+) -> Option<&'static str> {
+    let path = Path::new(raw);
+    if !path
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    if raw.ends_with(".pyc") && workspace::rebuildable_python(&dir.join(path)) {
+        return Some("Python 缓存");
+    }
+    task_output(raw, web_output(dir, raw, builds))
+}
+
+// A review list is distinct from the full snapshot used for deletion checks.
+fn filter_review(row: &mut Value, dir: &Path, status: &str) {
+    let mut builds = BTreeMap::new();
+    let mut count = 0;
+    let mut examples = Vec::new();
+    let mut known = 0;
+    for line in status.split_terminator('\0') {
+        if let Some(raw) = line.strip_prefix("!! ")
+            && known_output(dir, raw, &mut builds).is_some()
+        {
+            known += 1;
+            continue;
+        }
+        count += 1;
+        if examples.len() < 6 {
+            examples.push(line.get(3..).unwrap_or(line));
+        }
+    }
+    if known == 0 {
+        return;
+    }
+    row["reviewCount"] = json!(count);
+    row["reviewPaths"] = json!(examples);
+    if count == 0
+        && row["modified"] == 0
+        && row["merge"]
+            .as_str()
+            .is_some_and(|s| s.ends_with("已包含此提交"))
+        && matches!(
+            row["reason"].as_str(),
+            Some("含忽略文件" | "合并后仍有本地内容，需确认" | "包含构建或依赖目录，未证明可重建")
+        )
+    {
+        row["pending"] = json!(false);
+        row["reason"] = json!("仅含已识别的任务产物，无需确认");
+    }
+}
+
+fn classify_review(row: &mut Value) {
+    if row["pending"] != true
+        || !row["kind"].is_null()
+        || row["ignored"] == 0
+        || row["reviewCount"].is_number()
+        || row["facts"]["nested"] == true
+    {
+        return;
+    }
+    let Some(dir) = row["path"]
+        .as_str()
+        .and_then(|s| checked_dir(Path::new(s)).ok())
+    else {
+        return;
+    };
+    if let Ok(status) = git(
         &dir,
         &[
             "status",
             "--porcelain=v1",
             "-z",
             "--ignored",
+            "--no-renames",
             "--untracked-files=all",
             "--ignore-submodules=none",
         ],
-    )?;
-    for line in status.split_terminator('\0') {
-        if let Some(raw) = line.strip_prefix("?? ") {
-            if single && workspace::storage::review_kind(Path::new(raw)).is_none() {
-                continue;
-            }
-            return Err("存在未跟踪的本地文件，请逐项处理".into());
-        }
-        if line.starts_with("!! ") {
-            return Err("包含忽略文件，需单独审查".into());
-        }
-        return Err("包含本地差异或暂存区变化，不能批量删除".into());
+    ) {
+        filter_review(row, &dir, &status);
     }
-    Ok(())
+}
+
+#[test]
+fn review_only_counts_unknown_files_and_keeps_raw_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir(dir.join("__pycache__")).unwrap();
+    fs::write(dir.join("__pycache__/example.cpython-314.pyc"), b"cache").unwrap();
+    let cache = "!! __pycache__/example.cpython-314.pyc\0";
+    let mut row = json!({"pending":true,"modified":0,"ignored":1,"facts":{"local":1},"merge":"本地 main 已包含此提交","reason":"含忽略文件","eligible":false});
+    filter_review(&mut row, dir, cache);
+    assert_eq!(row["pending"], true);
+    fs::write(dir.join("example.py"), b"source").unwrap();
+    filter_review(&mut row, dir, &format!("{cache} M README.md\0"));
+    assert_eq!(row["reviewPaths"], json!(["README.md"]));
+    assert_eq!(row["reviewCount"], 1);
+    assert_eq!(row["pending"], true);
+    filter_review(&mut row, dir, cache);
+    assert_eq!(row["reviewCount"], 0);
+    assert_eq!(row["pending"], false);
+    assert_eq!(row["eligible"], false);
+    assert_eq!(row["facts"]["local"], 1);
+}
+
+// Explicit manual confirmations only. Never infer automatic cleanup permission.
+fn task_output(path: &str, web_build: bool) -> Option<&'static str> {
+    let rel = Path::new(path);
+    if workspace::storage::review_kind(rel).is_some()
+        || !rel
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let file = rel.file_name()?.to_str()?;
+    if rel.components().count() == 1
+        && file.strip_suffix(".log").is_some_and(|stem| {
+            stem.split(['-', '_', '.']).any(|part| {
+                matches!(
+                    part,
+                    "build"
+                        | "checks"
+                        | "test"
+                        | "tests"
+                        | "targeted"
+                        | "real"
+                        | "lint"
+                        | "verify"
+                        | "ci"
+                )
+            })
+        })
+    {
+        return Some("任务日志");
+    }
+    if web_build {
+        return Some("网页构建产物");
+    }
+    None
+}
+
+// Only recognize paths corroborated by the committed build scripts.
+fn web_output(dir: &Path, path: &str, cache: &mut BTreeMap<String, String>) -> bool {
+    let Some((prefix, child)) = path.rsplit_once("-dist/") else {
+        return false;
+    };
+    let Some((project, stem)) = prefix.rsplit_once('/') else {
+        return false;
+    };
+    if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return false;
+    }
+    let script = cache.entry(prefix.into()).or_insert_with(|| {
+        let read = |name| {
+            git(
+                dir,
+                &["show", &format!("HEAD:{project}/scripts/{name}.mjs")],
+            )
+            .unwrap_or_default()
+        };
+        let build = read("build");
+        let output = format!("\"../{stem}-dist/\"");
+        if !build.contains(&output)
+            || !build.contains("outDir:")
+            || !build.contains("emptyOutDir: true")
+        {
+            return String::new();
+        }
+        let pwa = read("pwa");
+        if build.contains("./pwa.mjs") && pwa.contains(&output) {
+            format!("{build}\n{pwa}")
+        } else {
+            build
+        }
+    });
+    if script.is_empty() {
+        return false;
+    }
+    match child {
+        "192.png" | "512.png" => {
+            script.contains("[192, 512]") && script.contains("size + \".png\"")
+        }
+        "sw.js" | "index.html" | "manifest.webmanifest" => script.contains(&format!("\"{child}\"")),
+        _ if child == format!("{stem}.css") => script.contains(&format!("cssFileName: \"{stem}\"")),
+        _ if child == format!("{stem}.html") => script.contains(&format!("\"{child}\"")),
+        _ => {
+            child.starts_with("assets/")
+                && child.ends_with(".js")
+                && script.contains(&format!("\"{child}\""))
+        }
+    }
+}
+
+#[test]
+fn task_output_requires_known_artifacts() {
+    assert_eq!(task_output("checks-live.log", false), Some("任务日志"));
+    assert_eq!(
+        task_output("apps/web/calendar-dist/index.html", true),
+        Some("网页构建产物")
+    );
+    assert!(task_output("apps/web/calendar-dist/index.html", false).is_none());
+    for path in [
+        "user.log",
+        "src/test.log",
+        "apps/web/calendar-dist/user.js",
+        "apps/web/calendar-dist/.env",
+        "src/main.rs",
+    ] {
+        assert!(task_output(path, false).is_none());
+    }
+}
+
+/// Describe what the explicit discard will lose. Merge policy belongs to patrol.
+pub fn discard_files(row:&Value)->crate::Result<BTreeMap<String,Vec<String>>> {
+    let dir=checked_dir(Path::new(row["path"].as_str().ok_or("目录失效")?))?;
+    let status=git(&dir,&["status","--porcelain=v1","--no-renames","-z","--ignored","--untracked-files=normal","--ignore-submodules=none"])
+        .map_err(|_|"Git 无法读取本地改动，请检查工作树是否仍在原位置")?;
+    let mut groups=BTreeMap::<String,Vec<String>>::new();
+    let mut builds=BTreeMap::new();
+    for line in status.split_terminator('\0'){
+        let path=line.get(3..).ok_or("Git 返回的文件路径不完整")?;
+        let label=if line.starts_with("!! "){
+            known_output(&dir,path,&mut builds).unwrap_or("被 Git 忽略的本地内容")
+        }else if line.starts_with("?? "){"未跟踪文件"}else{"未提交的改动"};
+        groups.entry(label.into()).or_default().push(path.into());
+    }
+    Ok(groups)
 }
 
 // Only exact, current, single-row native confirmations can enter this path.

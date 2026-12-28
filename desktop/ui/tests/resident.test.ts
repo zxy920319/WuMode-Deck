@@ -19,7 +19,7 @@ it("queries on demand, handles outages and submits just the selected slot once",
         size_vram: 2,
       })),
     ])
-    .mockResolvedValueOnce("changed");
+    .mockResolvedValueOnce(["changed", null]);
   const read = async () => {
     await v.get("[data-resident]").trigger("click");
     await flushPromises();
@@ -44,11 +44,36 @@ it("queries on demand, handles outages and submits just the selected slot once",
       8,
       [{ name: "test", digest: "test", size: 1, size_vram: 1 }],
     ])
-    .mockResolvedValueOnce("busy");
+    .mockResolvedValueOnce(["busy", [9, [{ name: "test", digest: "test", size: 1, size_vram: 1 }]]]);
   await read();
   await v.get("[data-unload]").trigger("click");
   await flushPromises();
   expect(v.get('[role="alert"]').text()).toContain("无法卸载");
-  expect(v.find("table").exists()).toBe(false);
+  expect(v.find("table").exists()).toBe(true);
   v.unmount();
+});
+
+it("retains models across cancellation and only removes a confirmed release, keeping the deadline", async () => {
+  vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+  const v = mount(Resident, {props: {size: String}});
+  try {
+    const rows = ["left-model", "right-model"].map(name => ({name, digest: "abc", size: 4, size_vram: 2}));
+    const call = vi.mocked(invoke).mockReset()
+      .mockResolvedValueOnce([3, rows])
+      .mockResolvedValueOnce(["cancelled", [4, rows]])
+      .mockResolvedValueOnce(["released", [5, rows.slice(1)]]);
+    await v.get("[data-resident]").trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(45000);
+    await v.get("[data-unload]").trigger("click");
+    await flushPromises();
+    expect(v.findAll("[data-unload]")).toHaveLength(2);
+    await v.get("[data-unload]").trigger("click");
+    await flushPromises();
+    expect(call).toHaveBeenLastCalledWith("unload_model", {generation: 4, index: 0});
+    expect(v.text()).not.toContain("left-model");
+    expect(v.text()).toContain("right-model");
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(v.get("[data-unload]").attributes("disabled")).toBeDefined();
+  } finally { v.unmount(); vi.useRealTimers(); }
 });

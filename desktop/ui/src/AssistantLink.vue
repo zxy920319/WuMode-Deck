@@ -6,10 +6,12 @@ import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { Monitor, Boxes, ShieldCheck, Cloud, Layers } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
 import ProjectBrowser from "./ProjectBrowser.vue";
-const props = defineProps<{ check?: string; paused?: boolean; collapsed?: boolean }>();
+const props = defineProps<{ check?: string; paused?: boolean; collapsed?: boolean; workspaceBrowser?: boolean }>();
 const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const developmentAgent = ref("codex");
+type Grant = { project: string; repository: string; agent: string; mode: "manual" | "draft" | "conditional"; revision: string; delivery: boolean };
 type Link = {
+  grants?: Grant[];
   mergeMode?: "draft" | "manual" | "conditional";
   mergeRevision?: string;
   developmentAgent?: string;
@@ -149,20 +151,31 @@ async function sync(action = "read") {
   }
 }
 const configuring = ref(false);
-async function setMergeMode(event: Event) {
-  const select = event.target as HTMLSelectElement;
+const grants = computed<Grant[]>(() => link.value?.grants ?? (link.value?.development ? [{
+  project: "", repository: link.value.development, agent: link.value.developmentAgent || "codex",
+  mode: link.value.mergeMode || "manual", revision: link.value.mergeRevision || "", delivery: !!link.value.mergeMode,
+}] : []));
+const modes = [
+  ["manual", "我来合并", "我在 GitHub 审核并合并，Deck 确认后关闭工单。"],
+  ["draft", "只交草稿", "AI 创建草稿后停止。合并和关闭工单都由我处理。"],
+  ["conditional", "通过检查和审核后自动合并", "派发时还需允许自动合并。目标分支须受保护，最新提交通过检查和审核后，Deck 合并并关闭工单。"],
+] as const;
+const agentLabel = (id: string) => (new Map([["codex","Codex"],["dsh","DeepSeek Harness"],["agy","Antigravity"],["grok","Grok"],["codebuddy","CodeBuddy"]])).get(id) || id;
+const selectedMode = (mode: string) => tr(modes.find(m => m[0] === mode)?.[1] || "我来合并");
+const grantNote = ref("");
+async function setMergeMode(grant: Grant, mode: string) {
   const current = link.value;
-  if (!current?.development || configuring.value) return;
-  const mode = select.value;
-  select.value = current.mergeMode ?? "manual";
-  if (mode === select.value) return;
+  if (!current || configuring.value || busy.value || mode === grant.mode) return;
+  grantNote.value = "";
   configuring.value = true;
   developmentError.value = "";
   try {
     await invoke("project_merge_policy", {
-      device: current.device, repository: current.development, revision: current.mergeRevision, mode,
+      device: current.device, repository: grant.repository, revision: grant.revision, mode,
     });
     await sync();
+    const saved = grants.value.find(g => g.repository === grant.repository);
+    grantNote.value = saved?.mode === mode ? tr("已保存交付方式") : tr("交付方式未更改");
   } catch {
     developmentError.value = "合并策略变更未确认，请核对当前项目和权限。";
   } finally {
@@ -171,9 +184,10 @@ async function setMergeMode(event: Event) {
 }
 const developmentError = ref("");
 const developmentHints = new Map<string, string>([
-  ["repository", "未能读取 Git 仓库或 origin。请选择本机 Git 仓库根目录。"],
+  ["duplicate", "此项目已开启手机开发，无需重复添加。"],
+  ["repository", "请选择本机 Git 主仓库的根目录。还没建仓库时，可先在 Hub 管理工单。"],
   ["remote", "请核对 origin，开发授权需要 https://github.com/组织/仓库.git 格式。"],
-  ["branch", "无法确认当前提交与 Hub 目标分支一致。请先核对远程跟踪分支和本地提交。"],
+  ["origin", "读不到仓库的远程地址，请先设置 Git 远程仓库 origin。"],
   ["client", "无法从任务 Client 读取项目。请检查设备连接与 Client 状态。"],
   ["access", "未能匹配仓库，部分项目核验失败。请检查 Hub 连接与项目执行权限。"],
   ["project", "未找到匹配的项目。请核对 Hub 绑定仓库和本机 Client 的项目授权。"],
@@ -182,17 +196,22 @@ const developmentHints = new Map<string, string>([
   ["tool_login", "所选工具未就绪。请检查工具登录状态与命令行支持。"],
   ["storage", "无法保存开发授权。请检查本机数据目录是否可写。"],
 ]);
-async function configureDevelopment() {
-  if (!link.value || configuring.value) return;
+async function configureDevelopment(remove?: Grant, project?: string, agent = developmentAgent.value) {
+  if (!link.value || configuring.value || busy.value) return;
   configuring.value = true;
   developmentError.value = "";
   try {
+    grantNote.value = "";
+    const before = grants.value.length;
     await invoke("mobile_development", {
       device: link.value.device,
-      enable: !link.value.development,
-      agent: developmentAgent.value,
+      enable: !remove, agent,
+      ...(project ? { project } : {}),
+      ...(remove ? { repository: remove.repository, revision: remove.revision } : {}),
     });
     await sync();
+    if (link.value && grants.value.length !== before)
+      grantNote.value = remove ? tr("已停止接收该项目的开发任务") : tr("已开启手机开发");
   } catch (error) {
     developmentError.value =
       (typeof error === "string" && developmentHints.get(error)) ||
@@ -201,7 +220,13 @@ async function configureDevelopment() {
     configuring.value = false;
   }
 }
-defineExpose({ sync, ready, development: computed(() => link.value ? !!link.value.development : undefined), title });
+defineExpose({ sync, ready, connected, configureDevelopment, grants, configuring,
+  device: computed(() => link.value?.device),
+  origin: computed(() => link.value?.origin),
+  projects: computed(() => link.value?.projects),
+  missing: computed(() => link.value === null),
+  resuming, unavailable,
+  problem: computed(() => link.value?.reviewProblem ? reviewProblems[link.value.reviewProblem] : ""), development: computed(() => link.value ? !!link.value.development : undefined), title });
 const configured = ref("正在读取…");
 async function readModel() {
   type Profile = { invalid: boolean; preference?: { model: string } };
@@ -235,10 +260,10 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="wu-lead" :class="{ warn: !ready }">
+  <div v-show="!collapsed" class="wu-lead" :class="{ warn: !ready }">
     <DeviceArt :ok="ready" :paused="paused" />
     <div class="wu-grow">
-      <h2>{{ tr('这台电脑 · {0}', displayMessage(title)) }}</h2>
+      <h2>{{ displayMessage(title) }}</h2>
       <p v-if="receiverMessage(check)">
         {{ tr('{0} 无需重复配对。 ', displayMessage(receiverMessage(check))) }}</p>
       <p v-else-if="check === 'distribution'">{{ tr(' 此版本未通过任务接收所需的安装检查。请检查安装包和文件组件。 ') }}</p>
@@ -293,36 +318,9 @@ onUnmounted(() => {
           class="outline"
           :disabled="busy"
           @click="sync('pause')"
-        >{{ tr(' 暂停新任务 ') }}</button>
+        >{{ tr('暂停整台电脑接收新任务') }}</button>
         <button class="wu-link" @click="details = !details">
           {{ tr('{0}诊断详情 ', details ? tr('收起') : tr('查看')) }}</button>
-      </div>
-      <div v-if="verified && link && (link.development || (connected && !paused))">
-        <p v-if="link.development">{{ tr('已允许 Hub 派发 · {0} · {1}', link.developmentAgent ?? "codex", link.development) }}</p>
-        <label v-else>{{ tr('允许手机派发给 ') }}<select v-model="developmentAgent">
-            <option value="codex">Codex</option>
-            <option value="dsh">DeepSeek Harness</option>
-            <option value="agy">Antigravity</option>
-            <option value="grok">{{ tr('Grok（关闭沙箱）') }}</option>
-            <option value="codebuddy">{{ tr('CodeBuddy（自动批准）') }}</option>
-          </select>
-        </label>
-        <button class="outline" :disabled="configuring || busy" @click="configureDevelopment">
-          {{ configuring ? tr('正在核对…') : link.development ? tr('关闭手机开发授权') : tr('选择开发仓库') }}
-        </button>
-        <div v-if="link.development && link.mergeMode">
-          <label>{{ tr('此项目的 PR 策略') }}
-            <select :value="link.mergeMode" :disabled="configuring || busy" @change="setMergeMode">
-              <option value="manual">{{ tr('人工审核与合并（默认）') }}</option>
-              <option value="draft">{{ tr('仅创建草稿 PR') }}</option>
-              <option value="conditional">{{ tr('有条件自动合并') }}</option>
-            </select>
-          </label>
-          <p v-if="link.mergeMode === 'conditional'">{{ tr('仅适用于新接收且派发时允许自动合并的任务。目标分支须受保护，最新提交须通过检查和审核。切换策略可撤销未发出的自动合并。') }}</p>
-          <p v-else-if="link.mergeMode === 'draft'">{{ tr('新任务创建草稿后停止，不自动合并或关票。') }}</p>
-          <p v-else>{{ tr('请在 GitHub 审核并合并草稿，电脑将核对结果后关票。') }}</p>
-        </div>
-        <p v-if="developmentError" role="alert">{{ displayMessage(developmentError) }}</p>
       </div>
       <div v-if="!verified && !paused" class="wu-actions">
         <button v-if="link === null" class="outline" @click="manual = true">{{ tr('通过看板链接接入项目') }}</button>
@@ -359,8 +357,42 @@ onUnmounted(() => {
       </p>
     </div>
   </div>
-  <h2 class="wu-title">{{ tr(' 连接检查') }}<time v-if="checked">{{ tr('最近核对 {0}', displayMessage(checked)) }}</time>
-  </h2>
+  <section class="mobile-grant wu-panel" v-if="verified && link && (grants.length || (connected && !paused))">
+    <div class="grant-heading">
+      <strong>{{ tr("手机开发") }} · {{ tr("{0} 个项目", grants.length) }}</strong>
+      <details v-if="connected && !paused" class="manual-repo" :open="collapsed === undefined && !grants.length">
+        <summary>{{ tr("手动添加仓库") }}</summary>
+        <label>{{ tr("执行任务的 AI") }} <select v-model="developmentAgent">
+            <option value="codex">Codex</option>
+            <option value="dsh">DeepSeek Harness</option>
+            <option value="agy">Antigravity</option>
+            <option value="grok">{{ tr('Grok（关闭沙箱）') }}</option>
+            <option value="codebuddy">{{ tr('CodeBuddy（自动批准）') }}</option>
+        </select></label>
+        <button class="outline" :disabled="configuring || busy" @click="configureDevelopment()">{{tr("选择仓库并核对授权")}}</button>
+      </details>
+    </div>
+    <p v-if="!grants.length">{{ tr("在上方选择 Hub 项目，Deck 会从常用目录匹配仓库。只审核工单无需设置。") }}</p>
+    <details v-for="grant in grants" :key="grant.repository" class="grant-item">
+      <summary>
+        <span>{{ grant.repository.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "") }}</span>
+        <span>{{ agentLabel(grant.agent) }}</span>
+        <span v-if="grant.delivery">{{ selectedMode(grant.mode) }}</span>
+      </summary>
+      <fieldset v-if="grant.delivery" :disabled="configuring || busy">
+        <legend>{{ tr("AI 写完代码后") }}</legend>
+        <button type="button" class="delivery-choice" v-for="[mode,label,detail] in modes" :key="mode"
+          :aria-pressed="mode === grant.mode" :data-mode="mode" @click="setMergeMode(grant, mode)">
+          <span>{{ tr(label) }}</span><small>{{ tr(detail) }}</small>
+        </button>
+      </fieldset>
+      <button class="wu-link remove-grant" :disabled="configuring || busy" @click="configureDevelopment(grant)">{{ tr("关闭此项目的手机开发") }}</button>
+    </details>
+    <p v-if="configuring || grantNote" role="status">{{ configuring ? tr("正在核对…") : grantNote }}</p>
+    <p v-if="developmentError" role="alert">{{ displayMessage(developmentError) }}</p>
+  </section>
+  <details class="connection-checks" :open="collapsed === undefined">
+  <summary>{{ tr("连接检查") }} <time v-if="checked">{{tr('最近核对 {0}', displayMessage(checked))}}</time></summary>
   <div class="wu-panel">
     <div class="wu-row">
       <Monitor />
@@ -374,30 +406,37 @@ onUnmounted(() => {
       <Boxes />
       <div class="wu-grow">
         <b>{{ tr('任务连接组件') }}</b>
-        <p>{{ verified ? tr('已通过兼容性检查') : tr('当前版本未通过核验') }}</p>
+        <p>{{ verified ? tr('已通过兼容性检查') : displayMessage(receiverMessage(check) || '当前版本未通过核验，请检查安装包和文件组件。') }}</p>
       </div>
-      <span :class="verified ? 'wu-ok' : 'wu-warn'">{{ verified ? tr('正常') : tr('需要检查') }}</span>
+      <button v-if="!verified" class="wu-link" @click="emit('advanced')">{{tr('检查组件')}}</button>
+      <span v-else class="wu-ok">{{tr('正常')}}</span>
     </div>
     <div class="wu-row">
       <ShieldCheck />
       <div class="wu-grow">
-        <b>{{ connected ? tr('Hub 已连接') : tr('Hub 连接') }}</b>
-        <p>{{ tr('包含之后新建的项目，不更改本机文件访问范围') }}</p>
+        <b>{{ workspaceBrowser ? tr('工单接收范围') : connected ? tr('Hub 已连接') : tr('Hub 连接') }}</b>
+        <p>{{ connected ? workspaceBrowser ? tr('仅统计可接收任务的项目，不影响工作区项目访问。') : tr('包含之后新建的项目，不更改本机文件访问范围') : unavailable || link === undefined ? tr('请检查网络和 Hub 服务，原有连接已保留。') : resuming ? tr('正在恢复连接，无需重复配对。') : link ? tr('请在 Hub 确认这台电脑。') : tr('尚未开启工单审核。') }}</p>
       </div>
-      <span class="wu-muted">{{ connected ? tr('{0} 个项目', link?.projects) : unavailable || link === undefined ? tr('待核对') : resuming ? tr('核对中') : tr('待连接') }}</span>
+      <button v-if="!connected && (unavailable || resuming || link === undefined)" class="wu-link" :disabled="busy" @click="sync()">{{tr('重试连接')}}</button>
+      <button v-else-if="!connected && link" class="wu-link" :disabled="busy" @click="sync('open')">{{tr('去 Hub 确认')}}</button>
+      <button v-else-if="link === null" class="wu-link" :disabled="busy" @click="sync('discover')">{{tr('开启工单审核')}}</button>
+      <span v-else class="wu-muted">{{ connected ? tr('{0} 个项目', link?.projects) : unavailable || link === undefined ? tr('待核对') : resuming ? tr('核对中') : tr('待连接') }}</span>
     </div>
     <div class="wu-row">
       <Cloud />
       <div class="wu-grow">
         <b>{{ tr('Hub 任务接收') }}</b>
-        <p>{{ link?.origin || tr('连接后自动接收工单审核') }}</p>
+        <p>{{ !verified ? tr('请先修复任务连接组件。') : paused ? tr('新任务已暂停。') : !connected ? tr('等待上方连接恢复。') : link?.reviewProblem ? displayMessage(reviewProblems[link.reviewProblem]) : !ready ? tr('请选择审核 AI 并检查登录状态。') : link?.origin }}</p>
       </div>
-      <span :class="ready ? 'wu-ok' : 'wu-muted'">{{ ready ? tr('可接收') : paused ? tr('已暂停') : tr('未就绪') }}</span>
+      <button v-if="verified && paused" class="wu-link" :disabled="busy" @click="sync('pause')">{{tr('恢复接收')}}</button>
+      <button v-else-if="verified && connected && (!ready || link?.reviewProblem)" class="wu-link" @click="emit('ai')">{{tr('检查审核 AI')}}</button>
+      <span v-else-if="ready" class="wu-ok">{{tr('可接收')}}</span>
     </div>
   </div>
-  <ProjectBrowser @tasks="emit('tasks')" v-if="link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
-  <h2 class="wu-title">{{ tr('运行偏好') }}</h2>
-  <div class="wu-panel">
+  </details>
+  <ProjectBrowser @tasks="emit('tasks')" v-if="!workspaceBrowser && link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
+  <h2 v-show="!collapsed" class="wu-title">{{ tr('运行偏好') }}</h2>
+  <div class="wu-panel" v-show="!collapsed">
     <div class="wu-row">
       <Layers />
       <div class="wu-grow">
@@ -407,7 +446,7 @@ onUnmounted(() => {
       <button class="wu-link" @click="emit('ai')">{{ tr('AI 与模型') }}</button>
     </div>
   </div>
-  <details v-if="link && (verified || manual || !connected)" class="wu-sheet">
+  <details v-if="collapsed === undefined && link && (verified || manual || !connected)" class="wu-sheet">
     <summary>{{ tr('管理连接') }}</summary>
     <p>{{ tr('停止 Hub 派发请先在 Hub 断开这台电脑。忘记连接仅移除本机记录。') }}</p>
     <button v-if="!forget" class="outline" @click="forget = true">{{ tr(' 忘记本机连接') }}</button
@@ -417,3 +456,25 @@ onUnmounted(() => {
     >
   </details>
 </template>
+
+<style scoped>
+.mobile-grant { padding: 18px 22px; margin-block: 16px; }
+.grant-heading strong { font-size:17px; }
+.grant-heading summary { color:var(--wu-accent); font-weight:600; font-size:14px; }
+.grant-item .delivery-choice small { margin:0; }
+.grant-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:12px; justify-content:space-between; }
+.manual-repo summary, .remove-grant { color:var(--wu-accent); }
+.mobile-grant summary, .connection-checks summary { cursor:pointer; padding-block: 8px; }
+.manual-repo label { margin-right:12px; }
+.grant-item { border-top: 1px solid var(--wu-line, #dedce6); margin-top:10px; padding-top:6px; }
+.grant-item summary span { margin-right:16px; color:var(--wu-muted); overflow-wrap:anywhere; }
+.grant-item summary span:first-child { font-weight:600; color:var(--wu-ink); }
+.grant-item fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:8px; min-width:0; border:0; margin:12px 0; padding:0; }
+.grant-item legend { font-weight:600; margin-bottom:10px; }
+.grant-item .delivery-choice { display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-start; padding:12px; border:1px solid #dcd9e5; border-radius:10px; white-space:normal; text-align:left; height:auto; gap:6px; color:var(--wu-ink); background:transparent; }
+.delivery-choice small { font-size:13px; font-weight:400; line-height:1.55; color:var(--wu-muted); }
+.delivery-choice[aria-pressed=true] { border-color:var(--wu-accent); background:#7952d20e; color:var(--wu-accent); }
+.delivery-choice[aria-pressed=true] span::before { content:"✓ "; }
+.connection-checks { margin-block:16px; }
+.connection-checks time { margin-left:12px; font-size:13px; color:var(--wu-muted); }
+</style>

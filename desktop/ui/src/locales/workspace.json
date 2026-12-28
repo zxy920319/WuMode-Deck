@@ -1309,5 +1309,17 @@
   "相关响应 {0} Token，无法拆分其中用于重构的部分。": "Related response · {0} tokens. The refactoring portion is unknown.",
   "查看原票": "View ticket",
   "本次认可不修改验收。调整范围请在原票申请授权。": "Acknowledging this instance leaves acceptance unchanged. Request scope changes on the original ticket.",
-  "本次认可": "Accept this instance"
+  "本次认可": "Accept this instance",
+  "更多操作": "More actions",
+  "已读取的记录中暂无待处理事项": "No pending items in loaded records",
+  "部分工作树未查完，数量和占用可能偏低": "Some worktrees could not be checked. Counts and sizes may be low.",
+  "待处理事项未能更新，请刷新重试": "Pending items could not be updated. Refresh to retry.",
+  "暂无本机会话": "No local sessions yet",
+  "开始跟踪会自动统计本机最近更新的一个 Codex 会话。关窗后继续，停止或退出后结束。": "Start tracking counts the most recently updated local Codex session. Tracking continues until you stop or quit.",
+  "点击「开始跟踪」查看用量和每轮明细，无需启动模型。": "Start tracking to see usage by turn. No model call is needed.",
+  "手动选择其他会话跟踪": "Choose another session to track",
+  "暂时读不到本机会话，请刷新重试。": "Local sessions could not be read. Refresh to retry.",
+  "暂时无法读取远程开发会话，可在设备连接中查看手机开发状态。": "Remote development sessions are unavailable. Check mobile development under Device connections.",
+  "找不到 Codex 目录，请手动选择会话文件。": "Codex directory not found. Choose a session file manually.",
+  "未找到可读取的 Codex 会话，请先使用 Codex 或手动选择会话文件。": "No readable Codex session found. Use Codex or select a session file manually."
 }

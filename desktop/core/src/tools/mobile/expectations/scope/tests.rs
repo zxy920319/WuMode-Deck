@@ -24,8 +24,9 @@ fn isolated_scope_review() -> Result<()> {
         ],
     )?;
     let base = git(&repo, &["rev-parse", "HEAD"])?;
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base])?;
     let branch = "codex/scope";
-    let tree = TaskTree::mobile(dir, &repo, &base, branch, || Ok(()), || true)?;
+    let tree = TaskTree::mobile(dir, &repo, (&base, "main"), branch, || Ok(()), || true)?;
     let path = tree.path().join("models/user.rs");
     let b = Binding {
         repo,

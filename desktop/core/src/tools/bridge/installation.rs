@@ -181,7 +181,7 @@ pub fn optional_versions() -> serde_json::Value {
     .map(|tool| {
         let version = pinned_version(tool)
             .ok()
-            .filter(|_| Package::verify(tool).is_ok());
+            .filter(|_| Package::verify(tool).is_ok_and(|pkg|pkg.baseline()));
         serde_json::json!({"tool":tool.name(),"matched_version":version})
     })
     .into_iter()

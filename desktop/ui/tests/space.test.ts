@@ -206,7 +206,7 @@ it("offers settings only without a configured model and shows offline results", 
   expect(call).toHaveBeenCalledTimes(1);
   v.unmount();
 });
-it("passes only scoped candidates into cleanup with no default picks or permanent action", async () => {
+it("passes only scoped candidates into cleanup with no default picks and explicit permanent action", async () => {
   const v = mount(Details, {
     props: { ...props, path: "A", folder: true, bytes: 5, ask: false },
   });
@@ -232,8 +232,8 @@ it("passes only scoped candidates into cleanup with no default picks or permanen
   expect(v.get("[data-hold]").attributes("disabled")).toBeDefined();
   await v.get("[data-cleanup-entry]").setValue(true);
   expect(v.get("[data-hold]").attributes("disabled")).toBeUndefined();
-  expect(v.text()).not.toContain("永久清除");
-  expect(v.text()).toContain("预计释放 0 字节");
+  expect(v.get("[data-delete-low]").attributes("disabled")).toBeUndefined();
+  expect(v.text()).toContain("预计释放 5 字节");
   expect(call.mock.calls.map(([c]) => c)).not.toContain("cleanup_hold");
   call.mockResolvedValueOnce(undefined);
   v.unmount();

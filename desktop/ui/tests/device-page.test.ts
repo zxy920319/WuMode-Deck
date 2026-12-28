@@ -47,15 +47,15 @@ it("keeps the previous merge policy until Deck confirms a scoped change", async 
     .mockResolvedValueOnce(null).mockResolvedValueOnce({...link, mergeMode: "conditional", mergeRevision: "after"});
   const v = mount(AssistantLink, { props: { check: "verified" } });
   await flushPromises();
-  const select = v.get("select");
-  expect(select.element.value).toBe("manual");
-  await select.setValue("conditional");
+  const select = v.get('[data-mode="conditional"]');
+  expect(v.get('[data-mode="manual"]').attributes("aria-pressed")).toBe("true");
+  await select.trigger("click");
   await flushPromises();
   expect(invoke).toHaveBeenCalledWith("project_merge_policy", {device:"device",repository:"demo.git",revision:"before",mode:"conditional"});
-  expect(select.element.value).toBe("manual");
-  await select.setValue("conditional");
+  expect(select.attributes("aria-pressed")).toBe("false");
+  await select.trigger("click");
   await flushPromises();
-  expect(select.element.value).toBe("conditional");
+  expect(select.attributes("aria-pressed")).toBe("true");
   expect(v.text()).toContain("目标分支须受保护");
   v.unmount();
 });
@@ -69,17 +69,17 @@ it("requires a local action to enable development independent of the review mode
   await flushPromises();
   expect(invoke).toHaveBeenCalledTimes(1);
   await v.get("select").setValue("grok");
-  for (const [label, enable] of [["选择开发仓库", true], ["关闭手机开发授权", false]] as const) {
+  for (const [label, enable] of [["选择仓库并核对授权", true], ["关闭此项目的手机开发", false]] as const) {
     await v.findAll("button").find(b => b.text() === label)!.trigger("click");
     await flushPromises();
-    expect(invoke).toHaveBeenCalledWith("mobile_development", {device:"fixture",enable,agent:"grok"});
-    expect(v.text().includes("demo.git")).toBe(enable);
+    expect(invoke).toHaveBeenCalledWith("mobile_development", {device:"fixture",enable,agent:"grok",...(!enable ? {repository:"demo.git",revision:""} : {})});
+    expect(v.text().includes("demo")).toBe(enable);
   }
   v.unmount();
 });
 it.each([
-  ["repository", "Git 仓库根目录"],
-  ["branch", "远程跟踪分支"],
+  ["repository", "Git 主仓库的根目录"],
+  ["origin", "设置 Git 远程仓库 origin"],
   ["access", "项目执行权限"],
   ["tool_login", "工具登录"],
   ["private diagnostic", "重新检查设备连接"],
@@ -89,7 +89,7 @@ it.each([
   invoke.mockReset().mockResolvedValueOnce(link).mockRejectedValueOnce(code);
   const v = mount(AssistantLink, { props: { check: "verified" } });
   await flushPromises();
-  await v.findAll("button").find(b => b.text() === "选择开发仓库")!.trigger("click");
+  await v.findAll("button").find(b => b.text() === "选择仓库并核对授权")!.trigger("click");
   await flushPromises();
   expect(v.text()).toContain(hint);
   expect(v.text()).not.toMatch(/private diagnostic|关闭手机开发授权/);
@@ -568,5 +568,71 @@ it("keeps an uncertain removal beside the model and only reads the catalog on re
   await flushPromises();
   expect(writes).toBe(1);
   expect(v.find(".removal-error").exists()).toBe(false);
+  v.unmount();
+});
+
+it("tests the selected agent only on demand and keeps settings when cancelled or signed out", async () => {
+  deviceOnly = false;
+  let answer = "login";
+  invoke.mockReset().mockImplementation(async (op: string) => {
+    if (op === "test_ai_connection") {
+      if (answer) throw answer;
+      return null;
+    }
+    if (op === "ai_catalog") return [];
+    if (op.endsWith("_available")) return true;
+    return {revision: 2, preference: null};
+  });
+  const v=mount(AiPage);
+  await flushPromises();
+  expect(invoke.mock.calls.some(([op])=>op==="test_ai_connection")).toBe(false);
+  const test = v.get('[aria-label="测试连接 · Codex"]');
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("去登录");
+  expect(invoke).toHaveBeenCalledWith("test_ai_connection",expect.objectContaining({purpose:null,preference:expect.objectContaining({protocol:"codex"})}));
+  answer="";
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("连接成功");
+  answer="denied";
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("连接成功");
+  expect(invoke.mock.calls.some(([op])=>["model_settings_update","login_codex"].includes(op))).toBe(false);
+  v.unmount();
+});
+
+it("puts the AI repair action on the failing receiver row", async () => {
+  invoke.mockReset().mockResolvedValueOnce({ projects: 1, device: "demo", model: "" });
+  const v = mount(AssistantLink, { props: { check: "verified", collapsed: true } });
+  await flushPromises();
+  const row = v.findAll(".wu-row").find(r => r.text().includes("Hub 任务接收"))!;
+  expect(row.text()).toContain("请选择审核 AI");
+  await row.get("button").trigger("click");
+  expect(v.emitted("ai")).toHaveLength(1);
+  v.unmount();
+});
+
+it("removes only the selected repository and keeps other delivery options visible", async () => {
+  const grants = ["one", "two", "three"].map((project, i) => ({
+    project, repository: "https://github.com/test/" + project + ".git",
+    mode: ["manual", "draft", "conditional"][i], delivery: true, revision: project, agent: "codex",
+  }));
+  const link = { device: "computer", projects: 3, grants, development: grants[0].repository };
+  invoke.mockReset().mockResolvedValueOnce(link).mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({...link, grants:[grants[0],grants[2]]});
+  const v = mount(AssistantLink, { props: { check: "verified", collapsed: true } });
+  await flushPromises();
+  const projects = v.findAll(".grant-item");
+  expect(projects).toHaveLength(3);
+  expect(projects[1].get("summary").text()).toContain("只交草稿");
+  await projects[1].get(".remove-grant").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("mobile_development", expect.objectContaining({
+    enable:false, repository:grants[1].repository, revision:"two"
+  }));
+  expect(v.findAll(".grant-item")).toHaveLength(2);
+  expect(v.text()).not.toContain("test/two");
   v.unmount();
 });

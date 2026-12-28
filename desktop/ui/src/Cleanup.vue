@@ -419,7 +419,7 @@ const actions: Record<string, string> = {
   restore: "恢复",
   purge: "永久清除",
   expire: "到期清除",
-  low: "低风险清除",
+  low: "永久清除",
   compress: "压缩暂存文件",
   expand: "解压暂存文件",
   dependency_hold: "暂存依赖",
@@ -463,11 +463,6 @@ const filtered = computed(
     }) ?? [],
 );
 const low = computed(() => filtered.value.filter((r) => r.kind === "low"));
-const onlyLow = computed(
-  () =>
-    selected.value.length > 0 &&
-    selected.value.every((id) => low.value.some((r) => r.entry === id)),
-);
 const dueOnly = ref(false);
 const expiryClock = ref(Date.now());
 const due = (h: Held) =>
@@ -595,7 +590,17 @@ async function load() {
     message.value = "无法读取本机规则和隔离记录。";
   }
 }
+function scopeChanged() {
+  discard();
+  resetPlan();
+  detail.value = null;
+}
+watch(() => inventory.latest?.id, (id, previous) => {
+  if (id !== previous && inventory.cleanDraft.wanted.some(k => ["artifacts", "trees"].includes(k)))
+    scopeChanged();
+});
 defineExpose({
+  scopeChanged,
   rulesChanged() {
     discard();
     resetPlan();
@@ -618,7 +623,7 @@ async function act(action: string, id = 0) {
   receipt.value=undefined;
   try {
     if (action === "hold" || action === "low") {
-      if (action === "low" && !onlyLow.value) return;
+      if (!selected.value.length) return;
       const p = preview.value!;
       const ids = [...selected.value];
       const outcome = await invoke<Outcome<number> | null>("cleanup_hold", {
@@ -631,14 +636,12 @@ async function act(action: string, id = 0) {
         if(action==="low") receipt.value=fileReceipt(ids.length,outcome);
         failed.value = p.rows
           .filter((r) => blocked.includes(r.entry))
-          .map((r) => r.relative);
+          .map((r) => r.relative + " · " + (outcome.reasons?.[r.entry]??"请查看清理记录"));
         if(action==="hold") message.value =
           "已隔离 " +
           (ids.length - blocked.length) +
-          " 项，未确认 " +
-          blocked.length +
-          " 项。请检查隔离区并重新扫描。";
-      } else message.value = "已取消操作。";
+          " 项，未完成 " + blocked.length + " 项。";
+      } else { message.value = "已取消操作。"; return; }
       discard();
     } else {
       discard();
@@ -664,10 +667,13 @@ async function act(action: string, id = 0) {
             ? "已核对原位置并恢复。"
             : "规则已更新，请重新预览。";
     }
-  } catch {
+  } catch (error) {
     discard();
-    message.value =
-      "操作未确认。请检查保护规则、原目录、卷、内容变化和同名冲突。请先核对隔离区，勿直接重试。";
+    message.value = error==="busy" ? "另一个文件任务正在运行，请稍后重试。" :
+      ["changed","expired","invalid preview"].includes(String(error)) ? "文件清单已变化，请更新预览。" :
+      action==="restore" ? "未能恢复，请检查原位置是否有同名文件。" :
+      action==="preview" ? "无法读取文件清单，请重新盘点该目录。" :
+      "未收到操作结果，请查看清理记录。";
   } finally {
     await load();
     busy.value = false;
@@ -733,7 +739,15 @@ async function act(action: string, id = 0) {
         :scan-id="inventory.latest?.id"
         :days="days"
         :recent="recent"
-        :disabled="busy || inventory.busy"
+        :disabled="busy"
+        :scan-status="inventory.busy
+          ? inventory.stale ? tr('正在核对文件盘点状态')
+          : inventory.state.busy
+            ? inventory.state.progress?.files
+              ? tr('文件盘点进行中 · 已扫描 {0} 个文件', inventory.state.progress.files.toLocaleString(language()))
+              : tr('文件盘点进行中')
+            : tr('正在准备文件盘点')
+          : undefined"
         @prepare="prepareQuick"
         @lock="locked = $event"
         @finished="load"
@@ -820,7 +834,7 @@ async function act(action: string, id = 0) {
     </template>
     <CleanupResult v-if="receipt" :value="receipt"/>
     <p role="status" v-if="message">{{ displayMessage(message) }}</p>
-    <p v-for="name in failed" :key="name">{{ tr('未确认 · {0}', name) }}</p>
+    <p v-for="name in failed" :key="name">{{ tr('未完成 · {0}', name) }}</p>
     <section v-if="preview" v-show="detail === 'files'">
       <div class="tools">
         <h2>{{ tr('清理预览') }}</h2>
@@ -829,7 +843,7 @@ async function act(action: string, id = 0) {
         >
         <button
           :disabled="busy || !filtered.length"
-          @click="selected = filtered.map((r) => r.entry)"
+          data-all-files @click="selected = filtered.map((r) => r.entry)"
         >{{ tr(' 选择全部 ') }}</button>
       </div>
       <details v-if="chosen.length" data-picked>
@@ -839,19 +853,13 @@ async function act(action: string, id = 0) {
             {{ tr('{0} · 逻辑大小 {1} 字节 ', item.relative, item.bytes.toLocaleString(language())) }}</li>
         </ul>
       </details>
-      <div v-if="low.length && !mapPreview" class="tools disposal">
-        <button
+      <div v-if="filtered.length" class="tools disposal">
+        <button v-if="low.length && low.length !== filtered.length"
           data-all-low
           :disabled="busy"
           @click="selected = low.map((r) => r.entry)"
         >{{ tr(' 仅选全部低风险项（{0}） ', low.length) }}</button>
         <button :disabled="busy || !selected.length" @click="selected = []">{{ tr(' 清空选择 ') }}</button>
-        <button
-          data-delete-low
-          class="danger"
-          :disabled="busy || !onlyLow"
-          @click="act('low')"
-        >{{ tr(' 永久清除所选低风险项… ') }}</button>
       </div>
       <p v-if="!preview.rows.length">{{ tr(' 没有可核验的候选。请开启内容检测并检查规则。 ') }}</p>
       <p v-else-if="!filtered.length">{{ tr(' 这个时间范围内没有符合条件的项目。可以更换时间范围。 ') }}</p>
@@ -863,15 +871,15 @@ async function act(action: string, id = 0) {
           v-model="selected"
           :value="row.entry"
           :disabled="busy"
-        />{{ row.relative }} · {{ row.bytes.toLocaleString(language()) }}{{ tr(' 字节 · ') }}{{ row.kind === "low" ? tr('低风险') : tr('人工复核') }}</label
+        />{{ row.relative }} · {{ row.bytes.toLocaleString(language()) }}{{ tr(' 字节 · ') }}{{ row.kind === "low" ? tr('低风险') : tr('请核对内容') }}</label
       >
     </section>
     <div class="inv-foot" v-if="preview && detail === 'files'">
       <div>
         <b
-          >{{ tr('已选 {0} 项 · 预计释放 {1} 字节', selected.length, onlyLow && !mapPreview ? bytes.toLocaleString(language()) : 0) }}</b
+          >{{ tr('已选 {0} 项 · 预计释放 {1} 字节', selected.length, bytes.toLocaleString(language())) }}</b
         >
-        <small>{{ onlyLow && !mapPreview ? tr('永久清除无法撤销。也可在明细中选择隔离。') : tr('隔离后可恢复，暂不释放空间。') }}</small>
+        <small>{{ tr('隔离可恢复，暂不释放空间。永久清除无法撤销。') }}</small>
       </div>
       <button
         class="primary"
@@ -881,9 +889,9 @@ async function act(action: string, id = 0) {
       >
         <Brush />{{ tr('确认隔离 ') }}</button>
       <button
-        v-if="onlyLow && !mapPreview"
+        data-delete-low
         class="danger"
-        :disabled="busy"
+        :disabled="busy || !selected.length"
         @click="act('low')"
       >{{ tr(' 永久清除所选内容 ') }}</button>
     </div>
@@ -966,7 +974,7 @@ async function act(action: string, id = 0) {
       <p>{{ tr('排除目录会跳过清理。白名单只允许目录进入候选范围，保护和排除优先。') }}</p>
       <details>
         <summary>{{ tr('哪些文件可以清理？') }}</summary>
-        <p>{{ tr('仅检查本机 Temp 或白名单中的候选。近 14 天修改过的临时文件、日志和 Python 字节码只能人工核对后隔离，其余候选至少 14 天未修改。满 30 天的 .tmp 标为低风险。') }}</p>
+        <p>{{ tr('仅检查本机 Temp 或白名单中的候选。近 14 天修改过的临时文件、日志和 Python 字节码需手动选择，其余候选至少 14 天未修改。满 30 天的 .tmp 标为低风险。') }}</p>
       </details>
       <div class="line" v-for="r in records.rules.filter(r=>r.kind!=='protect')" :key="r.id">
         <div>

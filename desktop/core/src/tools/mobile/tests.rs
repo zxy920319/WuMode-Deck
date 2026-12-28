@@ -710,3 +710,95 @@ fn isolated_hub_reservation() -> Result<()> {
     assert!(uuid(&o.request) && uuid(&o.ticket) && uuid(&o.snapshot));
     handoff::exercise(&o)
 }
+
+#[test]
+fn mobile_uses_the_tracking_commit_without_switching_the_users_checkout() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("repo");
+    let state = dir.path().join("state");
+    std::fs::create_dir(&repo)?;
+    std::fs::create_dir(&state)?;
+    git(&repo, &["init", "-b", "main"])?;
+    assert_eq!(
+        Binding::bind(repo.clone(), "https://invalid.test").err(),
+        Some("origin")
+    );
+    let commit = || {
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+        )
+    };
+    commit()?;
+    let base = git(&repo, &["rev-parse", "HEAD"])?;
+    let remote = "https://github.com/example/disposable.git";
+    git(&repo, &["remote", "add", "origin", remote])?;
+    let mut b = Binding {
+        repo: repo.clone(),
+        remote: remote.into(),
+        device: id()?,
+        grant: id()?,
+        allow_delivery: false,
+        github: 1,
+        target: "main".into(),
+        project: id()?,
+        authorization: Some(DevelopmentGrant {
+            agent: "codex".into(),
+            version: "older".into(),
+            local_profile: profile()?,
+            permissions: risk("codex")?.into(),
+        }),
+    };
+    assert!(b.permits("codex", false));
+    assert!(!b.permits("grok", false));
+    assert!(!b.permits("codex", true));
+    b.authorization.as_mut().unwrap().permissions = "changed".into();
+    assert!(!b.permits("codex", false));
+    assert!(b.base().is_err());
+    let tracking = "refs/remotes/origin/main";
+    git(&repo, &["update-ref", tracking, &base])?;
+    git(&repo, &["checkout", "-b", "feature"])?;
+    commit()?;
+    let feature = git(&repo, &["rev-parse", "HEAD"])?;
+    assert_ne!(feature, base);
+    std::fs::write(repo.join("draft.txt"), "mine")?;
+    assert_eq!(b.base()?, base);
+    let tree = TaskTree::mobile(
+        &state,
+        &repo,
+        (&base, "main"),
+        "codex/check",
+        || Ok(()),
+        || true,
+    )?;
+    assert_eq!(git(tree.path(), &["rev-parse", "HEAD"])?, base);
+    assert!(!tree.path().join("draft.txt").exists());
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"])?, feature);
+    assert_eq!(git(&repo, &["branch", "--show-current"])?, "feature");
+    assert_eq!(std::fs::read_to_string(repo.join("draft.txt"))?, "mine");
+    assert!(
+        TaskTree::mobile(
+            &state,
+            &repo,
+            (&base, "main"),
+            "codex/moved",
+            || {
+                git(&repo, &["update-ref", tracking, &feature])?;
+                Ok(())
+            },
+            || true
+        )
+        .is_err()
+    );
+    assert!(git(&repo, &["branch", "--list", "codex/moved"])?.is_empty());
+    Ok(())
+}

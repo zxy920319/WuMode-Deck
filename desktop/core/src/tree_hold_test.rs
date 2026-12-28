@@ -84,6 +84,10 @@ fn joint_auto_finish_manual_remove() -> Result<()> {
 fn joint_auto_finish_auto_remove() -> Result<()> {
     run_checkout(0, true, Some(true))
 }
+#[test]
+fn explicit_local_removal_without_delivery() -> Result<()> {
+    run_checkout(9,true,None)
+}
 fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Result<()> {
     let path = std::env::current_exe()?
         .ancestors()
@@ -405,6 +409,16 @@ fn run_checkout(interruption: u8, nested: bool, automatic: Option<bool>) -> Resu
         }
     }
     let load = || CheckoutRemoval::load(dir, target.execution);
+    if interruption==9 {
+        fs::write(tree.join("local-notes.txt"),"unpublished")?;
+        assert!(!load()?.remove_local(dir,&live,|_|false)?);
+        assert!(tree.join("local-notes.txt").exists());
+        assert!(load()?.remove_local(dir,&live,|msg|msg.contains("未跟踪"))?);
+        assert!(!tree.exists());
+        assert_eq!(load()?.status(),"removed");
+        assert_eq!(git(&repo,&["rev-parse",&source]),head);
+        return Ok(());
+    }
     let delivery = || crate::coordinator::context_view::delivery(&ledger, target.execution);
     let query = || {
         Ok(RemoteEvidence {

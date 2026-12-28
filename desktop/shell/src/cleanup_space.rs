@@ -53,6 +53,7 @@ impl Space {
 pub struct Outcome<T> {
     pub(super) items: Vec<T>,
     pub(super) skipped: usize,
+    pub(super) reasons: std::collections::BTreeMap<usize,String>,
     pub(super) free_delta: Option<i64>,
 }
 #[test]

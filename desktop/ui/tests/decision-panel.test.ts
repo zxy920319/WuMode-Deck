@@ -44,13 +44,13 @@ afterEach(() => vi.useRealTimers());
 describe("Workspace decisions", () => {
   it("does not claim the inbox is empty when a source is missing or stale", async () => {
     const v = mount(DecisionPanel, { props: { data: { sessions: { partial: true } } } });
-    expect(v.text()).toContain("部分不可用");
+    expect(v.text()).not.toContain("部分不可用");
     expect(v.text()).not.toContain("已核对范围暂无待办");
     await v.setProps({ data: { sessions: { decisions: [{ ...session, expiry: 1 }] } } });
     expect(v.text()).toContain("部分证据过期");
     expect(v.text()).not.toContain("已核对范围暂无待办");
     await v.setProps({ data: { sessions: { decisions: [] } } });
-    expect(v.text()).toContain("已核对范围暂无待办");
+    expect(v.text()).toContain("已读取的记录中暂无待处理事项");
     v.unmount();
   });
   it("uses the same counts and opt-in sources for Alt+Home and Overview", async () => {
@@ -76,7 +76,7 @@ describe("Workspace decisions", () => {
       expect(v.get("[data-decision-count]").text()).toBe("1");
       await v
         .findAll("button")
-        .find((b) => b.text() === "核对 GitHub")!
+        .find((b) => b.text() === (v === a ? "读取 GitHub" : "核对 GitHub"))!
         .trigger("click");
       await flushPromises();
       expect(v.get("[data-decision-count]").text()).toBe("2");
@@ -152,7 +152,7 @@ describe("Workspace decisions", () => {
     });
     expect(v.text()).not.toContain("coding task");
     expect(v.text()).toContain("请你评审");
-    expect(v.text()).toContain("部分不可用");
+    expect(v.text()).not.toContain("部分不可用");
     await v.setProps({
       data: { pulls: { decisions: [{ ...pr, expiry: 1 }] } },
     });

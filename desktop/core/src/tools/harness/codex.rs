@@ -63,11 +63,7 @@ pub(in crate::tools) fn supervised(
         return Err("baseline changed".into());
     }
     let cap = inspect(package)?;
-    if !cap.version
-        || !cap.json
-        || !cap.permission_flag
-        || !cap.policy_flag
-        || cap.diagnostic_bytes != 0
+    if !cap.supports_analysis()
         || !matches!(
             check_native(package)?,
             Preflight::Codex {

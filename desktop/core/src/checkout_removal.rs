@@ -371,6 +371,49 @@ impl CheckoutRemoval {
     }
 
     /// Re-query authenticated completion. Never accept evidence from IPC.
+    // A user removing the local checkout makes no assertion about remote delivery.
+    pub fn remove_local(&self,state:&Path,live:&dyn Fn()->bool,confirm:impl FnOnce(&str)->bool)->Result<bool>{
+        let s=&self.scope;
+        let verify=||->Result<()>{
+            if !live() || self.status()!="ready" || Scope::inspect(&s.tree,&s.main,s.ticket.clone())? != *s
+                || checkout_identity(&open(&s.tree,true)?)? != self.root {
+                return Err("工作树或任务已变化，请刷新后重试".into());
+            }
+            s.verify_origin(state,self.root)
+        };
+        verify()?;
+        let tip=crate::worktrees::git(&s.tree,&["rev-parse","HEAD"])?;
+        let plan=crate::review::ManualCheckout::preview(state,&s.main,&s.tree,&s.branch,&tip)?;
+        if !confirm(&format!("{}\n目录内的本地修改和未跟踪文件也将删除，无法撤销。",self.description())) {
+            return Ok(false);
+        }
+        verify()?;
+        let mut db=database(state)?;
+        let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE checkout_removal SET phase='deleting',automatic=0
+            WHERE execution=?1 AND generation=?2 AND root=?3 AND phase='ready'
+            AND NOT EXISTS(SELECT 1 FROM tree_holds WHERE root=?3)
+            AND (SELECT count(*) FROM checkout_assignments WHERE root=?3)=1
+            AND EXISTS(SELECT 1 FROM checkout_assignments WHERE root=?3 AND execution=?1 AND released IS NOT NULL)",
+            params![self.execution,self.generation,self.root])?!=1{
+            return Err("工作树仍被任务占用或已被其他任务使用".into());
+        }
+        tx.execute("INSERT INTO tree_holds(root,seal,token,phase) VALUES(?1,?1,?2,'deleting')",params![self.root,format!("manual-{}",self.key())])?;
+        tx.commit()?;
+        if let Err(error)=plan.execute(state,live,true) {
+            // Release the reservation only if the original checkout is still intact.
+            if Scope::inspect(&s.tree,&s.main,s.ticket.clone()).is_ok_and(|v|v==*s)
+                && checkout_identity(&open(&s.tree,true)?)? == self.root {
+                let tx=db.transaction()?;
+                tx.execute("DELETE FROM tree_holds WHERE root=? AND phase='deleting'",[self.root])?;
+                tx.execute("UPDATE checkout_removal SET phase='ready',generation=generation+1 WHERE execution=? AND phase='deleting'",[self.execution])?;
+                tx.commit()?;
+            }
+            return Err(error);
+        }
+        self.record_removed(state)?;
+        Ok(true)
+    }
     pub fn finish(
         &self,
         state: &Path,

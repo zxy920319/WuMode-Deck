@@ -1,4 +1,4 @@
-//! Explicit post-completion dependency parking. No Git commands, installs or deletion.
+//! Checkout identity and post-completion operations.
 use super::*;
 use crate::{Image, cleanup, scan::local_directory, store::control};
 use rusqlite::{OptionalExtension, params};
@@ -7,6 +7,9 @@ use wumode_file_worker::{Request, Worker};
 
 #[path = "local_git.rs"]
 mod local_git;
+#[path="manual_checkout.rs"]
+mod manual_checkout;
+pub use manual_checkout::ManualCheckout;
 #[path = "tree_hold.rs"]
 mod tree_hold;
 pub use local_git::LocalDelivery;

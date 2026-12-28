@@ -706,7 +706,12 @@ impl Run<'_> {
                         if closed || writer.is_some_and(|w| !matches!(w.join(), Ok(Ok(())))) {
                             return Err(ClosedInput(code, classify(&messages)).into());
                         }
-                        // This pinned release prints its help to stderr. Keep
+                        let help = format!(
+                            "{}{}",
+                            String::from_utf8_lossy(&stdout),
+                            String::from_utf8_lossy(&messages)
+                        );
+                        // Help can use stdout or stderr. Keep
                         // only a capability verdict and discard the text.
                         let agy_flags = self.args == ["--help"]
                             && self.image.ends_with("agy.exe")
@@ -718,12 +723,7 @@ impl Run<'_> {
                                 "--print-timeout",
                             ]
                             .iter()
-                            .all(|flag| String::from_utf8_lossy(&messages).contains(flag));
-                        let help = format!(
-                            "{}{}",
-                            String::from_utf8_lossy(&stdout),
-                            String::from_utf8_lossy(&messages)
-                        );
+                            .all(|flag| help.contains(flag));
                         let grok_flags = self.args == ["--help"]
                             && self.image.ends_with("grok.exe")
                             && [

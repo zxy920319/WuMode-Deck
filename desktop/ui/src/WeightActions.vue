@@ -76,7 +76,7 @@ async function run() {
       : "已核对摘要并在本机登记来源，尚未验证远端可用性。";
   } catch {
     info.value =
-      "未确认操作。请检查扫描状态、占用、来源、工作流、同名冲突和隔离记录。";
+      kind==="register" ? "未登记来源，请核对下载链接和文件摘要。" : "未收到操作结果，请查看该文件的隔离记录。";
   } finally {
     busy.value = false;
   }

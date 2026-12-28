@@ -50,6 +50,15 @@ The product name is WuMode. The desktop interface uses a deep purple navigation 
 3. Calm control: primary actions are obvious, destructive actions are separated, and no status is conveyed by color alone.
 4. Truthful states: unverified connections, saved revisions, invalid stored data and command-line-managed choices are distinguishable.
 
+### 产品宪章 · 手动删除由用户决定
+
+**用户决定删什么，软件负责准确执行。** 自动清理的筛选条件只约束自动操作。用户明确选中的内容，即使尚未合并、存在本地修改、包含日志或缓存，也不能仅凭这些理由拒绝删除。
+
+- **一次确认。** 直接说明选中的对象、会丢失的内容和会保留的内容。确认后立即执行，不要求用户理解内部检查、切换页面、逐项解锁或反复确认同一决定。
+- **只处理所选范围。** 只有无法确认目标身份、可能影响选择范围之外的内容、存在明确的保护约束或系统无法执行时，才停止受影响的项目。其他独立项目继续执行。
+- **结果看得见。** 操作开始即反馈。完成后明确显示成功、失败和未执行的数量，哪怕成功数为零。逐项说明实际原因和可执行的下一步。取消时明确告知未执行。不得用“复核未通过”代替解释。
+- **验收标准。** 每个删除入口都要验证一次确认、部分成功、全部失败和取消。列表滚动后，进度和结果仍须可见。
+
 ## Accessibility & Inclusion
 
 Controls keep visible labels, keyboard focus and semantic form elements. Validation is not announced before interaction. The interface respects reduced-motion preferences.

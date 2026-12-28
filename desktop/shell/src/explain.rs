@@ -15,7 +15,7 @@ impl Panel {
     pub(super) fn clear(&self) {
         self.rotate();
     }
-    fn rotate(&self) -> u64 {
+    pub(super) fn rotate(&self) -> u64 {
         // The returned generation belongs to this request even when another
         // panel invalidates it immediately. Never reload the next owner's ID.
         let _guard = self.rotation.lock().unwrap_or_else(|e| e.into_inner());
@@ -30,7 +30,7 @@ impl Panel {
         }
         next
     }
-    fn valid(&self, d: &Desktop, w: &tauri::WebviewWindow, generation: u64) -> bool {
+    pub(super) fn valid(&self, d: &Desktop, w: &tauri::WebviewWindow, generation: u64) -> bool {
         self.generation.load(Ordering::Acquire) == generation
             && w.label() == "main"
             && w.is_visible().unwrap_or(false)

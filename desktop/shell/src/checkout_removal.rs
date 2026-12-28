@@ -60,7 +60,15 @@ pub async fn checkout_removal(
                 })
                 .map_err(|_| "选择已变化，未更新")?;
             }
-            "manual" | "automatic" => {
+            "manual" => {
+                let _guard = d.cleanup.try_lock().map_err(|_| "其他清理正在运行")?;
+                let _resources=d.candidates.try_lock().map_err(|_|"工作树正在使用中")?;
+                if !job.remove_local(&d.dir,&live,|message|live()&&confirm_deletion(&window,message))
+                    .map_err(|e|e.to_string())? {
+                    return Err("已取消，未删除工作树。".into());
+                }
+            }
+            "automatic" => {
                 let _guard = d.cleanup.try_lock().map_err(|_| "其他清理正在运行")?;
                 let pin = GH_PIN.ok_or("缺少可信 GitHub 客户端，已保留")?;
                 let worker = image().map_err(|_| "无法核验文件，已保留")?;
@@ -70,7 +78,7 @@ pub async fn checkout_removal(
                             j.is_some_and(|j| j.key() == key && j.status() == "ready")
                         })
                 };
-                job.finish(&d.dir, &worker, action == "manual", &valid, pin, ask)
+                job.finish(&d.dir, &worker, false, &valid, pin, ask)
                     .map_err(|e| match e.to_string().as_str() {
                         "missing delivery"
                         | "no current delivery"

@@ -91,10 +91,10 @@ pub fn collect(
     agents: bool,
     custom: bool,
     live: &dyn Fn() -> bool,
-) -> Result<(Vec<Output>, bool)> {
+) -> Result<(Vec<Output>, Vec<&'static str>)> {
     let rs = rules(&database(dir)?)?;
     let mut out = vec![];
-    let mut partial = false;
+    let mut notes = Vec::new();
     let mut budget = 30000usize;
     let mut seen = std::collections::HashSet::new();
     let mut roots = vec![];
@@ -112,7 +112,7 @@ pub fn collect(
     let start = std::time::Instant::now();
     for (root, ai, user) in roots {
         let Ok(g) = Grant::local(&root, &[dir.to_owned()], true) else {
-            partial = true;
+            if !notes.contains(&"root_unavailable") { notes.push("root_unavailable"); }
             continue;
         };
         if protected(&g.root, &rs) || blocked(&g.root) {
@@ -159,17 +159,18 @@ pub fn collect(
                 continue;
             }
             let Ok(entries) = fs::read_dir(&base) else {
-                partial = true;
+                if !notes.contains(&"directory_unreadable") { notes.push("directory_unreadable"); }
                 continue;
             };
             for e in entries.flatten() {
                 if per_root >= 120 {
-                    partial = true;
+                    if !notes.contains(&"root_limit") { notes.push("root_limit"); }
                     stack.clear();
                     break;
                 }
                 if budget == 0 || out.len() >= 400 || start.elapsed().as_secs() >= 12 {
-                    return Ok((out, true));
+                    notes.push(if budget == 0 { "entry_limit" } else if out.len() >= 400 { "output_limit" } else { "time_limit" });
+                    return Ok((out, notes));
                 }
                 budget -= 1;
                 let Ok(file) = e.file_name().into_string() else {
@@ -207,7 +208,7 @@ pub fn collect(
                     continue;
                 }
                 let Ok(f) = open(&p, false) else {
-                    partial = true;
+                    if !notes.contains(&"file_unreadable") { notes.push("file_unreadable"); }
                     continue;
                 };
                 if user && eligible(dir, &p, &rs, &f).is_none() {
@@ -243,7 +244,7 @@ pub fn collect(
             }
         }
     }
-    Ok((out, partial))
+    Ok((out, notes))
 }
 impl Output {
     pub fn hold(&self, dir: &Path, image: &Image, live: &dyn Fn() -> bool) -> Result<i64> {
@@ -308,6 +309,22 @@ fn narrow_outputs() {
     assert!(build_name(r"target\debug\deps\a.rlib"));
     assert!(!build_name(r"src\a.obj"));
     assert!(!build_name(r"dist\source.ts"));
+}
+
+#[test]
+fn separate_limit_and_unavailable_reasons() -> Result<()> {
+    let scope = tempfile::tempdir()?;
+    let dir = scope.path().join("state");
+    let root = scope.path().join("sample");
+    fs::create_dir(&dir)?;
+    fs::create_dir_all(root.join("target/debug"))?;
+    for i in 0..121 {
+        fs::write(root.join(format!("target/debug/{i}.pdb")), b"test")?;
+    }
+    let (outputs, notes) = collect(&dir, &[root, scope.path().join("absent")], false, false, &|| true)?;
+    assert_eq!(outputs.len(), 120);
+    assert_eq!(notes, ["root_limit", "root_unavailable"]);
+    Ok(())
 }
 
 #[test]

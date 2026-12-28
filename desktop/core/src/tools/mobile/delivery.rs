@@ -674,6 +674,7 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         ],
     )?;
     let base = git(&repo, &["rev-parse", "HEAD"])?;
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base])?;
     let remote = "https://github.com/example/disposable.git";
     git(&repo, &["remote", "add", "origin", remote])?;
     let b = Binding {
@@ -706,7 +707,7 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         TaskTree::mobile(
             &state,
             &b.repo,
-            &base,
+            (&base, "main"),
             branch,
             || Err("claim denied".into()),
             || true
@@ -714,12 +715,12 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
         .is_err()
     );
     assert!(git(&b.repo, &["branch", "--list", branch])?.is_empty());
-    let tree = TaskTree::mobile(&state, &b.repo, &base, branch, || Ok(()), || true)?;
+    let tree = TaskTree::mobile(&state, &b.repo, (&base, "main"), branch, || Ok(()), || true)?;
     assert!(
         TaskTree::mobile(
             &state,
             &b.repo,
-            &base,
+            (&base, "main"),
             branch,
             || panic!("existing branch must fail before claim"),
             || true

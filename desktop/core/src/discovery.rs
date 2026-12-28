@@ -44,6 +44,145 @@ fn root_for(ranges: &[String], relative: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+// Entries arrive in path order. Only retain the previous directory, never file-specific evidence.
+struct ParentFacts {
+    parent: String,
+    project: Option<usize>,
+    workflow: bool,
+    hit: Option<(&'static str, usize, &'static str)>,
+    prefix: usize,
+}
+
+fn parent_facts(parent: &str, projects: &HashSet<String>, multi: bool) -> ParentFacts {
+    let mut path = parent;
+    while !path.is_empty() && !projects.contains(path) {
+        path = path.rsplit_once('\\').map_or("", |x| x.0);
+    }
+    let mut flow = false;
+    let mut start = 0;
+    let mut hit = None;
+    let mut github = false;
+    for name in parent.split('\\') {
+        let end = start + name.len();
+        let lower = name.to_ascii_lowercase();
+        let tag = match lower.as_str() {
+            "skills" | "plugins" | "extensions"
+                if !parent.split('\\').any(|p| {
+                    matches!(
+                        p.to_ascii_lowercase().as_str(),
+                        "node_modules"
+                            | "examples"
+                            | "samples"
+                            | "testdata"
+                            | "fixtures"
+                            | "xplugin"
+                            | "target"
+                            | "dist"
+                    )
+                }) =>
+            {
+                let rest = parent.get(end + 1..).unwrap_or("");
+                let child = rest.split('\\').next().unwrap_or("");
+                let end = if child.is_empty() {
+                    end
+                } else {
+                    end + 1 + child.len()
+                };
+                Some((
+                    if lower == "skills" {
+                        "skills"
+                    } else {
+                        "plugins"
+                    },
+                    &parent[..end],
+                    "候选目录",
+                ))
+            }
+            "workflows" | "workflow" if !github => {
+                flow = true;
+                Some(("models", &parent[..end], "工作流"))
+            }
+            "output" | "input" if parent.to_ascii_lowercase().contains("comfyui") => {
+                Some(("models", &parent[..end], "素材与生成结果"))
+            }
+            "models" | "checkpoints" | "loras" | "vae" | "embeddings" => {
+                Some(("models", &parent[..end], "模型目录"))
+            }
+            "codex" | "claude" | "opencode" | "hermes"
+                if parent
+                    .get(end + 1..)
+                    .and_then(|s| s.split('\\').next())
+                    .is_some_and(|s| {
+                        matches!(
+                            s,
+                            "worktrees" | "sessions" | "skills" | "plugins" | "agents"
+                        )
+                    }) =>
+            {
+                Some(("agents", &parent[..end], "工具数据"))
+            }
+            ".agents" | ".cursor" | ".windsurf" | ".hermes" | ".cline" | ".roo" | ".aider"
+            | ".continue" | ".kiro" | ".qwen" | ".trae" | ".kilo" | ".copilot" | ".openclaw"
+            | ".claude" | ".codex" | ".gemini" | ".opencode" | ".dsh" | ".antigravity"
+            | ".ollama" | ".lmstudio" | ".cache-huggingface" => {
+                Some(("agents", &parent[..end], "工具目录"))
+            }
+            "target" | "dist" | ".next" | ".nuxt" | ".turbo"
+                if !path.is_empty() && projects.contains(path) =>
+            {
+                Some(("cache", &parent[..end], "构建产物"))
+            }
+            "npm-cache" | "_cacache" | "pnpm-store" | ".pnpm-store" | "__pycache__"
+            | ".pytest_cache" | ".ruff_cache" | ".gradle" | "huggingface" => {
+                Some(("cache", &parent[..end], "缓存候选"))
+            }
+            "store"
+                if start > 0
+                    && parent[..start - 1]
+                        .rsplit(char::from(92))
+                        .next()
+                        .is_some_and(|p| p.eq_ignore_ascii_case("pnpm")) =>
+            {
+                Some(("cache", &parent[..end], "工具缓存"))
+            }
+            "cache" | "caches"
+                if start > 0
+                    && matches!(
+                        parent[..start - 1]
+                            .rsplit('\\')
+                            .next()
+                            .unwrap_or("")
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "pip" | "uv" | "npm" | "pnpm" | "yarn" | "cargo"
+                    ) =>
+            {
+                Some(("cache", &parent[..end], "工具缓存"))
+            }
+            _ if dependency(name) => Some(("cache", &parent[..end], "依赖目录")),
+            _ => None,
+        };
+        if let Some(t) = tag {
+            hit = Some(t);
+            if matches!(t.0, "skills" | "plugins" | "cache") {
+                break;
+            }
+        }
+        github = lower == ".github";
+        start = end + 1;
+    }
+    ParentFacts {
+        parent: parent.to_owned(),
+        project: projects.contains(path).then_some(path.len()),
+        workflow: flow,
+        hit: hit.map(|(k, p, m)| (k, p.len(), m)),
+        prefix: parent
+            .match_indices('\\')
+            .nth(if multi { 2 } else { 1 })
+            .map_or(parent.len(), |x| x.0),
+    }
+}
+
 pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
     let ranges = store::ranges(dir, id)?;
     store::browse(dir, id, true, |tx| {
@@ -124,143 +263,34 @@ pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
         let mut q =
             tx.prepare("SELECT path,bytes,category FROM entries WHERE run=? ORDER BY path")?;
         let mut cursor = q.query([id])?;
+        let mut last = None;
         while let Some(row) = cursor.next()? {
             let p: &str = row.get_ref(0)?.as_str()?;
             let bytes: u64 = row.get(1)?;
             let category = row.get_ref(2)?.as_str()?;
             let (parent, file) = p.rsplit_once('\\').unwrap_or(("", p));
-            let mut path = parent;
-            loop {
-                if projects.contains(path) {
-                    add(
-                        &mut groups,
-                        &mut omitted,
-                        ("projects", path, "项目标记"),
-                        bytes,
-                        false,
-                        false,
-                    );
-                    break;
-                }
-                if path.is_empty() {
-                    break;
-                }
-                path = path.rsplit_once('\\').map_or("", |x| x.0);
+            if last
+                .as_ref()
+                .is_none_or(|v: &ParentFacts| v.parent != parent)
+            {
+                last = Some(parent_facts(parent, &projects, ranges.len() > 1));
+            }
+            let memo = last.as_ref().unwrap();
+            if let Some(len) = memo.project {
+                add(
+                    &mut groups,
+                    &mut omitted,
+                    ("projects", &parent[..len], "项目标记"),
+                    bytes,
+                    false,
+                    false,
+                );
             }
             let model = category.starts_with("model");
-            let mut flow = false;
-            let mut start = 0;
-            let mut hit = None;
-            let mut github = false;
-            for name in parent.split('\\') {
-                let end = start + name.len();
-                let lower = name.to_ascii_lowercase();
-                let tag = match lower.as_str() {
-                    "skills" | "plugins" | "extensions"
-                        if !parent.split('\\').any(|p| {
-                            matches!(
-                                p.to_ascii_lowercase().as_str(),
-                                "node_modules"
-                                    | "examples"
-                                    | "samples"
-                                    | "testdata"
-                                    | "fixtures"
-                                    | "xplugin"
-                                    | "target"
-                                    | "dist"
-                            )
-                        }) =>
-                    {
-                        let rest = parent.get(end + 1..).unwrap_or("");
-                        let child = rest.split('\\').next().unwrap_or("");
-                        let end = if child.is_empty() {
-                            end
-                        } else {
-                            end + 1 + child.len()
-                        };
-                        Some((
-                            if lower == "skills" {
-                                "skills"
-                            } else {
-                                "plugins"
-                            },
-                            &parent[..end],
-                            "候选目录",
-                        ))
-                    }
-                    "workflows" | "workflow" if !github => {
-                        flow = file.to_ascii_lowercase().ends_with(".json");
-                        Some(("models", &parent[..end], "工作流"))
-                    }
-                    "output" | "input" if parent.to_ascii_lowercase().contains("comfyui") => {
-                        Some(("models", &parent[..end], "素材与生成结果"))
-                    }
-                    "models" | "checkpoints" | "loras" | "vae" | "embeddings" => {
-                        Some(("models", &parent[..end], "模型目录"))
-                    }
-                    "codex" | "claude" | "opencode" | "hermes"
-                        if parent
-                            .get(end + 1..)
-                            .and_then(|s| s.split('\\').next())
-                            .is_some_and(|s| {
-                                matches!(
-                                    s,
-                                    "worktrees" | "sessions" | "skills" | "plugins" | "agents"
-                                )
-                            }) =>
-                    {
-                        Some(("agents", &parent[..end], "工具数据"))
-                    }
-                    ".agents" | ".cursor" | ".windsurf" | ".hermes" | ".cline" | ".roo"
-                    | ".aider" | ".continue" | ".kiro" | ".qwen" | ".trae" | ".kilo"
-                    | ".copilot" | ".openclaw" | ".claude" | ".codex" | ".gemini" | ".opencode"
-                    | ".dsh" | ".antigravity" | ".ollama" | ".lmstudio" | ".cache-huggingface" => {
-                        Some(("agents", &parent[..end], "工具目录"))
-                    }
-                    "target" | "dist" | ".next" | ".nuxt" | ".turbo"
-                        if !path.is_empty() && projects.contains(path) =>
-                    {
-                        Some(("cache", &parent[..end], "构建产物"))
-                    }
-                    "npm-cache" | "_cacache" | "pnpm-store" | ".pnpm-store" | "__pycache__"
-                    | ".pytest_cache" | ".ruff_cache" | ".gradle" | "huggingface" => {
-                        Some(("cache", &parent[..end], "缓存候选"))
-                    }
-                    "store"
-                        if start > 0
-                            && parent[..start - 1]
-                                .rsplit(char::from(92))
-                                .next()
-                                .is_some_and(|p| p.eq_ignore_ascii_case("pnpm")) =>
-                    {
-                        Some(("cache", &parent[..end], "工具缓存"))
-                    }
-                    "cache" | "caches"
-                        if start > 0
-                            && matches!(
-                                parent[..start - 1]
-                                    .rsplit('\\')
-                                    .next()
-                                    .unwrap_or("")
-                                    .to_ascii_lowercase()
-                                    .as_str(),
-                                "pip" | "uv" | "npm" | "pnpm" | "yarn" | "cargo"
-                            ) =>
-                    {
-                        Some(("cache", &parent[..end], "工具缓存"))
-                    }
-                    _ if dependency(name) => Some(("cache", &parent[..end], "依赖目录")),
-                    _ => None,
-                };
-                if let Some(t) = tag {
-                    hit = Some(t);
-                    if matches!(t.0, "skills" | "plugins" | "cache") {
-                        break;
-                    }
-                }
-                github = lower == ".github";
-                start = end + 1;
-            }
+            let flow = memo.workflow && file.to_ascii_lowercase().ends_with(".json");
+            let mut hit = memo
+                .hit
+                .map(|(kind, len, marker)| (kind, &parent[..len], marker));
             if model && !matches!(hit, Some(("models", _, _))) {
                 hit = Some(("models", parent, "模型文件"))
             }
@@ -276,15 +306,11 @@ pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
             if let Some(tag) = hit {
                 add(&mut groups, &mut omitted, tag, bytes, model, flow)
             }
-            let prefix = parent
-                .split('\\')
-                .take(if ranges.len() > 1 { 3 } else { 2 })
-                .collect::<Vec<_>>()
-                .join("\\");
+            let prefix = &parent[..memo.prefix];
             add(
                 &mut groups,
                 &mut omitted,
-                ("folders", &prefix, "目录分组"),
+                ("folders", prefix, "目录分组"),
                 bytes,
                 false,
                 false,
@@ -436,6 +462,7 @@ fn classification_uses_real_scan_and_ignores_nested_dependencies() -> Result<()>
         "skills/review/SKILL.md",
         "skills/review/readme",
         "ComfyUI/workflows/test.json",
+        "ComfyUI/workflows/notes.txt",
         ".GitHub/Workflows/ci.yml",
         ".GitHub/Workflows/test.json",
         "models/example.gguf",
@@ -472,10 +499,11 @@ fn classification_uses_real_scan_and_ignores_nested_dependencies() -> Result<()>
             .sum::<u64>()
     };
     assert_eq!(count("skills"), 2);
-    assert_eq!(count("projects"), 11);
-    assert_eq!(count("folders"), 11);
+    assert_eq!(count("projects"), 12);
+    assert_eq!(count("folders"), 12);
     assert_eq!(count("mcp"), 1);
-    assert_eq!(count("models"), 2);
+    assert_eq!(count("models"), 3);
+    assert_eq!(c.groups.iter().map(|g|g.flows).sum::<u64>(),1);
     assert_eq!(count("cache"), 2);
     assert_eq!(c.groups.iter().filter(|g| g.kind == "projects").count(), 1);
     let project = c.groups.iter().find(|g| g.kind == "projects").unwrap();

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
-import { ref, onBeforeUnmount } from "vue";
-const emit = defineEmits<{ tasks: [] }>();
+import { ref, onBeforeUnmount, computed, watch } from "vue";
+const emit = defineEmits<{ tasks: []; refresh: [] }>();
 const ticket = ref("");
 const phases: Record<string, string> = {
   unknown: "执行状态待核实",
@@ -18,7 +18,7 @@ const phases: Record<string, string> = {
   waiting: "等待中",
   merge: "等待合并",
 };
-const props = defineProps<{ device: string; origin: string; check?: string }>();
+const props = defineProps<{ device: string; origin: string; check?: string; workspace?:boolean; names?:Record<string,string> }>();
 type Check = {
   code: string;
   state: string;
@@ -70,6 +70,7 @@ type Snapshot = {
     differences?: Difference[];
   };
   state: string;
+  receiver?: boolean;
   projects?: string[];
   summary?: {
     name: string;
@@ -86,8 +87,30 @@ const ids = ref<string[]>([]),
   selected = ref(""),
   data = ref<Snapshot>(),
   busy = ref(false);
+const diagnostics = ref(false);
+const filter = ref("");
+const filteredProjects = computed(() => visibleIds.value.filter(id =>
+  (props.names?.[id] || id).toLowerCase().includes(filter.value.trim().toLowerCase())));
+function chooseProject(id: string) {
+  selected.value = id;
+  void read("summary");
+}
+const visibleIds = computed(() => props.workspace ? Object.keys(props.names ?? {}) : ids.value);
+watch(visibleIds, current => {
+  if (props.workspace && selected.value && !current.includes(selected.value)) forget();
+});
+function refreshList() {
+  if (!props.workspace) return read();
+  forget();
+  emit("refresh");
+}
 const errors: Record<string, string> = {
-  denied: "没有项目摘要读取权限，或授权已收回。请在 Hub 的电脑设置中核对。",
+  denied: "当前设备无法访问此项目，请刷新列表并核对设备权限。",
+  business_denied: "当前工作区登记无法访问此项目。请在 Hub 的访问管理中核对设备授权。",
+  pending: "项目还在同步，请刷新列表。",
+  client: "请更新本机 Client 后重新检查。",
+  receiver_required: "请先开启本机任务接收，再检查任务执行条件。",
+  summary_denied: "这台电脑能看到项目，但 Hub 拒绝了读取项目名称、仓库和协作设置的请求。请在项目看板的设备设置中核对读取权限。",
   changed: "项目或设备已变化，请刷新项目。",
   unpaired: "本机连接已断开。",
   unsupported: "当前 Hub 暂不支持项目摘要，仍可使用项目列表和看板。",
@@ -103,6 +126,8 @@ function clear() {
   data.value = undefined;
 }
 function forget() {
+  diagnostics.value = false;
+  filter.value = "";
   clear();
   ids.value = [];
   selected.value = "";
@@ -122,10 +147,29 @@ function resetCheck(keep = false) {
   if (data.value)
     data.value = { ...data.value, readiness: undefined, task: undefined };
 }
+const boardFailed = ref(false);
+async function openBoard() {
+  const id = seq;
+  busy.value = true;
+  boardFailed.value = false;
+  try {
+    const list = await invoke<Snapshot>("project_browser", {
+      query: {device:props.device, project:selected.value, locate:false}, pick:false, open:"board"
+    });
+    if(id === seq && !list.projects?.includes(selected.value)) {
+      forget();
+      data.value = {state:list.state === "listed" ? "denied" : list.state};
+    }
+  } catch {
+    if(id === seq) boardFailed.value = true;
+  } finally { if(id === seq) busy.value = false; }
+}
 async function read(mode = "list", choice?: string) {
+  boardFailed.value = false;
   const previous = data.value;
   const target = mode === "task" || mode === "open";
   if (mode === "list" || mode === "summary") {
+    diagnostics.value = false;
     inventory.value={};
     ticket.value = "";
     operation.value = "manual";
@@ -133,6 +177,7 @@ async function read(mode = "list", choice?: string) {
   clear();
   const id = seq;
   if (mode === "list") selected.value = "";
+  if (props.workspace && !selected.value) return;
   busy.value = true;
   const project = selected.value || null;
   try {
@@ -140,7 +185,7 @@ async function read(mode = "list", choice?: string) {
       query: {
         device: props.device,
         project,
-        locate: mode === "locate",
+        locate: mode === "locate" || (!!props.workspace && mode === "summary" && !!project),
         choice: choice ?? null,
         task: target ? ticket.value.trim().toUpperCase() : null,
         check:
@@ -154,6 +199,8 @@ async function read(mode = "list", choice?: string) {
     if (id !== seq) return;
     const value = result ?? previous;
     if (!value) return;
+    if (props.workspace && (value.state === "business_denied" || value.state === "changed" ||
+        value.state === "denied")) emit("refresh");
     ids.value = value.projects ?? [];
     if (!ids.value.includes(selected.value)) selected.value = "";
     data.value = value;
@@ -173,22 +220,37 @@ async function read(mode = "list", choice?: string) {
 </script>
 <template>
   <section class="wu-panel project-browser" :aria-label="tr('Hub 项目')">
-    <div class="wu-actions">
+    <div class="project-toolbar">
       <strong>{{ tr('Hub 项目') }}</strong>
-      <button class="outline" :disabled="busy" @click="read()">
-        {{ ids.length ? tr('刷新列表') : tr('查看项目') }}
+      <button class="wu-link" :disabled="busy" @click="refreshList">
+        {{ workspace || ids.length ? tr('刷新列表') : tr('查看项目') }}
       </button>
     </div>
-    <p>{{ tr('按当前电脑授权浏览。选择目录仅记录在本机，不改变手机派发权限。') }}</p>
+    <div :class="{ 'project-split': workspace }">
+      <div v-if="workspace" class="project-rail">
+        <input v-if="visibleIds.length > 6" v-model="filter" type="search" :aria-label="tr('搜索项目')" :placeholder="tr('搜索项目')" />
+        <div class="project-list">
+          <button v-for="id in filteredProjects" :key="id" :aria-pressed="selected === id" @click="chooseProject(id)">
+            {{ names?.[id] || id }}
+          </button>
+          <p v-if="!filteredProjects.length">{{ tr('没有匹配的项目') }}</p>
+        </div>
+      </div>
+      <div class="project-content">
+      <p v-if="workspace && !selected && !busy" class="project-instruction">{{ tr('选择项目后自动匹配本机仓库。只查看项目或审核工单，无需开启手机开发。') }}</p>
+      <div v-if="selected && ids.includes(selected) && data?.receiver !== false && (data?.summary || data?.state === 'unsupported')" class="project-views">
+        <button :aria-pressed="!diagnostics" @click="diagnostics = false">{{tr('项目设置')}}</button>
+        <button :aria-pressed="diagnostics" @click="diagnostics = true">{{tr('诊断')}}</button>
+      </div>
     <select
-      v-if="ids.length"
+      v-if="!workspace && visibleIds.length"
       v-model="selected"
       :aria-label="tr('浏览项目')"
       @change="read('summary')"
     >
-      <option value="">{{ tr('选择项目查看摘要') }}</option>
-      <option v-for="p in ids" :key="p" :value="p">
-        {{ data?.summary?.project_id === p ? data.summary.name : p }}
+      <option value="">{{ tr('选择项目，查看仓库和开发设置') }}</option>
+      <option v-for="p in visibleIds" :key="p" :value="p">
+        {{ data?.summary?.project_id === p ? data.summary.name : names?.[p] || p }}
       </option>
     </select>
     <p v-if="busy" role="status">{{ tr('正在核对项目…') }}</p>
@@ -196,48 +258,62 @@ async function read(mode = "list", choice?: string) {
       {{ displayMessage(errors[data.state]) }}
     </p>
     <p v-else-if="data?.state === 'listed' && !ids.length">{{ tr('没有可见项目。') }}</p>
-    <template v-if="data?.summary">
-      <h3>{{ data.summary.name }}</h3>
+    <div v-if="data?.state==='summary_denied' && selected" class="wu-actions">
+      <button class="primary" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
+      <button class="outline" :disabled="busy" @click="read('summary')">{{tr('重新读取')}}</button>
+      <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
+    </div>
+    <template v-if="!diagnostics && data?.summary">
+      <div class="wu-actions"><h3>{{ data.summary.name }}</h3>
+        <button v-if="workspace" class="wu-link" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
+      </div>
+      <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
       <p v-if="!data.summary.repository">{{ tr('此项目没有绑定仓库，无需选择目录。') }}</p>
       <template v-else>
         <p>
           {{ data.summary.repository.full_name }} ·
           {{ data.summary.repository.target }}
         </p>
-        <p v-if="data.directory">{{ tr('已核实本机目录 · {0}', data.directory) }}</p>
-        <p v-if="data.match === 'unverified'" role="status">{{ tr(' 未能核实 GitHub 仓库编号，请检查所选目录和 GitHub CLI 登录。原记录未变。 ') }}</p>
-        <div class="wu-actions">
-          <button class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
-          <button class="outline" @click="read('pick')">{{ tr('选择本机仓库') }}</button>
+        <div class="repo-path" v-if="data.directory">
+          <span>{{ data.directory }}</span>
+          <button class="wu-link" :disabled="busy" @click="read('pick')">{{tr('更换目录')}}</button>
         </div>
-        <p v-if="data.partial">{{ tr('本机盘点不完整，也可以手动选择。') }}</p>
+        <template v-else>
+          <p v-if="data.match === 'unverified'" role="status">{{ tr(' 未能核实 GitHub 仓库编号，请检查所选目录和 GitHub CLI 登录。原记录未变。 ') }}</p>
+          <div class="wu-actions">
+            <button class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
+            <button class="outline" @click="read('pick')">{{ tr('选择本机仓库') }}</button>
+          </div>
+        </template>
+        <slot v-if="data.directory" name="development" :project="selected" />
+        <p v-if="data.partial && !data.directory">{{ tr('本机盘点不完整，也可以手动选择。') }}</p>
         <p v-if="data.candidates?.length === 0">{{ tr('已盘点的目录中没有匹配项。') }}</p>
-        <p v-if="(data.candidates?.length ?? 0) > 1">{{ tr(' 有多个工作树，请选择一个。 ') }}</p>
+        <p v-if="!data.directory && (data.candidates?.length ?? 0) > 1">{{ tr('找到多个仓库，请选择本机目录。') }}</p>
         <button
-          v-for="c in data.candidates"
+          v-for="c in data.directory ? [] : data.candidates"
           :key="c.id"
           class="wu-link"
           @click="read('choose', c.id)"
-        >{{ tr(' 核对 {0} · {1}', c.branch, c.path) }}
+        >{{ c.path }}
         </button>
       </template>
     </template>
     <div
       v-if="
-        selected &&
+        diagnostics && selected &&
         ids.includes(selected) &&
-        (data?.summary || data?.state === 'unsupported')
+        data?.receiver !== false && (data?.summary || data?.state === 'unsupported')
       "
       class="checks"
     >
-      <strong>{{ tr('本机就绪检查') }}</strong>
+      <p>{{tr('仅用于排查连接或工单问题，不会启动任务或更改授权。')}}</p>
       <div class="wu-actions">
         <select
           :aria-label="tr('要检查的操作')"
           v-model="operation"
           @change="resetCheck()"
         >
-          <option value="manual">{{ tr('手动接入') }}</option>
+          <option value="manual">{{ tr('手动打开工单') }}</option>
           <option value="development">{{ tr('受管开发') }}</option>
           <option value="hook">{{ tr('Hook 接入') }}</option>
         </select>
@@ -274,7 +350,7 @@ async function read(mode = "list", choice?: string) {
       </details>
       <template v-if="operation !== 'hook'">
         <label
-          >{{ tr('原工单号 ') }}<input
+          >{{ tr('要排查的工单号 ') }}<input
             v-model="ticket"
             :aria-label="tr('原工单号')"
             maxlength="64"
@@ -362,7 +438,7 @@ async function read(mode = "list", choice?: string) {
         </div>
       </template>
     </div>
-    <label v-if="selected && ids.includes(selected)"
+    <label v-if="!workspace && selected && ids.includes(selected)"
       >{{ data?.task ? tr('原票地址（可复制）') : tr('Hub 看板地址') }}
       <input
         readonly
@@ -370,9 +446,25 @@ async function read(mode = "list", choice?: string) {
         @focus="($event.target as HTMLInputElement).select()"
       />
     </label>
+      </div>
+    </div>
   </section>
 </template>
 <style scoped>
+.project-toolbar strong { font-size: 17px; }
+ .project-toolbar,.repo-path,.project-views,.project-content .wu-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0; }
+.project-toolbar,.repo-path { justify-content:space-between; }
+.project-split { display:grid; grid-template-columns:minmax(155px,28%) minmax(0,1fr); gap:22px; }
+.project-content,.project-list,.project-rail { display:grid; min-width:0; gap:10px; align-content:start; }
+.project-list { max-height:270px; overflow:auto; gap:3px; }
+.project-rail { border-right:1px solid var(--wu-divider); padding-right:14px; }
+.project-list button,.project-views button { margin:0; border:0; background:transparent; color:var(--wu-muted); padding:9px 12px; border-radius:8px; overflow-wrap:anywhere; }
+.project-list button:hover,.project-views button:hover { background:#7952d20b; }
+.project-list button[aria-pressed=true],.project-views button[aria-pressed=true] { color:var(--wu-accent); background:#7952d216; font-weight:600; }
+.project-views { gap:4px; padding-bottom:10px; border-bottom:1px solid var(--wu-divider); }
+.project-instruction { align-self:center; color:var(--wu-muted); padding:18px 0; line-height:1.6; }
+.repo-path { color:var(--wu-muted); }
+@media(max-width:760px){.project-split{grid-template-columns:1fr;gap:14px}.project-rail{border:0;padding:0}.project-list{max-height:150px}}
 .project-browser {
   display: grid;
   gap: 10px;

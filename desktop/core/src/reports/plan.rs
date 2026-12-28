@@ -140,11 +140,12 @@ pub fn acknowledge(dir: &Path, roots: &[Id]) -> Result<()> {
     Ok(())
 }
 /// A complete manual scan can satisfy the schedule, including after a restart.
-pub fn last_success(dir: &Path, id: Id, now: i64) -> Result<Option<i64>> {
+/// Scheduling only. Growth comparisons still require complete scans.
+pub fn last_inventory(dir: &Path, id: Id, now: i64) -> Result<Option<i64>> {
     let scope = saved::saved_scope(dir, id)?;
     Ok(control(dir)?.query_row(
         "SELECT max(started) FROM scans JOIN baselines USING(id) JOIN scan_policy USING(id)
-        WHERE scope=? AND policy=3 AND status='complete' AND errors=0 AND offline=0 AND started<=?",
+        WHERE scope=? AND policy IN (3,4) AND status IN ('complete','partial') AND started<=?",
         params![scope, now],
         |r| r.get(0),
     )?)
@@ -205,10 +206,14 @@ mod tests {
                 params![i, scope],
             )?;
         }
-        assert_eq!(last_success(p, id, 8 * DAY)?, Some(7 * DAY));
+        assert_eq!(last_inventory(p, id, 8 * DAY)?, Some(7 * DAY));
         assert!(trend(p, id, 2)?.is_some());
         acknowledge(p, &[id])?;
         assert!(trend(p, id, 2)?.is_none());
+        c.execute("UPDATE scans SET status='partial',errors=1 WHERE id=2", [])?;
+        assert_eq!(last_inventory(p, id, 8 * DAY)?, Some(7 * DAY));
+        c.execute("UPDATE scan_policy SET policy=4 WHERE id=2", [])?;
+        assert_eq!(last_inventory(p, id, 8 * DAY)?, Some(7 * DAY));
         saved::forget(p, id)?;
         assert!(restore(p)?.is_none());
         persist(p, None)?;
