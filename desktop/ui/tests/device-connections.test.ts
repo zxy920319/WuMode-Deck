@@ -329,14 +329,14 @@ it("browses workspace projects without a receiver or a per-project switch", asyn
   await flushPromises();
   expect(v.findAll(".project-browser")).toHaveLength(1);
   const browser = v.get(".project-browser");
-  expect(browser.text()).toContain("工作区授权");
-  expect(browser.get("select").text()).not.toContain("hidden-id");
+  expect(browser.get(".project-list").text()).toContain("春季计划");
+  expect(browser.get(".project-list").text()).not.toContain("hidden-id");
   expect(v.text()).toContain("另有 1 条本机记录");
   expect(invoke.mock.calls.some(([op])=>op==="project_browser")).toBe(false);
-  await browser.get("select").setValue(project.project_id);
+  await browser.get(".project-list button").trigger("click");
   await flushPromises();
   expect(invoke).toHaveBeenLastCalledWith("project_browser",expect.objectContaining({query:expect.objectContaining({device:project.device_id})}));
-  expect(browser.get("select").text()).toContain(project.name);
+  expect(browser.get(".project-list").text()).toContain(project.name);
   invoke.mockImplementation(async op => {if(op==="hub_projects")throw "inactive";return null;});
   window.dispatchEvent(new Event("online"));
   await flushPromises();

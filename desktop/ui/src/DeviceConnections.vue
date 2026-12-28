@@ -298,7 +298,7 @@ defineExpose({ sync });
     :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()">
     <template #development="{ project }">
       <strong v-if="assistant?.grants?.some(g => g.project === project)" class="wu-ok">{{tr('已开启手机开发')}}</strong>
-      <div v-else-if="assistant?.connected && !paused && props.check === 'verified'" class="wu-actions">
+      <div v-else-if="assistant?.connected && !paused && props.check === 'verified'" class="project-enable">
         <label>{{ tr("允许此项目使用") }}
           <select v-model="projectAgent">
             <option value="codex">Codex</option>
@@ -435,6 +435,8 @@ defineExpose({ sync });
   </dialog>
 </template>
 <style scoped>
+.project-enable, .project-enable label { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0; }
+.project-enable select, .project-enable button { width:auto; margin:0; min-height:38px; }
 .task-settings, .workspace-lead + .wu-panel { margin-top: 20px; }
 .project-browser, #local-execution :deep(.project-browser) { margin-top: 18px; }
 .disconnect { color: #a43731; }

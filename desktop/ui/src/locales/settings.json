@@ -964,5 +964,12 @@
   "排查工单无法执行的问题": "Troubleshoot a ticket",
   "手动打开工单": "Open ticket manually",
   "要排查的工单号": "Ticket to troubleshoot",
-  "选择项目，查看仓库和开发设置": "Choose a project to view its repository and development settings"
+  "选择项目，查看仓库和开发设置": "Choose a project to view its repository and development settings",
+  "搜索项目": "Search projects",
+  "没有匹配的项目": "No matching projects",
+  "项目设置": "Project settings",
+  "诊断": "Diagnostics",
+  "更换目录": "Change folder",
+  "选择项目后自动匹配本机仓库。只查看项目或审核工单，无需开启手机开发。": "Select a project to match its local repository. Browsing and ticket reviews don’t require mobile development.",
+  "仅用于排查连接或工单问题，不会启动任务或更改授权。": "Use these checks to troubleshoot connections or tickets. They won’t start tasks or change permissions."
 }

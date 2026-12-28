@@ -87,6 +87,14 @@ const ids = ref<string[]>([]),
   selected = ref(""),
   data = ref<Snapshot>(),
   busy = ref(false);
+const diagnostics = ref(false);
+const filter = ref("");
+const filteredProjects = computed(() => visibleIds.value.filter(id =>
+  (props.names?.[id] || id).toLowerCase().includes(filter.value.trim().toLowerCase())));
+function chooseProject(id: string) {
+  selected.value = id;
+  void read("summary");
+}
 const visibleIds = computed(() => props.workspace ? Object.keys(props.names ?? {}) : ids.value);
 watch(visibleIds, current => {
   if (props.workspace && selected.value && !current.includes(selected.value)) forget();
@@ -118,6 +126,8 @@ function clear() {
   data.value = undefined;
 }
 function forget() {
+  diagnostics.value = false;
+  filter.value = "";
   clear();
   ids.value = [];
   selected.value = "";
@@ -159,6 +169,7 @@ async function read(mode = "list", choice?: string) {
   const previous = data.value;
   const target = mode === "task" || mode === "open";
   if (mode === "list" || mode === "summary") {
+    diagnostics.value = false;
     inventory.value={};
     ticket.value = "";
     operation.value = "manual";
@@ -209,16 +220,30 @@ async function read(mode = "list", choice?: string) {
 </script>
 <template>
   <section class="wu-panel project-browser" :aria-label="tr('Hub 项目')">
-    <div class="wu-actions">
+    <div class="project-toolbar">
       <strong>{{ tr('Hub 项目') }}</strong>
-      <button class="outline" :disabled="busy" @click="refreshList">
+      <button class="wu-link" :disabled="busy" @click="refreshList">
         {{ workspace || ids.length ? tr('刷新列表') : tr('查看项目') }}
       </button>
     </div>
-    <p v-if="workspace">{{tr('已使用工作区授权，可查看现有和新建项目，无需逐个授权。')}}</p>
-    <p v-else>{{ tr('按当前电脑授权浏览。选择目录仅记录在本机，不改变手机派发权限。') }}</p>
+    <div :class="{ 'project-split': workspace }">
+      <div v-if="workspace" class="project-rail">
+        <input v-if="visibleIds.length > 6" v-model="filter" type="search" :aria-label="tr('搜索项目')" :placeholder="tr('搜索项目')" />
+        <div class="project-list">
+          <button v-for="id in filteredProjects" :key="id" :aria-pressed="selected === id" @click="chooseProject(id)">
+            {{ names?.[id] || id }}
+          </button>
+          <p v-if="!filteredProjects.length">{{ tr('没有匹配的项目') }}</p>
+        </div>
+      </div>
+      <div class="project-content">
+      <p v-if="workspace && !selected && !busy" class="project-instruction">{{ tr('选择项目后自动匹配本机仓库。只查看项目或审核工单，无需开启手机开发。') }}</p>
+      <div v-if="selected && ids.includes(selected) && data?.receiver !== false && (data?.summary || data?.state === 'unsupported')" class="project-views">
+        <button :aria-pressed="!diagnostics" @click="diagnostics = false">{{tr('项目设置')}}</button>
+        <button :aria-pressed="diagnostics" @click="diagnostics = true">{{tr('诊断')}}</button>
+      </div>
     <select
-      v-if="visibleIds.length"
+      v-if="!workspace && visibleIds.length"
       v-model="selected"
       :aria-label="tr('浏览项目')"
       @change="read('summary')"
@@ -238,7 +263,7 @@ async function read(mode = "list", choice?: string) {
       <button class="outline" :disabled="busy" @click="read('summary')">{{tr('重新读取')}}</button>
       <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
     </div>
-    <template v-if="data?.summary">
+    <template v-if="!diagnostics && data?.summary">
       <div class="wu-actions"><h3>{{ data.summary.name }}</h3>
         <button v-if="workspace" class="wu-link" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
       </div>
@@ -249,12 +274,17 @@ async function read(mode = "list", choice?: string) {
           {{ data.summary.repository.full_name }} ·
           {{ data.summary.repository.target }}
         </p>
-        <p v-if="data.directory">{{ tr('已核实本机目录 · {0}', data.directory) }}</p>
-        <p v-if="data.match === 'unverified'" role="status">{{ tr(' 未能核实 GitHub 仓库编号，请检查所选目录和 GitHub CLI 登录。原记录未变。 ') }}</p>
-        <div class="wu-actions">
-          <button v-if="!data.directory" class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
-          <button class="outline" @click="read('pick')">{{ tr('选择本机仓库') }}</button>
+        <div class="repo-path" v-if="data.directory">
+          <span>{{ data.directory }}</span>
+          <button class="wu-link" :disabled="busy" @click="read('pick')">{{tr('更换目录')}}</button>
         </div>
+        <template v-else>
+          <p v-if="data.match === 'unverified'" role="status">{{ tr(' 未能核实 GitHub 仓库编号，请检查所选目录和 GitHub CLI 登录。原记录未变。 ') }}</p>
+          <div class="wu-actions">
+            <button class="outline" @click="read('locate')">{{ tr(' 从已授权目录匹配 ') }}</button>
+            <button class="outline" @click="read('pick')">{{ tr('选择本机仓库') }}</button>
+          </div>
+        </template>
         <slot v-if="data.directory" name="development" :project="selected" />
         <p v-if="data.partial && !data.directory">{{ tr('本机盘点不完整，也可以手动选择。') }}</p>
         <p v-if="data.candidates?.length === 0">{{ tr('已盘点的目录中没有匹配项。') }}</p>
@@ -268,15 +298,15 @@ async function read(mode = "list", choice?: string) {
         </button>
       </template>
     </template>
-    <details
+    <div
       v-if="
-        selected &&
+        diagnostics && selected &&
         ids.includes(selected) &&
         data?.receiver !== false && (data?.summary || data?.state === 'unsupported')
       "
       class="checks"
     >
-      <summary>{{ tr('排查工单无法执行的问题') }}</summary>
+      <p>{{tr('仅用于排查连接或工单问题，不会启动任务或更改授权。')}}</p>
       <div class="wu-actions">
         <select
           :aria-label="tr('要检查的操作')"
@@ -407,7 +437,7 @@ async function read(mode = "list", choice?: string) {
           />
         </div>
       </template>
-    </details>
+    </div>
     <label v-if="!workspace && selected && ids.includes(selected)"
       >{{ data?.task ? tr('原票地址（可复制）') : tr('Hub 看板地址') }}
       <input
@@ -416,11 +446,25 @@ async function read(mode = "list", choice?: string) {
         @focus="($event.target as HTMLInputElement).select()"
       />
     </label>
+      </div>
+    </div>
   </section>
 </template>
 <style scoped>
-.project-browser .wu-actions > strong { font-size: 17px; }
-.checks > summary { cursor:pointer; font-size:14px; color:var(--wu-muted); }
+.project-toolbar strong { font-size: 17px; }
+ .project-toolbar,.repo-path,.project-views,.project-content .wu-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0; }
+.project-toolbar,.repo-path { justify-content:space-between; }
+.project-split { display:grid; grid-template-columns:minmax(155px,28%) minmax(0,1fr); gap:22px; }
+.project-content,.project-list,.project-rail { display:grid; min-width:0; gap:10px; align-content:start; }
+.project-list { max-height:270px; overflow:auto; gap:3px; }
+.project-rail { border-right:1px solid var(--wu-divider); padding-right:14px; }
+.project-list button,.project-views button { margin:0; border:0; background:transparent; color:var(--wu-muted); padding:9px 12px; border-radius:8px; overflow-wrap:anywhere; }
+.project-list button:hover,.project-views button:hover { background:#7952d20b; }
+.project-list button[aria-pressed=true],.project-views button[aria-pressed=true] { color:var(--wu-accent); background:#7952d216; font-weight:600; }
+.project-views { gap:4px; padding-bottom:10px; border-bottom:1px solid var(--wu-divider); }
+.project-instruction { align-self:center; color:var(--wu-muted); padding:18px 0; line-height:1.6; }
+.repo-path { color:var(--wu-muted); }
+@media(max-width:760px){.project-split{grid-template-columns:1fr;gap:14px}.project-rail{border:0;padding:0}.project-list{max-height:150px}}
 .project-browser {
   display: grid;
   gap: 10px;

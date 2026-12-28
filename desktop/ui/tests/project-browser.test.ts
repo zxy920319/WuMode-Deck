@@ -81,6 +81,7 @@ it("keeps manual access usable without the Client and clears a previous tool rep
   await flushPromises();
   await w.get("select").setValue("alpha");
   await flushPromises();
+  await w.get(".project-views button:last-child").trigger("click");
   await w
     .findAll("button")
     .find((b) => b.text() === "检查本机")!
@@ -128,6 +129,7 @@ it("requires a fresh user action and never resends when a receipt appears", asyn
   await click("查看项目");
   await w.get("select").setValue("alpha");
   await flushPromises();
+  await click("诊断");
   await w.get('[aria-label="原工单号"]').setValue("wi-031");
   expect(invoke).toHaveBeenCalledTimes(2);
   await click("只读核对项目");
@@ -164,7 +166,7 @@ it("shows only the current tool observations and rechecks the same scope",async(
  const w=mount(ProjectBrowser,{props});await w.get("button").trigger("click");await flushPromises();
  await w.get("select").setValue("alpha");await flushPromises();
  const click=async(label:string)=>{await w.findAll("button").find(b=>b.text()===label)!.trigger("click");await flushPromises()};
- await click("检查本机");expect(w.text()).toContain("已变化");await click("复检此工具");
+ await click("诊断"); await click("检查本机");expect(w.text()).toContain("已变化");await click("复检此工具");
  expect(invoke.mock.calls.at(-1)?.[1].query).toMatchObject({project:"alpha",check:{operation:"manual",tool:"codex"}});
  w.unmount();
 });
@@ -188,4 +190,19 @@ it("keeps listed projects available after summary denial and retries only on req
   await flushPromises();
   expect(w.text()).toContain("Next");
   w.unmount();
+});
+
+it("keeps refresh and project selection separate from diagnostics", async () => {
+  invoke.mockReset().mockResolvedValue({state:"ready",projects,summary:{project_id:"alpha",name:"Alpha"}});
+  const v=mount(ProjectBrowser,{props:{...props,workspace:true,names:{alpha:"Alpha",beta:"Beta"}}});
+  await v.get(".project-list button").trigger("click");
+  await flushPromises();
+  expect(v.find(".checks").exists()).toBe(false);
+  await v.get(".project-views button:last-child").trigger("click");
+  expect(v.find(".checks").exists()).toBe(true);
+  await v.get(".project-toolbar button").trigger("click");
+  expect(v.find(".checks").exists()).toBe(false);
+  expect(v.emitted("refresh")).toHaveLength(1);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  v.unmount();
 });
