@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { it, expect, vi, afterEach } from "vitest";
+import { nextTick, ref } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { invoke } from "@tauri-apps/api/core";
 import CheckoutRemoval from "../src/CheckoutRemoval.vue";
@@ -15,6 +16,29 @@ const job = {
 afterEach(() => {
   vi.useRealTimers();
   call.mockReset();
+});
+it("reads only visible rows and never repeats a pending change on tab switches", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let resolve!: (value: unknown) => void;
+  call.mockResolvedValueOnce(job).mockImplementationOnce(() => new Promise(r => resolve = r));
+  const hidden = ref(true);
+  const v = mount(CheckoutRemoval, { props: { cursor: [1], hidden: () => hidden.value } });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(call).not.toHaveBeenCalled();
+  hidden.value = false;
+  await flushPromises();
+  await v.get("input").trigger("click");
+  hidden.value = true;
+  await nextTick();
+  hidden.value = false;
+  await nextTick();
+  resolve({ ...job, automatic: true });
+  await flushPromises();
+  expect(v.get("input").element.checked).toBe(true);
+  hidden.value = true;
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(call.mock.calls.map(([, a]) => (a as { action: string }).action)).toEqual(["read", "enable"]);
+  v.unmount();
 });
 it("requires confirmation and keeps manual removal independent", async () => {
   call.mockResolvedValue(job);

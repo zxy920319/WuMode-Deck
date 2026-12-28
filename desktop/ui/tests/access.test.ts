@@ -66,6 +66,31 @@ it("drops a timed grant even during a stalled refresh and rejects a late copy", 
     v.unmount();
   }
 });
+it("stops hidden polling, masks old authority and checks immediately on restore", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  call.mockResolvedValueOnce(active).mockResolvedValueOnce({
+    ...active, check: "mismatch", pairing: null,
+  });
+  const v = mount(Access);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(v.text()).toContain("device-a");
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(call.mock.calls.filter(([op]) => op === "access_status")).toHaveLength(1);
+    expect(v.text()).not.toContain("device-a");
+    expect(v.find("[data-revoke-monitor]").exists()).toBe(true);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(v.text()).toContain("绑定冲突");
+    expect(v.text()).not.toContain("device-a");
+  } finally {
+    v.unmount();
+    hidden.mockRestore();
+  }
+});
 it("masks cached grants across reconnect while allowing local revocation", async () => {
   call
     .mockResolvedValueOnce(active)
@@ -170,6 +195,17 @@ it("does not restore access from a late status reply", async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(v.text()).not.toContain("device-a");
   expect(v.find("[data-revoke-monitor]").exists()).toBe(false);
+  v.unmount();
+});
+it.each([null, [4, {}], [5, {}], undefined])("reads back the original monitor after a lost reply (%j)", async monitor => {
+  call.mockResolvedValueOnce(active).mockRejectedValueOnce("lost")
+    .mockResolvedValueOnce({ ...active, monitor });
+  const v = mount(Access);
+  await vi.advanceTimersByTimeAsync(1);
+  await v.get("[data-revoke-monitor]").trigger("click");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["access_status","revoke_monitor","access_status"]);
+  expect(v.text()).toContain(monitor === null || monitor?.[0] === 5 ? "原授权已结束" : "无法确认撤销");
   v.unmount();
 });
 

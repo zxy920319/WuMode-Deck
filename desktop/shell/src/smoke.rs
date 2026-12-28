@@ -33,8 +33,9 @@ pub fn directory(tmp: &tempfile::TempDir) -> wumode_core::Result<std::path::Path
     let dir = std::env::temp_dir().join(format!("witchup-smoke-{id}"));
     if std::env::args_os().any(|a| a == "--desktop-proposal") {
         std::fs::create_dir(&dir)?;
-    } else if !std::env::args_os().any(|a| a == "--restore-test" || a == "--startup-timing")
-        || !dir.join("wumode.db").is_file()
+    } else if !dir.join("wumode.db").is_file()
+        || !(std::env::args_os().any(|a| a == "--restore-test" || a == "--startup-timing")
+            || std::env::args_os().skip(1).eq(["--backup-review-smoke"]))
     {
         return Err("missing smoke database".into());
     }
@@ -567,6 +568,8 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
             document.body.dataset.checkedHistory = 'yes';
             back.click();
           } else if (current && current === document.activeElement) document.querySelector('[data-monitor]')?.click();
+          else if (document.querySelector('[data-services]:not(:checked)'))
+            document.querySelector('[data-services]').click();
           else document.querySelector('[data-monitor-start]')?.click();
           })();
         "#);
@@ -588,7 +591,7 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     // Only the channel notification produces this message. A polling fallback
     // must not make the real WebView IPC check pass.
     if !until(|| {
-        let _ = restored.eval("if(document.querySelector('main [role=alert]')?.textContent.includes('本机监控已停止') && !document.querySelector('main table')) document.querySelector('[data-monitor-start]')?.click()");
+        let _ = restored.eval("if([...document.querySelectorAll('main .wu-feedback [role=status]')].some(el => el.textContent.includes('本机监控已停止')) && !document.querySelector('main table')) document.querySelector('[data-monitor-start]')?.click()");
         sampled()
     }) {
         return Ok(100);
@@ -605,8 +608,12 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     if !until(|| {
         let _ = restored.eval(r#"
           if (!document.querySelector('main[aria-labelledby=access-title]')) document.querySelector('[data-access]')?.click();
-          else if (document.querySelector('main[aria-labelledby=access-title]')?.textContent.includes('服务和监听端口'))
-            document.querySelector('[data-revoke-monitor]')?.click();
+          else {
+            const general = document.querySelector('.settings-tabs button:first-child');
+            if (general?.getAttribute('aria-pressed') === 'false') general.click();
+            else if (document.querySelector('[data-revoke-monitor]')?.closest('.wu-row')?.textContent.includes('服务和监听端口'))
+              document.querySelector('[data-revoke-monitor]').click();
+          }
         "#);
         state.monitor.lock().unwrap().active().is_none()
     }) {
@@ -655,7 +662,10 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     "#.replace("TEST_PORT", &sink.local_addr()?.port().to_string());
     if !until(|| {
         let _ = restored.eval(&profile);
-        let _ = restored.eval("if (!document.querySelector('main[aria-labelledby=access-title]')) document.querySelector('[data-monitor-start]')?.click();");
+        let _ = restored.eval(r#"if (!document.querySelector('main[aria-labelledby=access-title]')) {
+            if (document.querySelector('[data-services]:not(:checked)')) document.querySelector('[data-services]').click();
+            else document.querySelector('[data-monitor-start]')?.click();
+        }"#);
         sampled() && state.monitor.lock().unwrap().active() != Some(active)
     }) {
         return Ok(119);
@@ -663,7 +673,9 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     if !until(|| {
         let _ = restored.eval(
             r#"
-          if (document.querySelector('[data-return]')) {
+          if (document.querySelector('[data-model-files]')?.closest('details')?.open === false) {
+            document.querySelector('[data-model-files]').closest('details').open = true;
+          } else if (document.querySelector('[data-return]')) {
             if (document.querySelector('[data-model-filter]')?.getAttribute('aria-pressed') === 'true'
                 && document.querySelector('td[title$="fixture.gguf"]')) {
               document.querySelector('[data-folders][aria-pressed=false]')?.click();
@@ -834,11 +846,35 @@ fn removed_tools_only(w: &tauri::WebviewWindow) -> wumode_core::Result<bool> {
         if (!rail || gone.some(name => rail.querySelector('[' + name + ']')) ||
             Array.from(rail.querySelectorAll('details')).some(d => d.textContent?.includes('更多本机工具')) ||
             !kept.every(name => rail.querySelector(':scope > [' + name + ']'))) return;
-        location.hash = 'removed-tools';
+        if (document.querySelector('[data-staging], [data-stage-cache], [data-stage-checkout]')) return;
+        window.__TAURI_INTERNALS__.invoke('stage_copy').catch(error => {
+            if (/not found/i.test(String(error))) location.hash = 'removed-tools';
+        });
     })()"#)?;
     Ok(until(|| {
         w.url().is_ok_and(|s| s.fragment() == Some("removed-tools"))
     }))
+}
+
+// Only answer the owned, exact duplicate-check prompt in a disposable smoke window.
+fn duplicate_prompt(w: &tauri::WebviewWindow, phase: Option<&str>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    if matches!(phase, Some("deny" | "verify"))
+        && let Ok(owner) = w.hwnd()
+    {
+        unsafe {
+            let dialog = GetLastActivePopup(owner.0);
+            let mut title = [0u16; 64];
+            let n = GetWindowTextW(dialog, title.as_mut_ptr(), 64);
+            if n > 0
+                && GetWindow(dialog, GW_OWNER) == owner.0
+                && String::from_utf16_lossy(&title[..n as usize]) == "确认本次内容查重"
+            {
+                let answer = if phase == Some("deny") { IDNO } else { IDYES };
+                PostMessageW(dialog, WM_COMMAND, answer as usize, 0);
+            }
+        }
+    }
 }
 
 fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32> {
@@ -851,6 +887,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     let Some(w) = app.get_webview_window("main") else {
         return Ok(73);
     };
+    if std::env::args_os().skip(1).eq(["--backup-review-smoke"]) {
+        return Ok(if removed_tools_only(&w)? { 0 } else { 98 });
+    }
     if std::env::args_os().skip(1).eq(["--startup-timing"]) {
         // A visible, focusable control and a renderer round trip after snapshot().
         // Measuring process creation or an HWND alone would count a frozen window.
@@ -988,7 +1027,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         }else if(location.hash==='#close'&&!get('[data-start-check]')){
           location.hash='selected';row().click()
         }else if(location.hash==='#selected'&&get('dialog[open] [data-locate]')&&
-          get('dialog[open] select[aria-label="分析模型"]')?.options.length===2&&!get('[data-duplicates]')){
+          document.querySelectorAll('dialog[open] select[aria-label="分析模型"] option:not(:disabled)').length===2&&!get('[data-duplicates]')){
           location.hash='detail';get('dialog[open] header button').click()
         }else if(location.hash==='#detail'&&!get('dialog[open]')){
           location.hash='up';get('[data-up]').click()
@@ -998,26 +1037,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         })()"#;
         if !until(|| {
             let _ = w.eval(script);
-            // Only answer this synthetic window's owned duplicate-check prompt.
-            use windows_sys::Win32::UI::WindowsAndMessaging::*;
             let url = w.url().ok();
             let phase = url.as_ref().and_then(|u| u.fragment());
-            if matches!(phase, Some("deny" | "verify"))
-                && let Ok(owner) = w.hwnd()
-            {
-                unsafe {
-                    let dialog = GetLastActivePopup(owner.0);
-                    let mut title = [0u16; 64];
-                    let n = GetWindowTextW(dialog, title.as_mut_ptr(), 64);
-                    if n > 0
-                        && GetWindow(dialog, GW_OWNER) == owner.0
-                        && String::from_utf16_lossy(&title[..n as usize]) == "确认本次内容查重"
-                    {
-                        let answer = if phase == Some("deny") { IDNO } else { IDYES };
-                        PostMessageW(dialog, WM_COMMAND, answer as usize, 0);
-                    }
-                }
-            }
+            duplicate_prompt(&w, phase);
             phase == Some("returned")
         }) {
             return Ok(151);
@@ -1292,20 +1314,33 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         return Ok(78);
     }
     if !until(|| {
-        let _=w.eval(r#"if(!location.hash && document.querySelectorAll('.space-files tbody tr').length===2){
-        document.querySelector('[data-duplicates]')?.click();location.hash='filter'
-        }else if(location.hash==='#filter'){
-        const groups=Array.from(document.querySelectorAll('.space-files tbody tr td:nth-child(2)'),cell=>cell.textContent.trim());
-        if(groups.length===2 && /^重复组 [1-9]\d*$/.test(groups[0]) && groups[0]===groups[1]){
-        document.querySelector('[data-folders]')?.click();location.hash='root'}
-        }else if(location.hash==='#root' && document.querySelector('[data-child]')?.textContent.includes('parent')){
-        document.querySelector('[data-child]').click();location.hash='parent'
-        }else if(location.hash==='#parent' && document.querySelector('[data-child]')?.textContent.includes('child')){
-        document.querySelector('[data-child]').click();location.hash='child'
-        }else if(location.hash==='#child' && !document.querySelector('[data-child]') && document.querySelector('.space tbody')?.innerText.includes('100.0%')){
-        location.hash='drilled'
-        }"#);
-        w.url().is_ok_and(|s| s.fragment() == Some("drilled"))
+        let _ = w.eval(r#"(() => {
+            const get = selector => document.querySelector(selector);
+            if (!location.hash && document.querySelectorAll('.space-files tbody tr').length === 2 && get('[data-check-files]')) {
+                get('[data-check-files]').click();
+                location.hash = 'filter';
+            } else if (location.hash === '#filter' && get('[data-start-check]')) {
+                location.hash = 'verify';
+                get('[data-start-check]').click();
+            } else if (location.hash === '#verify') {
+                const members = Array.from(document.querySelectorAll('.duplicates .member bdi'), el => el.textContent);
+                if (document.querySelectorAll('.duplicates .group').length !== 1 || members.length !== 2 ||
+                    !members.includes('visible') || !members.some(name => name.endsWith('file with spaces'))) return;
+                get('.duplicates .dismiss').click();
+                get('[data-folders]').click();
+                location.hash = 'root';
+            } else if (location.hash === '#root' && get('[data-child]')?.textContent.includes('parent')) {
+                get('[data-child]').click(); location.hash = 'parent';
+            } else if (location.hash === '#parent' && get('[data-child]')?.textContent.includes('child')) {
+                get('[data-child]').click(); location.hash = 'child';
+            } else if (location.hash === '#child' && !get('[data-child]') && get('.space tbody')?.innerText.includes('100.0%')) {
+                location.hash = 'drilled';
+            }
+        })()"#);
+        let url = w.url().ok();
+        let phase = url.as_ref().and_then(|u| u.fragment());
+        duplicate_prompt(&w, phase);
+        phase == Some("drilled")
     }) {
         return Ok(94);
     }
@@ -1414,12 +1449,12 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
                 get('[data-monitor-vault]').click();location.hash='vault';
             }else if(location.hash==='#vault' && get('[data-folders]')?.getAttribute('aria-pressed')==='true'){
                 get('[data-folders]').previousElementSibling.click();
-            }else if(location.hash==='#vault' && get('[data-duplicates]')?.checked){
+            }else if(location.hash==='#vault' && get('[data-check-files]') && get('.result-tabs button')?.getAttribute('aria-pressed') === 'true'){
                 get('[data-monitor]').click();location.hash='again';
             }else if(location.hash==='#again' && start && !limit){
                 start.click();location.hash='opted';
             }else if(location.hash==='#opted' && limit?.value==='10' && get('select[aria-label="监控指标"]')?.value==='memory'  && !get('[data-active-requests]')?.checked){
-                get('main header button').click();location.hash='stopping';
+                get('[data-monitor-stop]').click();location.hash='stopping';
             }else if(location.hash==='#stopping' && start && !limit){
                 location.hash='clean-monitor';
             }
@@ -1555,9 +1590,10 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     }) {
         return Ok(117);
     }
-    w.eval("document.querySelector('[data-editor]')?.click()")?;
+    // The editor shortcut was retired. Check the real navigation here and
+    // the empty editor controls in the component test that mounts it directly.
     if !until(|| {
-        let _=w.eval("if(document.querySelector('[data-inspect]')&&document.querySelector('[data-journals]')&&!document.querySelector('[data-apply]')&&!document.querySelector('main textarea'))location.hash='editor-empty'");
+        let _ = w.eval("if(document.querySelector('aside [data-files]') && document.querySelector('[data-patrol-title]') && !document.querySelector('[data-editor], [data-inspect], [data-journals], [data-apply], main textarea'))location.hash='editor-empty'");
         w.url().is_ok_and(|s| s.fragment() == Some("editor-empty"))
     }) {
         return Ok(122);

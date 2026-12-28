@@ -207,7 +207,13 @@ impl Ledger {
         )?)
     }
     pub(crate) fn existing(&self, k: &Intent) -> Result<Option<String>> {
-        let row=self.0.query_row("SELECT phase,execution=?3 AND snapshot=?4 AND workspace=?5 AND digest=?6 AND lease=?7 AND expires=?8 FROM turns WHERE device=?1 AND request=?2",params![k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?;
+        let row = self.0.prepare_cached(
+            "SELECT phase, execution=?3 AND snapshot=?4 AND workspace=?5 AND digest=?6 AND lease=?7 AND expires=?8
+             FROM turns WHERE device=?1 AND request=?2",
+        )?.query_row(
+            params![k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+        ).optional()?;
         match row {
             Some((s, true)) => Ok(Some(s)),
             Some(_) => Err("conflicting request".into()),
@@ -226,7 +232,7 @@ impl Ledger {
         Ok(self.0.unchecked_transaction()?)
     }
     pub(crate) fn timeline(&self, execution: [u8; 16]) -> Result<Vec<(String, i64, bool)>> {
-        let mut stmt = self.0.prepare(
+        let mut stmt = self.0.prepare_cached(
             "SELECT kind,at,ack FROM turn_events WHERE execution=? ORDER BY seq LIMIT 32",
         )?;
         let events: Vec<(String, i64, bool)> = stmt
@@ -314,10 +320,9 @@ impl Ledger {
         Ok(Some(target))
     }
     pub(crate) fn desktop_frame(&self, execution: [u8; 16]) -> Result<Vec<u8>> {
-        Ok(self.0.query_row(
+        Ok(self.0.prepare_cached(
             "SELECT frame FROM desktop_requests WHERE execution=? AND length(frame) BETWEEN 1 AND 4096",
-            [execution], |row| row.get(0),
-        )?)
+        )?.query_row([execution], |row| row.get(0))?)
     }
     pub(crate) fn admit_bound(
         &mut self,
@@ -453,7 +458,7 @@ impl Ledger {
             Merged.step(),
             Confirmed.step(),
         ];
-        let mut stmt = self.0.prepare(
+        let mut stmt = self.0.prepare_cached(
             "SELECT t.phase,e.kind,e.proof,t.pid,t.birth
              FROM turns t JOIN turn_events e USING(execution)
              WHERE t.device=? AND t.request=? AND t.execution=? AND t.snapshot=? AND t.lease=?

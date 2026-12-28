@@ -1,9 +1,9 @@
 //! Read-only Codex diagnostics. Never authorizes execution or replaces the
 //! original task-bound bridge. No profile discovery, sync or pairing on read.
-use super::{CLIENT_SHA256, Pins, Run, profile, valid};
+use super::{profile, valid};
+use crate::tools::onboarding::{self, Client, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +15,20 @@ pub struct Target {
     use_device_flag: bool,
     operation: String,
     ticket_id: Option<String>,
+}
+
+impl From<&Project> for Target {
+    fn from(p: &Project) -> Self {
+        Self {
+            workspace_id: p.workspace_id.clone(),
+            device_id: p.device_id.clone(),
+            project_id: p.project_id.clone(),
+            use_device_flag: p.use_device_flag,
+            agent: "codex".into(),
+            operation: "board.overview".into(),
+            ticket_id: None,
+        }
+    }
 }
 
 impl Target {
@@ -36,6 +50,19 @@ impl Target {
         reply["device_id"] == self.device_id
             && reply["context"]["project_id"] == self.project_id
             && reply["context"]["workspace_id"] == self.workspace_id
+    }
+
+    pub(in crate::tools) fn status_matches(&self, thread: &str, status: &Value) -> bool {
+        self.matches(status)
+            && status["agent"] == self.agent
+            && status["native_id"] == thread
+            && status["session_id"].as_str().is_some_and(valid)
+    }
+
+    pub(in crate::tools) fn caps_match(&self, caps: &Value, session: &Value) -> bool {
+        self.matches(caps)
+            && caps["session_id"] == *session
+            && caps["context"]["actor_id"].as_str().is_some_and(valid)
     }
 }
 
@@ -89,6 +116,17 @@ pub struct Report {
     connection: Connection,
     // This is historical information only when the connection is not online.
     last_verified: Option<Snapshot>,
+}
+
+impl Report {
+    pub fn ready_workspace(&self) -> bool {
+        self.connection == Connection::Online
+            && self.last_verified.is_some_and(|s| {
+                s.access == Access::Workspace
+                    && s.access_pending == Some(false)
+                    && s.action == Action::Available
+            })
+    }
 }
 
 #[derive(Default)]
@@ -160,6 +198,22 @@ impl Monitor {
 
 type Check<T> = std::result::Result<T, Connection>;
 impl Probe {
+    pub(crate) fn can_sync(status: &Value) -> bool {
+        Self::snapshot(status, Action::Available)
+            .is_ok_and(|s| s.access == Access::Workspace && s.access_pending == Some(true))
+    }
+
+    // Both the label and the display state come from this same live route.
+    // verified() checks the actor, session, scope and board.overview first.
+    pub fn select(&self, project: &mut Project) -> onboarding::Result<Report> {
+        if self.target != Target::from(&*project) {
+            return Err("changed");
+        }
+        let (name, status) = project.verified(&self.thread, false)?;
+        project.name = Some(name);
+        Ok(self.report(Self::snapshot(&status, Action::Available)))
+    }
+
     pub fn run(&self) -> Report {
         self.report(self.live())
     }
@@ -178,50 +232,26 @@ impl Probe {
     }
 
     fn live_at(&self, home: &std::path::Path) -> Check<Snapshot> {
-        let image = crate::names::cli_image(home);
-        let mut pins = Pins::default();
-        pins.file(&image, CLIENT_SHA256)
-            .map_err(|_| Connection::ClientUnavailable)?;
         let cwd = tempfile::tempdir().map_err(|_| Connection::Unavailable)?;
-        pins.dir(cwd.path()).map_err(|_| Connection::Unavailable)?;
-        let mut env =
-            super::super::process::environment(home).map_err(|_| Connection::Unavailable)?;
-        env.insert("CODEX_THREAD_ID".into(), self.thread.clone());
+        let client = Client::new(home, &self.thread, cwd.path()).map_err(|error| match error {
+            "client" => Connection::ClientUnavailable,
+            _ => Connection::Unavailable,
+        })?;
         self.inspect(|op, input| {
             let mut args = Vec::new();
             if self.target.use_device_flag {
                 args.extend(["--device", self.target.device_id.as_str()]);
             }
             args.extend(["--project", self.target.project_id.as_str(), op]);
-            let out = Run {
-                single_process: false,
-                image: &image,
-                cwd: cwd.path(),
-                env: env.clone(),
-                args: &args,
-                input,
-                timeout: Duration::from_secs(30),
-            }
-            .execute(|_| Ok(()), || true)
-            .map_err(|_| Connection::Unavailable)?;
+            let out = client
+                .run(&args, input, 30)
+                .map_err(|_| Connection::Unavailable)?;
             decode(out.code, out.diagnostics, &out.stdout)
         })
     }
 
-    fn inspect(&self, run: impl Fn(&str, &[u8]) -> Check<Value>) -> Check<Snapshot> {
-        // Capabilities provides typed errors even when a failed status emits
-        // only diagnostics. Never interpret human-readable stderr as revocation.
-        let caps = run("capabilities", b"{}")?;
-        let status = run("status", b"{}")?;
+    fn snapshot(status: &Value, action: Action) -> Check<Snapshot> {
         let c = &status["context"];
-        if !self.target.matches(&status)
-            || status["agent"] != self.target.agent
-            || status["native_id"] != self.thread
-            || !status["session_id"].as_str().is_some_and(valid)
-        {
-            return Err(Connection::Mismatch);
-        }
-        let session = &status["session_id"];
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let expires_at = match c["expires_at"].as_str() {
             Some("9999-12-31T00:00:00Z") => None,
@@ -245,25 +275,39 @@ impl Probe {
             },
             _ => Access::Unknown,
         };
-        let mut state = Snapshot {
+        let active = matches!(access, Access::Workspace | Access::Legacy);
+        Ok(Snapshot {
             access,
             checked_at: now,
             expires_at,
-            access_pending: None,
-            action: Action::Unknown,
-        };
-        if !matches!(access, Access::Workspace | Access::Legacy) {
+            access_pending: if active {
+                c["access_pending"].as_bool()
+            } else {
+                None
+            },
+            action: if active { action } else { Action::Unknown },
+        })
+    }
+
+    fn inspect(&self, run: impl Fn(&str, &[u8]) -> Check<Value>) -> Check<Snapshot> {
+        // Capabilities provides typed errors even when a failed status emits
+        // only diagnostics. Never interpret human-readable stderr as revocation.
+        let caps = run("capabilities", b"{}")?;
+        let status = run("status", b"{}")?;
+        let c = &status["context"];
+        if !self.target.status_matches(&self.thread, &status) {
+            return Err(Connection::Mismatch);
+        }
+        let session = &status["session_id"];
+        let mut state = Self::snapshot(&status, Action::Unknown)?;
+        if !matches!(state.access, Access::Workspace | Access::Legacy) {
             return Ok(state);
         }
-        state.access_pending = c["access_pending"].as_bool();
         if caps["status"] == "unsupported" {
             state.action = Action::Unsupported;
             return Ok(state);
         }
-        if !self.target.matches(&caps)
-            || caps["session_id"] != *session
-            || !caps["context"]["actor_id"].as_str().is_some_and(valid)
-        {
+        if !self.target.caps_match(&caps, session) {
             return Err(Connection::Mismatch);
         }
         if caps["context"]["protocol_version"] != 1 || c["capabilities_version"] != 1 {
@@ -381,6 +425,35 @@ mod tests {
             change(op, &mut v);
             Ok(v)
         })
+    }
+
+    #[test]
+    fn project_selection_cannot_reuse_another_route_or_revive_an_expired_status() {
+        let mut project = Project {
+            workspace_id: W.into(),
+            device_id: D.into(),
+            project_id: P.into(),
+            origin: "https://example.invalid".into(),
+            use_device_flag: true,
+            business_access: false,
+            access_pending: false,
+            name: None,
+        };
+        let mut monitor = Monitor::default();
+        let probe = monitor.begin(Target::from(&project)).unwrap();
+        project.use_device_flag = false;
+        assert_eq!(probe.select(&mut project).unwrap_err(), "changed");
+        let mut status = json!({"authorization":"authorized","context":{"business_access":false}});
+        assert_eq!(
+            Probe::snapshot(&status, Action::Available).unwrap_err(),
+            Connection::Unavailable
+        );
+        status["context"]["expires_at"] = "2001-01-01T00:00:00Z".into();
+        let snapshot = Probe::snapshot(&status, Action::Available).unwrap();
+        assert_eq!(snapshot.access, Access::Expired);
+        assert_eq!(snapshot.action, Action::Unknown);
+        monitor.invalidate();
+        assert!(monitor.finish(probe.report(Ok(snapshot))).is_none());
     }
 
     #[test]

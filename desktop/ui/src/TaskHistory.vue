@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { ref, shallowRef, computed, onMounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -10,7 +10,7 @@ import CheckoutRemoval from "./CheckoutRemoval.vue";
 import ExecutionContext from "./ExecutionContext.vue";
 import DelegationReview from "./DelegationReview.vue";
 import type { Review } from "./delegationReview";
-import { taskSnapshot } from "./taskSnapshot";
+import { taskSnapshot, useTaskClock } from "./taskSnapshot";
 import { restoreFocus } from "./focus";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -91,7 +91,7 @@ const phases: Record<string, string> = {
   complete: "本机完成",
   unknown: "状态待核实",
 };
-const tasks = ref<Task[]>([]),
+const tasks = shallowRef<Task[]>([]),
   query = ref(""),
   tool = ref(""),
   filter = ref(""),
@@ -182,6 +182,7 @@ watch(
 onMounted(refresh);
 onMounted(() => void dev.refresh());
 const view = ref(0);
+const historyHidden = () => view.value !== 2;
 watch(view, (next) => {
   if (next === 3) void refresh();
 });
@@ -212,16 +213,10 @@ watch(
       view.value = 0;
   },
 );
-const clock = ref(Date.now());
-let timer = 0;
-onMounted(() => {
-  let ticks = 0;
-  timer = window.setInterval(() => {
-    clock.value = Date.now();
-    if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
-  }, 1000);
+let ticks = 0;
+const clock = useTaskClock(1000, undefined, () => {
+  if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
-onUnmounted(() => clearInterval(timer));
 const current = computed(() => {
   const cards = taskSnapshot(inventory, Math.max(Date.now(), clock.value));
   if (!cards) return null;
@@ -364,10 +359,11 @@ function locate(id: string) {
         >
           {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
-        <DevelopmentRun v-for="r in matches" :key="r.request" :run="r" />
+        <DevelopmentRun v-for="r in matches" :key="r.request" v-memo="[r]" :run="r" />
         <article
           v-for="t in filtered.slice(page * 10, page * 10 + 10)"
           :key="t.cursor.join('-')"
+          v-memo="[t, language()]"
         >
           <div>
             <b
@@ -413,6 +409,7 @@ function locate(id: string) {
             <ExecutionContext :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
             <CheckoutRemoval
               v-if="t.checkout === 'released'"
+              :hidden="historyHidden"
               :cursor="t.cursor"
             />
           </div>

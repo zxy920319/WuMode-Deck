@@ -295,6 +295,38 @@ it("opens only the indexed history row, preserves search and restores focus afte
     scroll.mockRestore();
   }
 });
+it("stops hidden display clocks and resumes one poll after an older read finishes", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  let release!: (v: unknown) => void;
+  mock.mockImplementation(async op => op === "snapshot" ? init : []);
+  mock.mockImplementationOnce(() => new Promise(resolve => (release = resolve)));
+  const view = mount(App);
+  const reads = () => mock.mock.calls.filter(([op]) => op === "snapshot").length;
+  try {
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(reads()).toBe(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1);
+    release({ ...init, sequence: 10 });
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(reads()).toBe(5);
+    expect(useInventory().state.sequence).toBe(init.sequence);
+    await view.get("[data-tasks]").trigger("click");
+    await vi.advanceTimersByTimeAsync(1);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    view.unmount();
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
 it.each(["review", "proposed"])(
   "requires a fresh visible snapshot for private %s text",
   async (phase) => {
@@ -710,6 +742,32 @@ it("rechecks only the original binding after reconnect and ignores delayed disco
   window.dispatchEvent(new Event("online"));
   expect(invalidations).toBe(2);
 });
+it("defers one read of the original binding until a hidden reconnect becomes visible", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  mock.mockImplementation(async (cmd) => {
+    if (cmd === "snapshot") return { ...init, sequence: 4, startup_check: "matched" };
+    if (cmd === "invalidate_binding") return 3;
+    return [];
+  });
+  const v = mount(App);
+  try {
+    await flushPromises();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+    await flushPromises();
+    const reads = () => mock.mock.calls.filter(([cmd]) => cmd === "recheck_binding");
+    expect(reads()).toHaveLength(0);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(reads()).toEqual([["recheck_binding"]]);
+  } finally {
+    v.unmount();
+    hidden.mockRestore();
+  }
+});
 it("filters model candidates before pagination and labels filename precision", async () => {
   const store = useInventory();
   store.modelsOnly = true;
@@ -844,6 +902,24 @@ it.each(["recent_tasks", "development_history"])("does not claim history is empt
   v.unmount();
 });
 
+it("retains unchanged development rows but applies reordering and removed fields", async () => {
+  const dev = useDevelopment();
+  const a = { request: "one", ticket: "t1", phase: "running", turn: 1, changes: "old" };
+  const b = { request: "two", ticket: "t2", phase: "done", turn: 2 };
+  const rows = [a, b];
+  mock.mockResolvedValueOnce(rows).mockResolvedValueOnce(structuredClone(rows))
+    .mockResolvedValueOnce([b, a]).mockResolvedValueOnce([b, { ...b, request: "one", ticket: "t1" }]);
+  await dev.refresh();
+  const first = dev.rows;
+  await dev.refresh();
+  expect(dev.rows).toBe(first);
+  await dev.refresh();
+  expect(dev.rows[0].request).toBe("two");
+  expect(dev.active).toHaveLength(1);
+  await dev.refresh(true);
+  expect(dev.active).toHaveLength(0);
+  expect(dev.rows[1]).not.toHaveProperty("changes");
+});
 it("filters receipts locally and decrypts only an explicitly opened result", async () => {
   const task = {
     tool: "dsh",
@@ -890,6 +966,16 @@ it("filters receipts locally and decrypts only an explicitly opened result", asy
   await view.get('[aria-label="工具"]').setValue("dsh");
   await view.get('[aria-label="搜索开发和受托任务"]').setValue("ABC");
   expect(view.findAll("article")).toHaveLength(1);
+  expect(view.get("ol").text()).toContain("正常退出 · 已送达");
+  try {
+    setLanguage("en-US");
+    await flushPromises();
+    expect(view.get("ol").text()).toContain("Exited normally");
+  } finally {
+    setLanguage("zh-CN");
+    localStorage.removeItem("wumode.deck.language");
+  }
+  await flushPromises();
   expect(view.get("ol").text()).toContain("正常退出 · 已送达");
   mock.mockResolvedValueOnce({ ...task, answer: "<img>\nlocal" });
   const openAnswer = view.get("[data-open-answer]");
@@ -1869,7 +1955,9 @@ it.each(["cancel", "confirmed", "unknown"])(
           : "未确认断开",
     );
     expect(v.find("[data-dispatch]").exists()).toBe(mode === "cancel");
-    expect(v.find("[data-restore-binding]").exists()).toBe(mode === "unknown");
+    const verify = v.find("[data-restore-binding]");
+    expect(verify.exists()).toBe(mode !== "confirmed");
+    if (verify.exists()) expect(verify.text()).toBe(mode === "unknown" ? "核对已有配对" : "核对配对指纹");
     v.unmount();
   },
 );

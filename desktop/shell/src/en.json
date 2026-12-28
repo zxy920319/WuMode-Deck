@@ -1,4 +1,10 @@
 {
+  "预览通过 · {name}": "Preview verified · {name}",
+  "无需更改 · {name}": "No changes needed · {name}",
+  "未配置 · {name}": "Not configured · {name}",
+  "授权已失效或被拒绝 · {name}": "Authorization expired or denied · {name}",
+  "属于其他连接 · {name}": "Bound to a different connection · {name}",
+  "未通过核对 · {name}": "Could not verify · {name}",
   "仅重试保险库同步？": "Retry Vault sync only?",
   "保存当前 Hub 身份以备离线换址？": "Remember the current Hub identity for offline moves?",
   "仅重试 Memory 同步？": "Retry Memory sync only?",

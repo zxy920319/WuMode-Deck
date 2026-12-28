@@ -4,7 +4,7 @@ use wumode_core::tools::bridge::workspace::{Report, Target};
 use wumode_core::{skill_roots, tools::onboarding};
 
 fn available(window: &tauri::WebviewWindow) -> bool {
-    window.label() == "main" && window.is_visible().unwrap_or(false) && product_enabled()
+    require_main(window).is_ok() && product_enabled()
 }
 
 #[tauri::command]
@@ -13,28 +13,18 @@ pub async fn workspace_access(
     window: tauri::WebviewWindow,
     target: Target,
 ) -> Result<Report, &'static str> {
-    if !available(&window) {
-        return Err("unavailable");
-    }
     let d = state.inner().clone();
-    let probe = {
-        let mut job = d.job.lock().map_err(|_| "unavailable")?;
-        if job.quitting || job.paused {
-            return Err("unavailable");
-        }
-        job.workspace_access.begin(target).ok_or("invalid_target")?
-    };
+    let probe = active_job(&d, &window)?
+        .workspace_access
+        .begin(target)
+        .ok_or("invalid_target")?;
     let result = tauri::async_runtime::spawn_blocking(move || probe.run())
         .await
         .map_err(|_| "unavailable")?;
-    if !available(&window) {
-        return Err("unavailable");
-    }
-    let mut job = d.job.lock().map_err(|_| "unavailable")?;
-    if job.quitting || job.paused {
-        return Err("unavailable");
-    }
-    job.workspace_access.finish(result).ok_or("stale_target")
+    active_job(&d, &window)?
+        .workspace_access
+        .finish(result)
+        .ok_or("stale_target")
 }
 
 use onboarding::{Binding, Project};
@@ -110,6 +100,7 @@ pub struct View {
     projects: Vec<Project>,
     selected: Option<Project>,
     folder: Option<Folder>,
+    access: Option<Report>,
 }
 
 impl Catalog {
@@ -123,13 +114,14 @@ impl Catalog {
         }
         self.projects.get(index).cloned().ok_or("changed")
     }
-    fn publish(&mut self) -> View {
+    fn publish(&mut self, access: Option<Report>) -> View {
         self.revision += 1;
         View {
             revision: self.revision,
             projects: self.projects.clone(),
             selected: self.selected.clone(),
             folder: self.folder.clone(),
+            access,
         }
     }
 }
@@ -144,6 +136,8 @@ pub enum Request {
     Sync {
         revision: u64,
         index: usize,
+        #[serde(default)]
+        select: bool,
     },
     Folder,
     Bind {
@@ -154,6 +148,13 @@ pub enum Request {
 }
 
 fn ready(d: &Desktop, w: &tauri::WebviewWindow) -> onboarding::Result<()> {
+    active_job(d, w).map(drop)
+}
+
+fn active_job<'a>(
+    d: &'a Desktop,
+    w: &tauri::WebviewWindow,
+) -> onboarding::Result<std::sync::MutexGuard<'a, Job>> {
     if !available(w) {
         return Err("unavailable");
     }
@@ -161,7 +162,7 @@ fn ready(d: &Desktop, w: &tauri::WebviewWindow) -> onboarding::Result<()> {
     if j.paused || j.quitting {
         Err("unavailable")
     } else {
-        Ok(())
+        Ok(j)
     }
 }
 
@@ -192,6 +193,20 @@ fn execute(
             .project_catalog
             .get(revision, index)
     };
+    let verify = |row: &mut Project| -> onboarding::Result<Report> {
+        let probe = active_job(&d, &window)?
+            .workspace_access
+            .begin(Target::from(&*row))
+            .ok_or("changed")?;
+        probe.select(row)
+    };
+    let remember = |view: View, explicit: bool| {
+        if let (Some(p), Some(access)) = (&view.selected, &view.access) {
+            let chosen = explicit && access.ready_workspace();
+            let _ = onboarding::relocation::observed(&d.dir, p, chosen);
+        }
+        Ok(view)
+    };
     match request {
         Request::List | Request::Sync { .. } => {
             let (previous, cached, folder) = {
@@ -202,9 +217,17 @@ fn execute(
                     j.project_catalog.folder.clone(),
                 )
             };
-            let syncing = if let Request::Sync { revision, index } = request {
+            let syncing = if let Request::Sync {
+                revision,
+                index,
+                select,
+            } = request
+            {
                 let source = get(revision, index)?;
-                if !previous.as_ref().is_some_and(|p| source.same(p)) {
+                if !source.access_pending
+                    || !source.business_access
+                    || (!select && !previous.as_ref().is_some_and(|p| source.same(p)))
+                {
                     return Err("changed");
                 }
                 source.verify(&thread, true)?;
@@ -232,38 +255,37 @@ fn execute(
                 }
                 Err(e) => return Err(e),
             };
-            if let Some(source) = syncing.as_ref() {
-                let verified = projects.iter().find(|p| source.same(p)).ok_or("changed")?;
-                if verified.access_pending || !verified.business_access {
+            let resume = syncing.is_none() && previous.is_none() && projects.len() > 1;
+            let mut selected = match syncing.as_ref().or(previous.as_ref()) {
+                Some(old) => projects.iter().position(|p| old.same(p)),
+                None if resume => onboarding::relocation::preferred(&d.dir, &projects),
+                None => (projects.len() == 1).then_some(0),
+            };
+            if syncing.is_some() {
+                let p = &projects[selected.ok_or("changed")?];
+                if p.access_pending || !p.business_access {
                     return Err("pending");
                 }
             }
-
-            let mut selected = previous.clone();
-            if let Some(row) = projects
-                .iter_mut()
-                .find(|p| previous.as_ref().is_some_and(|old| old.same(p)))
-            {
-                row.name = Some(row.verify(&thread, false)?);
-                let _ = onboarding::relocation::observed(&d.dir, row);
-                selected = Some(row.clone());
-            } else if previous.is_none() && projects.len() == 1 {
-                let p = &mut projects[0];
-                p.name = Some(p.verify(&thread, false)?);
-                let _ = onboarding::relocation::observed(&d.dir, p);
-                selected = Some(p.clone())
-            }
-            // Labels are only hints. Recheck the selected route before use.
-            for p in projects.iter_mut().filter(|p| p.name.is_none()) {
+            // Look up optional labels first. The selected route gets its own
+            // fresh overview and access check immediately before publication.
+            let mut missing = Vec::new();
+            for (index, p) in projects.iter_mut().enumerate() {
+                if Some(index) == selected {
+                    continue;
+                }
                 p.name = cached
                     .iter()
                     .find(|old| old.same(p))
                     .and_then(|old| old.name.clone());
+                if p.name.is_none() {
+                    missing.push(p);
+                }
             }
-            for chunk in projects.chunks_mut(4) {
+            for chunk in missing.chunks_mut(4) {
                 ready(&d, &window)?;
                 std::thread::scope(|scope| {
-                    for p in chunk.iter_mut().filter(|p| p.name.is_none()) {
+                    for p in chunk {
                         scope.spawn(|| {
                             p.name = p.label(&thread).ok();
                         });
@@ -280,24 +302,38 @@ fn execute(
                 folder.binding = onboarding::binding(&thread, path).ok()?;
                 Some(folder)
             });
-            ready(&d, &window)?;
-            let mut j = d.job.lock().map_err(|_| "unavailable")?;
+            let report = match selected.map(|i| verify(&mut projects[i])).transpose() {
+                Ok(Some(r)) if r.ready_workspace() => Some(r),
+                _ if resume => {
+                    // A stale preference must not block choosing a different project.
+                    selected = None;
+                    None
+                }
+                Ok(_) if syncing.is_some() => return Err("changed"),
+                other => other?,
+            };
+            let mut j = active_job(&d, &window)?;
+            let access = report
+                .map(|r| j.workspace_access.finish(r).ok_or("changed"))
+                .transpose()?;
             j.project_catalog.folder = folder;
+            j.project_catalog.selected = selected.map(|i| projects[i].clone()).or(previous);
             j.project_catalog.projects = projects;
-            j.project_catalog.selected = selected;
-            Ok(j.project_catalog.publish())
+            let view = j.project_catalog.publish(access);
+            drop(j);
+            remember(view, syncing.is_some())
         }
         Request::Select { revision, index } => {
             let mut p = get(revision, index)?;
-            p.name = Some(p.verify(&thread, false)?);
-            ready(&d, &window)?;
-            let _ = onboarding::relocation::observed(&d.dir, &p);
-            let mut j = d.job.lock().map_err(|_| "unavailable")?;
+            let report = verify(&mut p)?;
+            let mut j = active_job(&d, &window)?;
             j.project_catalog.get(revision, index)?;
-            j.workspace_access.invalidate();
+            let access = j.workspace_access.finish(report).ok_or("changed")?;
             j.project_catalog.projects[index] = p.clone();
             j.project_catalog.selected = Some(p);
-            Ok(j.project_catalog.publish())
+            let view = j.project_catalog.publish(Some(access));
+            drop(j);
+            remember(view, true)
         }
         Request::Folder => {
             let path = rfd::FileDialog::new()
@@ -318,14 +354,13 @@ fn execute(
                 })
                 .ok_or("directory")?;
             let binding = onboarding::binding(&thread, &path)?;
-            ready(&d, &window)?;
-            let mut j = d.job.lock().map_err(|_| "unavailable")?;
+            let mut j = active_job(&d, &window)?;
             j.project_catalog.folder = Some(Folder {
                 scope,
                 path: label.to_owned(),
                 binding,
             });
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(None))
         }
         Request::Bind {
             revision,
@@ -373,7 +408,7 @@ fn execute(
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.workspace_access.invalidate();
             j.project_catalog.folder = Some(Folder { binding, ..folder });
-            Ok(j.project_catalog.publish())
+            Ok(j.project_catalog.publish(None))
         }
     }
 }
@@ -410,9 +445,8 @@ pub async fn hub_relocation(
         };
         let _lock = d.candidates.try_lock().map_err(|_| "busy")?;
         let can_change = || {
-            ready(&d, &window).is_ok()
-                && PAIRING.load(Ordering::SeqCst) == 0
-                && d.job.lock().is_ok_and(|j| !j.pending_work())
+            PAIRING.load(Ordering::SeqCst) == 0
+                && active_job(&d, &window).is_ok_and(|j| !j.pending_work())
         };
         if !can_change() {
             return Err("busy");
@@ -455,12 +489,12 @@ mod tests {
             access_pending: false,
             name: None,
         });
-        let rev = c.publish().revision;
+        let rev = c.publish(None).revision;
         assert!(c.known_hub("https://hub.example"));
         assert!(!c.known_hub("https://other.example"));
         assert!(c.get(rev, 0).is_ok());
         assert_eq!(c.get(rev, 1), Err("changed"));
-        c.publish();
+        c.publish(None);
         assert_eq!(c.get(rev, 0), Err("changed"));
     }
     #[test]

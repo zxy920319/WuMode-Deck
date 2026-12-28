@@ -2,6 +2,7 @@
 import { tr, displayMessage } from "./messages";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import type { Report } from "./useWorkspaceAccess";
 import { FolderKanban } from "@lucide/vue";
 import {
   problems,
@@ -18,7 +19,7 @@ const props = withDefaults(
   }>(),
   { autoload: true },
 );
-const emit = defineEmits<{ selected: [HubSelection | null]; refresh: [] }>();
+const emit = defineEmits<{ selected: [HubSelection | null, Report?]; refresh: [] }>();
 const view = ref<Catalog>({
   revision: 0,
   projects: [],
@@ -83,6 +84,7 @@ let generation = 0;
 async function request(
   kind: "list" | "select" | "folder" | "sync" | "bind",
   unlink = false,
+  switching = false,
 ) {
   if (busy.value || !props.enabled) return false;
   const seq = ++generation;
@@ -92,19 +94,20 @@ async function request(
       : {
           kind,
           revision: view.value.revision,
-          index: kind === "sync" ? current.value : index.value,
+          index: kind === "sync" && !switching ? current.value : index.value,
+          ...(switching ? { select: true } : {}),
           ...(kind === "bind" ? { unlink } : {}),
         };
   busy.value = true;
   message.value = "";
   failed.value = false;
   try {
-    const result = await invoke<Catalog>("hub_projects", { request: args });
+    const { access, ...result } = await invoke<Catalog & { access?: Report }>("hub_projects", { request: args });
     if (seq !== generation) return false;
     view.value = result;
     if (kind === "list" || kind === "sync") index.value = current.value;
     if (kind === "sync")
-      message.value = "同步完成。请选择要使用的项目，原目录绑定未变。";
+      message.value = "同步完成，已使用此项目。原目录绑定未变。";
     if (kind === "bind")
       message.value = unlink
         ? "已解除本机目录绑定，Hub 授权保留。"
@@ -117,7 +120,7 @@ async function request(
       message.value = "已切换工作目标，目录绑定未变。";
     retry.value =
       kind !== "sync" && kind !== "select" && retry.value && pending.value;
-    emit("selected", selection(result));
+    emit("selected", selection(result), access);
     return true;
   } catch (error) {
     if (seq !== generation || error === "cancelled") return false;
@@ -125,8 +128,8 @@ async function request(
     failed.value = true;
     message.value = problems[code] || problems.unavailable;
     if (kind === "sync") {
-      retry.value = true;
-      message.value = "同步未完成。" + message.value;
+      retry.value = !switching;
+      message.value = tr("同步未完成核对，请先刷新项目列表。{0}", displayMessage(message.value));
     }
     if (kind === "list" || kind === "sync" || kind === "select")
       emit("refresh");
@@ -160,13 +163,20 @@ function open() {
   show(true);
 }
 async function apply(unlink = false) {
-  if (!chosen.value || (binding.value && !folder.value)) return;
-  if (await request(binding.value ? "bind" : "select", unlink))
-    dialog.value?.close();
+  const project = chosen.value;
+  if (!project || (binding.value && !folder.value)) return;
+  const sync = !binding.value && project.business_access && project.access_pending;
+  if (sync && (document.hidden || !dialog.value?.open)) return;
+  if (!(await request(binding.value ? "bind" : sync ? "sync" : "select", unlink, sync))) return;
+  dialog.value?.close();
 }
 function returned() {
-  if (props.autoload && props.enabled && !dialog.value?.open && !busy.value)
+  if (!document.hidden && props.autoload && props.enabled && !dialog.value?.open && !busy.value)
     void refresh();
+}
+function visibilityChanged() {
+  if (document.hidden || dialog.value?.open) emit("refresh");
+  else returned();
 }
 watch(
   () => props.enabled,
@@ -180,20 +190,24 @@ watch(
   },
 );
 onMounted(() => {
+  document.addEventListener("visibilitychange", visibilityChanged);
   window.addEventListener("focus", returned);
   window.addEventListener("online", returned);
   returned();
 });
 onBeforeUnmount(() => {
   generation++;
+  document.removeEventListener("visibilitychange", visibilityChanged);
   window.removeEventListener("focus", returned);
   window.removeEventListener("online", returned);
 });
 async function refreshPaired(origin: string, device: string) {
-  return (
-    (await refresh()) &&
-    rows.value.some((p) => p.origin === origin && p.device_id === device)
-  );
+  if (!(await refresh())) return;
+  const matches = rows.value.filter(p => p.origin === origin && p.device_id === device);
+  if (matches.length === 1 && sameRoute(matches[0], view.value.selected) &&
+      !matches[0].access_pending && matches[0].business_access && props.currentAccess === "ready")
+    return "ready";
+  if (matches.length) return "choose";
 }
 defineExpose({
   open,
@@ -307,7 +321,8 @@ defineExpose({
           :disabled="busy || !chosen || (binding && !folder)"
           @click="apply(false)"
         >
-          {{ binding ? (bound ? tr('确认改绑') : tr('绑定此目录')) : tr('使用此项目') }}
+          {{ binding ? (bound ? tr('确认改绑') : tr('绑定此目录')) :
+             chosen?.business_access && chosen.access_pending ? tr('同步并使用此项目') : tr('使用此项目') }}
         </button>
       </div>
     </dialog>

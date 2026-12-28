@@ -121,6 +121,9 @@ impl Request {
         serde_json::from_slice(bytes).map_err(|_| "invalid request".into())
     }
     pub(crate) fn intent(&self) -> Result<Intent> {
+        self.intent_frame().map(|(intent, _)| intent)
+    }
+    pub(crate) fn intent_frame(&self) -> Result<(Intent, Vec<u8>)> {
         let target = self.grant.offer.target;
         if self.request == [0; 16]
             || self.approval == [0; 16]
@@ -143,16 +146,18 @@ impl Request {
         {
             return Err("proposal not authorized".into());
         }
-        Ok(Intent {
+        let frame = serde_json::to_vec(self)?;
+        let intent = Intent {
             device: target.device,
             request: self.request,
             execution: target.execution,
             snapshot: target.snapshot,
             workspace: self.worktree,
-            digest: Sha256::digest(serde_json::to_vec(self)?).into(),
+            digest: Sha256::digest(&frame).into(),
             lease: self.grant.epoch,
             expires: self.grant.expires,
-        })
+        };
+        Ok((intent, frame))
     }
 }
 fn now() -> i64 {

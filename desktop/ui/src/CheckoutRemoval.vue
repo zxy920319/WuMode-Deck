@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
 import Feedback from "./Feedback.vue";
-import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-const props = defineProps<{ cursor: number[] }>();
+const props = defineProps<{ cursor: number[]; hidden?: () => boolean }>();
+const hidden = () => props.hidden?.();
 type View = {
   key: string;
   ticket: string;
@@ -41,8 +42,9 @@ async function run(action = "read", background = false) {
   } finally {
     if (n === version && active) {
       busy.value = checking.value = false;
-      timer = setTimeout(() => void run("read", true), 15000);
-      if (!background && action !== "read") {
+      if (!hidden() && !document.hidden)
+        timer = setTimeout(() => void run("read", true), 15000);
+      if (!hidden() && !background && action !== "read") {
         await nextTick();
         if (n === version && !document.hidden && !document.querySelector("dialog[open]") &&
             (document.activeElement === document.body || actions.value?.contains(document.activeElement)))
@@ -51,8 +53,17 @@ async function run(action = "read", background = false) {
     }
   }
 }
-onMounted(() => void run());
+function visibilityChanged() {
+  clearTimeout(timer);
+  if (!hidden() && !document.hidden && !busy.value) void run();
+}
+watch(hidden, visibilityChanged);
+onMounted(() => {
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+});
 onUnmounted(() => {
+  document.removeEventListener("visibilitychange", visibilityChanged);
   active = false;
   version++;
   clearTimeout(timer);

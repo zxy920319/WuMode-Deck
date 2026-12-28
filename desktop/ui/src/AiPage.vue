@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
-import { ref, onMounted, computed, nextTick } from "vue";
+import { ref, onMounted, computed, nextTick, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, Monitor, ListChecks, Layers, X } from "@lucide/vue";
 import { Bot } from "@lucide/vue";
@@ -40,144 +40,75 @@ const followers = computed(() => {
   const names = rows.filter(r => !saved.value[r.id]?.preference && !saved.value[r.id]?.invalid).map(r => displayMessage(r.label));
   return names.length ? tr('跟随默认的用途：{0}', names.join(language() === 'en-US' ? ', ' : '、')) : tr('各用途已单独配置');
 });
-const codex = {
-  protocol: "codex",
-  endpoint: "codex://local",
-  model: "Codex (OpenAI)",
-  credential: "anonymous",
-  timeout_seconds: 90,
-};
-const codexReady = ref<boolean>(),
-  checking = ref(false);
-const dsh = {
-  protocol: "dsh",
-  endpoint: "dsh://local",
-  model: "DeepSeek Harness (DeepSeek)",
-  credential: "anonymous",
-  timeout_seconds: 90,
-};
-const dshReady = ref<boolean>(),
-  dshChecking = ref(false);
-const agy = {
-  protocol: "agy",
-  endpoint: "agy://local",
-  model: "Antigravity (Google)",
-  credential: "anonymous",
-  timeout_seconds: 90,
-};
-const agyReady = ref<boolean>(),
-  agyChecking = ref(false);
-const grok = {
-  protocol: "grok",
-  endpoint: "grok://local",
-  model: "Grok (xAI)",
-  credential: "anonymous",
-  timeout_seconds: 90,
-};
-const grokReady = ref<boolean>(),
-  grokChecking = ref(false);
-const codebuddy = {
-  protocol: "codebuddy",
-  endpoint: "codebuddy://local",
-  model: "CodeBuddy (Tencent)",
-  credential: "anonymous",
-  timeout_seconds: 90,
-};
-const codebuddyReady = ref<boolean>(),
-  codebuddyChecking = ref(false);
-const chosen = computed(() =>
-  uses.filter((k) => saved.value[k]?.preference?.protocol === "codex"),
-);
-const included = computed(() => codexReady.value || chosen.value.length > 0);
-const chosenDsh = computed(() =>
-  uses.filter((k) => saved.value[k]?.preference?.protocol === "dsh"),
-);
-const dshIncluded = computed(
-  () => dshReady.value || chosenDsh.value.length > 0,
-);
-const chosenAgy = computed(() =>
-  uses.filter((k) => saved.value[k]?.preference?.protocol === "agy"),
-);
-const agyIncluded = computed(
-  () => agyReady.value || chosenAgy.value.length > 0,
-);
-const chosenGrok = computed(() =>
-  uses.filter((k) => saved.value[k]?.preference?.protocol === "grok"),
-);
-const grokIncluded = computed(
-  () => grokReady.value || chosenGrok.value.length > 0,
-);
-const chosenCodebuddy = computed(() =>
-  uses.filter((k) => saved.value[k]?.preference?.protocol === "codebuddy"),
-);
-const codebuddyIncluded = computed(
-  () => codebuddyReady.value || chosenCodebuddy.value.length > 0,
-);
-async function checkCodex() {
-  if (checking.value) return;
-  checking.value = true;
+const tools = [
+  {
+    protocol: "codex", name: "Codex", service: "OpenAI",
+    unavailable: "请检查受支持的 Codex 版本，并在本机登录。",
+    notice: " 使用 Codex 时，所选用途的内容会通过本机命令行发送给 OpenAI，可能消耗账号额度。跟随默认的用途也会一起切换。 ",
+  },
+  {
+    protocol: "dsh", name: "DeepSeek Harness", service: "DeepSeek",
+    unavailable: "请检查受支持的 DeepSeek Harness 版本。",
+    notice: " 使用本机登录账号调用 deepseek-flash，内容会发送给 DeepSeek，可能消耗额度。登录失效时需重新登录，不会自动切换 API Key。 ",
+  },
+  {
+    protocol: "agy", name: "Antigravity", service: "Google",
+    unavailable: "请检查受支持的 Antigravity 版本。",
+    notice: " 使用本机登录账号和 Antigravity 命令行默认模型，内容会发送给 Google，可能消耗额度。 ",
+  },
+  {
+    protocol: "grok", name: "Grok", service: "xAI",
+    unavailable: "请检查受支持的 Grok 版本。",
+    notice: " 使用 Grok 时，所选用途的内容会通过本机命令行发送给 xAI，可能消耗账号额度。跟随默认的用途也会一起切换。 ",
+  },
+  {
+    protocol: "codebuddy", name: "CodeBuddy", service: "腾讯",
+    unavailable: "请检查 CodeBuddy 命令行是否安装并登录。",
+    notice: " 使用 CodeBuddy 时，所选用途的内容会通过本机命令行发送给 腾讯，可能消耗账号额度。跟随默认的用途也会一起切换。 ",
+  },
+].map(tool => {
+  const { protocol, name, service } = tool;
+  const provider = protocol === "codebuddy" ? "Tencent" : service;
+  return reactive({
+    ...tool,
+    model: {
+      protocol,
+      endpoint: protocol + "://local",
+      model: name + " (" + provider + ")",
+      credential: "anonymous",
+      timeout_seconds: 90,
+    },
+    ready: undefined as boolean | undefined,
+    checking: false,
+    chosen: computed(() => uses.filter(k => saved.value[k]?.preference?.protocol === protocol)),
+  });
+});
+type LocalTool = typeof tools[number];
+const native = new Map(tools.map(tool => [tool.protocol, tool]));
+async function checkTool(tool: LocalTool) {
+  if (tool.checking) return;
+  tool.checking = true;
   try {
-    codexReady.value = (await invoke("codex_available")) === true;
+    tool.ready = await invoke(tool.protocol + "_available") === true;
   } catch {
-    codexReady.value = false;
+    tool.ready = false;
   } finally {
-    checking.value = false;
+    tool.checking = false;
   }
 }
-async function checkDsh() {
-  if (dshChecking.value) return;
-  dshChecking.value = true;
-  try {
-    dshReady.value = (await invoke("dsh_available")) === true;
-  } catch {
-    dshReady.value = false;
-  } finally {
-    dshChecking.value = false;
-  }
+function toggleUse(event: Event, tool: LocalTool, purpose: Use) {
+  const input = event.target as HTMLInputElement;
+  input.checked = !input.checked;
+  const clear = purpose !== "default" && tool.chosen.includes(purpose);
+  void choose(purpose, clear ? "-1" : tool.protocol);
 }
-async function checkAgy() {
-  if (agyChecking.value) return;
-  agyChecking.value = true;
-  try {
-    agyReady.value = (await invoke("agy_available")) === true;
-  } catch {
-    agyReady.value = false;
-  } finally {
-    agyChecking.value = false;
-  }
+function purposeList(tool: LocalTool) {
+  if (tool.chosen.length) return tool.chosen.map(k => tr(useNames[k])).join("、");
+  return tool.protocol === "dsh" ? tr("分析与审核") : tr("开发、分析与审核");
 }
-async function checkGrok() {
-  if (grokChecking.value) return;
-  grokChecking.value = true;
-  try {
-    grokReady.value = (await invoke("grok_available")) === true;
-  } catch {
-    grokReady.value = false;
-  } finally {
-    grokChecking.value = false;
-  }
-}
-async function checkCodebuddy() {
-  if (codebuddyChecking.value) return;
-  codebuddyChecking.value = true;
-  try {
-    codebuddyReady.value = (await invoke("codebuddy_available")) === true;
-  } catch {
-    codebuddyReady.value = false;
-  } finally {
-    codebuddyChecking.value = false;
-  }
-}
-const native = new Map([
-  ["codex", { model: codex, ready: codexReady, service: "OpenAI" }],
-  ["dsh", { model: dsh, ready: dshReady, service: "DeepSeek" }],
-  ["agy", { model: agy, ready: agyReady, service: "Google" }],
-  ["grok", { model: grok, ready: grokReady, service: "xAI" }],
-  ["codebuddy", { model: codebuddy, ready: codebuddyReady, service: "腾讯" }],
-]);
 function selectable(m: Model) {
   const cli = native.get(m.protocol);
-  return m.credential === "anonymous" && (!cli || cli.ready.value === true);
+  return m.credential === "anonymous" && (!cli || cli.ready === true);
 }
 function describe(m: Model) {
   const cli = native.get(m.protocol);
@@ -203,7 +134,7 @@ const connection = computed(() => {
   const profile = saved.value.default;
   if (!profile?.preference) return "";
   const cli = native.get(profile.preference.protocol);
-  if (cli?.ready.value === false) return "命令行不可用，请检查安装和登录";
+  if (cli?.ready === false) return "命令行不可用，请检查安装和登录";
   const recent = rows.filter(r => effective(r.id) === profile && callHistory(r.id))
     .map(r => saved.value[r.id]!.last_call!).sort((a,b) => b.recorded_at - a.recorded_at)[0];
   return recent ? callResults[recent.outcome] || callResults.unconfirmed : "连接未验证";
@@ -228,7 +159,7 @@ function callHistory(p: Use) {
     !profile?.preference ||
     call.protocol !== profile.preference.protocol ||
     call.revision !== profile.revision ||
-    !native.get(call.protocol)?.ready.value
+    !native.get(call.protocol)?.ready
   )
     return "";
   const time = new Date(call.recorded_at * 1000).toLocaleString(language());
@@ -246,8 +177,8 @@ function purposeInfo(p: Use) {
   if (!model) return "尚未选择模型";
   const cli = native.get(model.protocol);
   if (cli) {
-    if (cli.ready.value === undefined) return "正在检查本机命令行…";
-    if (!cli.ready.value)
+    if (cli.ready === undefined) return "正在检查本机命令行…";
+    if (!cli.ready)
       return "命令行检查未通过，请检查安装和登录。不会自动切换模型。";
     const consent =
       p === "ticket_review" ? "在 Hub 确认后发送" : "核对摘要后发送";
@@ -273,11 +204,7 @@ const models = computed(() => {
   for (const m of [
     ...uses.map((p) => saved.value[p]?.preference),
     ...library.value,
-    ...(included.value ? [codex] : []),
-    ...(dshIncluded.value ? [dsh] : []),
-    ...(agyIncluded.value ? [agy] : []),
-    ...(grokIncluded.value ? [grok] : []),
-    ...(codebuddyIncluded.value ? [codebuddy] : []),
+    ...tools.filter(t => t.ready || t.chosen.length).map(t => t.model),
   ]) {
     if (m && !list.some((item) => same(m, item))) list.push(m);
   }
@@ -382,14 +309,11 @@ async function read() {
     if (id === generation) message.value = "无法读取 AI 设置，请重新检查。";
   }
 }
-onMounted(() => {
+function refreshTools() {
   void read();
-  void checkCodex();
-  void checkDsh();
-  void checkAgy();
-  void checkGrok();
-  void checkCodebuddy();
-});
+  for (const tool of tools) void checkTool(tool);
+}
+onMounted(refreshTools);
 function name(p: Use) {
   const s = saved.value[p];
   return s?.invalid
@@ -567,159 +491,31 @@ async function choose(p: Use, source: string) {
       class="wu-link"
       @click="
         message = '';
-        read();
-        checkCodex();
-        checkDsh();
-        checkAgy();
-        checkGrok();
-        checkCodebuddy();
+        refreshTools();
       "
     >{{ tr(' 重新检查 ') }}</button>
   </h2>
   <div class="wu-panel">
-    <div class="wu-row">
+    <div v-for="tool in tools" :key="tool.protocol" class="wu-row">
       <Terminal />
       <div class="wu-grow">
-        <b>Codex</b>
-        <p>
-          {{ displayMessage(describe(codex)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ chosen.length ? chosen
-                  .map(
-                    (k) =>
-                      ({
-                        default: tr('默认 AI'),
-                        explain: tr('本机分析'),
-                        ticket_review: tr('工单审核'),
-                      })[k],
-                  )
-                  .join("、") : tr('开发、分析与审核') }}
-        </p>
+        <b>{{ tool.name }}</b>
+        <p>{{ displayMessage(describe(tool.model)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ purposeList(tool) }}</p>
       </div>
-      <span :class="codexReady ? 'wu-ok' : 'wu-muted'">{{ checking ? tr('检查中') : codexReady ? tr('可用') : tr('需检查安装或登录') }}</span>
-      <label v-if="codexReady" class="wu-default"
-        ><input
+      <span :class="tool.ready ? 'wu-ok' : 'wu-muted'">{{
+        tool.checking ? tr('检查中') : tool.protocol === 'codex'
+          ? tool.ready ? tr('可用') : tr('需检查安装或登录')
+          : tool.ready ? tr('已安装') : tr('需检查安装')
+      }}</span>
+      <label v-if="tool.ready" class="wu-default">
+        <input
           type="checkbox"
-          :aria-label="tr('将本机 Codex 设为默认 AI')"
-          :checked="chosen.includes('default')"
-          :disabled="busy || !saved.default || changes.default === 'unknown' || chosen.includes('default')"
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose('default', 'codex')"
-        />{{ tr('设为默认') }}</label
-      >
-      <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
-    </div>
-    <div class="wu-row">
-      <Terminal />
-      <div class="wu-grow">
-        <b>DeepSeek Harness</b>
-        <p>
-          {{ displayMessage(describe(dsh)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ chosenDsh.length ? chosenDsh
-                  .map(
-                    (k) =>
-                      ({
-                        default: tr('默认 AI'),
-                        explain: tr('本机分析'),
-                        ticket_review: tr('工单审核'),
-                      })[k],
-                  )
-                  .join("、") : tr('分析与审核') }}
-        </p>
-      </div>
-      <span :class="dshReady ? 'wu-ok' : 'wu-muted'">{{ dshChecking ? tr('检查中') : dshReady ? tr('已安装') : tr('需检查安装') }}</span>
-      <label v-if="dshReady" class="wu-default"
-        ><input
-          type="checkbox"
-          :aria-label="tr('将本机 DeepSeek Harness 设为默认 AI')"
-          :checked="chosenDsh.includes('default')"
-          :disabled="busy || !saved.default || changes.default === 'unknown' || chosenDsh.includes('default')"
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose('default', 'dsh')"
-        />{{ tr('设为默认') }}</label
-      >
-      <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
-    </div>
-    <div class="wu-row">
-      <Terminal />
-      <div class="wu-grow">
-        <b>Antigravity</b>
-        <p>
-          {{ displayMessage(describe(agy)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ chosenAgy.length ? chosenAgy
-                  .map(
-                    (k) =>
-                      ({
-                        default: tr('默认 AI'),
-                        explain: tr('本机分析'),
-                        ticket_review: tr('工单审核'),
-                      })[k],
-                  )
-                  .join("、") : tr('开发、分析与审核') }}
-        </p>
-      </div>
-      <span :class="agyReady ? 'wu-ok' : 'wu-muted'">{{ agyChecking ? tr('检查中') : agyReady ? tr('已安装') : tr('需检查安装') }}</span>
-      <label v-if="agyReady" class="wu-default"
-        ><input
-          type="checkbox"
-          :aria-label="tr('将本机 Antigravity 设为默认 AI')"
-          :checked="chosenAgy.includes('default')"
-          :disabled="busy || !saved.default || changes.default === 'unknown' || chosenAgy.includes('default')"
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose('default', 'agy')"
-        />{{ tr('设为默认') }}</label
-      >
-      <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
-    </div>
-    <div class="wu-row">
-      <Terminal />
-      <div class="wu-grow">
-        <b>Grok</b>
-        <p>
-          {{ displayMessage(describe(grok)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ chosenGrok.length ? chosenGrok
-                  .map(
-                    (k) =>
-                      ({
-                        default: tr('默认 AI'),
-                        explain: tr('本机分析'),
-                        ticket_review: tr('工单审核'),
-                      })[k],
-                  )
-                  .join("、") : tr('开发、分析与审核') }}
-        </p>
-      </div>
-      <span :class="grokReady ? 'wu-ok' : 'wu-muted'">{{ grokChecking ? tr('检查中') : grokReady ? tr('已安装') : tr('需检查安装') }}</span>
-      <label v-if="grokReady" class="wu-default"
-        ><input
-          type="checkbox"
-          :aria-label="tr('将本机 Grok 设为默认 AI')"
-          :checked="chosenGrok.includes('default')"
-          :disabled="busy || !saved.default || changes.default === 'unknown' || chosenGrok.includes('default')"
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose('default', 'grok')"
-        />{{ tr('设为默认') }}</label
-      >
-      <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
-    </div>
-    <div class="wu-row">
-      <Terminal />
-      <div class="wu-grow">
-        <b>CodeBuddy</b>
-        <p>
-          {{ displayMessage(describe(codebuddy)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ chosenCodebuddy.length ? chosenCodebuddy
-                  .map(
-                    (k) =>
-                      ({
-                        default: tr('默认 AI'),
-                        explain: tr('本机分析'),
-                        ticket_review: tr('工单审核'),
-                      })[k],
-                  )
-                  .join("、") : tr('开发、分析与审核') }}
-        </p>
-      </div>
-      <span :class="codebuddyReady ? 'wu-ok' : 'wu-muted'">{{ codebuddyChecking ? tr('检查中') : codebuddyReady ? tr('已安装') : tr('需检查安装') }}</span>
-      <label v-if="codebuddyReady" class="wu-default"
-        ><input
-          type="checkbox"
-          :aria-label="tr('将本机 CodeBuddy 设为默认 AI')"
-          :checked="chosenCodebuddy.includes('default')"
-          :disabled="busy || !saved.default || changes.default === 'unknown' || chosenCodebuddy.includes('default')"
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose('default', 'codebuddy')"
-        />{{ tr('设为默认') }}</label
-      >
+          :aria-label="tr('将本机 ' + tool.name + ' 设为默认 AI')"
+          :checked="tool.chosen.includes('default')"
+          :disabled="busy || !saved.default || changes.default === 'unknown' || tool.chosen.includes('default')"
+          @change="toggleUse($event, tool, 'default')"
+        />{{ tr('设为默认') }}
+      </label>
       <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
     </div>
     <div
@@ -795,190 +591,38 @@ async function choose(p: Use, source: string) {
       </div></template
     >
     <template v-if="mode === 'tool'">
-      <div class="wu-row">
-        <Terminal />
-        <div class="wu-grow">
-          <b>{{ tr('本机 Codex') }}</b>
-          <p>
-            {{ checking ? tr('正在检查…') : codexReady ? tr('已核验安装和登录状态') : tr('请检查受支持的 Codex 版本，并在本机登录。') }}
-          </p>
+      <template v-for="tool in tools" :key="tool.protocol">
+        <div class="wu-row">
+          <Terminal />
+          <div class="wu-grow">
+            <b>{{ tr('本机 ' + tool.name) }}</b>
+            <p>{{
+              tool.checking ? tr('正在检查…') : !tool.ready ? tr(tool.unavailable)
+                : tool.protocol === 'codex' ? tr('已核验安装和登录状态') : tr('已核验安装 · 首次调用时验证账号')
+            }}</p>
+          </div>
+          <button class="outline" @click="checkTool(tool)" :disabled="tool.checking">{{ tr(' 重新检查 ') }}</button>
         </div>
-        <button class="outline" @click="checkCodex" :disabled="checking">{{ tr(' 重新检查 ') }}</button>
-      </div>
-      <p>{{ tr(' 使用 Codex 时，所选用途的内容会通过本机命令行发送给 OpenAI，可能消耗账号额度。跟随默认的用途也会一起切换。 ') }}</p>
-      <label class="wu-row" v-for="k in uses" :key="k">
-        <input
-          type="checkbox"
-          :aria-label="'Codex · ' + {
-              default: tr('默认 AI'),
-              explain: tr('本机分析'),
-              ticket_review: tr('工单审核'),
-            }[k]"
-          :checked="chosen.includes(k)"
-          :disabled="
-            busy ||
-            !saved[k] || changes[k] === 'unknown' ||
-            (!codexReady && !chosen.includes(k)) ||
-            (k === 'default' && chosen.includes(k))
-          "
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose(k, chosen.includes(k) ? '-1' : 'codex')"
-        />
-        <span class="wu-grow">{{
-          {
+        <p>{{ tr(tool.notice) }}</p>
+        <label class="wu-row" v-for="k in uses" :key="k">
+          <input
+            type="checkbox"
+            :aria-label="tool.name + ' · ' + tr(useNames[k])"
+            :checked="tool.chosen.includes(k)"
+            :disabled="
+              busy || !saved[k] || changes[k] === 'unknown' ||
+              (!tool.ready && !tool.chosen.includes(k)) ||
+              (k === 'default' && tool.chosen.includes(k))
+            "
+            @change="toggleUse($event, tool, k)"
+          />
+          <span class="wu-grow">{{ {
             default: tr('设为默认 AI'),
             explain: tr('单独用于本机分析'),
             ticket_review: tr('单独用于工单审核'),
-          }[k]
-        }}</span><small>{{ name(k) }}</small>
-      </label>
-      <div class="wu-row">
-        <Terminal />
-        <div class="wu-grow">
-          <b>{{ tr('本机 DeepSeek Harness') }}</b>
-          <p>
-            {{ dshChecking ? tr('正在检查…') : dshReady ? tr('已核验安装 · 首次调用时验证账号') : tr('请检查受支持的 DeepSeek Harness 版本。') }}
-          </p>
-        </div>
-        <button class="outline" @click="checkDsh" :disabled="dshChecking">{{ tr(' 重新检查 ') }}</button>
-      </div>
-      <p>{{ tr(' 使用本机登录账号调用 deepseek-flash，内容会发送给 DeepSeek，可能消耗额度。登录失效时需重新登录，不会自动切换 API Key。 ') }}</p>
-      <label class="wu-row" v-for="k in uses" :key="'dsh-' + k">
-        <input
-          type="checkbox"
-          :aria-label="'DeepSeek Harness · ' + {
-              default: tr('默认 AI'),
-              explain: tr('本机分析'),
-              ticket_review: tr('工单审核'),
-            }[k]"
-          :checked="chosenDsh.includes(k)"
-          :disabled="
-            busy ||
-            !saved[k] || changes[k] === 'unknown' ||
-            (!dshReady && !chosenDsh.includes(k)) ||
-            (k === 'default' && chosenDsh.includes(k))
-          "
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose(k, chosenDsh.includes(k) ? '-1' : 'dsh')"
-        />
-        <span class="wu-grow">{{
-          {
-            default: tr('设为默认 AI'),
-            explain: tr('单独用于本机分析'),
-            ticket_review: tr('单独用于工单审核'),
-          }[k]
-        }}</span><small>{{ name(k) }}</small>
-      </label>
-      <div class="wu-row">
-        <Terminal />
-        <div class="wu-grow">
-          <b>{{ tr('本机 Antigravity') }}</b>
-          <p>
-            {{ agyChecking ? tr('正在检查…') : agyReady ? tr('已核验安装 · 首次调用时验证账号') : tr('请检查受支持的 Antigravity 版本。') }}
-          </p>
-        </div>
-        <button class="outline" @click="checkAgy" :disabled="agyChecking">{{ tr(' 重新检查 ') }}</button>
-      </div>
-      <p>{{ tr(' 使用本机登录账号和 Antigravity 命令行默认模型，内容会发送给 Google，可能消耗额度。 ') }}</p>
-      <label class="wu-row" v-for="k in uses" :key="'agy-' + k">
-        <input
-          type="checkbox"
-          :aria-label="'Antigravity · ' + {
-              default: tr('默认 AI'),
-              explain: tr('本机分析'),
-              ticket_review: tr('工单审核'),
-            }[k]"
-          :checked="chosenAgy.includes(k)"
-          :disabled="
-            busy ||
-            !saved[k] || changes[k] === 'unknown' ||
-            (!agyReady && !chosenAgy.includes(k)) ||
-            (k === 'default' && chosenAgy.includes(k))
-          "
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose(k, chosenAgy.includes(k) ? '-1' : 'agy')"
-        />
-        <span class="wu-grow">{{
-          {
-            default: tr('设为默认 AI'),
-            explain: tr('单独用于本机分析'),
-            ticket_review: tr('单独用于工单审核'),
-          }[k]
-        }}</span><small>{{ name(k) }}</small>
-      </label>
-      <div class="wu-row">
-        <Terminal />
-        <div class="wu-grow">
-          <b>{{ tr('本机 Grok') }}</b>
-          <p>
-            {{ grokChecking ? tr('正在检查…') : grokReady ? tr('已核验安装 · 首次调用时验证账号') : tr('请检查受支持的 Grok 版本。') }}
-          </p>
-        </div>
-        <button class="outline" @click="checkGrok" :disabled="grokChecking">{{ tr(' 重新检查 ') }}</button>
-      </div>
-      <p>{{ tr(' 使用 Grok 时，所选用途的内容会通过本机命令行发送给 xAI，可能消耗账号额度。跟随默认的用途也会一起切换。 ') }}</p>
-      <label class="wu-row" v-for="k in uses" :key="'grok-' + k">
-        <input
-          type="checkbox"
-          :aria-label="'Grok · ' + {
-              default: tr('默认 AI'),
-              explain: tr('本机分析'),
-              ticket_review: tr('工单审核'),
-            }[k]"
-          :checked="chosenGrok.includes(k)"
-          :disabled="
-            busy ||
-            !saved[k] || changes[k] === 'unknown' ||
-            (!grokReady && !chosenGrok.includes(k)) ||
-            (k === 'default' && chosenGrok.includes(k))
-          "
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose(k, chosenGrok.includes(k) ? '-1' : 'grok')"
-        />
-        <span class="wu-grow">{{
-          {
-            default: tr('设为默认 AI'),
-            explain: tr('单独用于本机分析'),
-            ticket_review: tr('单独用于工单审核'),
-          }[k]
-        }}</span><small>{{ name(k) }}</small>
-      </label>
-      <div class="wu-row">
-        <Terminal />
-        <div class="wu-grow">
-          <b>{{ tr('本机 CodeBuddy') }}</b>
-          <p>
-            {{ codebuddyChecking ? tr('正在检查…') : codebuddyReady ? tr('已核验安装 · 首次调用时验证账号') : tr('请检查 CodeBuddy 命令行是否安装并登录。') }}
-          </p>
-        </div>
-        <button
-          class="outline"
-          @click="checkCodebuddy"
-          :disabled="codebuddyChecking"
-        >{{ tr(' 重新检查 ') }}</button>
-      </div>
-      <p>{{ tr(' 使用 CodeBuddy 时，所选用途的内容会通过本机命令行发送给 腾讯，可能消耗账号额度。跟随默认的用途也会一起切换。 ') }}</p>
-      <label class="wu-row" v-for="k in uses" :key="'codebuddy-' + k">
-        <input
-          type="checkbox"
-          :aria-label="'CodeBuddy · ' + {
-              default: tr('默认 AI'),
-              explain: tr('本机分析'),
-              ticket_review: tr('工单审核'),
-            }[k]"
-          :checked="chosenCodebuddy.includes(k)"
-          :disabled="
-            busy ||
-            !saved[k] || changes[k] === 'unknown' ||
-            (!codebuddyReady && !chosenCodebuddy.includes(k)) ||
-            (k === 'default' && chosenCodebuddy.includes(k))
-          "
-          @change="($event.target as HTMLInputElement).checked = !($event.target as HTMLInputElement).checked; choose(k, chosenCodebuddy.includes(k) ? '-1' : 'codebuddy')"
-        />
-        <span class="wu-grow">{{
-          {
-            default: tr('设为默认 AI'),
-            explain: tr('单独用于本机分析'),
-            ticket_review: tr('单独用于工单审核'),
-          }[k]
-        }}</span><small>{{ name(k) }}</small>
-      </label>
+          }[k] }}</span><small>{{ name(k) }}</small>
+        </label>
+      </template>
       <p v-if="message" role="status">{{ displayMessage(message) }}</p>
       <Feedback v-if="toolUse && changes[toolUse]" v-bind="feedback(toolUse)" class="tool-feedback" reveal>
         <button v-if="changes[toolUse] === 'unknown'" :disabled="busy" @click="checkUse(toolUse)">{{ tr('重新读取') }}</button>

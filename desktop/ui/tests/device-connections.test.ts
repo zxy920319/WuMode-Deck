@@ -85,6 +85,47 @@ it("reads local settings when the status arrives after mount, and only sends the
   );
   v.unmount();
 });
+it("revalidates after sleep without opening local settings or repeating pairing", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const catalog = { ...view, access: report() };
+  const v = open(() => report(), "verified", catalog);
+  try {
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("已授权");
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("待核实");
+    catalog.access = report("revoked");
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("已撤销");
+    const calls = invoke.mock.calls.map(([op]) => op);
+    expect(calls.filter(op => op === "hub_projects")).toHaveLength(2);
+    expect(calls).not.toContain("pair_hub");
+    expect(calls).not.toContain("model_settings_read");
+  } finally {
+    hidden.mockRestore();
+    v.unmount();
+  }
+});
+it("uses the current selection report once, then revalidates on reconnect", async () => {
+  const catalog = { ...view, access: report() };
+  const v = open(() => report("revoked"), "verified", catalog);
+  await flushPromises();
+  expect(v.get(".access-state").text()).toBe("已授权");
+  expect(invoke.mock.calls.map(([op]) => op)).not.toContain("workspace_access");
+  await v.setProps({ offline: true });
+  expect(v.get(".access-state").text()).toBe("待核实");
+  // A later catalog without a verified row must use the original live probe.
+  Reflect.deleteProperty(catalog, "access");
+  await v.setProps({ offline: false });
+  await flushPromises();
+  expect(v.get(".access-state").text()).toBe("已撤销");
+  expect(invoke.mock.calls.filter(([op]) => op === "workspace_access")).toHaveLength(1);
+  v.unmount();
+});
 it("never keeps an online grant after disconnect, then reflects revocation without clearing the folder or local permissions", async () => {
   let current = report();
   const v = open(() => current);
@@ -167,6 +208,21 @@ it("removes a stale sync action on revocation, then rechecks when connectivity r
   v.unmount();
 });
 
+it.each(["workspace", "expired", "revoked", "legacy"])("finishes pairing only for one verified ready target (%s)", async access => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  const v = open(() => report());
+  await flushPromises();
+  invoke.mockClear();
+  invoke.mockImplementation(async op => op === "pair_hub" ? project.device_id : { ...view, access: report(access) });
+  await v.get(".workspace-rows .wu-link").trigger("click");
+  const dialog = v.get<HTMLDialogElement>(".connect-guide");
+  await dialog.get("input").setValue(project.origin);
+  await dialog.get("form").trigger("submit");
+  await flushPromises();
+  expect(dialog.element.open).toBe(access !== "workspace");
+  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["pair_hub", "hub_projects"]);
+  v.unmount();
+});
 it("pairs from an HTTPS origin, then requires the new device in the refreshed list", async () => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;

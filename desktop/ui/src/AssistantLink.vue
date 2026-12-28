@@ -2,11 +2,11 @@
 import { tr, displayMessage, language } from "./messages";
 import { receiverMessage, receptionReady } from "./receiver";
 import { invoke } from "@tauri-apps/api/core";
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { Monitor, Boxes, ShieldCheck, Cloud, Layers } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
 import ProjectBrowser from "./ProjectBrowser.vue";
-const props = defineProps<{ check?: string; paused?: boolean }>();
+const props = defineProps<{ check?: string; paused?: boolean; collapsed?: boolean }>();
 const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const developmentAgent = ref("codex");
 type Link = {
@@ -145,7 +145,7 @@ async function sync(action = "read") {
     if (action === "start") manual.value = true;
   } finally {
     busy.value = false;
-    if (live) timer = window.setTimeout(() => sync(), 4000);
+    if (live && !document.hidden) timer = window.setTimeout(() => sync(), 4000);
   }
 }
 const configuring = ref(false);
@@ -218,11 +218,18 @@ async function readModel() {
     configured.value = "无法读取本机配置";
   }
 }
+function visibilityChanged() {
+  clearTimeout(timer);
+  if (!document.hidden) void sync();
+}
 onMounted(() => {
-  void sync();
-  void readModel();
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+  if (props.collapsed) watch(() => props.collapsed, readModel, { once: true });
+  else void readModel();
 });
 onUnmounted(() => {
+  document.removeEventListener("visibilitychange", visibilityChanged);
   live = false;
   clearTimeout(timer);
 });

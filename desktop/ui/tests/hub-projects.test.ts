@@ -103,6 +103,7 @@ it("retains the original binding through a failed sync and rechecks before offer
   expect(v.text()).toContain("同步未完成");
   await click("重试同步");
   expect(v.text()).toContain("同步完成");
+  expect(v.text()).not.toContain("请选择要使用的项目");
   expect(invoke.mock.calls.slice(1)).toEqual(
     Array(2).fill([
       "hub_projects",
@@ -115,6 +116,35 @@ it("retains the original binding through a failed sync and rechecks before offer
   });
   await click("选择项目");
   expect(v.findAll("input")).toHaveLength(2);
+});
+it("only syncs the explicitly selected pending project and never repeats a lost write", async () => {
+  const next = { ...b, access_pending: true };
+  const pending = { ...list, projects: [a, next] };
+  invoke.mockResolvedValueOnce(pending)
+    .mockRejectedValueOnce("offline");
+  const { v, click } = await page();
+  await click("选择项目");
+  await v.findAll("input")[1].setValue();
+  await click("同步并使用此项目");
+  expect(invoke.mock.calls.map(([, arg]) => arg.request)).toEqual([
+    {kind:"list"}, {kind:"sync", index:1, revision:1, select:true},
+  ]);
+  expect(v.text()).toContain("同步未完成核对，请先刷新项目列表");
+  expect(v.emitted("selected")).toHaveLength(1);
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+it("publishes the new project only after the combined sync returns its live readback", async () => {
+  invoke.mockResolvedValueOnce({ ...list, projects: [a, { ...b, access_pending: true }] })
+    .mockResolvedValueOnce({ ...list, selected: b, revision: 2 });
+  const {v, click} = await page();
+  await click("选择项目");
+  await v.findAll("input")[1].setValue();
+  await click("同步并使用此项目");
+  expect(v.emitted("selected")!.at(-1)![0]).toMatchObject({name:b.name, directory:undefined});
+  expect(v.text()).toContain("同步完成");
+  expect(invoke.mock.calls.map(([, arg]) => arg.request.kind)).toEqual(["list","sync"]);
 });
 it("refreshes on return after normal pickup without initiating a second sync", async () => {
   invoke

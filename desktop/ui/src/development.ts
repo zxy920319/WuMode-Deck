@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -64,8 +64,15 @@ export function stage(r: Run) {
       return "执行状态待核对";
   }
 }
+// IPC returns complete, flat snapshots. Preserve the rendered rows when
+// neither their order nor any field changed, including removed fields.
+function sameRun(a: Run, b: Run) {
+  const keys = Object.keys(a) as (keyof Run)[];
+  return keys.length === Object.keys(b).length &&
+    keys.every(k => Object.hasOwn(b, k) && a[k] === b[k]);
+}
 export const useDevelopment = defineStore("development", () => {
-  const rows = ref<Run[]>([]),
+  const rows = shallowRef<Run[]>([]),
     error = ref(false),
     busy = ref(false);
   const active = computed(() => rows.value.filter(running));
@@ -79,7 +86,9 @@ export const useDevelopment = defineStore("development", () => {
     try {
       const result = await invoke<Run[]>("development_history", { sync });
       if (!Array.isArray(result)) throw Error();
-      rows.value = result;
+      const previous = rows.value;
+      if (previous.length !== result.length || result.some((r, i) => !sameRun(r, previous[i])))
+        rows.value = result;
       if (sync) error.value = false;
     } catch {
       error.value = true;

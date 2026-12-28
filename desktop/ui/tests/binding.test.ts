@@ -4,8 +4,23 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import BindingStatus from "../src/BindingStatus.vue";
+import Schedule from "../src/Schedule.vue";
 import { useInventory } from "../src/inventory";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+it.each(["disconnect_pending", "still_bound"] as const)("blocks dispatch and local re-pairing after %s", async state => {
+  setActivePinia(createPinia());
+  const store = useInventory();
+  const plan = { request:"old", ticket:"task", project:"one", execution:"exec",
+    origin:"https://example.invalid", tool:"demo", paired_locally:true };
+  store.state = { ...store.state, sequence:1, schedule:plan, binding_event:{state,at:1} };
+  const v = mount(Schedule);
+  expect(v.find("[data-dispatch]").exists()).toBe(false);
+  expect(v.find("[data-restore-binding]").exists()).toBe(false);
+  expect(v.find("[data-disconnect]").exists()).toBe(state === "still_bound");
+  expect(v.find("[data-probe]").exists()).toBe(true);
+  expect(v.text()).not.toContain("已确认撤销");
+  v.unmount();
+});
 it("shares confirmed, paused, unreachable and revoked evidence without inventing online state", async () => {
   setActivePinia(createPinia());
   const store = useInventory();

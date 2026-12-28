@@ -129,13 +129,17 @@ watch(delivery, () => {
   }
 });
 const treeResult = ref("");
-async function holdTree(restore: boolean) {
-  if (busy.value || inventory.busy) return;
+function beginReview() {
+  if (busy.value || inventory.busy || document.hidden) return false;
   busy.value = true;
   discard();
-  treeResult.value = "";
+  clearEstimate();
   delivery.value = "";
-  estimate.value = null;
+  return true;
+}
+async function holdTree(restore: boolean) {
+  if (!beginReview()) return;
+  treeResult.value = "";
   try {
     const result = await invoke<[number, number] | null>("completed_tree", {
       restore,
@@ -245,11 +249,7 @@ async function checkRemote() {
   }
 }
 async function checkoutStatus() {
-  if (busy.value || inventory.busy) return;
-  busy.value = true;
-  discard();
-  estimate.value = null;
-  delivery.value = "";
+  if (!beginReview()) return;
   localHead.value = "";
   remote.value = "";
   const labels: Record<string, string> = {
@@ -276,11 +276,7 @@ async function checkoutStatus() {
   }
 }
 async function checkDelivery() {
-  if (busy.value || inventory.busy) return;
-  busy.value = true;
-  discard();
-  estimate.value = null;
-  delivery.value = "";
+  if (!beginReview()) return;
   localHead.value = "";
   remote.value = "";
   try {
@@ -307,13 +303,9 @@ async function checkDelivery() {
   }
 }
 async function previewDependencies() {
-  if (busy.value || inventory.busy || document.hidden) return;
-  busy.value = true;
-  discard();
-  clearEstimate();
+  if (!beginReview()) return;
   const version = estimateVersion;
   dependencyMessage.value = "";
-  delivery.value = "";
   try {
     const report = await invoke<{
       included: boolean | null;
@@ -347,11 +339,7 @@ async function previewDependencies() {
   }
 }
 async function moveDependencies(restore: boolean, compress?: boolean) {
-  delivery.value = "";
-  if (busy.value || inventory.busy) return;
-  busy.value = true;
-  discard();
-  estimate.value = null;
+  if (!beginReview()) return;
   dependencyMessage.value = "";
   try {
     const size = await invoke<
@@ -386,26 +374,11 @@ function clearEstimate() {
   estimateVersion++;
   estimate.value = null;
 }
-function hideEstimate() {
-  if (document.hidden) {
-    clearEstimate();
-    dependencyMessage.value = "";
-  }
-}
-onMounted(() => document.addEventListener("visibilitychange", hideEstimate));
-onUnmounted(() => {
-  document.removeEventListener("visibilitychange", hideEstimate);
-  clearEstimate();
-});
 async function inspectTree() {
-  delivery.value = "";
-  if (busy.value) return;
-  busy.value = true;
-  estimate.value = null;
-  discard();
+  if (!beginReview()) return;
   message.value = "";
+  const version = estimateVersion;
   try {
-    const version = ++estimateVersion;
     const result = await invoke<Estimate | null>("completed_estimate");
     if (active && !document.hidden && version === estimateVersion)
       estimate.value = result;
@@ -523,22 +496,23 @@ watch(
   () => inventory.last?.id,
   () => discard(),
 );
-onUnmounted(() => {
-  active = false;
-  discard();
-});
 const locations = ref<Record<number, string>>({});
 let locationTimer = 0;
 function resetLocations() {
   clearTimeout(locationTimer);
   locations.value = {};
 }
-function hideLocations() {
-  if (document.hidden) resetLocations();
+function hideChecks() {
+  if (!document.hidden) return;
+  clearEstimate();
+  dependencyMessage.value = "";
+  resetLocations();
 }
-onMounted(() => document.addEventListener("visibilitychange", hideLocations));
 onUnmounted(() => {
-  document.removeEventListener("visibilitychange", hideLocations);
+  active = false;
+  document.removeEventListener("visibilitychange", hideChecks);
+  discard();
+  clearEstimate();
   resetLocations();
 });
 async function probe(id: number) {
@@ -631,6 +605,7 @@ defineExpose({
 });
 const loaded = ref(false);
 onMounted(() => {
+  document.addEventListener("visibilitychange", hideChecks);
   if (props.protectionOnly) rulesPanel.value?.focus();
   void load();
 });
@@ -922,8 +897,8 @@ async function act(action: string, id = 0) {
         <button data-refresh-holds @click="load" :disabled="busy">{{ tr('刷新') }}</button>
       </div>
       <p v-if="!records.holds.length">{{ tr('暂无隔离文件') }}</p>
-      <p v-else>{{ tr(' 隔离文件仍占用磁盘空间。自动清除已关闭，满 30 天也不会自动删除。核对项目产物时选择原项目根目录，AI 临时文件选择用户主目录。 ') }}</p>
-      <p v-if="records.holds.some((h) => h.phase !== 'held')" role="alert">{{ tr(' 上次操作中断。请重新选择原扫描目录核对文件。即使文件已在原位置，也需核对内容后才能结清记录。遇到同名冲突时会保留双方文件。 ') }}</p>
+      <p v-else>{{ tr(' 隔离文件仍占用磁盘空间。自动清除已关闭，满 30 天也不会自动删除。恢复会优先使用已核对或已保存的原目录。若需选择，项目产物选原项目根目录，AI 临时文件选用户主目录。 ') }}</p>
+      <p v-if="records.holds.some((h) => h.phase !== 'held')" role="alert">{{ tr(' 上次操作中断。恢复时会核对文件内容，即使文件已在原位置也需核对后才能结清记录。遇到同名冲突时会保留双方文件。 ') }}</p>
       <label v-if="records.holds.length"
         ><input data-due type="checkbox" v-model="dueOnly" :disabled="busy" />{{ tr(' 只看已满 30 天的隔离文件（每项另行确认）') }}</label
       >

@@ -13,6 +13,8 @@ const label = {
   confirmed: "上次核对时 Hub 已确认绑定",
   unconfirmed: "上次未能确认绑定，可能离线或授权已变化",
   revoked: "Hub 已确认撤销本次绑定",
+  disconnect_pending: "未确认断开，已暂停调度。请只读核对绑定或到 Hub 查看。",
+  still_bound: "回查时仍处于绑定状态。请核对后决定是否再次断开。",
 };
 async function probe() {
   const target = plan.value;
@@ -47,6 +49,9 @@ async function probe() {
     </p>
     <p v-else-if="plan?.paired_locally">{{ tr('仅已核对本机配对，Hub 状态未知。') }}</p>
     <p v-else>{{ tr('尚未核对本次 Hub 绑定。') }}</p>
+    <p v-if="plan?.origin && plan.paired_locally">
+      {{ plan.origin }} · {{ tr('仅向此 Hub 发送本次计划的身份、能力与摘要以核对绑定。不发送任务正文，不申请租约或派发。') }}
+    </p>
     <button
       class="outline"
       v-if="plan?.origin && plan.paired_locally"

@@ -2,12 +2,11 @@
 //! No vault dispatch, account switching, claim/start/complete or generic RPC.
 pub mod workspace;
 use super::{
+    onboarding::Client,
     package::{Pins, profile},
-    process::Run,
 };
 use crate::Result;
 use serde_json::{Value, json};
-use std::time::Duration;
 // Keep the independent CLI and the exact Skill it ships in one build-time pair.
 // Approval of the Desktop RPC transport alone does not grant management access.
 pub const CLIENT_SHA256: &str = CLIENT_PINS.0;
@@ -381,37 +380,12 @@ impl Binding {
         check: bool,
         receiving: bool,
     ) -> Result<(Pairing, Dependencies)> {
-        let home = profile()?;
-        let image = crate::names::cli_image(&home);
-        let mut pins = Pins::default();
-        pins.file(&image, CLIENT_SHA256)?;
+        let thread = std::env::var("CODEX_THREAD_ID").map_err(|_| "native session missing")?;
         let cwd = tempfile::tempdir()?;
-        pins.dir(cwd.path())?;
-        let mut env = super::process::environment(&home)?;
-        env.insert(
-            "CODEX_THREAD_ID".into(),
-            std::env::var("CODEX_THREAD_ID").map_err(|_| "native session missing")?,
-        );
-        let run = |args: &[&str], input: &[u8]| -> Result<Value> {
-            let result = Run {
-                single_process: false,
-                image: &image,
-                cwd: cwd.path(),
-                env: env.clone(),
-                args,
-                input,
-                timeout: Duration::from_secs(30),
-            }
-            .execute(|_| Ok(()), || true)?;
-            if result.code != 0 || result.diagnostics > 0 {
-                return Err("client unavailable or diagnostic".into());
-            }
-            crate::unique::check(&result.stdout).map_err(|_| "ambiguous client reply")?;
-            serde_json::from_slice(&result.stdout).map_err(|_| "invalid client reply".into())
-        };
-        let origin = self.origin(&run(&["projects", "--access"], b"")?)?;
+        let client = Client::new(&profile()?, &thread, cwd.path())?;
+        let origin = self.origin(&client.exchange(&["projects", "--access"], b"")?)?;
         let query = |op: &str, input: &[u8]| {
-            run(
+            client.exchange(
                 &[
                     "--device",
                     &self.device_id,
@@ -728,38 +702,23 @@ mod tests {
     }
 }
 
-pub fn assistant_boards() -> Result<Vec<String>> {
-    let home = profile()?;
-    let image = crate::names::cli_image(&home);
-    let mut pins = Pins::default();
-    pins.file(&image, CLIENT_SHA256)?;
-    let cwd = tempfile::tempdir()?;
-    pins.dir(cwd.path())?;
-    let mut env = super::process::environment(&home)?;
-    // CLI discovery requires a profile namespace. Never borrow an agent session.
-    env.insert(
-        "CODEX_THREAD_ID".into(),
-        crate::model_settings::assistant::id()?,
-    );
-    let run = |args: &[&str], input: &[u8]| -> Result<Value> {
-        let result = Run {
-            single_process: false,
-            image: &image,
-            cwd: cwd.path(),
-            env: env.clone(),
-            args,
-            input,
-            timeout: Duration::from_secs(30),
-        }
-        .execute(|_| Ok(()), || true)?;
+impl Client<'_> {
+    fn exchange(&self, args: &[&str], input: &[u8]) -> Result<Value> {
+        let result = self.run(args, input, 30)?;
         if result.code != 0 || result.diagnostics > 0 {
             return Err("client unavailable or diagnostic".into());
         }
         crate::unique::check(&result.stdout).map_err(|_| "ambiguous client reply")?;
         serde_json::from_slice(&result.stdout).map_err(|_| "invalid client reply".into())
-    };
+    }
+}
 
-    let rows = run(&["projects", "--access"], b"")?;
+pub fn assistant_boards() -> Result<Vec<String>> {
+    // CLI discovery requires a profile namespace. Never borrow an agent session.
+    let thread = crate::model_settings::assistant::id()?;
+    let cwd = tempfile::tempdir()?;
+    let client = Client::new(&profile()?, &thread, cwd.path())?;
+    let rows = client.exchange(&["projects", "--access"], b"")?;
     let mut boards = std::collections::BTreeMap::new();
     for row in rows.as_array().ok_or("connections")? {
         let (Some(raw), Some(id)) = (row["origin"].as_str(), row["project_id"].as_str()) else {

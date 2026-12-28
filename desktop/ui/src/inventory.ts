@@ -74,7 +74,7 @@ interface Snapshot {
   } | null;
   pairing?: boolean;
   binding_event?: {
-    state: "confirmed" | "unconfirmed" | "revoked";
+    state: "confirmed" | "unconfirmed" | "revoked" | "disconnect_pending" | "still_bound";
     at: number;
   } | null;
   schedule_error?: boolean;

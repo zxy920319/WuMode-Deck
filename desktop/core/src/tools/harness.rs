@@ -463,7 +463,23 @@ fn quota_is_a_blocker_only_on_error_events() {
     ));
 }
 fn checkout_answer(bytes: &[u8]) -> Result<(String, String, serde_json::Value)> {
-    let mut session = None;
+    let (session, answer) = checkout_stream(Tool::Codex, bytes)?;
+    Ok((session, answer, crate::meter::budget::usage(bytes)))
+}
+
+// Each protocol has its own opening event and completion evidence. Only
+// framing, session continuity and the single terminal result are shared.
+fn checkout_stream(tool: Tool, bytes: &[u8]) -> Result<(String, String)> {
+    let (kind, identity, start) = match tool {
+        Tool::Codex => ("type", "thread_id", "thread.started"),
+        Tool::Dsh => ("type", "sessionId", "session"),
+        Tool::Agy => ("event", "conversation_id", "init"),
+        _ => return Err("unsupported tool".into()),
+    };
+    if tool != Tool::Codex && bytes.last() != Some(&b'\n') {
+        return Err("turn incomplete".into());
+    }
+    let mut session: Option<String> = None;
     let mut answer = None;
     let mut done = false;
     for line in std::str::from_utf8(bytes)?
@@ -475,43 +491,126 @@ fn checkout_answer(bytes: &[u8]) -> Result<(String, String, serde_json::Value)> 
         }
         crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
         let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("thread_id")
-            && let Some(expected) = session.as_deref()
-            && id.as_str() != Some(expected)
+        let event = v[kind].as_str();
+        let Some(id) = session.as_deref() else {
+            if event != Some(start) {
+                if tool == Tool::Codex && event == Some("turn.completed") && v["error"].is_null() {
+                    done = true;
+                    continue;
+                }
+                return Err("incomplete session".into());
+            }
+            let valid = if tool == Tool::Dsh {
+                dsh_uuid
+            } else {
+                agy_uuid
+            };
+            let error = if tool == Tool::Codex {
+                "invalid thread id"
+            } else {
+                "invalid session"
+            };
+            session = Some(
+                v[identity]
+                    .as_str()
+                    .filter(|s| valid(s))
+                    .ok_or(error)?
+                    .to_owned(),
+            );
+            continue;
+        };
+        if v.get(identity)
+            .is_some_and(|value| value.as_str() != Some(id))
         {
             return Err("session changed".into());
         }
-        match v["type"].as_str() {
-            Some("thread.started") if session.is_none() => {
-                session = Some(
-                    v["thread_id"]
-                        .as_str()
-                        .filter(|s| agy_uuid(s))
-                        .ok_or("invalid thread id")?
-                        .to_owned(),
-                );
-            }
-            Some("turn.started" | "item.started" | "item.updated") if session.is_some() => (),
-            Some("item.completed") if session.is_some() => {
-                if v["item"]["type"] == "agent_message" {
-                    answer = v["item"]["text"]
-                        .as_str()
-                        .filter(|s| !s.trim().is_empty())
-                        .map(str::to_owned)
+        let text = match (tool, event) {
+            (Tool::Codex, Some("turn.started" | "item.started" | "item.updated")) => continue,
+            (Tool::Codex, Some("item.completed")) => {
+                if v["item"]["type"] != "agent_message" {
+                    continue;
                 }
+                &v["item"]["text"]
             }
-            Some("turn.completed") if v["error"].is_null() => done = true,
+            (Tool::Codex, Some("turn.completed")) if v["error"].is_null() => {
+                done = true;
+                continue;
+            }
+            (Tool::Dsh, Some("status" | "thinking" | "text" | "tool_call" | "tool_result")) => {
+                continue;
+            }
+            (Tool::Dsh, Some("final")) => {
+                if v[identity].as_str() != Some(id) {
+                    return Err("session changed".into());
+                }
+                if v["reason"]["kind"] != "completed" {
+                    return Err("turn incomplete".into());
+                }
+                done = true;
+                &v["text"]
+            }
+            (Tool::Agy, Some(name @ ("step_update" | "result"))) => {
+                let r = &v[name];
+                if r[identity].as_str() != Some(id) {
+                    return Err("session changed".into());
+                }
+                if event == Some("step_update") {
+                    continue;
+                }
+                if r["status"] != "SUCCESS" || r.get("error").is_some() || r["num_turns"] != 1 {
+                    return Err("turn incomplete".into());
+                }
+                done = true;
+                &r["response"]
+            }
             _ => return Err("incomplete session".into()),
-        }
+        };
+        answer = text
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
     }
     if !done {
         return Err("turn incomplete".into());
     }
-    Ok((
-        session.ok_or("no session")?,
-        answer.ok_or("no answer")?,
-        crate::meter::budget::usage(bytes),
-    ))
+    Ok((session.ok_or("no session")?, answer.ok_or("no answer")?))
+}
+#[test]
+fn checkout_stream_never_crosses_agents_sessions_or_terminal_events() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let codex = format!(
+        r#"{{"type":"thread.started","thread_id":"{id}"}}
+{{"type":"item.completed","item":{{"type":"agent_message","text":"ok"}}}}
+{{"type":"turn.completed","thread_id":"{id}"}}"#
+    );
+    let dsh = format!(
+        r#"{{"type":"session","sessionId":"session-{id}"}}
+{{"type":"final","sessionId":"session-{id}","reason":{{"kind":"completed"}},"text":"ok"}}"#
+    );
+    let agy = format!(
+        r#"{{"event":"init","conversation_id":"{id}"}}
+{{"event":"result","result":{{"conversation_id":"{id}","status":"SUCCESS","num_turns":1,"response":"ok"}}}}"#
+    );
+    for (tool, body) in [(Tool::Codex, codex), (Tool::Dsh, dsh), (Tool::Agy, agy)] {
+        let wire = format!("{body}\n");
+        assert_eq!(checkout_stream(tool, wire.as_bytes()).unwrap().1, "ok");
+        assert_eq!(
+            checkout_stream(tool, body.as_bytes()).is_ok(),
+            tool == Tool::Codex
+        );
+        for other in [Tool::Codex, Tool::Dsh, Tool::Agy] {
+            if other != tool {
+                assert!(checkout_stream(other, wire.as_bytes()).is_err());
+            }
+        }
+        for bad in [
+            wire.replacen(id, "22222222-2222-4222-8222-222222222222", 1),
+            format!("{wire}{wire}"),
+            wire.replacen('{', r#"{"x":0,"x":1,"#, 1),
+        ] {
+            assert!(checkout_stream(tool, bad.as_bytes()).is_err());
+        }
+    }
 }
 /// Fixed one-shot text route. No shell, arbitrary arguments, or inherited working directory.
 pub fn codex_available() -> Result<bool> {
@@ -587,17 +686,7 @@ fn analysis_input(wire: &[u8]) -> bool {
         && wire.ends_with(b"\n")
 }
 fn dsh_uuid(session: &str) -> bool {
-    let Some(u) = session.strip_prefix("session-") else {
-        return false;
-    };
-    u.len() == 36
-        && u.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
+    session.strip_prefix("session-").is_some_and(agy_uuid)
 }
 /// One worktree turn on the pinned DSH account route. File, search, PowerShell
 /// and job tools are mounted under workspace-write with no approval prompts.
@@ -685,59 +774,7 @@ pub(super) fn dsh_turn(
     expected_session(dsh_checkout_answer(&result.stdout)?, session)
 }
 fn dsh_checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
-    if bytes.last() != Some(&b'\n') {
-        return Err("turn incomplete".into());
-    }
-    let mut session = None;
-    let mut answer = None;
-    let mut done = false;
-    for line in std::str::from_utf8(bytes)?
-        .lines()
-        .filter(|s| !s.trim().is_empty())
-    {
-        if done {
-            return Err("late output".into());
-        }
-        crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
-        let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("sessionId")
-            && let Some(expected) = session.as_deref()
-            && id.as_str() != Some(expected)
-        {
-            return Err("session changed".into());
-        }
-        match v["type"].as_str() {
-            Some("session") if session.is_none() => {
-                session = v["sessionId"]
-                    .as_str()
-                    .filter(|s| dsh_uuid(s))
-                    .map(str::to_owned);
-                if session.is_none() {
-                    return Err("invalid session".into());
-                }
-            }
-            Some("status" | "thinking" | "text" | "tool_call" | "tool_result")
-                if session.is_some() => {}
-            Some("final") if session.is_some() => {
-                if v["sessionId"].as_str() != session.as_deref() {
-                    return Err("session changed".into());
-                }
-                if v["reason"]["kind"] != "completed" {
-                    return Err("turn incomplete".into());
-                }
-                answer = v["text"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_owned);
-                done = true;
-            }
-            _ => return Err("incomplete session".into()),
-        }
-    }
-    if !done {
-        return Err("turn incomplete".into());
-    }
-    Ok((session.ok_or("no session")?, answer.ok_or("no answer")?))
+    checkout_stream(Tool::Dsh, bytes)
 }
 /// One approved local worktree task through the DSH account route.
 pub(crate) fn dsh_edit_checkout(
@@ -976,63 +1013,7 @@ pub(super) fn agy_turn(
     expected_session(agy_checkout_answer(&result.stdout)?, session)
 }
 fn agy_checkout_answer(bytes: &[u8]) -> Result<(String, String)> {
-    if bytes.last() != Some(&b'\n') {
-        return Err("turn incomplete".into());
-    }
-    let mut session = None;
-    let mut answer = None;
-    let mut done = false;
-    for line in std::str::from_utf8(bytes)?
-        .lines()
-        .filter(|s| !s.trim().is_empty())
-    {
-        if done {
-            return Err("late output".into());
-        }
-        crate::unique::check(line.as_bytes()).map_err(|_| "ambiguous event")?;
-        let v: serde_json::Value = serde_json::from_str(line)?;
-        if let Some(id) = v.get("conversation_id")
-            && let Some(expected) = session.as_deref()
-            && id.as_str() != Some(expected)
-        {
-            return Err("session changed".into());
-        }
-        match v["event"].as_str() {
-            Some("init") if session.is_none() => {
-                session = v["conversation_id"]
-                    .as_str()
-                    .filter(|s| agy_uuid(s))
-                    .map(str::to_owned);
-                if session.is_none() {
-                    return Err("invalid session".into());
-                }
-            }
-            Some("step_update") if session.is_some() => {
-                if v["step_update"]["conversation_id"].as_str() != session.as_deref() {
-                    return Err("session changed".into());
-                }
-            }
-            Some("result") if session.is_some() => {
-                let r = &v["result"];
-                if r["conversation_id"].as_str() != session.as_deref() {
-                    return Err("session changed".into());
-                }
-                if r["status"] != "SUCCESS" || r.get("error").is_some() || r["num_turns"] != 1 {
-                    return Err("turn incomplete".into());
-                }
-                answer = r["response"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_owned);
-                done = true;
-            }
-            _ => return Err("incomplete session".into()),
-        }
-    }
-    if !done {
-        return Err("turn incomplete".into());
-    }
-    Ok((session.ok_or("no session")?, answer.ok_or("no answer")?))
+    checkout_stream(Tool::Agy, bytes)
 }
 /// One approved local worktree task through the Antigravity CLI route.
 pub(crate) fn agy_edit_checkout(

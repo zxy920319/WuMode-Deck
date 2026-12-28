@@ -61,9 +61,11 @@ const canReceive = ref(false);
 const monitorLink = ref("checking");
 const projectScope = ref("正在检查…");
 const pendingDevice = ref<"pendingCheck" | "recovering" | "checking" | "awaiting" | "">("");
-let connectionTimer = 0,
-  disposed = false;
+let connectionTimer = 0, deviceRead = 0;
 async function checkDevice() {
+  const current = ++deviceRead;
+  clearTimeout(connectionTimer);
+  if (document.hidden) return;
   try {
     const link = await invoke<{
       projects: number;
@@ -77,9 +79,10 @@ async function checkDevice() {
       forget: null,
       open: false,
     });
+    if (current !== deviceRead) return;
     connected.value = !!link?.projects;
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
-    if (connected.value && !disposed) void development.refresh();
+    if (connected.value) void development.refresh();
     monitorLink.value = !link
       ? "unbound"
       : link.projects
@@ -110,17 +113,13 @@ async function checkDevice() {
             ? "checking"
             : "awaiting";
   } catch {
+    if (current !== deviceRead) return;
     connected.value = undefined;
     monitorLink.value = "unavailable";
     projectScope.value = "暂时无法读取项目范围。";
   }
-  if (!disposed) connectionTimer = window.setTimeout(checkDevice, 8000);
+  connectionTimer = window.setTimeout(checkDevice, 8000);
 }
-onMounted(checkDevice);
-onUnmounted(() => {
-  disposed = true;
-  clearTimeout(connectionTimer);
-});
 function navigateRail(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest("button");
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
@@ -314,9 +313,7 @@ function driveSource(range: string) {
   );
 }
 const clockNow=ref(new Date());
-let dateTimer:number;
-onMounted(()=>{dateTimer=window.setInterval(()=>clockNow.value=new Date(),60000)});
-onUnmounted(()=>window.clearInterval(dateTimer));
+let dateTimer = 0;
 const drives=computed(()=>(store.combined?.ranges??[]).flatMap(range=>{
   const scan=driveSource(range);
   const name=range.split(" · ")[0];
@@ -509,8 +506,10 @@ const masked = computed(
     offline.value || store.stale || store.state.sequence < bindingFloor.value,
 );
 let transition = 0;
+let resumeBinding = false;
 async function connectionChanged(event?: Event) {
   const token = ++transition;
+  resumeBinding = false;
   offline.value = event ? event.type === "offline" : !navigator.onLine;
   bindingFloor.value = Infinity;
   try {
@@ -523,8 +522,10 @@ async function connectionChanged(event?: Event) {
     )
       return;
     bindingFloor.value = sequence;
-    if (!offline.value && store.state.startup_check && !document.hidden)
-      await invoke("recheck_binding");
+    if (!offline.value && store.state.startup_check) {
+      if (document.hidden) resumeBinding = true;
+      else await invoke("recheck_binding");
+    }
     if (active && token === transition) void store.refresh(true);
   } catch {
     // Keep an unconfirmed barrier masked. Local controls stay independent.
@@ -566,14 +567,14 @@ const labels: Record<string, string> = {
 let timer = 0,
   debounce = 0,
   active = true;
-async function tick() {
+let pollGeneration = 0;
+async function tick(generation: number) {
+  if (!active || document.hidden || generation !== pollGeneration) return;
   await store.refresh(true);
-  if (active)
+  if (active && generation === pollGeneration)
     timer = window.setTimeout(
-      tick,
-      document.hidden
-        ? 4000
-        : store.busy ||
+      () => tick(generation),
+      store.busy ||
             store.state.batch?.some((t) =>
               ["checking", "running", "sending", "syncing"].includes(t.status),
             ) ||
@@ -715,7 +716,21 @@ function keys(e: KeyboardEvent) {
 }
 function visibilityChanged() {
   store.invalidateSnapshot();
-  if (!document.hidden) void store.refresh(true);
+  if (resumeBinding && !document.hidden) {
+    resumeBinding = false;
+    void invoke("recheck_binding").catch(() => {});
+  }
+  startVisibleReads();
+}
+function startVisibleReads() {
+  ++pollGeneration;
+  clearTimeout(timer);
+  clearInterval(dateTimer);
+  void checkDevice();
+  if (document.hidden) return;
+  clockNow.value = new Date();
+  dateTimer = window.setInterval(() => clockNow.value = new Date(), 60000);
+  void tick(pollGeneration);
 }
 const visibleGrowth = computed(() => store.stale ? [] : store.state.patrol_growth ?? []);
 const patrolAlert = computed(() => !store.stale && !store.state.patrol_snoozed &&
@@ -761,13 +776,16 @@ onMounted(() => {
   window.addEventListener("wumode-tray-scan", trayScan);
   window.addEventListener("wumode-patrol", openPatrol);
   window.addEventListener("wumode-project-processes", openProjectProcesses);
-  void tick();
+  startVisibleReads();
   window.addEventListener("keydown", keys);
 });
 onUnmounted(() => {
   window.removeEventListener("wumode-show-task", workspaceTask);
   document.removeEventListener("visibilitychange", visibilityChanged);
   active = false;
+  ++deviceRead;
+  clearTimeout(connectionTimer);
+  clearInterval(dateTimer);
   window.removeEventListener("offline", connectionChanged);
   window.removeEventListener("online", connectionChanged);
   clearTimeout(timer);

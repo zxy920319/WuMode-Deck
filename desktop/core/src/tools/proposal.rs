@@ -131,17 +131,14 @@ pub struct TaskRow {
 // execution binding, exit proof and sealed payload in full_text.
 pub fn recent(dir: &Path) -> Result<Vec<TaskRow>> {
     let db = Ledger::open(dir)?;
-    let choices = completion::db(dir)?;
-    let _snapshot = db.history_snapshot()?;
+    let snapshot = db.history_snapshot()?;
+    let choices = snapshot.table_exists(None, "auto_finish")?;
     db.recent_desktop()?
         .into_iter()
         .map(|(cursor, started)| {
-            let req: Request = canonical(&db.desktop_frame(cursor)?)?;
-            let k = req.intent()?;
-            if cursor != k.execution {
-                return Err("changed execution".into());
-            }
-            let phase = db.existing(&k)?.ok_or("missing turn")?;
+            let row = crate::coordinator::context_view::Entry::read(&db, cursor)?;
+            let req = row.request;
+            let k = row.intent;
             let target = req.grant.offer.target;
             let cap = req.grant.offer.capability;
             let tool = match cap {
@@ -156,53 +153,27 @@ pub fn recent(dir: &Path) -> Result<Vec<TaskRow>> {
                 Capability::AgyNativeCheck | Capability::AgyText => Tool::Agy,
                 _ => return Err("unexpected capability".into()),
             };
-            let events = db.timeline(cursor)?;
-            if events.is_empty()
-                || events.len() == 32
-                || events.iter().any(|e| {
-                    !matches!(
-                        e.0.as_str(),
-                        "intent"
-                            | "approved"
-                            | "launch"
-                            | "result"
-                            | "exit_ok"
-                            | "apply_intent"
-                            | "verified_change"
-                            | "diff"
-                            | "build"
-                            | "unit"
-                            | "integration"
-                            | "acceptance"
-                            | "commit"
-                            | "pr"
-                            | "merged"
-                            | "hub_confirmed"
-                            | "stopped"
-                            | "uncertain"
-                    )
-                })
-            {
-                return Err("unrecognized receipts".into());
-            }
             let change = cap == Capability::CodexFilterChange;
-            let checks = if change { db.checks(&k).ok() } else { None };
             Ok(TaskRow {
-                review: crate::coordinator::context_view::summary(&db, cursor),
-                completion: completion::choice(&choices, &req)?,
+                review: row.summary(&db),
+                completion: if choices {
+                    completion::choice_for(&snapshot, &k)?
+                } else {
+                    Default::default()
+                },
+                pending: row.pending(),
                 change,
-                checks,
+                checks: if change { row.checks } else { None },
                 cursor,
-                checkout: db.checkout_state(cursor)?,
+                checkout: row.checkout,
                 project: uuid(target.project),
                 ticket: uuid(target.ticket),
                 request: uuid(k.request),
                 tool: tool.name(),
                 started,
-                pending: events.iter().filter(|e| !e.2).count(),
-                events,
-                text: text_tool(cap).is_some() && phase == "proposed",
-                phase,
+                events: row.events,
+                text: text_tool(cap).is_some() && row.phase == "proposed",
+                phase: row.phase,
             })
         })
         .collect()
@@ -337,13 +308,25 @@ impl Schedule {
             bytes: bytes.into(),
         })
     }
+    /// Local slot match only. The Hub still validates the full plan on dispatch.
+    pub fn check_existing(&mut self, live: impl Fn() -> bool) {
+        if self.origin.is_some() {
+            self.paired_locally = matches!(self.pair(true, || true, live), Ok(Some(_)));
+        }
+    }
+
     pub fn pair(
         &self,
         restore: bool,
         confirm: impl FnOnce() -> bool,
         live: impl Fn() -> bool,
     ) -> Result<Option<String>> {
-        if self.ready() || !live() || !confirm() || !live() {
+        if self.origin.is_none()
+            || (!restore && self.paired_locally)
+            || !live()
+            || !confirm()
+            || !live()
+        {
             return Ok(None);
         }
         let op = if restore { "check-binding" } else { "init" };
@@ -1272,6 +1255,9 @@ mod tests {
             serde_json::to_string(&sample())?
         );
         let plan = Schedule::parse(input.as_bytes())?;
+        let mut known = plan.clone();
+        known.check_existing(|| true);
+        assert!(!known.ready());
         assert!(plan.pair(false, || false, || true)?.is_none());
         let active = std::cell::Cell::new(true);
         assert!(
@@ -1290,8 +1276,20 @@ mod tests {
         assert_eq!(fingerprint.len(), 64);
         assert!(plan.pair(false, || true, || true).is_err());
         assert_eq!(plan.pair(true, || true, || true)?.unwrap(), fingerprint);
+        known.check_existing(|| true);
+        assert!(known.ready());
+        assert!(
+            known
+                .pair(false, || panic!("duplicate pairing"), || true)?
+                .is_none()
+        );
+        assert_eq!(known.pair(true, || true, || true)?.unwrap(), fingerprint);
+        known.check_existing(|| false);
+        assert!(!known.ready());
         let mut wrong = plan.clone();
         wrong.origin = Some("https://other.invalid".into());
+        wrong.check_existing(|| true);
+        assert!(!wrong.ready());
         assert!(wrong.pair(true, || true, || true).is_err());
         assert_eq!(plan.pair(true, || true, || true)?.unwrap(), fingerprint);
         assert!(!serde_json::to_string(&plan)?.contains(&fingerprint));

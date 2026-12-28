@@ -26,7 +26,7 @@ interface Snapshot {
   checked_at: number;
   expires_at: number | null;
 }
-interface Report {
+export interface Report {
   connection: Connection;
   last_verified: Snapshot | null;
 }
@@ -140,6 +140,10 @@ export function useWorkspaceAccess(
   }
   async function check() {
     invalidate();
+    if (document.hidden) {
+      report.value = null;
+      return;
+    }
     if (!enabled.value || !selection.value || disposed) return;
     const current = epoch;
     checking.value = true;
@@ -159,23 +163,14 @@ export function useWorkspaceAccess(
       }
     }
   }
-  function select(next: HubSelection | null) {
+  function select(next: HubSelection | null, verified?: Report | null) {
     if (disposed || !enabled.value) return;
-    const previous = selection.value;
-    if (
-      !previous ||
-      !next ||
-      previous.origin !== next.origin ||
-      previous.target.workspace_id !== next.target.workspace_id ||
-      previous.target.device_id !== next.target.device_id ||
-      previous.target.project_id !== next.target.project_id ||
-      previous.target.agent !== next.target.agent ||
-      previous.target.use_device_flag !== next.target.use_device_flag
-    ) {
-      report.value = null;
-    }
     selection.value = next;
-    void check();
+    report.value = null;
+    if (!verified || !next || document.hidden) return void check();
+    invalidate();
+    report.value = verified;
+    scheduleExpiry();
   }
   watch(
     enabled,

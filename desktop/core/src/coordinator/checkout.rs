@@ -199,11 +199,10 @@ BEGIN SELECT RAISE(ABORT,'parked checkout'); END;",
     pub(crate) fn checkout_state(&self, id: [u8; 16]) -> Result<Option<&'static str>> {
         Ok(self
             .0
-            .query_row(
+            .prepare_cached(
                 "SELECT released IS NOT NULL FROM checkout_assignments WHERE execution=?",
-                [id],
-                |r| r.get::<_, bool>(0),
-            )
+            )?
+            .query_row([id], |r| r.get::<_, bool>(0))
             .optional()?
             .map(|released| if released { "released" } else { "reserved" }))
     }
