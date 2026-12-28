@@ -425,6 +425,8 @@
   "命令行默认模型（具体型号未上报）": "CLI default model (specific model not reported)",
   "在 Hub 核对连接": "Verify connection in Hub",
   "在 Hub 确认后发送": "Send after confirming in Hub",
+  "终端链接排查": "Troubleshoot terminal links",
+  "未能检查终端链接。可在 Hub 工单中复制命令，粘贴到终端运行。": "Could not check the terminal link. Copy the command from the Hub ticket and paste it into your terminal.",
   "在终端打开 Hub 工单": "Open Hub ticket in terminal",
   "填写服务提供的模型标识。": "Enter the model identifier provided by the service.",
   "复核候选文件": "Re-verify candidate file",

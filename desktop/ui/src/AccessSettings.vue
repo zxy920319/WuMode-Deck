@@ -358,7 +358,10 @@ onUnmounted(() => {
           :version="status?.version"
           :receiver="status?.receiver_check"
         />
-        <LoginEntry v-if="tab === 3" mode="advanced" />
+        <details v-if="tab === 3">
+          <summary>{{ tr('终端链接排查') }}</summary>
+          <LoginEntry mode="advanced" />
+        </details>
         <h2 class="wu-title">{{ tr('项目范围') }}</h2>
         <div class="wu-panel">
           <div class="wu-row">

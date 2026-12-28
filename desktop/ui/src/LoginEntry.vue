@@ -11,7 +11,6 @@ onMounted(() => {
     void check(null).then(() => {
       if (error.value.includes("属于其他安装")) return inspect();
     });
-  if (props.mode === "advanced") void uri();
 });
 type Target = { current: string; registered: string | null; matches: boolean };
 const target = ref<Target>();
@@ -173,8 +172,8 @@ async function uri(register = false) {
       <div class="wu-grow">
         <b>{{ tr('在终端打开 Hub 工单') }}</b>
         <p>{{ tr(' 启用后，在 Hub 工单中点「在终端打开」即可调用本机客户端。仅需设置一次，不影响配对和自动审核。 ') }}</p>
-        <p>
-          {{ busy ? tr('正在检查链接…') : displayMessage(outcomes[protocol]) || tr('还没有可靠的检查结果。') }}
+        <p v-if="busy || protocol" role="status">
+          {{ busy ? tr('正在检查链接…') : displayMessage(outcomes[protocol]) }}
         </p>
         <p role="status">{{ displayMessage(uriResult) }}</p>
       </div>
@@ -187,6 +186,7 @@ async function uri(register = false) {
         @click="uri(true)"
       >{{ tr(' 启用终端打开… ') }}</button>
     </div>
-    <Feedback v-if="error" tone="error" urgent :title="displayMessage(error)" class="login-feedback" />
+    <p v-if="mode === 'advanced' && error" role="status">{{ tr('未能检查终端链接。可在 Hub 工单中复制命令，粘贴到终端运行。') }}</p>
+    <Feedback v-else-if="error" tone="error" urgent :title="displayMessage(error)" class="login-feedback" />
   </div>
 </template>

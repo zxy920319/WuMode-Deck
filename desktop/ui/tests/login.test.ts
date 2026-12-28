@@ -21,6 +21,18 @@ it("inspects first and never assumes a requested change succeeded", async () => 
     { enable: true },
   ]);
 });
+it("only checks terminal links on demand and keeps failures local", async () => {
+  const call = vi.mocked(invoke).mockClear().mockRejectedValueOnce("请稍后再试");
+  const v = mount(Login, { props: { mode: "advanced" } });
+  await flushPromises();
+  expect(call).not.toHaveBeenCalled();
+  expect(v.text()).not.toContain("还没有可靠的检查结果");
+  await v.get("[data-uri]").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("复制命令");
+  expect(v.find('[role="alert"]').exists()).toBe(false);
+  expect(call.mock.calls).toEqual([["uri_entry", { register: false }]]);
+});
 it("preserves stale handlers and never registers on a check", async () => {
   const call = vi.mocked(invoke).mockClear().mockResolvedValueOnce("conflict");
   const v = mount(Login);
