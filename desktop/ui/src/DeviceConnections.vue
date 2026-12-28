@@ -4,7 +4,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ExternalLink,
-  FolderOpen,
   Plug,
   RefreshCw,
   Settings2,
@@ -155,10 +154,14 @@ const {
   enabled,
   computed(() => !!props.offline),
 );
+const catalogReady = computed(() => !!(enabled.value && picker.value?.hasProjects && !picker.value.failed));
+const chooseProject = computed(() => !selection.value && catalogReady.value);
+const retryConnection = computed(() => !selection.value && !catalogReady.value && !picker.value?.needsPair);
 const state = computed(() => {
   if (connection.value === "offline") return "已离线";
   if (props.paused) return "已暂停";
   if (!props.check || checking.value || picker.value?.busy) return "核对中";
+  if (chooseProject.value) return "已连接";
   if (!selection.value && picker.value?.failed) return "连接待核实";
   if (access.value === "revoked" || access.value === "expired")
     return "登记已失效";
@@ -174,6 +177,8 @@ const receiver = computed(() => {
   return assistant.value?.title || "正在核对任务接收状态";
 });
 async function manage() {
+  if (chooseProject.value) return picker.value?.choose();
+  if (retryConnection.value) return picker.value?.refresh();
   const origin = selection.value?.origin;
   openFailed.value = false;
   if (!origin || access.value === "revoked") {
@@ -216,31 +221,31 @@ function closeLocal(event: KeyboardEvent) {
 defineExpose({ sync });
 </script>
 <template>
-  <h2 class="wu-title">{{ tr('Hub 工作区授权') }}</h2>
+  <h2 class="wu-title">{{ tr('设备连接') }}</h2>
   <div class="wu-lead workspace-lead">
-    <DeviceArt :ok="authorized" :paused="checking || paused" />
+    <DeviceArt :ok="authorized || chooseProject" :paused="checking || paused" />
     <div class="wu-grow">
       <div class="identity">
         <h2>{{ tr('{0}上的 Codex', computer || tr('这台电脑')) }}</h2>
-        <span class="access-state" :data-access="access" role="status">{{ displayMessage(title) }}</span>
+        <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ chooseProject ? tr('Hub 已连接') : !selection ? displayMessage(state) : displayMessage(title) }}</span>
       </div>
       <p
         v-if="selection"
         class="workspace-name"
         :title="selection.target.workspace_id"
       >
-        {{ tr('{0} · 工作区 {1}', selection.origin, selection.target.workspace_id.slice(0, 8)) }}
+        {{ selection.name }} · {{ selection.origin }}
       </p>
       <p>
-        {{ !props.check ? tr('正在读取本机连接状态。') : !selection && picker?.failed ? tr('暂时无法核对授权。请查看下方的连接与同步信息，已有连接无需重复配对。') : displayMessage(note) }}
+        {{ !props.check ? tr('正在读取本机连接状态。') : chooseProject ? tr('已找到 {0} 个项目，无需重复配对。', picker?.projectCount || 0) : picker?.needsPair ? tr('首次使用，请连接 Hub。') : !selection && picker?.busy ? tr('正在核对项目…') : !selection && picker?.failed ? tr('暂时无法核对授权。请查看下方的连接与同步信息，已有连接无需重复配对。') : displayMessage(note) }}
       </p>
     </div>
     <button
       :class="authorized ? 'outline' : 'primary'"
-      :disabled="opening || (!selection && !enabled)"
+      :disabled="opening || (!selection && (!enabled || picker?.busy))"
       @click="manage"
     >
-      <ExternalLink aria-hidden="true" />{{ selection && access !== 'revoked' ? tr('去 Hub 管理') : tr('连接 Hub') }}
+      <ExternalLink v-if="!chooseProject && !retryConnection" aria-hidden="true" />{{ chooseProject ? tr(' 选择项目 ') : retryConnection ? tr('刷新列表 ') : selection && access !== 'revoked' ? tr('去 Hub 管理') : tr('连接 Hub') }}
     </button>
   </div>
   <p v-if="openFailed" class="wu-warn" role="alert">{{ tr(' 无法打开浏览器。请核对连接后，在对应 Hub 的「访问管理 → 设备授权」中查看。 ') }}</p>
@@ -255,14 +260,14 @@ defineExpose({ sync });
         </p>
         <p v-if="action" class="wu-warn">{{ displayMessage(action) }}</p>
       </div>
-      <button v-if="selection && access !== 'revoked'" class="wu-link" :disabled="!enabled" @click="connectHub">{{ tr('连接 Hub') }}</button>
+      <button v-if="(selection && access !== 'revoked') || chooseProject || retryConnection" class="wu-link" :disabled="!enabled" @click="connectHub">{{ tr('连接其他 Hub') }}</button>
       <button
         v-if="connection === 'client_unavailable'"
         class="wu-link"
         @click="emit('advanced')"
       >{{ tr(' 检查组件 ') }}</button>
       <button
-        v-else
+        v-else-if="!retryConnection"
         class="wu-link"
         :disabled="!enabled || picker?.busy"
         @click="picker?.refresh()"
@@ -278,6 +283,7 @@ defineExpose({ sync });
     <HubProjectPicker
       v-if="props.check"
       ref="picker"
+      :class="{ 'project-inline': chooseProject }"
       :autoload="!pairing"
       :enabled="enabled"
       :current-access="
@@ -293,31 +299,13 @@ defineExpose({ sync });
       @refresh="check"
     />
   </div>
-  <h2 class="wu-title">{{ tr('本机资源与执行') }}</h2>
+  <h2 class="wu-title">{{ tr('任务接收（可选）') }}</h2>
   <div class="wu-panel workspace-rows">
-    <div class="wu-row">
-      <FolderOpen aria-hidden="true" />
-      <div class="wu-grow">
-        <b>{{ tr('项目目录') }}</b>
-        <p class="directory">
-          {{ selection?.directory || tr('尚未核对本机目录') }}<template v-if="selection?.directory && selection.name">
-            · {{ selection.name }}</template
-          >
-        </p>
-      </div>
-      <button
-        class="wu-link"
-        :disabled="!enabled || picker?.busy"
-        @click="picker?.open()"
-      >
-        {{ selection?.directory ? tr('管理绑定') : tr('绑定目录') }}
-      </button>
-    </div>
     <div class="wu-row">
       <Terminal aria-hidden="true" />
       <div class="wu-grow">
         <b>{{ tr('工具与受托任务') }}</b>
-        <p>{{ tr(' 工具按范围确认 · ') }}{{ displayMessage(receiver) }}<template v-if="assistant?.development !== undefined">
+        <p>{{ displayMessage(receiver) }}<template v-if="assistant?.development !== undefined">
             ·
             {{ assistant.development ? tr('已允许手机开发派发') : tr('未开启手机开发派发') }}</template
           >
@@ -427,6 +415,12 @@ defineExpose({ sync });
   </dialog>
 </template>
 <style scoped>
+.project-inline.wu-row {
+  display: contents;
+}
+.project-inline :deep(> :not(dialog)) {
+  display: none;
+}
 .workspace-lead {
   margin-bottom: 0;
 }
@@ -438,10 +432,6 @@ defineExpose({ sync });
 }
 .identity h2,
 .workspace-name,
-.directory {
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 .workspace-lead p {
   font-size: 14px;
   line-height: 1.6;

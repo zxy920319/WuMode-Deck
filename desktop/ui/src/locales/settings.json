@@ -1,4 +1,12 @@
 {
+  "按需选择当前项目。": "Choose a project when needed.",
+  "已找到 {0} 个项目，无需重复配对。": "Found {0} projects. No need to pair again.",
+  "首次使用，请连接 Hub。": "Connect to Hub to get started.",
+  "连接其他 Hub": "Connect another Hub",
+  "任务接收（可选）": "Task reception (optional)",
+  "设备连接": "Device connection",
+  "正在核对项目…": "Checking projects…",
+  "已连接": "Connected",
   "结果不明，先核实原执行，勿重发。": "Outcome unknown. Check the original run before taking action.",
   "等待审批，请核对原请求。": "Awaiting approval. Review the original request.",
   "执行已停止，不会自动重启。": "Execution stopped. No automatic restart.",

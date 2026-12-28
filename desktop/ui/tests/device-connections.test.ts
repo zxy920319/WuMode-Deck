@@ -49,7 +49,7 @@ function report(
 function open(
   read: () => unknown,
   check: string | undefined = "verified",
-  catalog = view,
+  catalog: Omit<typeof view, "selected"> & {selected: typeof project | null} = view,
 ) {
   invoke.mockImplementation(async (op) => {
     if (op === "hub_projects") return structuredClone(catalog);
@@ -139,7 +139,9 @@ it("never keeps an online grant after disconnect, then reflects revocation witho
   expect(v.get(".access-state").text()).toBe("已撤销");
   expect(v.get(".project-picker input").attributes("disabled")).toBeDefined();
   expect(v.get(".project-actions").text()).not.toContain("同步项目");
-  expect(v.text()).toContain("D:/Studio");
+  expect(v.text()).not.toContain("D:/Studio");
+  const picker = v.getComponent({ name: "HubProjectPicker" });
+  expect(picker.emitted("selected")?.at(-1)?.[0]).toMatchObject({ directory: "D:/Studio" });
   expect(v.text()).toContain("已允许手机开发派发");
   expect(v.text()).not.toContain("进程已停");
   expect(
@@ -180,7 +182,8 @@ it("ignores an earlier project's response and expires the current legacy scope",
   resolve(report());
   await flushPromises();
   expect(v.get(".access-state").text()).toBe("旧版授权");
-  expect(v.get(".directory").text()).not.toContain("D:/Studio");
+  expect(v.text()).not.toContain("D:/Studio");
+  expect(selection({ ...view, selected: { ...project, project_id: "other" } })?.directory).toBeUndefined();
   await vi.advanceTimersByTimeAsync(2100);
   expect(v.get(".access-state").text()).toBe("已过期");
   v.unmount();
@@ -270,5 +273,18 @@ it("pairs from an HTTPS origin, then requires the new device in the refreshed li
   await flushPromises();
   expect(dialog.text()).toContain("连接成功");
   expect(invoke.mock.calls.filter(([op]) => op === "pair_hub")).toHaveLength(1);
+  v.unmount();
+});
+
+it("offers the existing Hub projects without requiring another pairing or a folder", async () => {
+  const v = open(() => report(), "verified", {
+    ...view, selected: null, projects: [project, {...project, device_id:"other"}],
+  });
+  await flushPromises();
+  expect(v.get(".workspace-lead").text()).toContain("Hub 已连接");
+  expect(v.get(".workspace-lead").text()).toContain("已找到 1 个项目");
+  expect(v.get(".workspace-lead button").text()).toBe("选择项目");
+  expect(v.find(".directory").exists()).toBe(false);
+  expect(invoke.mock.calls.map(([op])=>op)).not.toContain("pair_hub");
   v.unmount();
 });
