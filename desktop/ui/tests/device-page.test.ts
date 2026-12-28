@@ -78,8 +78,8 @@ it("requires a local action to enable development independent of the review mode
   v.unmount();
 });
 it.each([
-  ["repository", "Git 仓库根目录"],
-  ["branch", "远程跟踪分支"],
+  ["repository", "Git 主仓库的根目录"],
+  ["origin", "设置 Git 远程仓库 origin"],
   ["access", "项目执行权限"],
   ["tool_login", "工具登录"],
   ["private diagnostic", "重新检查设备连接"],

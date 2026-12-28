@@ -171,9 +171,9 @@ async function setMergeMode(event: Event) {
 }
 const developmentError = ref("");
 const developmentHints = new Map<string, string>([
-  ["repository", "未能读取 Git 仓库或 origin。请选择本机 Git 仓库根目录。"],
+  ["repository", "请选择本机 Git 主仓库的根目录。还没建仓库时，可先在 Hub 管理工单。"],
   ["remote", "请核对 origin，开发授权需要 https://github.com/组织/仓库.git 格式。"],
-  ["branch", "无法确认当前提交与 Hub 目标分支一致。请先核对远程跟踪分支和本地提交。"],
+  ["origin", "读不到仓库的远程地址，请先设置 Git 远程仓库 origin。"],
   ["client", "无法从任务 Client 读取项目。请检查设备连接与 Client 状态。"],
   ["access", "未能匹配仓库，部分项目核验失败。请检查 Hub 连接与项目执行权限。"],
   ["project", "未找到匹配的项目。请核对 Hub 绑定仓库和本机 Client 的项目授权。"],
@@ -303,7 +303,7 @@ onUnmounted(() => {
         <button class="wu-link" @click="details = !details">
           {{ tr('{0}诊断详情 ', details ? tr('收起') : tr('查看')) }}</button>
       </div>
-      <div v-if="verified && link && (link.development || (connected && !paused))">
+      <div class="mobile-grant" v-if="verified && link && (link.development || (connected && !paused))">
         <p v-if="link.development">{{ tr('已允许 Hub 派发 · {0} · {1}', link.developmentAgent ?? "codex", link.development) }}</p>
         <template v-else>
           <b>{{tr('从手机发起开发任务')}}</b>
@@ -433,3 +433,8 @@ onUnmounted(() => {
     >
   </details>
 </template>
+
+<style scoped>
+.mobile-grant { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--wu-line, #dedce6); }
+.mobile-grant > b { display: block; margin-bottom: 6px; }
+</style>

@@ -45,7 +45,7 @@
   "Docker 挂载状态未知": "Docker mount status unknown",
   "Docker 资源统计": "Docker resource stats",
   "Electron 安装包与发布产物": "Electron installers and release artifacts",
-  "Git 仓库、基线或工作分支不可用，请核对仓库。": "Git repo, baseline, or work branch unavailable; check the repository.",
+  "无法读取项目目标分支，请检查远程地址并同步远程分支，无需切换当前分支。": "Check the remote URL and fetch the target branch. You can stay on your current branch.",
   "Git 元数据不可用": "Git metadata unavailable",
   "Git 元数据或仓库配置不可核验": "Git metadata or repository config unverifiable",
   "Git 安全检查未通过": "Git safety check failed",

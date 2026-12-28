@@ -153,7 +153,8 @@ impl Binding {
             return false;
         }
         self.authorization.as_ref().is_none_or(|g| {
-            grant_version(agent).ok().as_deref() == Some(g.version.as_str())
+            // Versions are diagnostic. Execution still checks the installed tool and login.
+            grant_version(agent).is_ok()
                 && risk(agent).ok() == Some(g.permissions.as_str())
                 && profile().ok().as_ref() == Some(&g.local_profile)
         })
@@ -314,7 +315,10 @@ impl Binding {
     pub fn bind(repo: PathBuf, origin: &str) -> std::result::Result<Self, &'static str> {
         let thread = id().map_err(|_| "client")?;
         crate::scan::local_directory(&repo).map_err(|_| "repository")?;
-        let remote = git(&repo, &["remote", "get-url", "origin"]).map_err(|_| "repository")?;
+        if !repo.join(".git").is_dir() {
+            return Err("repository");
+        }
+        let remote = git(&repo, &["remote", "get-url", "origin"]).map_err(|_| "origin")?;
         let name = remote
             .strip_prefix("https://github.com/")
             .and_then(|s| s.strip_suffix(".git"))
@@ -348,7 +352,6 @@ impl Binding {
             }
             b.target = field(r, "branch").map_err(|_| "project")?.into();
             b.github = r["id"].as_u64().ok_or("project")?;
-            b.base().map_err(|_| "branch")?;
             if result.replace(b).is_some() {
                 return Err("ambiguous");
             }
@@ -356,20 +359,10 @@ impl Binding {
         result.ok_or(if incomplete { "access" } else { "project" })
     }
     fn base(&self) -> Result<String> {
-        let head = git(&self.repo, &["rev-parse", "HEAD"])?;
-        if git(&self.repo, &["remote", "get-url", "origin"])? != self.remote
-            || git(
-                &self.repo,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    &format!("refs/remotes/origin/{}", self.target),
-                ],
-            )? != head
-        {
+        if git(&self.repo, &["remote", "get-url", "origin"])? != self.remote {
             return Err("repository changed".into());
         }
-        Ok(head)
+        TaskTree::target_commit(&self.repo, &self.target)
     }
 }
 fn hub_thread(session: &str) -> Option<String> {
@@ -1078,7 +1071,7 @@ impl Binding {
                     info["delivery"] = json!(true);
                     input.push_str(delivery::INSTRUCTIONS);
                 }
-                fail = "Git 仓库、基线或工作分支不可用，请核对仓库。";
+                fail = "无法读取项目目标分支，请检查远程地址并同步远程分支，无需切换当前分支。";
                 let base = self.base()?;
                 if let Some(transfer) = &o.transfer {
                     fail = "两台电脑的 Git 基线不一致，原任务尚未移交。请核对目标分支。";
@@ -1115,7 +1108,7 @@ impl Binding {
                     tree = TaskTree::mobile(
                         dir,
                         &self.repo,
-                        &base,
+                        (&base, &self.target),
                         &branch,
                         || {
                             if !active() {
