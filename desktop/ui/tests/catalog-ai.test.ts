@@ -111,3 +111,106 @@ it("uses the current Docker snapshot without triggering a Docker action", async 
   expect(call).not.toHaveBeenCalledWith("docker_action", expect.anything());
   v.unmount();
 });
+
+import RegisteredTrees from "../src/RegisteredTrees.vue";
+it("reuses the current scan across remounts but reloads another scan",async()=>{
+ const mountAt=(id:number)=>mount(Catalog,{props:{id,size:String}});
+ const a=mountAt(7);
+ a.unmount();
+ const b=mountAt(7);
+ await flushPromises();
+ expect(call.mock.calls.filter(([op])=>op==="discover")).toHaveLength(1);
+ await b.setProps({id:9});
+ await flushPromises();
+ expect(call.mock.calls.filter(([op])=>op==="discover")).toHaveLength(2);
+ b.unmount();
+});
+it("allows manual selection of unmerged linked trees, preserves cancelled selections and opens separately",async()=>{
+ const fact={merged:true,head:"tip",time:Math.floor(Date.now()/1000)-3*86400};
+ const items=[["D:/root","main",false,fact],["D:/old","topic",false,fact],["D:/locked","x",true,fact],["D:/new","new",false,{...fact,merged:false}]];
+ const v=mount(RegisteredTrees,{props:{items,size:String,catalog:[3,0]}});
+ expect(v.text()).toContain("3 天前");
+ expect(v.findAll("input[type=checkbox]")).toHaveLength(2);
+ const press=async(label:string)=>v.findAll("button").find(b=>b.text().includes(label))!.trigger("click");
+ await press("打开文件夹");
+ expect(call.mock.calls[0][1].request.action).toBe("open");
+ await press("只选已合并");
+ expect(v.findAll("input:checked")).toHaveLength(1);
+ await press("取消选择");
+ await press("全选本批");
+ expect(v.findAll("input:checked")).toHaveLength(2);
+ await v.findAll("input[type=checkbox]")[1].setValue(false);
+ call.mockResolvedValueOnce(null);
+ await press("永久删除所选");
+ await flushPromises();
+ expect(call.mock.calls[1][1].request.rows).toEqual([["D:/old","topic","tip"]]);
+ expect((v.get("input[type=checkbox]").element as HTMLInputElement).checked).toBe(true);
+ expect(v.text()).toContain("已取消");
+ call.mockResolvedValueOnce(["D:/old"]);
+ await press("永久删除所选");
+ await flushPromises();
+ expect(v.text()).toContain("已删除 1 个工作树");
+ expect(v.text()).not.toContain("D:/old");
+ expect(v.text()).toContain("D:/locked");
+ v.unmount();
+});
+
+it("selects only confirmed stale records in one request beyond the worktree limit",async()=>{
+ const fact={merged:false,head:"tip"};
+ const items=[["D:/root","main",false,fact,true,false],["D:/offline","offline",false,fact,false,false],["D:/locked","locked",true,fact,false,true],...Array.from({length:24},(_,i)=>["D:/gone"+i,"gone"+i,false,fact,false,true])];
+ const v=mount(RegisteredTrees,{props:{items,size:String,catalog:[3,0]}});
+ const press=async(label:string)=>v.findAll("button").find(b=>b.text().includes(label))!.trigger("click");
+ await press("失效登记");await press("全选失效登记");
+ expect(v.findAll("input:checked")).toHaveLength(24);
+ call.mockResolvedValueOnce(items.slice(3).map(r=>r[0]));
+ await press("清理所选登记");await flushPromises();
+ expect(call.mock.calls).toHaveLength(1);
+ expect(call.mock.calls[0][1].request).toMatchObject({action:"retire",rows:items.slice(3).map(r=>[r[0],r[1],"tip"])});
+ expect(v.text()).toContain("已清理 24 条");
+ await press("暂不可用"); expect(v.text()).toContain("D:/offline");expect(v.text()).toContain("D:/locked");
+ v.unmount();
+});
+it("reports partial deletion and keeps failed rows selected",async()=>{
+ const fact={merged:true,head:"tip"};
+ const v=mount(RegisteredTrees,{props:{items:["main","ok","busy"].map(b=>["D:/"+b,b,false,fact,true]),size:String,catalog:[3,0]}});
+ await v.get(".select").trigger("click");
+ call.mockResolvedValueOnce({done:["D:/ok"],failures:[["D:/busy","文件占用"]]});
+ await v.get(".submit").trigger("click");await flushPromises();
+ expect(v.text()).toContain("另有 1 项未完成");expect(v.text()).toContain("文件占用");
+ expect(v.findAll("input:checked")).toHaveLength(1);
+ v.unmount();
+});
+
+it("keeps Agent statistics and cache checks only on their own tabs",async()=>{
+  const v=mount(Catalog,{props:{id:3,size:String}});
+  await flushPromises();
+  const open=async(label:string)=>{
+    await v.findAll("nav.catalog button").find(b=>b.text()===label)!.trigger("click");
+    await flushPromises();
+  };
+  try{
+    await open("Skills");
+    expect(v.find(".live-agent").exists()).toBe(false);
+    await open("Agent 与会话");
+    call.mockResolvedValueOnce([{name:"agent-only",files:1,sessions:1,skills:0,plugins:0,configs:0,bytes:13}]);
+    await v.get(".live-agent button").trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("agent-only");
+    await open("开发工具缓存");
+    call.mockResolvedValueOnce({files:37,bytes:42,tool_found:true});
+    await v.findAll(".tools-list button").find(b=>b.text()==="核对缓存")!.trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("37 个文件");
+    for(const label of ["Skills","MCP","插件","目录与小文件","模型与绘画","项目与工作树","Docker","空间地图"]){
+      await open(label);
+      expect(v.find(".live-agent").exists()).toBe(false);
+      expect(v.find(".tools-list").exists()).toBe(false);
+      expect(v.text()).not.toContain("agent-only");
+    }
+    await open("Agent 与会话");
+    expect(v.text()).toContain("agent-only");
+    await open("开发工具缓存");
+    expect(v.text()).toContain("37 个文件");
+    for(const cmd of ["agent_usage","cache_preview"]) expect(call.mock.calls.filter(([op])=>op===cmd)).toHaveLength(1);
+  }finally{v.unmount();}
+});

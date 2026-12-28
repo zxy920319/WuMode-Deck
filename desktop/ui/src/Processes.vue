@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
+import AskIcon from "./AskIcon.vue";
+import ProcessExplanation from "./ProcessExplanation.vue";
 import Docker from "./Docker.vue";
 import Resident from "./Resident.vue";
 import { computed, ref, onBeforeUnmount, watch } from "vue";
@@ -59,6 +61,7 @@ type View = {
   };
 };
 type Result = { pid: number; status: keyof typeof outcomes };
+const asking = ref<Row>();
 const readFailed = ref(false);
 const view = ref<View>(),
   selected = ref<string[]>([]),
@@ -170,6 +173,7 @@ watch(
     )),
 );
 function reset(notify = true) {
+  asking.value = undefined;
   ++turn;
   clearTimeout(timer);
   stale.value = false;
@@ -193,6 +197,7 @@ async function refresh() {
   try {
     const next = await invoke<View | null>("read_processes");
     if (id !== turn || !next) return;
+    asking.value = undefined;
     view.value = next;
     clearTimeout(timer);
     stale.value = false;
@@ -288,8 +293,8 @@ async function act(row?: Row) {
 }
 function hide() {
   if (document.hidden) {
-    reset();
-    filter.value = "";
+    asking.value=undefined;
+    if(view.value) stale.value=true;
   }
 }
 document.addEventListener("visibilitychange", hide);
@@ -460,6 +465,12 @@ onBeforeUnmount(() => {
                           >{{ tr('PID {0} · 父进程 {1}', r.pid, r.parent ?? tr('未知')) }}</small
                         >
                       </button>
+                      <AskIcon
+                        data-ask-process
+                        :aria-label="tr('这是什么') + ' · ' + r.name"
+                        :disabled="busy || !r.birth || r.reason === 'unknown'"
+                        @click="asking = r"
+                      />
                     </div>
                     <div v-if="r.reason">{{ displayMessage(reasons[r.reason]) }}</div>
                   </td>
@@ -506,6 +517,8 @@ onBeforeUnmount(() => {
         </footer>
       </section>
     </div>
+    <ProcessExplanation v-if="asking && view" :generation="view.generation"
+      :name="asking.name" :target="target(asking)" @close="asking = undefined" />
     <Resident v-show="tab === 'resident'" :size="size" /><Docker
       v-show="tab === 'docker'"
     />
@@ -608,6 +621,8 @@ td .name {
   color: #231c38;
   text-align: left;
   white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
   max-width: 210px;
   padding: 2px;
 }

@@ -614,7 +614,7 @@ fn candidate(
         return Err("交付或远端已变化".into());
     }
     resources(state, &dir, live)?;
-    let check = preview(&p.repo, &p.target, scope, prior.clone())?;
+    let check = preview_for(&p.repo, &p.target, scope, prior.clone(), Some(raw))?;
     if check["tip"] != scan["tip"]
         || !check["rows"].as_array().is_some_and(|a| a.contains(row))
         || key(&dir)? != id
@@ -776,7 +776,7 @@ fn external_candidate(
     {
         return Err("外部检出不在独立授权范围内".into());
     }
-    let scan = preview(&p.repo, &p.target, &root, Value::Null)?;
+    let scan = preview_for(&p.repo, &p.target, &root, Value::Null, Some(raw))?;
     let row = scan["rows"]
         .as_array()
         .and_then(|a| a.iter().skip(1).find(|r| r["path"] == raw))
@@ -853,9 +853,62 @@ pub fn selected_external(
     )?;
     Ok(())
 }
+// Per-command cache for sibling creation hints, never for deletion evidence.
+// Refresh when a checkout, ref or reflog changes. Treat even an integrated
+// sibling as a dependency if it was explicitly created from the selected branch.
+#[derive(Default)]
+pub struct SelectionBatch {
+    origins:
+        std::collections::BTreeMap<(PathBuf, String), (String, SystemTime, u64, Option<String>)>,
+}
+impl SelectionBatch {
+    fn is_base(
+        &mut self,
+        p: &Policy,
+        scan: &Value,
+        name: &str,
+        live: &impl Fn() -> bool,
+    ) -> R<bool> {
+        for pair in scan["siblings"].as_array().ok_or("登记不可用")? {
+            if !live() {
+                return Err("已暂停".into());
+            }
+            let branch = pair[0].as_str().ok_or("分支未知")?;
+            let head = pair[1].as_str().ok_or("提交未知")?;
+            let log = p.repo.join(".git/logs").join(branch);
+            let meta = fs::symlink_metadata(&log)
+                .ok()
+                .filter(|m| m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0);
+            let origin = if let Some((modified, len)) =
+                meta.and_then(|m| Some((m.modified().ok()?, m.len())))
+            {
+                let key = (p.repo.clone(), branch.to_owned());
+                match self.origins.get(&key) {
+                    Some((h, t, n, base)) if h == head && *t == modified && *n == len => {
+                        base.clone()
+                    }
+                    _ => {
+                        let base = creation_target(&p.repo, branch);
+                        self.origins
+                            .insert(key, (head.to_owned(), modified, len, base.clone()));
+                        base
+                    }
+                }
+            } else {
+                creation_target(&p.repo, branch)
+            };
+            if origin.as_deref() == Some(name) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 // One saved token only. Re-use the patrol's current policy, alternate bases,
 // delivery checks and branch safeguards without refreshing unrelated rows.
 pub fn selected_git(
+    batch: &mut SelectionBatch,
     state: &Path,
     p: &Policy,
     scope: &Path,
@@ -877,7 +930,7 @@ pub fn selected_git(
             assess: true,
         },
         live,
-        Some(item),
+        Some((item, batch)),
     )?;
     Ok(())
 }
@@ -887,7 +940,7 @@ fn run_inner(
     scope: &Path,
     options: PatrolOptions<'_>,
     live: impl Fn() -> bool,
-    selected: Option<&Value>,
+    selection: Option<(&Value, &mut SelectionBatch)>,
 ) -> crate::Result<Vec<String>> {
     let PatrolOptions {
         execute,
@@ -913,7 +966,20 @@ fn run_inner(
         Some(v) => serde_json::from_slice(&local_data(SECRET, &v, false)?)?,
         None => Value::Null,
     };
-    let scan = preview(&p.repo, &p.target, scope, prior.clone())?;
+    let selected = selection.as_ref().map(|(item, _)| *item);
+    let focus = selected
+        .map(|s| s["path"].as_str().ok_or("目录失效"))
+        .transpose()?;
+    let scan = preview_for(&p.repo, &p.target, scope, prior.clone(), focus)?;
+    if let Some((_, batch)) = selection {
+        let branch = scan["rows"][1]["branch"]
+            .as_str()
+            .and_then(|b| b.strip_prefix("refs/heads/"))
+            .ok_or("分支未知")?;
+        if batch.is_base(p, &scan, branch, &live)? {
+            return Err("功能集成分支，保留".into());
+        }
+    }
     let mut notes = Vec::new();
     let mut items = vec![];
     let rows = scan["rows"].as_array().ok_or("scan")?;
@@ -930,7 +996,7 @@ fn run_inner(
         {
             bases.insert(branch, base.clone());
             if !alternatives.contains_key(&base)
-                && let Ok(other) = preview(&p.repo, &base, scope, Value::Null)
+                && let Ok(other) = preview_for(&p.repo, &base, scope, Value::Null, focus)
             {
                 alternatives.insert(base, other);
             }

@@ -32,6 +32,7 @@ fn worker_image() -> wumode_core::Result<Image> {
 mod activity;
 mod applications;
 mod choices;
+mod registered;
 mod cleanup;
 mod diagnostics;
 mod docker;
@@ -128,6 +129,7 @@ struct Job {
     startup_check: Option<Observation>,
     grant: Option<Grant>,
     scan_generation: u64,
+    workspace_waiters: usize,
     saved_root: Option<[u8; 16]>,
     pending_roots: Vec<[u8; 16]>,
     model_lists: Vec<([u8; 16], wumode_core::saved::ModelList)>,
@@ -1446,6 +1448,9 @@ fn run_selected(
     remaining.reverse();
     {
         let mut j = state.job.lock().unwrap();
+        if patrolling && !j.patrol.config.enabled() {
+            return Err("巡检已关闭".into());
+        }
         j.admit_scan(grant.clone())?;
         j.scan_job.begin();
         j.model_lists.clear();
@@ -1501,7 +1506,7 @@ fn run_selected(
                 if let Some(result) = growth {
                     j.patrol.publish(result);
                 } else if j.patrol.running {
-                    j.patrol.message = Some("巡检未完成，稍后重试，仍保留上次有效记录。".into());
+                    j.patrol.message = Some("巡检未完成，保留上次有效记录。".into());
                 }
             }
             if let (Some(id), Some(list)) = (j.saved_root, model_list) {
@@ -1547,6 +1552,9 @@ fn run_selected(
             j.grant = None;
             j.pending_roots.clear();
             j.saved_root = None;
+            if !patrolling {
+                j.patrol.manual_finished();
+            }
             j.patrol.running = false;
             break;
         }
@@ -2334,6 +2342,7 @@ fn main() {
             open_wumode_repository,
             quit_desktop,
             processes::read_processes,
+            processes::explain_process,
             processes::process_action,
             processes::close_processes,
             resident::read_models,
@@ -2414,6 +2423,7 @@ fn main() {
             choices::discover,
             choices::agent_usage,
             choices::group_detail,
+            registered::registered_action,
             choices::use_groups,
             choices::list_disks,
             choices::scan_disks,
@@ -2442,6 +2452,7 @@ fn main() {
             choices::scan_suggestions,
             applications::cache_preview,
             applications::cache_apply,
+            applications::cache_apply_batch,
             applications::clear_installed,
             start_local,
             read_local,

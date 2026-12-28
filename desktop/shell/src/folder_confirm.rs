@@ -21,6 +21,18 @@ fn lines(names: &[String]) -> Result<Vec<u16>, String> {
 // Standard DLGTEMPLATE. Each item starts on a DWORD boundary. Only fixed UI
 // strings enter the template; paths are placed in the read-only edit control.
 fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
+    let action = if save { "加入常用目录" } else { "开始扫描" };
+    let title = if save { action } else { "确认扫描范围" };
+    action_template(count, title, action, detail)
+}
+
+pub(super) fn confirm_removal(window: &tauri::WebviewWindow, names: &[String]) -> Result<bool, String> {
+    let dialog = action_template(names.len(), "从常用目录移除", "移除记录",
+        "只移除常用目录记录，关联巡检会停用。磁盘文件、历史和项目登记保留。");
+    display(window, lines(names)?, dialog)
+}
+
+fn action_template(count: usize, title: &str, action: &str, detail: &str) -> Vec<u32> {
     let mut words = Vec::<u16>::new();
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
     let style =
@@ -38,11 +50,7 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
         0,
         0,
     ]);
-    words.extend(wide(&crate::language::text(if save {
-        "加入常用目录"
-    } else {
-        "确认扫描范围"
-    })));
+    words.extend(wide(&crate::language::text(title)));
     words.push(10);
     words.extend(wide("Microsoft YaHei UI"));
     let mut item = |class: u16, id: i32, rect: [u16; 4], flags: u32, text: &str| {
@@ -81,11 +89,7 @@ fn template(count: usize, save: bool, detail: &str) -> Vec<u32> {
         IDOK,
         [246, 175, 70, 20],
         WS_TABSTOP,
-        if save {
-            "加入常用目录"
-        } else {
-            "开始扫描"
-        },
+        action,
     );
     item(
         0x81,

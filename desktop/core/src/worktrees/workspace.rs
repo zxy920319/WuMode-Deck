@@ -12,6 +12,9 @@ pub mod budget;
 pub mod projects;
 #[path = "rust_cache.rs"]
 mod rust_cache;
+pub(super) fn rebuildable_python(file: &Path) -> bool {
+    rust_cache::rebuildable_python(file)
+}
 #[path = "storage.rs"]
 pub(in crate::worktrees::patrol) mod storage;
 const DAY: u64 = 86400;

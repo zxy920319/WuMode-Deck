@@ -215,12 +215,12 @@ it("orders recommendations by size, saves only checked items, then scans the new
   view.unmount();
 });
 it("deduplicates children and lets users drop unavailable paths without deleting favorites", async () => {
-  const rows = ["D:\\Work\\child", "D:\\work", "D:\\offline"].map(
+  const rows = ["D:\\Work\\child", "D:\\work", "D:\\offline", "E:\\missing"].map(
     (label, i) => ({ label, id: Array(16).fill(i + 1) }),
   );
   call
     .mockResolvedValueOnce(rows)
-    .mockRejectedValueOnce("unavailable:" + JSON.stringify([rows[2].label]))
+    .mockRejectedValueOnce("unavailable:" + JSON.stringify([rows[2].label, rows[3].label]))
     .mockResolvedValueOnce(false);
   const v = mount(ScanChoices, { props: { hash: false, reconcile: false } });
   await v.get("[data-refresh-choices]").trigger("click");
@@ -229,10 +229,13 @@ it("deduplicates children and lets users drop unavailable paths without deleting
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith(
     "scan_choice",
-    expect.objectContaining({ id: rows[1].id, additional: [rows[2].id] }),
+    expect.objectContaining({ id: rows[1].id, additional: [rows[2].id, rows[3].id] }),
   );
+  expect(v.get(".feedback details").attributes("open")).toBeDefined();
+  expect(v.findAll(".feedback p").map((el) => el.text())).toEqual([rows[2].label, rows[3].label]);
   await v.get(".feedback button").trigger("click");
-  expect(v.findAll(".choice")).toHaveLength(3);
+  expect(v.text()).toContain("本次已跳过 2 个目录，还剩 1 个扫描位置");
+  expect(v.findAll(".choice")).toHaveLength(4);
   await v.get("[data-scan-selected]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith(
@@ -409,5 +412,28 @@ it("shows net skill growth by matching the correct range in a combined scan", as
   expect(v.get(".choice").text()).toContain(
     "5 个技能 · 120 B · 净增 2 个 · +20 B",
   );
+  v.unmount();
+});
+
+it("removes only missing favorites, retaining offline records and the remaining selection", async () => {
+  const rows = ["D:\\ok", "D:\\gone", "F:\\offline"].map((label, i) => ({label, id: Array(16).fill(i+1)}));
+  call.mockResolvedValueOnce(rows)
+    .mockRejectedValueOnce("unavailable:" + JSON.stringify({paths: rows.slice(1).map(r=>r.label), missing: [rows[1].label]}))
+    .mockResolvedValueOnce([rows[0], rows[2]])
+    .mockResolvedValueOnce(false);
+  const v = mount(ScanChoices, { props: { hash: false, reconcile: false } });
+  await v.get("[data-refresh-choices]").trigger("click");
+  await flushPromises();
+  await v.get("[data-scan-selected]").trigger("click");
+  await flushPromises();
+  await v.get("[data-remove-missing]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("scan_choices", {action: {kind: "removemissing", ids: [rows[1].id]}});
+  expect(v.findAll(".choice")).toHaveLength(2);
+  expect(v.find("[data-remove-missing]").exists()).toBe(false);
+  await v.get(".feedback button").trigger("click");
+  await v.get("[data-scan-selected]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("scan_choice", expect.objectContaining({id: rows[0].id, additional: []}));
   v.unmount();
 });

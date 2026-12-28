@@ -86,7 +86,7 @@ onUnmounted(() => {
           />{{ tr('完成后自动删除工作树') }}</label
         >
         <p>{{ tr('仅限本次委托。删除工作树和 Git 登记，保留分支。') }}</p>
-        <p>{{ tr('手动删除前会联网核对 Hub 和 GitHub。开启自动删除后，主窗口可见时每分钟核对一次。无法确认完工或合并时保留目录。') }}</p>
+        <p>{{ tr('手动删除只处理本机工作树，保留分支。自动删除每分钟联网检查一次，仅在确认完工和合并后执行。') }}</p>
       </template>
       <p v-else-if="job.phase === 'removed'" role="status">{{ tr(' 已删除工作树和 Git 登记，分支已保留。 ') }}</p>
       <p v-else-if="job.phase === 'protected'">{{ tr(' 无法核实建树记录或目录受保护，已保留。 ') }}</p>
@@ -94,7 +94,7 @@ onUnmounted(() => {
     </template>
     <Feedback v-if="message" tone="warning" :title="displayMessage(message)" />
     <div ref="actions" class="actions">
-      <button v-if="job?.phase === 'ready'" class="outline" :disabled="busy" @click="run('manual')">{{ tr('核对交付并删除…') }}</button>
+      <button v-if="job?.phase === 'ready'" class="outline" :disabled="busy" @click="run('manual')">{{ tr('永久删除工作树…') }}</button>
       <button class="wu-link" :disabled="busy" @click="run()">{{ tr('刷新登记') }}</button>
       <span v-if="checking" role="status">{{ tr('正在核对…') }}</span>
     </div>

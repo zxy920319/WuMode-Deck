@@ -1093,11 +1093,11 @@ it("starts cleanup with no selection and submits only the remaining entry", asyn
     number: 4,
     entries: [2],
   });
-  expect(v.text()).toContain("未确认 · two.log");
+  expect(v.text()).toContain("未完成 · two.log · 请查看清理记录");
   expect(v.findAll("[data-cleanup-entry]")).toHaveLength(0);
   v.unmount();
 });
-it("invalidates the cleanup selection on leaving the view", async () => {
+it("keeps cleanup during rail navigation and releases it on unmount", async () => {
   mock
     .mockResolvedValueOnce(init)
     .mockResolvedValueOnce([summary])
@@ -1113,8 +1113,9 @@ it("invalidates the cleanup selection on leaving the view", async () => {
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
   await v.get("aside button").trigger("click");
-  expect(mock).toHaveBeenCalledWith("cleanup_discard", { number: 7 });
+  expect(mock).not.toHaveBeenCalledWith("cleanup_discard", { number: 7 });
   v.unmount();
+  expect(mock).toHaveBeenCalledWith("cleanup_discard", { number: 7 });
 });
 it("routes concurrent approval and transfer to the selected task only", async () => {
   const task = {
@@ -1296,7 +1297,7 @@ it("updates the 30 day boundary without initiating cleanup", async () => {
     vi.useRealTimers();
   }
 });
-it("keeps expiry manual and only submits explicitly selected low risk rows", async () => {
+it("keeps expiry manual and permits explicit deletion of recent and low risk rows", async () => {
   const rows = [
     { entry: 1, kind: "low", idle_seconds: 40*86400, relative: "a.tmp", bytes: 3 },
     { entry: 2, kind: "review", idle_seconds: 40*86400, relative: "b.log", bytes: 4 },
@@ -1342,8 +1343,8 @@ it("keeps expiry manual and only submits explicitly selected low risk rows", asy
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
   expect(v.get("[data-delete-low]").attributes("disabled")).toBeDefined();
-  await v.findAll("main section label input")[1].setValue(true);
-  expect(v.get("[data-delete-low]").attributes("disabled")).toBeDefined();
+  await v.findAll("[data-cleanup-entry]")[1].setValue(true);
+  expect(v.get("[data-delete-low]").attributes("disabled")).toBeUndefined();
   await v.get("[data-all-low]").trigger("click");
   expect(v.text()).toContain("已选 2 项 · 10 字节");
   expect(v.get("[data-picked]").text()).toContain("磁盘占用 未知");
@@ -2110,12 +2111,12 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       const report = v.get("main");
       await report
         .findAll("button")
-        .find((b) => b.text().includes("核对磁盘容量"))!
+        .find((b) => b.text().includes("磁盘容量"))!
         .trigger("click");
       await flushPromises();
       if (seq === 2) {
         expect(report.text()).toContain("容量不可用");
-        expect(report.find("progress").exists()).toBe(false);
+        expect(report.text()).toContain("30.00 GiB");
       } else expect(report.text()).toContain(free[seq] + ".00 GiB");
       await flushPromises();
     }
@@ -2435,4 +2436,76 @@ it("selects just one compact drive and reports its own scan time",async()=>{
      expect(v.get(".inventory-view header").text()).toContain(i===1?"C盘":i===2?"D盘":"最近更新");
    }
  }finally{v.unmount()}
+});
+
+it("restores recent files, selections and scroll without a second inventory request", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout","clearTimeout"] });
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const y = vi.spyOn(window, "scrollY", "get").mockReturnValue(0);
+  mock.mockImplementation(async (name) => ({
+    snapshot: init, scans: [summary], results: [row],
+    cleanup_records: {rules: [], holds: []},
+    quick_inventory: {files: {number: 78, rows: [
+      {entry: 1, relative: "keep.tmp", kind: "low", bytes: 42, idle_seconds: 99, created_seconds: 1},
+    ]}, partial: false, caches: []},
+  })[name as string]);
+  const v = mount(App);
+  try {
+    await flushPromises();
+    expect(mock.mock.calls.filter(([name])=>name==="quick_inventory")).toHaveLength(0);
+    await v.get("[data-cleanup]").trigger("click");
+    await flushPromises();
+    await v.findAll(".clean-view .inv-tabs button")[1].trigger("click");
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    const item = v.get(".clean-view [data-item]");
+    await item.setValue(true);
+    y.mockReturnValue(317);
+    await v.get("[data-files]").trigger("click");
+    await flushPromises();
+    y.mockReturnValue(0);
+    await v.get("[data-cleanup]").trigger("click");
+    await vi.advanceTimersByTimeAsync(400);
+    await flushPromises();
+    expect(scroll).toHaveBeenLastCalledWith(0,317);
+    expect(v.get(".clean-view [data-item]").element).toBe(item.element);
+    expect((item.element as HTMLInputElement).checked).toBe(true);
+    expect(mock.mock.calls.filter(([name])=>name==="quick_inventory")).toHaveLength(1);
+    expect(mock).not.toHaveBeenCalledWith("cleanup_discard",{number:78});
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    expect(mock.mock.calls.filter(([name])=>name==="quick_inventory")).toHaveLength(2);
+  } finally { v.unmount(); y.mockRestore(); scroll.mockRestore(); vi.useRealTimers(); }
+});
+
+it("shares Docker snapshots across inventory and processes in both directions",async()=>{
+  let reads=0;
+  mock.mockResolvedValueOnce(init).mockResolvedValueOnce([summary]).mockResolvedValueOnce([row])
+    .mockImplementation(async(op)=>{
+      if(op==="read_docker")return [++reads,{totals:[],rows:[{kind:"image",name:"shared-"+reads,id:"docker-id",eligible:true}]}];
+      if(op==="snapshot")return init;
+      return [];
+    });
+  const v=mount(App);
+  try{
+    await flushPromises();
+    const tab=v.findAll("nav.catalog button").find(b=>b.text()==="Docker")!;
+    await tab.trigger("click");
+    await v.get("[data-docker]").trigger("click");
+    await flushPromises();
+    await v.get("[data-processes]").trigger("click");
+    await v.findAll(".tabs button").find(b=>b.text()==="Docker 资源")!.trigger("click");
+    const panel=v.get(".tabs").element.closest("main")!;
+    expect(panel.textContent).toContain("shared-1");
+    expect(reads).toBe(1);
+    (panel.querySelector("[data-docker]") as HTMLButtonElement).click();
+    await flushPromises();
+    await v.get("[data-files]").trigger("click");
+    expect(tab.attributes("aria-pressed")).toBe("true");
+    expect(v.get(".inventory-view").text()).toContain("shared-2");
+    await v.get("[data-processes]").trigger("click");
+    expect(panel.textContent).toContain("shared-2");
+    expect(reads).toBe(2);
+    expect(mock.mock.calls.some(([op])=>op==="close_docker")).toBe(false);
+  }finally{v.unmount();}
 });

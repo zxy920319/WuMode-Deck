@@ -8,6 +8,7 @@ pub struct BuildTarget {
     pub bytes: u64,
     pub partial: bool,
     pub selectable: bool,
+    pub reason: Option<&'static str>,
     #[serde(skip)]
     seal: [u8; 32],
 }
@@ -17,6 +18,7 @@ struct Walk<'a> {
     hash: Sha256,
     bytes: u64,
     partial: bool,
+    reason: Option<&'static str>,
     handles: Option<Vec<(File, bool)>>,
 }
 impl<'a> Walk<'a> {
@@ -32,14 +34,22 @@ impl<'a> Walk<'a> {
             hash: Sha256::new(),
             bytes: 0,
             partial: false,
+            reason: None,
             handles: execute.then(Vec::new),
         })
     }
     fn visit(&mut self, path: &Path, m: fs::Metadata, depth: u32) -> Result<()> {
-        if depth > 96
-            || m.file_attributes() & 0x400 != 0
-            || private(path.file_name().ok_or("name")?.to_str().ok_or("encoding")?)
-        {
+        let reason = if depth > 96 {
+            Some("目录层级超过检查上限")
+        } else if m.file_attributes() & 0x400 != 0 {
+            Some("包含链接或重解析点")
+        } else if private(path.file_name().ok_or("name")?.to_str().ok_or("encoding")?) {
+            Some("包含隐私保护项")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.reason.get_or_insert(reason);
             return Err("excluded".into());
         }
         let name = path.to_str().ok_or("encoding")?;
@@ -58,6 +68,7 @@ impl<'a> Walk<'a> {
                     .iter()
                     .any(|e| Path::new(&name.to_lowercase()).starts_with(e))
             {
+                self.reason.get_or_insert("包含受保护目录");
                 return Err("excluded".into());
             }
             let _pin = open(path, true).map_err(|e| format!("dir {path:?} {e}"))?;
@@ -139,6 +150,7 @@ impl BuildTarget {
             walk.hash = Sha256::new();
             walk.bytes = 0;
             walk.partial = false;
+            walk.reason = None;
             let failed = walk.visit(&path, fs::symlink_metadata(&path)?, 0).is_err();
             if !live() {
                 return Err("cancelled".into());
@@ -150,15 +162,23 @@ impl BuildTarget {
                 || (!partial
                     && (path.join(".rustc_info.json").is_file()
                         || path.join("CACHEDIR.TAG").is_file()));
+            let reason = if partial {
+                Some(walk.reason.unwrap_or("部分内容无法读取"))
+            } else if walk.excluded.iter().any(|e| {
+                e.starts_with(PathBuf::from(path.to_string_lossy().to_lowercase()))
+            }) {
+                Some("包含受保护目录")
+            } else if !known {
+                Some("未识别为独立构建目录")
+            } else {
+                None
+            };
             rows.push(Self {
                 path: path.to_str().ok_or("encoding")?.into(),
                 bytes: walk.bytes,
                 partial,
-                selectable: known
-                    && !partial
-                    && !walk.excluded.iter().any(|e| {
-                        e.starts_with(PathBuf::from(path.to_string_lossy().to_lowercase()))
-                    }),
+                selectable: reason.is_none(),
+                reason,
                 seal: walk.hash.clone().finalize().into(),
             });
         }
@@ -168,6 +188,7 @@ impl BuildTarget {
                 bytes: files,
                 partial: false,
                 selectable: false,
+                reason: Some("顶层文件不能按目录删除"),
                 seal: [0; 32],
             })
         }
@@ -225,6 +246,20 @@ impl BuildTarget {
         })
     }
 }
+#[test]
+fn protected_target_reports_reason_without_blocking_sibling() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let tmp = tempfile::tempdir()?;
+    fs::create_dir_all(tmp.path().join("target/debug/.codex"))?;
+    fs::create_dir_all(tmp.path().join("target/release"))?;
+    let rows = BuildTarget::preview(tmp.path(), state.path(), &|| true)?;
+    let blocked = rows.iter().find(|r| r.path.ends_with("debug")).unwrap();
+    assert!(!blocked.selectable && blocked.partial);
+    assert_eq!(blocked.reason, Some("包含隐私保护项"));
+    assert!(rows.iter().any(|r| r.path.ends_with("release") && r.selectable && r.reason.is_none()));
+    Ok(())
+}
+
 #[test]
 fn target_fixture() -> Result<()> {
     let state = tempfile::tempdir()?;

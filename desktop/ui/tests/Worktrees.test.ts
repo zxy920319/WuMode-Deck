@@ -851,3 +851,65 @@ it("switches the open removal preview and cancels the original intent", async ()
     expect(call.mock.calls.some(([, a]) => (a as any)?.action === "confirm_commit")).toBe(false);
   } finally { w.unmount(); setLanguage("zh-CN"); }
 });
+
+it("lets a selected directory reach preview before the rescan returns", async () => {
+  const { w, click } = await screen();
+  let finish!: (value: any) => void;
+  call.mockImplementationOnce(() => new Promise<any>(resolve => { finish = resolve; }));
+  await click("重新扫描");
+  await click("永久删除…");
+  expect(w.find(".confirm-dialog").exists()).toBe(true);
+  finish({ ...data, items: [] });
+  await flushPromises();
+  expect(w.find(".confirm-dialog").exists()).toBe(true);
+  expect(call.mock.calls.some(([, a]) => (a as any).action === "confirm_commit")).toBe(false);
+});
+it("allows preview during inspection but not during cleanup", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const { w } = await screen();
+    for (const cleaning of [true, false]) {
+      call.mockResolvedValueOnce({ total: 69, done: 16, cleaning } as any);
+      await vi.advanceTimersByTimeAsync(1200);
+      await flushPromises();
+      expect(w.get(".detail-actions .danger").attributes("disabled") !== undefined).toBe(cleaning);
+    }
+    w.unmount();
+  } finally { vi.useRealTimers(); }
+});
+
+it("shows only unresolved files in the review count", async () => {
+  const item = data.items[0];
+  call.mockResolvedValueOnce({ ...data, items: [{ ...item, reviewCount: 1,
+    reviewPaths: ["notes.md"], ignored: 15,
+    facts: { ...item.facts, local: 15, localBytes: 1500, localTypes: { pyc: 14, md: 1 } },
+  }] });
+  const { w } = await screen();
+  expect(w.get(".fact-grid").text()).toContain("需核对的文件1 个文件");
+  expect(w.get(".fact-grid").text()).not.toContain("15 个");
+  expect(w.text()).toContain("notes.md");
+});
+
+it("keeps polling during confirmation and stops only the current batch", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const {w,click,confirm} = await screen();
+    await click("选择此组");
+    await click("永久删除所选…");
+    let finish!: (value: any) => void;
+    call.mockImplementationOnce(() => new Promise<any>(resolve => { finish = resolve; }));
+    await confirm();
+    call.mockResolvedValueOnce({ batch: "9", stage: "复核并清理工作树", folder: "C:/sample", total: 2, done: 1, cleaning: true } as any);
+    await vi.advanceTimersByTimeAsync(1200);
+    await flushPromises();
+    expect(w.get(".batch-status").text()).toContain("2 / 2");
+    expect(w.get(".batch-status").text()).toContain("sample");
+    call.mockResolvedValueOnce(true as any);
+    await click("停止后续清理");
+    expect(call).toHaveBeenLastCalledWith("worktree_manager", { action: "stop_batch", values: ["9"] });
+    expect(w.text()).toContain("本项完成后停止");
+    finish(null);
+    await flushPromises();
+    w.unmount();
+  } finally { vi.useRealTimers(); }
+});

@@ -97,7 +97,12 @@ fn transfer(
     let deadline = Instant::now() + timeout;
     let ms = timeout.as_millis() as i32;
     let host = wide(url.host_str().ok_or(io::ErrorKind::InvalidInput)?);
-    let path = wide(url.path());
+    let path = if json.is_none() && url.host_str() == Some("learn.microsoft.com")
+        && url.path() == "/api/search" {
+        wide(&url[url::Position::BeforePath..url::Position::AfterQuery])
+    } else {
+        wide(url.path())
+    };
     let port = url
         .port_or_known_default()
         .ok_or(io::ErrorKind::InvalidInput)?;

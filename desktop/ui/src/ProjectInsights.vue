@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RegisteredTrees from "./RegisteredTrees.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,6 +17,7 @@ type Policy = {
   types: string[];
 };
 type Tree = {
+  registered?: boolean;
   path: string;
   source: string;
   state: string;
@@ -173,6 +175,7 @@ const delta = (n?: number) =>
   n == null
     ? tr("未知")
     : (n > 0 ? "+" : n < 0 ? "−" : "") + props.format(Math.abs(n));
+const samePath=(a:string,b:string)=>a.replaceAll("/","\\").toLowerCase()===b.replaceAll("/","\\").toLowerCase();
 const size = (n?: number) => (n == null ? tr("未知") : props.format(n));
 const pct = (v?: number) => (v == null ? tr("未知") : v.toFixed(1) + "%");
 const types = computed(() => [
@@ -414,7 +417,15 @@ const types = computed(() => [
       </template>
       <h3>{{ tr('工作树与登记 · {0}', current.trees.length) }}</h3>
       <small v-if="current.common">{{ tr('公共目录 {0}', current.common) }}</small>
-      <article v-for="t in current.trees" :key="t.path">
+      <RegisteredTrees :key="current.id + ':' + current.time" :project="current.id!=='unknown' && current.trees.some(t=>t.registered||t.source==='Git 登记')?current.id:undefined" :details="current.trees" :size="format">
+      <template #context="{path}">
+        <template v-for="t in current.trees.filter(t=>samePath(t.path,path))" :key="t.path">
+          <small>{{displayMessage(t.source)}} · {{displayMessage(t.state)}} {{t.task ? tr("任务 {0}",t.task):""}} {{t.bytes!=null?tr("缓存 {0}",size(t.bytes)):""}}</small>
+          <small v-if="t.aliases?.length">{{tr("登记与扫描来源 {0}",t.aliases.join(" / "))}}</small>
+        </template>
+      </template>
+      <template #extra="{listed}">
+      <article v-for="t in current.trees.filter(t=>!listed.includes(t.path.replaceAll('/','\\').toLowerCase()))" :key="t.path">
         <strong>{{ displayMessage(t.source) }}{{ t.branch ? " · " + t.branch : "" }}</strong>
         <span
           >{{ t.state !== t.source ? displayMessage(t.state) : "" }}
@@ -433,6 +444,8 @@ const types = computed(() => [
           >{{ tr('登记与扫描来源 {0}', t.aliases.join(" / ")) }}</small
         >
       </article>
+      </template>
+      </RegisteredTrees>
     </template>
   </section>
 </template>

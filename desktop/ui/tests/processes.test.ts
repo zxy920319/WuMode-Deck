@@ -167,3 +167,47 @@ it("does not discard a delayed result or resubmit when crossing the minute", asy
   expect(v.text()).toContain("3030");
   v.unmount();
 });
+
+it("asks about the exact process on a filtered row without sending the table or stopping anything", async () => {
+  const v = open();
+  await read(v);
+  await v.get("[data-filter]").setValue("3030");
+  call.mockResolvedValueOnce([
+    {id:"model", label:"AI", destination:"local", preferred:true},
+    {id:"other", label:"Other", destination:"external", preferred:false},
+  ])
+    .mockResolvedValueOnce({search:"未联网搜索", sources:[],
+      answer:{decision:"Example purpose", evidence:"Example source", limits:"Example risk", next:"Verify"}});
+  await v.get("[data-ask-process]").trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.map(([cmd]) => cmd)).toEqual(["read_processes", "analysis_sources"]);
+  await v.get("dialog select").setValue("other");
+  await v.get("dialog input[type=checkbox]").setValue(false);
+  await flushPromises();
+  expect(call.mock.calls.map(([cmd]) => cmd)).toEqual(["read_processes", "analysis_sources"]);
+  await v.get("[data-analyze-process]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("explain_process", {
+    generation:3, target:{pid:1,birth:"99999999999999999"},choice:"other",online:false,
+  });
+  expect(v.get("dialog").text()).toContain("Example risk");
+  expect(v.get("dialog").text()).toContain("未联网搜索");
+  await v.get("dialog header button").trigger("click");
+  expect(v.find("dialog").exists()).toBe(false);
+  expect(v.findAll("[data-ask-process]")).toHaveLength(1);
+  expect(call).not.toHaveBeenCalledWith("process_action", expect.anything());
+  v.unmount();
+});
+
+it("opening and closing a process question with a default model never starts a lookup", async () => {
+  const v = open();
+  await read(v);
+  call.mockResolvedValueOnce([{id:"preferred", label:"AI", destination:"local", preferred:true}]);
+  await v.get("[data-ask-process]").trigger("click");
+  await flushPromises();
+  expect((v.get("dialog select").element as HTMLSelectElement).value).toBe("preferred");
+  await v.get("dialog header button").trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.map(([cmd]) => cmd)).toEqual(["read_processes", "analysis_sources"]);
+  v.unmount();
+});

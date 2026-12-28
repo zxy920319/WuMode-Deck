@@ -46,7 +46,7 @@ it("requires a fresh read per action and keeps cleanup separate from removal", a
     action: { kind: "remove", index: 30 },
   });
   expect(v.text()).toContain("已取消");
-  expect(v.find("table").exists()).toBe(false);
+  expect(v.find("table").exists()).toBe(true);
   await click("[data-docker]");
   await click("[data-prune]");
   expect(call).toHaveBeenLastCalledWith("docker_action", {
@@ -102,4 +102,71 @@ it("follows a neighboring resource after removal, then disables stale actions", 
     v.unmount();
     vi.useRealTimers();
   }
+});
+
+it("keeps the same Docker page through protection and cancellation without extending expiry", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const call = vi.mocked(invoke).mockReset();
+  const v = mount(Docker);
+  try {
+    const rows = Array.from({length: 31}, (_, i) => ({
+      id: String(i), name: "container-" + i, kind: "container", protected: true, eligible: true,
+    }));
+    const updated = rows.map((r, i) => ({...r, protected: i !== 30}));
+    let finish!: (result: unknown) => void;
+    call.mockResolvedValueOnce([7, {rows, totals: []}])
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({status: "cancelled", before: [], report: [9, {rows: updated, totals: []}]});
+    await v.get("[data-docker]").trigger("click");
+    await flushPromises();
+    await v.get("footer button:last-child").trigger("click");
+    const table = v.findAll("table")[1].element;
+    await vi.advanceTimersByTimeAsync(90000);
+    await v.get("[data-protect]").trigger("click");
+    expect(v.text()).toContain("container-30");
+    expect(v.get("[data-protect]").attributes("disabled")).toBeDefined();
+    finish({status: "updated", before: [], report: [8, {rows: updated, totals: []}]});
+    await flushPromises();
+    expect(v.findAll("table")[1].element).toBe(table);
+    expect(v.get("[data-protect]").text()).toBe("保护");
+    expect(v.get("[data-remove]").attributes("disabled")).toBeUndefined();
+    await v.get("[data-protect]").trigger("click");
+    await flushPromises();
+    expect(call).toHaveBeenLastCalledWith("docker_action", {
+      generation: 8, action: {kind: "protect", index: 30, locked: true},
+    });
+    expect(v.text()).toContain("已取消");
+    expect(v.text()).toContain("container-30");
+    expect(call).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30001);
+    expect(v.get("[data-protect]").attributes("disabled")).toBeDefined();
+  } finally { v.unmount(); vi.useRealTimers(); }
+});
+
+it("shares in-flight reads across remounts and retains previous rows and expiry on cancel or failure",async()=>{
+  vi.useFakeTimers();
+  const call=vi.mocked(invoke).mockReset();
+  let resolve!:(r:unknown)=>void;
+  call.mockImplementationOnce(()=>new Promise(r=>resolve=r));
+  const v=mount({components:{Docker},data:()=>({show:true}),template:'<div><Docker v-if="show" auto/><Docker v-else auto :key="2"/></div>'});
+  try{
+    await v.setData({show:false});
+    expect(call).toHaveBeenCalledTimes(1);
+    resolve([1,{totals:[],rows:[{name:"persist",kind:"image",id:"a",eligible:true}]}]);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(110000);
+    call.mockResolvedValueOnce(null).mockRejectedValueOnce("offline");
+    for(let i=0;i<2;i++){
+      await v.get("[data-docker]").trigger("click");
+      await flushPromises();
+      expect(v.text()).toContain("persist");
+      expect(v.get("[data-remove]").attributes("disabled")).toBeUndefined();
+    }
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(v.get("[data-remove]").attributes("disabled")).toBeDefined();
+    expect(v.text()).toContain("persist");
+    await v.setData({show:true});
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(v.text()).toContain("persist");
+  }finally{v.unmount();vi.useRealTimers();}
 });

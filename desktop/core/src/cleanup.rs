@@ -250,7 +250,7 @@ fn eligible(dir: &Path, path: &Path, rs: &[Rule], file: &File) -> Option<&'stati
         .ok()?
         .as_secs()
         / 86400;
-    // Fresh temp/log files may only be reviewed for reversible isolation.
+    // Fresh temp/log files require explicit selection and are never low risk.
     // Incomplete downloads and dump files still require the full cooling period.
     if age < 14 && !matches!(ext.as_str(), "tmp" | "log" | "pyc") {
         return None;

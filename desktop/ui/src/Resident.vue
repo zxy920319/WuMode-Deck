@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
-import { nextTick, ref, onBeforeUnmount } from "vue";
+import { nextTick, ref, onBeforeUnmount, watch } from "vue";
+import {useOllamaNames} from "./ollamaSession";
+const names=useOllamaNames();
 defineProps<{ size: (n: number | null) => string }>();
 type View = [
   number,
@@ -17,13 +19,20 @@ const outcomes = {
 const queryButton = ref<HTMLButtonElement>();
 async function returnToQuery() {
   await nextTick();
-  if (document.activeElement === document.body && !document.hidden)
-    queryButton.value?.focus();
+  if ((stale.value || document.activeElement === document.body) && !document.hidden)
+    queryButton.value?.focus({ preventScroll: true });
 }
 const view = ref<View>(),
   busy = ref(false),
   info = ref("");
 const stale = ref(false);
+function share(current:View){
+  names.value={at_ms:Date.now(),names:current[1].map(m=>m.name)};
+}
+watch(names,(next)=>{
+  if(view.value && next && (view.value[1].length!==next.names.length ||
+    view.value[1].some(m=>!next.names.includes(m.name)))) stale.value=true;
+});
 let turn = 0,
   timer = 0;
 function clear() {
@@ -35,33 +44,38 @@ function clear() {
   info.value = "";
 }
 async function run(index?: number) {
-  if (busy.value) return;
+  if (busy.value || (index !== undefined && stale.value)) return;
   const id = ++turn;
   busy.value = true;
   info.value = "";
-  clearTimeout(timer);
   const before = view.value;
-  view.value = undefined;
   try {
     if (index === undefined) {
+      clearTimeout(timer);
+      if (before) stale.value = true;
       const next = await invoke<View | null>("read_models");
       if (!next || id !== turn) return;
       stale.value = false;
       view.value = next;
+      share(next);
       timer = window.setTimeout(() => {
-        if (turn === id) {
+        if (view.value) {
           stale.value = true;
           info.value = "当前为历史数据，请重新读取后再操作。";
         }
       }, 60000);
     } else if (before) {
-      const result = await invoke<keyof typeof outcomes>("unload_model", {
+      const [result, next] = await invoke<[keyof typeof outcomes, View | null]>("unload_model", {
         generation: before[0],
         index,
       });
-      if (turn === id) info.value = outcomes[result];
+      if (turn !== id) return;
+      if (next) {view.value = next;if(result==="released") share(next);}
+      else stale.value = true;
+      info.value = outcomes[result];
     }
   } catch {
+    if (turn === id && before) stale.value = true;
     if (turn === id)
       info.value =
         index === undefined
@@ -69,11 +83,11 @@ async function run(index?: number) {
           : outcomes.unconfirmed;
   } finally {
     busy.value = false;
-    if (turn === id) void returnToQuery();
+    if (turn === id && (index === undefined || stale.value || !view.value?.[1].length)) void returnToQuery();
   }
 }
 function hide() {
-  if (document.hidden) clear();
+  if (document.hidden && view.value) stale.value=true;
 }
 document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
@@ -86,13 +100,15 @@ onBeforeUnmount(() => {
     <h2>{{ tr('本机 Ollama') }}</h2>
     <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
     <div class="model-actions">
-      <button ref="queryButton" data-resident class="outline" :disabled="busy" @click="run()">{{ tr(' 查询驻留模型 ') }}</button>
-      <button v-if="view" class="outline" @click="clear(); returnToQuery()">{{ tr('清空模型列表') }}</button>
+      <button ref="queryButton" data-resident class="outline" :disabled="busy" @click="run()">{{ view ? tr('重新查询') : tr('查询驻留模型') }}</button>
+      <button v-if="view" :disabled="busy" class="outline" @click="clear(); names=undefined; returnToQuery()">{{ tr('清空模型列表') }}</button>
     </div>
+    <p v-if="names && (!view || stale)" data-model-summary>{{ tr('上次查询 {0}',new Date(names.at_ms).toLocaleTimeString()) }} · {{ names.names.join('、') || tr('无驻留模型') }} · {{ tr('重新查询可查看内存和卸载选项。') }}</p>
     <p v-if="busy || info" :role="info === outcomes.busy ? 'alert' : 'status'">
       {{ busy ? tr('等待本机确认或核对…') : displayMessage(info) }}
     </p>
-    <p v-if="view && !view[1].length">{{ tr('当前没有驻留模型') }}</p>
+    <p v-if="view && stale && !busy && info !== '当前为历史数据，请重新读取后再操作。'">{{ tr('当前为历史数据，请重新读取后再操作。') }}</p>
+    <p v-if="view && !view[1].length && !stale">{{ tr('当前没有驻留模型') }}</p>
     <table v-if="view?.[1].length">
       <thead>
         <tr>
@@ -111,7 +127,7 @@ onBeforeUnmount(() => {
             <button
               data-unload
               :aria-label="tr('从内存卸载') + ' · ' + row.name"
-              :disabled="stale"
+              :disabled="busy || stale"
               class="outline"
               @click="run(i)"
             >{{ tr(' 从内存卸载 ') }}</button>

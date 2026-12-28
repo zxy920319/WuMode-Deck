@@ -2,6 +2,7 @@
 pub mod assistant;
 pub mod calls;
 pub mod cpu;
+pub mod process;
 pub mod space;
 pub mod workspace;
 use crate::{Result, explanation::Protocol, store};

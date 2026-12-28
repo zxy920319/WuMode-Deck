@@ -77,19 +77,7 @@ const known = computed(() =>
   list.value.filter((t) => t.bytes != null).sort((a, b) => b.bytes! - a.bytes!),
 );
 let epoch = 0;
-function reset() {
-  if (document.hidden) {
-    epoch++;
-    checked.value = {};
-    busy.value = "";
-    messages.value = {};
-  }
-}
-document.addEventListener("visibilitychange", reset);
-onBeforeUnmount(() => {
-  epoch++;
-  document.removeEventListener("visibilitychange", reset);
-});
+onBeforeUnmount(()=>{epoch++;});
 async function run(kind: string, apply: boolean) {
   if (busy.value) return;
   const token = ++epoch;
@@ -112,7 +100,6 @@ async function run(kind: string, apply: boolean) {
             ? "仅部分可读，请检查权限"
             : result.files + " 个文件 · 已核对默认目录";
     } else {
-      delete checked.value[kind];
       const receipt = await invoke<{
         code: number | null;
         before: number;
@@ -120,6 +107,7 @@ async function run(kind: string, apply: boolean) {
       } | null>("cache_apply", { kind });
       if (token !== epoch) return;
       messages.value[kind] = cacheResult(receipt);
+      if(receipt && receipt.after==null) delete checked.value[kind];
       if (receipt && receipt.after != null) {
         if (receipt.code === 0)
           finished.value = [...new Set([...finished.value, kind])];

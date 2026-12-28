@@ -40,7 +40,7 @@ mod dependencies;
 pub use dependencies::{
     BuildTarget, CheckoutRemoval, DependencyPlan, LocalDelivery, SpaceChange, TreeHold,
 };
-pub use dependencies::{registrations, tree_usage};
+pub use dependencies::{registrations, tree_usage, ManualCheckout};
 struct Identity(u64, [u8; 16]);
 pub(crate) fn checkout_identity(f: &File) -> Result<[u8; 32]> {
     let Identity(volume, file) = identity(f)?;

@@ -1,38 +1,42 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, computed, onUnmounted } from "vue";
+import { ref, computed, watch } from "vue";
+import { useOllamaNames } from "./ollamaSession";
 import { invoke } from "@tauri-apps/api/core";
 import ModelStatus from "./ModelStatus.vue";
 const props = defineProps<{ generation: number; now: number }>();
 type Result = { names: string[]; at_ms: number };
-const result = ref<Result>();
+const result = useOllamaNames();
 const busy = ref(false);
 const message = ref("未连接模型服务");
 const expired = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-let disposed = false;
-onUnmounted(() => {
-  disposed = true;
-  clearTimeout(timer);
-});
+watch(
+  result,
+  (r, _, cleanup) => {
+    const left = (r?.at_ms ?? 0) + 15000 - Date.now();
+    expired.value = left <= 0;
+    if (left > 0) {
+      const timer = setTimeout(() => {
+        expired.value = true;
+      }, left);
+      cleanup(() => clearTimeout(timer));
+    }
+  },
+  { immediate: true },
+);
 async function query() {
   if (busy.value) return;
   busy.value = true;
-  clearTimeout(timer);
-  result.value = undefined;
-  expired.value = false;
+
   message.value = "等待本机确认与查询";
   try {
     const r = await invoke<Result>("local_residents", {
       generation: props.generation,
     });
-    if (disposed) return;
     const left = r.at_ms + 15000 - Date.now();
     if (left <= 0 || left > 15000) throw Error();
     result.value = r;
-    timer = setTimeout(() => {
-      expired.value = true;
-    }, left);
+    message.value = "";
   } catch (e) {
     message.value =
       e === "denied"
@@ -59,14 +63,25 @@ const readings = computed(() => {
 });
 </script>
 <template>
-  <button class="outline" :disabled="busy" @click="query">{{ tr(' 读取一次本机 Ollama 状态 ') }}</button>
+  <button class="outline" :disabled="busy" @click="query">
+    {{
+      result ? tr("重新读取本机 Ollama 状态") : tr("读取一次本机 Ollama 状态")
+    }}
+  </button>
+  <p v-if="result && message && message !== '未连接模型服务'" role="status">
+    {{ displayMessage(message) }}
+  </p>
   <ModelStatus
     v-if="!result && message === '未连接模型服务'"
     connection="unconfigured"
     :now="now"
   />
   <p v-else-if="!result" role="status">{{ displayMessage(message) }}</p>
-  <p v-else-if="expired || now - result.at_ms >= 15000">{{ tr(' 本次模型状态已过期，请重新读取。 ') }}</p>
+  <p v-else-if="expired || now - result.at_ms >= 15000">
+    {{ tr("上次查询 {0}", new Date(result.at_ms).toLocaleTimeString()) }} ·
+    {{ result.names.join("、") || tr("无驻留模型") }} ·
+    {{ tr(" 本次模型状态已过期，请重新读取。 ") }}
+  </p>
   <template v-else>
     <ModelStatus
       v-for="r in readings"

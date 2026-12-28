@@ -161,8 +161,7 @@ async function run(kind: string, start = 0, scanAfter = false) {
   }
 }
 function toggle(e: Event) {
-  clear();
-  if ((e.target as HTMLDetailsElement).open) void run("list");
+  if ((e.target as HTMLDetailsElement).open && !data.value && !busy.value) void run("list");
 }
 function hide() {
   if (document.hidden) clear();

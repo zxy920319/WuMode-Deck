@@ -251,7 +251,8 @@ it("requires explicit selection and combines target and checkout removal", async
   await v.get("[data-quick-preview]").trigger("click");
   await flushPromises();
   expect(v.text()).toContain("85.00 GiB");
-  expect(v.get("[data-target='1']").attributes("disabled")).toBeDefined();
+  expect(v.find("[data-target='1']").exists()).toBe(false);
+  expect(v.get("[data-excluded-targets]").text()).toContain("target/cargo");
   expect(v.get("[data-quick-run]").attributes("disabled")).toBeDefined();
   await v.get("[data-item='w:a']").setValue(true);
   await v.get("[data-target='0']").setValue(true);
@@ -431,4 +432,129 @@ it("renders an English preview without executing cleanup", async () => {
     expect(mock.mock.calls.map(([name]) => name)).toEqual(["quick_inventory", "read_docker"]);
     v.unmount();
   } finally { setLanguage("zh-CN"); }
+});
+
+it("keeps eligible folders by path after expiration without running cleanup", async () => {
+  vi.useFakeTimers();
+  const v = mount(Quick, { props });
+  try {
+    await v.get('[data-want="files"]').setValue(false);
+    await v.get('[data-want="artifacts"]').setValue(true);
+    const keep = { path: "target/debug", bytes: 42, selectable: true };
+    const other = { path: "target/release", bytes: 51, selectable: true };
+    const blocked = { path: "target/private", bytes: 200, selectable: false,
+      partial: true, reason: "包含隐私保护项" };
+    const batch = { revision: 1, outputs: [], trees: [], partial: true };
+    mock.mockResolvedValueOnce({ ...batch, targets: [blocked, keep, other] });
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    expect(v.get("[data-excluded-targets]").text()).toContain("包含隐私保护项");
+    expect(v.get("[data-excluded-targets]").find("input").exists()).toBe(false);
+    await v.get("[data-target='1']").setValue(true);
+    await v.get("[data-target='2']").setValue(true);
+    await vi.advanceTimersByTimeAsync(270001);
+    expect(v.get("[data-quick-preview]").text()).toContain("重新核对");
+    mock.mockResolvedValueOnce({ ...batch, revision: 2, targets: [keep, { ...other, bytes: 60 }] });
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    expect((v.get("[data-target='0']").element as HTMLInputElement).checked).toBe(true);
+    expect((v.get("[data-target='1']").element as HTMLInputElement).checked).toBe(false);
+    expect(v.get("[data-quick-run]").attributes("disabled")).toBeUndefined();
+    expect(mock.mock.calls.map(([cmd]) => cmd)).toEqual(["quick_sources", "quick_sources"]);
+  } finally {
+    v.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it("allows choosing cleanup categories during inventory and waits for explicit preview", async () => {
+  const v = mount(Quick, { props: { ...props, scanStatus: "文件盘点进行中 · 已扫描 123 个文件" } });
+  try {
+    expect(v.get("[data-scan-status]").text()).toContain("123 个文件");
+    const box = v.get("[data-want='trees']");
+    expect(box.attributes("disabled")).toBeUndefined();
+    await box.setValue(true);
+    expect(v.get("[data-quick-preview]").attributes("disabled")).toBeDefined();
+    await v.setProps({ scanStatus: undefined });
+    expect(v.find("[data-scan-status]").exists()).toBe(false);
+    expect((box.element as HTMLInputElement).checked).toBe(true);
+    expect(v.get("[data-quick-preview]").attributes("disabled")).toBeUndefined();
+    expect(mock).not.toHaveBeenCalled();
+  } finally { v.unmount(); }
+});
+
+it("reuses inspected categories and excludes hidden targets from the batch without rescanning", async () => {
+  const v = mount(Quick, {props});
+  const group = (name:string) => v.get('[data-want="'+name+'"]');
+  await group("files").setValue(false);
+  await group("artifacts").setValue(true);
+  await group("trees").setValue(true);
+  mock.mockResolvedValueOnce({
+    revision: 6, partial:true, notes:["project_limit"], outputs:[],
+    targets:[{path:"A\\target\\debug",bytes:10,selectable:true},{path:"B\\target\\debug",bytes:10,selectable:false}],
+    trees:Array.from({length:24},(_,i)=>({path:"C\\tree"+i,bytes:100,locked:i===0,branch:"work"})),
+  });
+  await v.get("[data-quick-preview]").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("32 个项目");
+  await v.get("[data-all-targets]").trigger("click");
+  await group("artifacts").setValue(false);
+  expect(v.get("[data-quick-run]").attributes("disabled")).toBeDefined();
+  await group("artifacts").setValue(true);
+  expect((v.get("[data-target='0']").element as HTMLInputElement).checked).toBe(true);
+  await v.get("[data-all-ready]").trigger("click");
+  expect(v.findAll("[data-item]:checked")).toHaveLength(19);
+  expect(v.findAll("[data-target]:checked")).toHaveLength(1);
+  expect(v.get("[data-all-ready]").text()).toContain("取消全选");
+  await v.get("[data-all-ready]").trigger("click");
+  expect(v.findAll("[data-item]:checked")).toHaveLength(0);
+  await v.get("[data-all-groups]").trigger("click");
+  expect(v.get("[data-quick-preview]").text()).toContain("更新预览");
+  expect(v.text()).toContain("尚未检查");
+  expect(v.find("[data-target='0']").exists()).toBe(true);
+  expect(mock.mock.calls.map(([cmd])=>cmd)).toEqual(["quick_sources"]);
+  v.unmount();
+});
+
+it("continues independent choices after a file failure and a Docker error", async () => {
+  const v=await ready();
+  for(const key of ["build:3","tpip"]) await v.get('[data-item="'+key+'"]').setValue(true);
+  mock.mockResolvedValueOnce({items:[3],skipped:0,free_delta:null}).mockRejectedValueOnce("expired");
+  await v.get("[data-quick-run]").trigger("click");
+  await flushPromises();
+  expect(mock).toHaveBeenCalledWith("cache_apply",{kind:"pip"});
+  expect(v.text()).toContain("部分项目未完成");
+  expect(v.text()).not.toContain("已停止，后续操作未继续");
+  v.unmount();
+});
+it("confirms all selected package caches in one native request",async()=>{
+  mock.mockResolvedValueOnce({...report,caches:report.caches.map(([k,p])=>[k,p,true])});
+  const v=await ready();
+  for(const key of ["tpip","tuv"]) await v.get('[data-item="'+key+'"]').setValue(true);
+  mock.mockResolvedValueOnce({items:[],skipped:0,free_delta:null}).mockResolvedValueOnce([{Err:"protected"},{Ok:{code:0,before:12,after:0}}]);
+  await v.get("[data-quick-run]").trigger("click");
+  await flushPromises();
+  expect(mock).toHaveBeenCalledWith("cache_apply_batch",{kinds:["pip","uv"]});
+  expect(v.text()).toContain("uv · 已维护");
+  expect(v.text()).toContain("pip · 缓存受保护");
+  v.unmount();
+});
+
+import DockerPanel from "../src/Docker.vue";
+it("reuses a native Docker report during cleanup and marks the plan stale after another panel refreshes", async()=>{
+  const v=mount({components:{Quick,DockerPanel},template:'<div><DockerPanel/><Quick :recent="false" :days="3" :disabled="false"/></div>'});
+  try {
+    await v.get("[data-docker]").trigger("click");
+    await flushPromises();
+    await v.get('[data-want="images"]').setValue(true);
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    expect(mock.mock.calls.filter(([op])=>op==="read_docker")).toHaveLength(1);
+    expect(v.find('[data-item="i:sha256:example"]').exists()).toBe(true);
+    mock.mockResolvedValueOnce([44,docker[1]]);
+    await v.get("[data-docker]").trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("预览已过期");
+    expect(v.find("[data-quick-run]").exists()).toBe(false);
+  }finally{v.unmount();}
 });

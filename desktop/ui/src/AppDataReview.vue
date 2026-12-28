@@ -61,7 +61,7 @@ const amount = computed(() => total(rows.value.filter(r => selected.value.includ
 
 async function run(clean: boolean) {
   if (pending.value) return;
-  pending.value = clean ? "逐项复核并处理，请保持窗口打开…" : "正在核对编译输出、数据库和文件哈希…";
+  pending.value = clean ? "正在清理所选内容…" : "正在核对编译输出、数据库和文件哈希…";
   error.value = "";
   try {
     if (!clean) {
@@ -80,7 +80,7 @@ async function run(clean: boolean) {
       scan.value = undefined;
       selected.value = [];
       emit("refreshed");
-    }
+    } else error.value="已取消，未清理任何项目。";
   } catch (e) {
     error.value = String(e);
   } finally {

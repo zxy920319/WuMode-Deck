@@ -160,3 +160,36 @@ fn act(
     };
     Ok(answer)
 }
+
+#[tauri::command]
+pub async fn explain_process(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    generation: u64,
+    target: Selection,
+    choice: String,
+    online: bool,
+) -> Result<serde_json::Value, &'static str> {
+    let d = state.inner().clone();
+    if !live(&d, &window, generation) {
+        return Err("changed");
+    }
+    let request = d.explain.rotate();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = d.model_query.try_lock().map_err(|_| "busy")?;
+        let active = || live(&d,&window,generation) && d.explain.valid(&d,&window,request);
+        let report = d.processes.current.lock().map_err(|_|"changed")?.clone().ok_or("changed")?;
+        let (name, labels) = report.analysis_info(&target).map_err(|_|"changed")?;
+        if !active(){return Err("changed")}
+        if online && !cleanup::confirm_action(&window,
+            &format!("仅用程序名 {name} 查询 Microsoft Learn，没有匹配时再查询 File.net？不发送路径、命令行或进程列表。发给 AI 前会显示文件版本信息和资料摘要。"),"联网查询进程用途") {
+            return Err("denied");
+        }
+        model_settings::process::analyze(&d.dir,generation,(name, labels),&choice,online,active,|preview|
+            active() && rfd::MessageDialog::new().set_parent(&window)
+                .set_title(crate::language::text("这是什么？ · 确认发送给所选 AI"))
+                .set_description(preview)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show() == rfd::MessageDialogResult::Ok && active())
+    }).await.map_err(|_|"provider")?
+}

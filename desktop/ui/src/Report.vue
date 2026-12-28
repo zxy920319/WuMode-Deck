@@ -180,7 +180,7 @@ watch(
       <div class="patrol-copy">
         <h2>{{ tr('自动巡检') }}</h2>
         <p id="patrol-hint">
-          {{ !hasFolders && !running ? tr('自动巡检只检查常用目录。请先添加一个可用的文件夹。') : tr('每天巡检常用目录，每小时检查磁盘空间。空间不足或占用突增时提醒你。') }}
+          {{ !hasFolders && !running ? tr('自动巡检只检查常用目录。请先添加一个可用的文件夹。') : tr('空闲 5 分钟后才巡检常用目录，操作键鼠即停止。每小时检查磁盘余量。') }}
         </p>
       </div>
       <button

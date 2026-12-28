@@ -164,6 +164,8 @@ const accepted = computed(() =>
     .map((r) => r.index),
 );
 const failed = ref<string[]>([]);
+const canSkip = ref(false);
+const missing = ref<string[]>([]);
 const total = computed(() => selected.value.length + accepted.value.length);
 watch(
   () => props.scanId,
@@ -221,6 +223,9 @@ const selected = computed({
 const selectedRows = computed(() =>
   rows.value.filter((r) => r.label && selected.value.includes(r.id)),
 );
+const missingRows = computed(() => selectedRows.value.filter((row) =>
+  failed.value.includes(row.label!) && missing.value.includes(row.label!),
+));
 const selectionPreview = computed(() =>
   [
     ...selectedRows.value.map((r) => r.label!),
@@ -269,13 +274,14 @@ watch(
 );
 function skipFailed() {
   const invalid = new Set(failed.value.map(pathKey));
+  const before = total.value;
   chosen.value = chosen.value.filter((p) => !invalid.has(pathKey(p)));
   selected.value = selectedRows.value
     .filter((r) => !invalid.has(pathKey(r.label!)))
     .map((r) => r.id);
   failed.value = [];
   error.value = "";
-  message.value = "已移出本次选择，常用目录仍保留。";
+  message.value = tr("本次已跳过 {0} 个目录，还剩 {1} 个扫描位置。常用目录未更改。", before - total.value, scanCount.value);
 }
 function startSelected() {
   const ids = selected.value.filter((id) =>
@@ -326,11 +332,13 @@ function reset() {
   error.value = "";
 }
 async function run(
-  kind: "list" | "import" | "export" | "add" | "remove" | "start" | "save",
+  kind: "list" | "import" | "export" | "add" | "remove" | "start" | "save" | "removemissing",
   id?: number[],
   additional?: number[][],
 ) {
   if (busy.value) return;
+  const previousFailures = failed.value;
+  const removals = kind === "removemissing" ? missingRows.value : [];
   message.value = "";
   failed.value = [];
   const seq = ++version;
@@ -370,7 +378,9 @@ async function run(
         if (seq !== version) return;
       }
       const result = await invoke<Choice[]>("scan_choices", {
-        action: id ? { kind, id } : { kind: kind === "save" ? "list" : kind },
+        action: kind === "removemissing"
+          ? { kind, ids: removals.map((r) => r.id) }
+          : id ? { kind, id } : { kind: kind === "save" ? "list" : kind },
       });
       if (seq === version) {
         const current = new Map(
@@ -413,7 +423,16 @@ async function run(
           message.value = "已导出 " + result.length + " 个常用目录。";
         rows.value = result;
         emit("changed", result);
-        if (kind === "remove" && inventory.state.patrol_enabled)
+        if (kind === "removemissing") {
+          const removed = removals.filter((r) => !current.has(r.id.join(",")));
+          const paths = new Set(removed.map((r) => r.label));
+          chosen.value = chosen.value.filter((path) => !paths.has(path));
+          failed.value = previousFailures.filter((path) => !paths.has(path));
+          message.value = removed.length
+            ? tr("已从常用目录移除 {0} 条记录，磁盘文件未改动。", removed.length)
+            : tr("已保留常用目录。");
+        }
+        if ((kind === "remove" || kind === "removemissing") && inventory.state.patrol_enabled)
           void inventory.refresh();
       }
     }
@@ -422,8 +441,13 @@ async function run(
       error.value =
         typeof e === "string" ? e : "操作未完成，请重新打开扫描设置。";
       if (error.value.startsWith("unavailable:")) {
-        failed.value = JSON.parse(error.value.slice("unavailable:".length));
-        error.value = "以下目录无法访问、已变化或受保护。";
+        canSkip.value = kind === "start";
+        const info = JSON.parse(error.value.slice("unavailable:".length));
+        failed.value = Array.isArray(info) ? info : info.paths;
+        missing.value = info.missing ?? [];
+        error.value = missingRows.value.length
+          ? tr("有 {0} 个常用目录已不存在，可直接移除记录。", missingRows.value.length)
+          : "以下目录无法访问、已变化或受保护。";
       }
       if (error.value.startsWith("已取消")) {
         message.value = error.value;
@@ -780,11 +804,16 @@ onBeforeUnmount(() => {
       <Feedback v-if="error || message || busy" class="feedback"
         :tone="error ? 'error' : 'info'" :urgent="!!error"
         :title="displayMessage(error) || displayMessage(message) || tr('正在核对目录…')">
-        <details v-if="failed.length">
+        <details v-if="failed.length" open class="failed-paths">
           <summary>{{ tr('查看 {0} 个不可用目录', failed.length) }}</summary>
-          <p v-for="path in failed" :key="path">{{ path }}</p>
+          <p v-for="path in failed" :key="path">{{ path }}
+            <b v-if="missing.includes(path)">{{ tr('已不存在') }}</b>
+          </p>
         </details>
-        <button v-if="failed.length" class="inv-link" @click="skipFailed">{{ tr(' 跳过这些目录 ') }}</button>
+        <button v-if="canSkip && missingRows.length" data-remove-missing class="primary" @click="run('removemissing')">
+          {{ tr('从常用目录移除（{0}）', missingRows.length) }}
+        </button>
+        <button v-if="failed.length && canSkip && failed.length > missingRows.length" class="inv-link" @click="skipFailed">{{ tr(' 跳过这些目录 ') }}</button>
       </Feedback>
       <div class="selection">
         <details v-if="total">
@@ -1079,6 +1108,14 @@ details[data-scan-choices] > summary {
 .folder-actions details[open] {
   max-height: 28vh;
   overflow: auto;
+}
+.folder-actions .failed-paths[open] {
+  max-height: 16vh;
+  max-width: min(460px, 52vw);
+}
+.failed-paths p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
 }
 .folder-actions .selection {
   flex: 1 1 152px;

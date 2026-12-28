@@ -241,7 +241,8 @@ async function load(
   shared = s === "pulls" && !!data.value.pulls?.shared,
 ) {
   if (!props.active || busy.value[s] || document.hidden) return;
-  reset(s);
+  if(s!=="trees") reset(s);
+  else {generation[s]++;delete errors.value[s];}
   const id = generation[s];
   busy.value[s] = true;
   try {
@@ -353,12 +354,12 @@ function sync() {
       manageOrigin = null;
       returnTree = "";
     }
-    for (const s of sources) reset(s);
+    for (const s of sources) if(s!=="trees") reset(s);
     project.value = device.value = focusRef.value = message.value = "";
     last.value = {};
   } else {
     void load("sessions");
-    void load("trees");
+    if(!data.value.trees) void load("trees");
   }
 }
 watch(() => props.active, sync);

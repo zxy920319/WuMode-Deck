@@ -68,6 +68,20 @@ impl Snapshot {
             .find(|r| r.pid == key.pid && r.birth == key.birth && r.path.is_some())
             .ok_or_else(|| "unknown selection".into())
     }
+    pub fn analysis_info(&self, key: &Selection) -> Result<(&str, serde_json::Value)> {
+        let row = self.find(key)?;
+        let name = row.name.as_str();
+        if name.is_empty() || name.len() > 255 || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+            return Err("invalid process name".into());
+        }
+        let handle = handle(row.pid, false).ok_or("process no longer available")?;
+        let path = row.path.as_deref().ok_or("missing path")?;
+        if birth(handle.0).map(|v| v.to_string()).as_ref() != Some(&row.birth)
+            || image(handle.0).as_deref() != Some(path) {
+            return Err("process changed".into());
+        }
+        Ok((name, version_labels(path)))
+    }
     pub fn same_image(&self, key: &Selection) -> Result<Vec<u32>> {
         let path = self.find(key)?.path.as_deref().ok_or("unknown image")?;
         Ok(self
@@ -463,4 +477,63 @@ mod tests {
         );
         Ok(())
     }
+}
+
+// Only query the version resource of the selected local image. No command line or path leaves the host.
+fn version_labels(path: &str) -> serde_json::Value {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, GetDriveTypeW
+    };
+    let mut labels = serde_json::Map::new();
+    let bytes = path.as_bytes();
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != b":\\" {
+        return labels.into();
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let file = wide(path);
+    unsafe {
+        if GetDriveTypeW(wide(&path[..3]).as_ptr()) != 3 {return labels.into();}
+        let n = GetFileVersionInfoSizeW(file.as_ptr(), null_mut());
+        if n == 0 || n > 4 * 1024 * 1024 {return labels.into();}
+        let mut buf = vec![0u32; (n as usize).div_ceil(4)];
+        if GetFileVersionInfoW(file.as_ptr(), 0, n, buf.as_mut_ptr().cast()) == 0 {
+            return labels.into();
+        }
+        let query = |key: &str, unit: usize| -> Option<&[u16]> {
+            let mut ptr = null_mut();
+            let mut len = 0;
+            if VerQueryValueW(buf.as_ptr().cast(),wide(key).as_ptr(),&mut ptr,&mut len)==0 || ptr.is_null() {
+                return None;
+            }
+            let start=(ptr as usize).checked_sub(buf.as_ptr() as usize)?;
+            let size=(len as usize).checked_mul(unit)?;
+            if start % 2 != 0 || size % 2 != 0 || start.checked_add(size)? > n as usize {return None;}
+            Some(std::slice::from_raw_parts(ptr.cast::<u16>(),size/2))
+        };
+        let mut codes=vec![];
+        if let Some(t)=query(r"\VarFileInfo\Translation",1){
+            for pair in t.chunks_exact(2).take(4){codes.push(format!("{:04x}{:04x}",pair[0],pair[1]));}
+        }
+        codes.extend(["040904b0".into(),"040904e4".into()]);
+        for field in ["ProductName","CompanyName","FileDescription"] {
+            for code in &codes {
+                let Some(raw)=query(&format!(r"\StringFileInfo\{code}\{field}"),2) else {continue};
+                let Ok(value)=String::from_utf16(raw) else {continue};
+                let text=value.trim_end_matches('\0').trim();
+                if text.is_empty() || text.chars().count()>120 || text.chars().any(|c|c.is_control() || matches!(c,'/'|'\\'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) {continue}
+                labels.insert(field.into(),text.into());
+                break;
+            }
+        }
+    }
+    labels.into()
+}
+
+#[test]
+fn reads_only_version_labels_for_local_image(){
+    let path=std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\notepad.exe");
+    let labels=version_labels(path.to_str().unwrap());
+    assert!(labels["CompanyName"].is_string());
+    assert!(labels.as_object().unwrap().len()<=3);
+    assert_eq!(version_labels(r"\\server\share\file.exe"),serde_json::json!({}));
 }

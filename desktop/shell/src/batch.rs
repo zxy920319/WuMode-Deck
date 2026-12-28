@@ -6,6 +6,8 @@ struct Tree {
     path: String,
     main: String,
     branch: String,
+    #[serde(skip)]
+    head: String,
     locked: bool,
     bytes: Option<u64>,
     incomplete: bool,
@@ -17,6 +19,7 @@ pub(super) struct Batch {
     trees: Vec<Tree>,
     targets: Vec<wumode_core::review::BuildTarget>,
     partial: bool,
+    notes: Vec<&'static str>,
     #[serde(skip)]
     at: std::time::Instant,
     #[serde(skip)]
@@ -70,7 +73,7 @@ pub async fn quick_sources(
             return Err(());
         }
         let mut roots = vec![];
-        let mut partial = false;
+        let mut notes = Vec::new();
         if projects || trees {
             if pick {
                 let Some(root) = rfd::FileDialog::new().set_parent(&window)
@@ -92,7 +95,7 @@ pub async fn quick_sources(
                         continue;
                     }
                     if roots.len() >= 32 {
-                        partial = true;
+                        notes.push("project_limit");
                         break;
                     }
                     let path = PathBuf::from(&g.path);
@@ -156,7 +159,7 @@ pub async fn quick_sources(
  if let Ok(key)=project.canonicalize()
  && !visited.insert(key.to_string_lossy().to_lowercase()){continue}
  match wumode_core::review::BuildTarget::preview(project,&d.dir,&responsive){
- Ok(rows)=>targets.extend(rows),Err(_)=>partial=true
+ Ok(rows)=>targets.extend(rows),Err(_)=>if !notes.contains(&"target_unreadable") { notes.push("target_unreadable"); }
  }
  }
  targets.sort_by_key(|r|std::cmp::Reverse(r.bytes));
@@ -169,6 +172,7 @@ pub async fn quick_sources(
                     return Err(());
                 }
                 if let Ok(rows) = wumode_core::review::registrations(root) {
+                    let facts = wumode_core::worktrees::branch_facts(root);
                     for (path, branch, locked) in rows.into_iter().skip(1) {
                         if !seen.insert(path.to_lowercase()) {
                             continue;
@@ -185,6 +189,7 @@ pub async fn quick_sources(
                             incomplete: usage.is_none_or(|u| u.1),
                             path,
                             main: root.display().to_string(),
+                            head: facts[branch.as_str()]["head"].as_str().unwrap_or_default().into(),
                             branch,
                             locked,
                         })
@@ -192,7 +197,7 @@ pub async fn quick_sources(
                 }
             }
         }
-        let (outputs, truncated) = leftovers::collect(
+        let (outputs, limitations) = leftovers::collect(
             &d.dir,
             if projects { &roots } else { &[] },
             agents,
@@ -205,11 +210,13 @@ pub async fn quick_sources(
         }
         list.sort_by_key(|t| std::cmp::Reverse(t.bytes));
         s.revision += 1;
+        notes.extend(limitations);
         let b = Batch {
             revision: s.revision,
             outputs,
             trees: list, targets,
-            partial: partial || truncated,
+            partial: !notes.is_empty(),
+            notes,
             at: std::time::Instant::now(),
             generation,
         };
@@ -251,18 +258,12 @@ pub async fn quick_outputs(
         }
         let worker = image().map_err(|_| ())?;
         let mut failed = vec![];
-        let mut chunk = String::new();
-        for i in &indices {
+        let mut chunk = format!("隔离所选 {} 个文件？可在清理记录中恢复，不释放空间。\n", indices.len());
+        for (n,i) in indices.iter().enumerate() {
             let path = &b.outputs[*i].path;
-            if chunk.encode_utf16().count() + path.encode_utf16().count() > 1550 {
-                if !live() || !confirm_action(&window, &chunk, "确认隔离 · 仅在全部确认后执行")
-                {
-                    return Ok(None);
-                }
-                chunk.clear()
-            }
-            if chunk.is_empty() {
-                chunk.push_str("核对文件摘要并隔离以下文件？可在清理记录中恢复，不释放空间。\n")
+            if chunk.encode_utf16().count() + path.encode_utf16().count() > 1500 {
+                chunk.push_str(&format!("其余 {} 项见已选清单。", indices.len()-n));
+                break;
             }
             chunk.push_str(path);
             chunk.push('\n')
@@ -392,10 +393,24 @@ fn apply_local(
         }
         files = preview
             .ok_or(())?
-            .selected_files(&entries, true)
+            .selected_files(&entries, false)
             .ok_or(())?;
     }
     let deleting = erase || !targets.is_empty() || !files.is_empty();
+    let _guard = if erase && tree_count > 0 { Some(d.candidates.try_lock().map_err(|_| ())?) } else { None };
+    let mut plans = vec![];
+    if erase {
+        for &i in &indices {
+            let t = &batch.trees[i];
+            let path = std::path::Path::new(&t.path);
+            plans.push(if path.canonicalize().is_ok_and(|dir| std::env::current_exe().and_then(|e|e.canonicalize()).is_ok_and(|e|e.starts_with(dir))) {
+                Err("当前 Deck 正从该目录运行".into())
+            } else {
+                wumode_core::review::ManualCheckout::preview(&d.dir, std::path::Path::new(&t.main), path, &t.branch, &t.head)
+            });
+        }
+    }
+    let changes:usize = plans.iter().flatten().map(|plan| plan.changes).sum();
     let mut prompt = String::new();
     if tree_count > 0 {
         let mode = if erase {
@@ -403,13 +418,15 @@ fn apply_local(
         } else {
             "暂存工作树，可恢复，不释放空间。"
         };
-        let scope = if allow_unmerged {
+        let scope = if erase {
+            "包括未合并的工作树，目录内未提交和被忽略的文件也会删除。"
+        } else if allow_unmerged {
             "包括未合入 main 或无法确认合并状态的分支。"
         } else {
             "仅限已合入 main 的分支。"
         };
         prompt.push_str(&format!(
-            "{mode}{scope}请确认工作树已停用。\n{}\n\n",
+            "{mode}{scope}\n{}\n\n",
             paths[..tree_count].join("\n")
         ));
     }
@@ -425,8 +442,10 @@ fn apply_local(
             file_summary(preview.ok_or(())?, &files)
         ));
     }
-    if prompt.encode_utf16().count() > 1750 {
-        return Err(());
+    if erase && changes > 0 { prompt.push_str(&format!("本地变化共 {changes} 项。\n")); }
+    if prompt.encode_utf16().count() > 1650 {
+        let action = if erase {"永久删除工作树及其中所有本地改动，保留分支"} else {"暂存工作树"};
+        prompt=format!("{action} {tree_count} 个，永久删除构建目录 {} 个、临时文件 {} 个。完整路径见已选清单。\n",targets.len(),files.len());
     }
     let confirmed = if deleting {
         prompt.push_str("请确认所选内容可以安全删除，删除后将无法恢复。");
@@ -446,16 +465,19 @@ fn apply_local(
         .map(std::path::Path::new);
     let space = Space::start(roots.chain(preview.filter(|_| !files.is_empty()).map(|p| p.root())));
     let mut done = vec![];
+    let mut reasons = std::collections::BTreeMap::new();
+    let mut plans = plans.into_iter();
+    let live = || check(&window, &d) && batch.generation == d.app_generation.load(std::sync::atomic::Ordering::Acquire);
     for i in indices {
         let t = &batch.trees[i];
+        let plan=plans.next();
         let run = || -> wumode_core::Result<()> {
-            let repo = Selection::finished(std::path::Path::new(&t.main), true)?;
-            let path = std::path::Path::new(&t.path);
             if erase {
-                TreeHold::remove_registered(path, repo, &d.dir, &image, &live, allow_unmerged)
+                plan.ok_or("目录未列入本次选择")??.remove(&d.dir, &live)
             } else {
+                let repo = Selection::finished(std::path::Path::new(&t.main), true)?;
                 TreeHold::prepare_manual(
-                    Selection::finished(path, true)?,
+                    Selection::finished(std::path::Path::new(&t.path), true)?,
                     repo,
                     &d.dir,
                     &image,
@@ -466,7 +488,9 @@ fn apply_local(
             }
         };
         if live() {
-            done.push(run().is_ok())
+            let result = run();
+            if let Err(e) = &result { reasons.insert(done.len(),e.to_string()); }
+            done.push(result.is_ok())
         } else {
             skipped += 1;
             done.push(false)
@@ -474,7 +498,9 @@ fn apply_local(
     }
     for i in targets {
         if live() {
-            done.push(batch.targets[i].remove(&d.dir, &live).is_ok())
+            let result=batch.targets[i].remove(&d.dir, &live);
+            if let Err(e) = &result { reasons.insert(done.len(),e.to_string()); }
+            done.push(result.is_ok())
         } else {
             skipped += 1;
             done.push(false)
@@ -493,20 +519,20 @@ fn apply_local(
             done.push(false);
             continue;
         }
-        done.push(
-            preview
+        let result=preview
                 .apply_batch(&d.dir, &image, row, confirmed_at)
                 .and_then(|id| {
-                    api::Disposal::review(&d.dir, preview.root(), id, api::Mode::LowRisk)?
+                    api::Disposal::review(&d.dir, preview.root(), id, if row.kind=="low" {api::Mode::LowRisk} else {api::Mode::Held})?
                         .confirmed(&image, file_live)?;
                     Ok(())
-                })
-                .is_ok(),
-        );
+                });
+        if let Err(e)=&result{reasons.insert(done.len(),file_failure(e));}
+        done.push(result.is_ok());
     }
     file_progress(&progress, total, total);
     Ok(Some(Outcome {
         items: done,
+        reasons,
         skipped,
         free_delta: space.and_then(Space::delta),
     }))

@@ -18,6 +18,7 @@ type Item = {
   origin?: { task: string; lease: number; ended: number };
   kind?: string;
   size?: { bytes: number; partial: boolean; note?: string };
+  reviewCount?: number;
   reviewPaths?: string[];
   outputs?: string[];
   registration?: boolean;
@@ -123,6 +124,8 @@ type Answer = {
 };
 type ConfirmationAction = "remove" | "outputs" | "discard" | "clean";
 type ConfirmationItem = {
+  taskFiles?: Record<string, string[]>;
+  reviewPaths?: string[];
   retention?: string;
   external?: boolean;
   path: string;
@@ -495,10 +498,12 @@ function factsFor(r: Item) {
   } else if (r.modified) {
     facts.push({ label: "本地状态", value: `${r.modified} 项变化` });
   }
-  if (r.ignored && !r.facts?.local) {
+  if (r.reviewCount != null && r.reviewCount > 0) {
+    facts.push({ label: "需核对的文件", value: tr("{0} 个文件", r.reviewCount) });
+  } else if (r.reviewCount == null && r.ignored && !r.facts?.local) {
     facts.push({ label: "忽略文件", value: `${r.ignored} 个` });
   }
-  if (r.facts?.local) {
+  if (r.reviewCount == null && r.facts?.local) {
     facts.push({
       label: "未跟踪（含忽略）",
       value: `${r.facts.local} 个 · ${format(r.facts.localBytes)}`,
@@ -547,6 +552,9 @@ const groups = computed(() => {
   }));
 });
 type Progress = {
+  batch?: string;
+  stage?: string;
+  stopping?: boolean;
   cleaning?: boolean;
   enabled?: boolean;
   paused?: boolean;
@@ -557,6 +565,7 @@ type Progress = {
   repos: number;
 };
 const progress = ref<Progress | null>(null);
+let scanRevision = 0;
 let timer: ReturnType<typeof setInterval> | undefined,
   polling = false;
 let pendingRequested = new URLSearchParams(location.search).get("tab") === "pending";
@@ -570,14 +579,27 @@ function showPending() {
     tab?.scrollIntoView?.({ block: "nearest" });
   });
 }
+async function stopBatch() {
+  const batch = progress.value?.batch;
+  if (!batch || !confirmBusy.value) return;
+  const accepted = await invoke<boolean>("worktree_manager", {
+    action: "stop_batch", values: [batch],
+  }).catch(() => false);
+  if (accepted && progress.value?.batch === batch) progress.value.stopping = true;
+}
 async function tick() {
-  if (polling || confirmBusy.value) return;
+  if (polling) return;
+  const committing = confirmBusy.value;
   polling = true;
   try {
     const result = await invoke<Progress | null>("worktree_manager", {
       action: "progress",
       values: [],
     });
+    if (committing || confirmBusy.value) {
+      if (confirmBusy.value && result?.cleaning) progress.value = result;
+      return;
+    }
     if (pendingRequested && !busy.value && !confirmation.value && !document.querySelector("dialog[open]")) {
       await run("read");
       if (pendingRequested) showPending();
@@ -631,7 +653,10 @@ function applyPanelResult(action: string, values: string[], result: Panel) {
     progress.value = null;
     const o = result.outcome;
     if (o?.skips.length || o?.failures?.length) noticeTone.value = "warning";
-    if (o) checked.value = checked.value.filter((id) => !values.includes(id));
+    if (o) {
+      const remaining = new Set([...o.skips,...(o.failures??[])].map(r=>r.path));
+      checked.value = chosen.value.filter(r=>!values.includes(r.token)||remaining.has(r.path)).map(r=>r.token);
+    }
     if (o)
       notice.value =
         "已清理 " +
@@ -706,7 +731,10 @@ async function requestConfirmation(
   action: ConfirmationAction,
   tokens: string[],
 ) {
-  if (busy.value) return;
+  if (busy.value && busy.value !== "scan") return;
+  if (progress.value?.cleaning || data.value.paused) return;
+  // A preempted scan must not replace the preview or reset its busy state.
+  ++scanRevision;
   confirmReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   busy.value = "confirm-preview";
   error.value = "";
@@ -817,6 +845,7 @@ async function run(action: string, values: string[] = [], answerKey = "") {
     return;
   }
   if (busy.value) return;
+  const revision = scanRevision;
   busy.value = action;
   error.value = "";
   notice.value = "";
@@ -844,6 +873,7 @@ async function run(action: string, values: string[] = [], answerKey = "") {
     } else if (action === "open" || action === "project_processes") await call();
     else {
       const result = await call<Panel | null>();
+      if (revision !== scanRevision) return;
       if (!result) {
         noticeTone.value = "info";
         keepNotice.value = false;
@@ -853,9 +883,9 @@ async function run(action: string, values: string[] = [], answerKey = "") {
       applyPanelResult(action, values, result);
     }
   } catch (e) {
-    error.value = String(e);
+    if (revision === scanRevision) error.value = String(e);
   } finally {
-    busy.value = "";
+    if (revision === scanRevision) busy.value = "";
   }
 }
 async function ask(values: string[], key: string) {
@@ -1001,7 +1031,7 @@ onMounted(() => {
     <div v-if="progress && !progress.cleaning" class="page-note">{{ tr(' 下方显示上次扫描结果，完成后会自动更新。 ') }}</div>
     <div v-if="progress || busy === 'scan'" role="status" class="scan-box">
       <progress :value="progress?.done" :max="progress?.total || 1"></progress>
-      <span>{{ progress ? progress.cleaning ? tr('正在复核并清理 {0} / {1} · {2}', (progress.done + 1), progress.total, progress.folder) : tr('正在检查 {0} · 已检查 {1} / {2} 个目录 · {3} 个仓库', progress.folder, progress.done, progress.total, progress.repos) : tr('正在核对常用目录…') }}</span>
+      <span>{{ progress ? progress.cleaning ? tr('正在清理 {0} / {1} · {2}', (progress.done + 1), progress.total, progress.folder) : tr('正在检查 {0} · 已检查 {1} / {2} 个目录 · {3} 个仓库', progress.folder, progress.done, progress.total, progress.repos) : tr('正在核对常用目录…') }}</span>
     </div>
 
     <nav class="tabs" :aria-label="ui.workspaceViews">
@@ -1060,7 +1090,7 @@ onMounted(() => {
     <StatusToast v-if="notice" :message="displayMessage(notice)" :tone="noticeTone"
       :persistent="keepNotice" @dismiss="dismissNotice" />
 
-    <fieldset class="panel-body" :disabled="!!busy">
+    <fieldset class="panel-body" :disabled="!!busy && busy !== 'scan'">
       <ProjectInsights ref="insights" v-if="tab === '项目与资源'"
         :projects="data.projects ?? []" :scheduled="data.scheduled && !data.paused"
         :format="format" @run="run" @history="openHistory" @processes="run('project_processes')" />
@@ -1200,7 +1230,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="danger"
-                    :disabled="!!progress || data.paused"
+                    :disabled="!!progress?.cleaning || data.paused"
                     @click="run('discard', picked.map((r) => r.token))"
                   >{{ tr(' 永久删除所选… ') }}</button>
                 </span>
@@ -1243,6 +1273,9 @@ onMounted(() => {
               <h3>{{ displayMessage(headline(activeItem)) }}</h3>
             </div>
 
+            <p v-if="activeItem.reviewCount && activeItem.reviewPaths?.length" class="confirm-item-path">
+              {{ activeItem.reviewPaths.join("、") }}{{ activeItem.reviewCount > activeItem.reviewPaths.length ? "…" : "" }}
+            </p>
             <div v-if="factsFor(activeItem).length" class="fact-grid">
               <div
                 v-for="fact in factsFor(activeItem)"
@@ -1268,7 +1301,7 @@ onMounted(() => {
                   <dt>{{ tr('提交与合并') }}</dt>
                   <dd>
                     {{ activeItem.merge || tr('合并状态未说明') }}<template v-if="activeItem.modified">{{ tr(' · 本地状态 {0} 项变化', activeItem.modified) }}</template
-                    ><template v-if="activeItem.ignored">{{ tr(' · {0} 个忽略项', activeItem.ignored) }}</template
+                    ><template v-if="activeItem.reviewCount == null && activeItem.ignored">{{ tr(' · {0} 个忽略项', activeItem.ignored) }}</template
                     >
                   </dd>
                 </template>
@@ -1283,7 +1316,7 @@ onMounted(() => {
                         .join("　")) }}
                   </dd>
                 </template>
-                <template v-if="activeItem.facts?.local">
+                <template v-if="activeItem.reviewCount == null && activeItem.facts?.local">
                   <dt>{{ tr('未跟踪（含忽略文件）') }}</dt>
                   <dd>
                     {{ tr('{0} 个 · {1} · {2}', activeItem.facts.local, displayMessage(format(activeItem.facts.localBytes)), Object.entries(activeItem.facts.localTypes)
@@ -1407,7 +1440,7 @@ onMounted(() => {
                 <button
                   type="button"
                   class="danger"
-                  :disabled="!!progress || data.paused"
+                  :disabled="!!progress?.cleaning || data.paused"
                   @click="run('remove', [activeItem.token])"
                 >{{ tr(' 永久删除… ') }}</button>
               </span>
@@ -1493,7 +1526,7 @@ onMounted(() => {
           <strong>{{ tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
           <button
             class="primary"
-            :disabled="!chosen.length || !!progress || data.paused || !!busy"
+            :disabled="!chosen.length || !!progress?.cleaning || data.paused || (!!busy && busy !== 'scan')"
             @click="
               run(
                 'clean',
@@ -1502,7 +1535,7 @@ onMounted(() => {
             "
           >{{ tr(' 核对清理范围 ') }}</button>
         </div>
-        <p v-if="eligible.length" class="section-hint">{{ tr(' 历史产物仅删除清单中的文件，保留目录。确认后会逐项复核，跳过已变化、受保护或正在使用的目录。手动清理不会开启自动清理。 ') }}</p>
+        <p v-if="eligible.length" class="section-hint">{{ tr(' 历史产物仅删除清单中的文件，保留目录。目录变化或被占用时只跳过该项。手动清理不会开启自动清理。 ') }}</p>
         <template v-for="b in breakdown" :key="b.label">
           <div v-if="b.count" class="category">
             <input
@@ -1732,7 +1765,7 @@ onMounted(() => {
                 {{ r.reason === "不在授权目录内" ? tr('如需检查，可把所在目录加入常用目录。') : r.reason === "失效登记" ? tr('可能已移动或手动移除。未清理 Git 记录。') : tr('已保留，不执行自动删除。') }}
               </p>
               <p v-else>{{ tr('文件状态未核实，目录大小单独统计。') }}</p>
-              <p v-if="r.facts?.local">{{ tr(' 未跟踪（含忽略文件） {0} 个 · {1} · {2}', r.facts.local, displayMessage(format(r.facts.localBytes)), Object.entries(r.facts.localTypes)
+              <p v-if="r.reviewCount == null && r.facts?.local">{{ tr(' 未跟踪（含忽略文件） {0} 个 · {1} · {2}', r.facts.local, displayMessage(format(r.facts.localBytes)), Object.entries(r.facts.localTypes)
                     .slice(0, 12)
                     .map(([ext, n]) => ext + " × " + n)
                     .join("　")) }}
@@ -1855,9 +1888,17 @@ onMounted(() => {
                 >
                 <span v-if="item.ignored">{{ tr('{0} 个忽略项', item.ignored) }}</span>
               </div>
+              <div v-if="item.reviewPaths?.length" class="confirm-outputs">
+                <strong>{{ tr('以下文件也会删除') }}</strong>
+                <div v-for="name in item.reviewPaths" :key="name">{{ name }}</div>
+              </div>
+              <details v-for="(files, category) in item.taskFiles" :key="category" class="confirm-outputs" :open="category === '未提交的改动'">
+                <summary>{{ tr(category) }} · {{ files.length }}</summary>
+                <div v-for="name in files" :key="name">{{ name }}</div>
+              </details>
               <p v-if="item.retention" class="confirm-merge">{{ item.retention }}</p>
               <p v-if="item.merge" class="confirm-merge">{{ item.merge }}</p>
-              <p v-if="item.outputs?.length" class="confirm-outputs">{{ tr(' 仅处理：{0}', item.outputs.join("、")) }}
+              <p v-if="item.outputs?.length && !item.taskFiles" class="confirm-outputs">{{ tr(' 仅处理：{0}', item.outputs.join("、")) }}
               </p>
             </li>
           </ul>
@@ -1897,9 +1938,19 @@ onMounted(() => {
             :tone="expiredIntent ? 'warning' : 'error'"
             :title="expiredIntent ? tr('确认已过期，本次未执行') : tr('请核对操作结果')"
             :detail="confirmError" />
+          <div v-else-if="confirmBusy && progress?.cleaning" role="status" class="batch-status">
+            <strong>{{ displayMessage(progress.stage || "正在处理") }} · {{ Math.min(progress.done + 1, progress.total) }} / {{ progress.total }}</strong>
+            <progress :max="progress.total" :value="progress.done"></progress>
+            <div :title="progress.folder">{{ short(progress.folder) }}</div>
+          </div>
           <span v-else class="confirm-expiry">{{ tr(' 预览有效期约 {0} 分钟。取消不会改动文件。 ', Math.max(1, Math.floor(confirmation.expiresInSeconds / 60))) }}</span>
           <div class="confirm-actions">
             <button
+              v-if="confirmBusy && progress?.batch"
+              type="button" class="outline" :disabled="progress.stopping" @click="stopBatch"
+            >{{ progress.stopping ? tr('本项完成后停止') : tr('停止后续清理') }}</button>
+            <button
+              v-else
               ref="cancelConfirmButton"
               type="button"
               class="outline"
@@ -3619,6 +3670,9 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
   padding: 7px 16px;
   font-size: 13px;
 }
+.batch-status { min-width: 0; flex: 1; }
+.batch-status progress { display: block; width: 100%; height: 6px; margin: 5px 0; accent-color: var(--accent); }
+.batch-status div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .trees .danger-solid {
   border: 1px solid #b33a32;
   background: #b33a32;

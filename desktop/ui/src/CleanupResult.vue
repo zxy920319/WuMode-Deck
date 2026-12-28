@@ -1,6 +1,7 @@
 <script lang="ts">
 export type Outcome<T> = {
   items: T[];
+  reasons?: Record<number,string>;
   skipped: number;
   free_delta: number | null;
 };

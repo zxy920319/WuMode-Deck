@@ -1,6 +1,7 @@
-<script setup lang="ts">
+<script lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, onBeforeUnmount } from "vue";
+import { ref, computed } from "vue";
+import { windowSession } from "./scanSession";
 import { invoke } from "@tauri-apps/api/core";
 import ToolInstances from "./ToolInstances.vue";
 const tools = {
@@ -30,70 +31,73 @@ type Finding = {
   source: string;
   version: string | null;
 };
-const tool = ref<keyof typeof tools>("codex");
-const finding = ref<Finding>();
-const busy = ref(false),
-  error = ref(false);
-let generation = 0;
-function reset() {
-  generation++;
-  finding.value = undefined;
-  error.value = false;
-}
-function visibility() {
-  if (document.hidden) reset();
-}
-document.addEventListener("visibilitychange", visibility);
-onBeforeUnmount(() => {
-  reset();
-  document.removeEventListener("visibilitychange", visibility);
-});
+const useInstallations = windowSession(() => ({
+  tool: ref<keyof typeof tools>("codex"),
+  results: ref<Record<string, Finding>>({}),
+  busy: ref(false),
+  error: ref(false),
+}));
+</script>
+<script setup lang="ts">
+const { tool, results, busy, error } = useInstallations();
+const finding = computed(() => results.value[tool.value]);
 async function check(action: "default" | "select" | "recheck") {
   if (busy.value) return;
-  reset();
-  const seq = generation;
+  error.value = false;
+  const selected = tool.value;
   busy.value = true;
   try {
     const result = await invoke<Finding | null>("inspect_install", {
       tool: tool.value,
       action,
     });
-    if (seq !== generation || !result) return;
-    if (result.tool !== tool.value || !Object.hasOwn(labels, result.status))
+    if (!result) return;
+    if (result.tool !== selected || !Object.hasOwn(labels, result.status))
       throw Error();
-    finding.value = result;
+    results.value[selected] = result;
   } catch {
-    if (seq === generation) error.value = true;
+    error.value = true;
   } finally {
     busy.value = false;
   }
 }
 </script>
 <template>
-  <details
-    class="install"
-    @toggle="($event.target as HTMLDetailsElement).open || reset()"
-  >
-    <summary>{{ tr('本机工具检查') }}</summary>
-    <p>{{ tr(' 这里只检查安装文件，不检查登录状态。手动选择的文件仅用于本次核验，不改变任务使用的工具。 ') }}</p>
+  <details class="install">
+    <summary>{{ tr("本机工具检查") }}</summary>
+    <p>
+      {{
+        tr(
+          " 这里只检查安装文件，不检查登录状态。手动选择的文件仅用于本次核验，不改变任务使用的工具。 ",
+        )
+      }}
+    </p>
     <div class="actions">
       <select
         v-model="tool"
         :aria-label="tr('检查工具')"
         :disabled="busy"
-        @change="reset"
+        @change="error = false"
       >
         <option v-for="(label, id) in tools" :key="id" :value="id">
           {{ displayMessage(label) }}
         </option>
       </select>
-      <button class="outline" :disabled="busy" @click="check('default')">{{ tr(' 检查默认安装 ') }}</button>
-      <button class="outline" :disabled="busy" @click="check('select')">{{ tr(' 选择候选程序 ') }}</button>
-      <button class="outline" :disabled="busy" @click="check('recheck')">{{ tr(' 复核候选文件 ') }}</button>
+      <button class="outline" :disabled="busy" @click="check('default')">
+        {{ tr(" 检查默认安装 ") }}
+      </button>
+      <button class="outline" :disabled="busy" @click="check('select')">
+        {{ tr(" 选择候选程序 ") }}
+      </button>
+      <button class="outline" :disabled="busy" @click="check('recheck')">
+        {{ tr(" 复核候选文件 ") }}
+      </button>
     </div>
-    <p role="status" v-if="busy">{{ tr('正在检查 {0}…', tools[tool]) }}</p>
-    <p role="status" v-else-if="error">{{ tr(' 检查未完成。请确认文件名与工具匹配，且位于可访问的本机目录。 ') }}</p>
-    <p role="status" v-else-if="finding">
+    <p role="status" v-if="busy">{{ tr("正在检查 {0}…", tools[tool]) }}</p>
+    <p role="status" v-else-if="error">
+      {{ tr(" 检查未完成。请确认文件名与工具匹配，且位于可访问的本机目录。 ") }}
+    </p>
+    <p role="status" v-if="finding">
       {{ tools[tool] }} · {{ finding.source }} {{ finding.version }} ·
       {{ displayMessage(labels[finding.status]) }}
     </p>

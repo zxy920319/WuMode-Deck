@@ -128,12 +128,13 @@ function navigateRail(e: MouseEvent) {
       "[data-files], [data-monitor], [data-cleanup], [data-history], [data-processes], [data-report], [data-tasks], .inv-protection",
     )
   ) {
-    // A rail destination starts at its heading. Dismissing settings restores the prior scroll.
+    // Cleanup resumes its existing list. Other rail destinations start at the heading.
     clearOrigins();
-    previousScroll = 0;
+    const top = button.matches("[data-cleanup]") ? cleanupTop : 0;
+    previousScroll = top;
     settings.value = false;
     nextTick(() => {
-      if (window.scrollY) window.scrollTo(0, 0);
+      if (window.scrollY !== top) window.scrollTo(0, top);
     });
   }
 }
@@ -359,8 +360,6 @@ async function browseDrive(range: string) {
 watch(
   [
     () => store.last?.id,
-    category,
-    section,
     () => store.mapDirs,
     () => store.state.busy,
   ],
@@ -421,6 +420,14 @@ const visibleRanges = computed(() =>
 );
 const rangeDialog = ref<HTMLDialogElement>();
 const cleanupPanel = ref<InstanceType<typeof Cleanup>>();
+const cleanupVisited = ref(false);
+const processesVisited = ref(false);
+let cleanupTop = 0;
+function openScopedCleanup() {
+  cleanupTop = 0;
+  cleanupPanel.value?.scopeChanged();
+  section.value = "cleanup";
+}
 const cleanupOrigin = ref<{ top: number; focus: HTMLElement | null }>();
 function clearOrigins() {
   historyPoint.value = undefined;
@@ -457,7 +464,7 @@ watch(savedPanel, (panel) => {
   if (panel && activePane.value === "scope") panel.show();
 });
 function windowToTop(){
-  nextTick(()=>document.querySelector(".inventory-view")?.scrollTo?.({top:0}));
+  nextTick(()=>document.querySelector(".inventory-view:not(.clean-view)")?.scrollTo?.({top:0}));
 
 }
 async function scopePanel() {
@@ -481,9 +488,16 @@ watch(
     category.value = "map";
   },
 );
-watch(section, (next) => {
-  if (next === "cleanup") nextTick(() => window.scrollTo(0, 0));
-  category.value = "map";
+watch(section, (next, previous) => {
+  selection.value=undefined;
+  if (previous === "cleanup" && !settings.value) cleanupTop = window.scrollY;
+  if (next === "cleanup") {
+    cleanupVisited.value = true;
+    nextTick(() => {
+      if (section.value === "cleanup") window.scrollTo(0, cleanupTop);
+    });
+  }
+  if(next==="processes") processesVisited.value=true;
 });
 watch(
   () => store.state.start_settings,
@@ -957,12 +971,13 @@ onUnmounted(() => {
     :native="store.state.proposal?.native"
     :last="store.last"
   />
-  <Cleanup ref="cleanupPanel" v-if="section === 'cleanup' || cleanupOrigin"
+  <Cleanup ref="cleanupPanel" v-if="cleanupVisited"
     v-show="section === 'cleanup'"
     @tools="leaveCleanup('tools')" @inventory="leaveCleanup('disk')"
     @protection="leaveCleanup('protection')" @prepare="prepareCleanup" />
   <Cleanup v-if="section === 'protection'" protection-only
     :from-cleanup="!!cleanupOrigin" @changed="cleanupPanel?.rulesChanged()" @back="backToCleanup" />
+  <Processes v-if="processesVisited" v-show="section==='processes'" :size="size" />
   <LocalEdits v-if="section === 'edits'" />
   <Report
     v-else-if="section === 'report'"
@@ -978,7 +993,7 @@ onUnmounted(() => {
   >
     <PatrolGrowth v-for="alert in visibleGrowth" :key="alert.scan" :alert="alert" @cleanup="section = 'cleanup'" :history="store.history" :size="size" />
   </Report>
-  <Processes v-else-if="section === 'processes'" :size="size" />
+
   <TaskHistory
     ref="historyPanel"
     :connected="connected"
@@ -986,7 +1001,7 @@ onUnmounted(() => {
     v-else-if="section === 'tasks'"
     @open="saved?.select($event)"
   />
-  <main v-else-if="!monitoring && section !== 'cleanup' && section !== 'protection'" class="inventory-view">
+  <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>
     <button v-if="historyPoint && !historyView" data-back-history @click="backToHistory">
       <ChevronLeft />{{ tr('返回扫描历史 ') }}</button>
@@ -1092,7 +1107,7 @@ onUnmounted(() => {
     </nav>
     <div
       class="inv-hero"
-      v-if="!historyView && !store.state.busy && activePane === 'disk' && !specialPreset"
+      v-if="section==='files' && !store.state.busy && activePane === 'disk' && !specialPreset"
     >
       <div>
         <h2>{{ store.last ? tr('重新发现磁盘上的内容') : tr('选择从哪里开始') }}</h2>
@@ -1134,6 +1149,7 @@ onUnmounted(() => {
     </dialog>
     <div v-show="activePane !== 'results'">
       <DiskScan
+        :inactive="section!=='files'"
         v-show="activePane === 'disk'"
         ref="diskPanel"
         @rules="rules?.showModal()"
@@ -1212,7 +1228,7 @@ onUnmounted(() => {
         <span>{{ tr('完成或取消一次扫描后，记录会显示在这里。') }}</span>
       </section>
     </template>
-    <div v-else-if="store.last" v-show="activePane === 'results'">
+    <div v-if="store.last" v-show="!historyView && activePane === 'results'">
       <div class="result-summary">
         <div class="drive-history" v-if="drives.length" role="group" :aria-label="tr('磁盘')">
           <button :aria-pressed="store.last.id < 0 && !currentDrive" @click="store.reopen(null)">{{ tr('全部') }}</button>
@@ -1288,7 +1304,7 @@ onUnmounted(() => {
           settings = true;
         "
         @tab="category = $event"
-        @quick="section = 'cleanup'"
+        @quick="openScopedCleanup"
         @models="modelFiles"
         @scope="scopePanel"
         @saved="scopePanel"

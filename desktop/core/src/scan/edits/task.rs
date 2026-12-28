@@ -6,7 +6,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<String> {
+    use std::os::windows::process::CommandExt;
     let out = Command::new(r"C:\Program Files\Git\cmd\git.exe")
+        .creation_flags(0x08000000)
         .current_dir(repo)
         .env_clear()
         .env("SystemRoot", std::env::var("SystemRoot")?)

@@ -22,6 +22,7 @@ const props = defineProps<{
   recent: boolean;
   days: number;
   disabled: boolean;
+  scanStatus?: string;
   scanId?: number;
   project?: { id: number; index: number; path: string };
   draft?: {
@@ -31,6 +32,7 @@ const props = defineProps<{
     expanded: Record<string, boolean>;
   };
 }>();
+const actionBlocked = computed(() => props.disabled || !!props.scanStatus);
 const emit = defineEmits<{
   lock: [boolean];
   unfocus: [];
@@ -62,23 +64,34 @@ type Preview = {
   } | null;
   caches: [string, Cache | null, boolean][];
 };
-type Resource = {
-  kind: string;
-  name: string;
-  id: string;
-  eligible: boolean;
-  protected: boolean;
-  size: string;
-};
-type Docker = [number, { rows: Resource[]; totals: string[][] }];
+import {useDockerSession,type Report as Docker} from "./dockerSession";
+const sharedDocker=useDockerSession();
 const eraseTrees = ref(false);
-const targetIds = ref<number[]>([]);
+const targetSelection = ref<number[]>([]);
+const targetIds = computed({
+  get: () => wanted.value.includes("artifacts") ? targetSelection.value : [],
+  set: (ids: number[]) => { targetSelection.value = ids; },
+});
+const inspected = ref<string[]>([]);
+const inspectionNotes: Record<string, string> = {
+  project_limit: "零散构建文件仅检查占用最大的 32 个项目。其他项目可用“指定项目或 Git 主仓库”单独检查。",
+  target_unreadable: "部分项目的构建目录无法读取，未计入可清理容量。",
+  root_unavailable: "部分项目或临时目录无法打开，已跳过。",
+  directory_unreadable: "部分子目录无法读取，已跳过。",
+  file_unreadable: "部分文件无法打开，已跳过。",
+  root_limit: "单个目录已列出 120 个候选文件，其余文件未检查。",
+  entry_limit: "已检查 30,000 个目录项，剩余位置未检查。",
+  output_limit: "已列出 400 个候选文件，剩余位置未检查。",
+  time_limit: "零散文件检查已达到 12 秒上限，剩余位置未检查。",
+};
 type Batch = {
+  notes?: string[];
   targets?: {
     path: string;
     bytes: number;
     partial: boolean;
     selectable: boolean;
+    reason?: string;
   }[];
   docker?: Docker;
   revision: number;
@@ -246,7 +259,7 @@ const sections = computed(() =>
                   : f.bytes >= 64 * 1024 * 1024
                     ? " · 大文件"
                     : "") +
-                (f.kind === "low" ? " · 可选永久清除" : " · 仅可隔离"),
+                (f.kind === "low" ? " · 低风险" : " · 请核对内容"),
               bytes: f.bytes,
               low: f.kind === "low",
             });
@@ -281,7 +294,7 @@ const sections = computed(() =>
               " · " +
               (t.locked
                 ? "Git 已锁定"
-                : "仅限已停用的干净工作树，执行前逐棵核验"),
+                : "永久删除包含本地改动，保留分支"),
             tree: true,
             blocked: t.locked || t.bytes === null,
           }),
@@ -376,6 +389,7 @@ const targetProjects = computed(() => {
     }
   >();
   targets.value.forEach((row, id) => {
+    if (!row.selectable) return;
     const path = row.path
       .replace(/^\\\\\?\\/, "")
       .replace(/\\target(?:\\.*| · 顶层文件)$/i, "");
@@ -390,8 +404,9 @@ const targetProjects = computed(() => {
   });
   return [...projects.values()].sort((a, b) => b.bytes - a.bytes);
 });
+const excludedTargets = computed(() => targets.value.filter((row) => !row.selectable));
 const targetSize = computed(() =>
-  targets.value.reduce((sum, r) => sum + r.bytes, 0),
+  targetProjects.value.reduce((sum, project) => sum + project.bytes, 0),
 );
 const overlap = computed(() =>
   chosen.value.some(
@@ -418,7 +433,7 @@ const trees = computed(() => chosen.value.filter((i) => i.tree));
 
 const files = computed(() => chosen.value.filter((i) => i.key.startsWith("f")));
 const canDelete = computed(
-  () => files.value.length > 0 && files.value.every((i) => i.low),
+  () => files.value.length > 0,
 );
 const irreversible = computed(
   () =>
@@ -432,6 +447,7 @@ const amount = computed(() =>
 const resultDetails = ref<HTMLElement>();
 const previewFailed = computed(() => !pending.value && !review.value && issues.value.length > 0);
 const completed = ref(false);
+const partial = ref(false);
 const resultSummary = computed(() => {
   const r = receipt.value;
   if (r && (r.skipped || r.failed))
@@ -460,7 +476,6 @@ function cancelRead() {
 function clear() {
   if (pending.value) {
     void invoke("clear_installed").catch(() => {});
-    void invoke("close_docker").catch(() => {});
   }
   epoch++;
   clearTimeout(timer);
@@ -469,12 +484,12 @@ function clear() {
     void invoke("cleanup_discard", { number: report.value.files.number }).catch(
       () => {},
     );
-  if (docker.value) void invoke("close_docker").catch(() => {});
   touchedFiles = false;
   filePage.value = skipPage.value = 0;
   report.value = undefined;
   docker.value = undefined;
   targetIds.value = [];
+  inspected.value = [];
   batch.value = undefined;
   review.value = false;
   selected.value = [];
@@ -485,11 +500,23 @@ function clear() {
   issues.value = [];
 }
 defineExpose({
-  reset: clear,
+  reset: () => {
+    if (running.value) return;
+    if (pending.value) cancelRead();
+    else clear();
+  },
   // Leaving the preview path should not discard a completed review or interrupt an active operation.
   cancelScheduledPreview: () => clearTimeout(debounce),
 });
+watch([sharedDocker.view,sharedDocker.stale],()=>{
+  // Row indices only identify targets in the snapshot shown during selection.
+  if(!running.value && docker.value && sharedDocker.current()?.[0]!==docker.value[0]) expired.value=true;
+});
 function hide() {
+  if(document.hidden && review.value && !running.value){
+    expired.value=true;
+    return;
+  }
   if (document.hidden && !running.value) {
     const interrupted = pending.value || review.value;
     const previous = issues.value;
@@ -521,7 +548,7 @@ function restoreSelection(complete = false) {
               !touchedFiles &&
               !!i.bytes)),
       )
-      .slice(0, g.id === "files" ? undefined : 20)
+      .slice(0, g.id === "files" ? undefined : g.id === "trees" ? 20 - targetIds.value.length : 20)
       .map((i) => i.key),
   );
 }
@@ -550,14 +577,61 @@ function toggleItem(i: Item, on: boolean) {
     ? [...selected.value, i.key]
     : selected.value.filter((k) => k !== i.key);
 }
-function reset() {
-  emit("unfocus");
-  draft.choices = {};
-  draft.wanted = ["files"];
-  draft.tickets = {};
-  draft.expanded = {};
-  clear();
-  void preview();
+const availableGroups = computed(() => groups.filter(g =>
+  g.id !== "build" || (!props.recent && !!props.days)).map(g => g.id));
+const allGroups = computed(() => availableGroups.value.every(id => wanted.value.includes(id)));
+const needsPreview = computed(() => review.value && sections.value.some(g => !inspected.value.includes(g.id)));
+function toggleGroups() {
+  clearTimeout(debounce);
+  wanted.value = allGroups.value ? [] : [...availableGroups.value];
+  restoreSelection();
+}
+const normalized = (s: string) => s.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase() + "\\";
+function intersects(a: string, b: string) {
+  return normalized(a).startsWith(normalized(b)) || normalized(b).startsWith(normalized(a));
+}
+const bulkTargets = computed(() => {
+  const ids = [...targetIds.value];
+  if (!wanted.value.includes("artifacts")) return [];
+  for (const [id, row] of targets.value.entries()) {
+    if (ids.length + trees.value.length >= 20) break;
+    if (row.selectable && !ids.some(i => intersects(targets.value[i].path, row.path)) &&
+      !trees.value.some(tree => intersects(tree.label, row.path)) &&
+      !outputs.value.some(item => intersects(item.label, row.path))) ids.push(id);
+  }
+  return ids;
+});
+const bulkKeys = computed(() => {
+  const dirs = bulkTargets.value.map(id => targets.value[id].path);
+  const keys = new Set(selected.value);
+  const pickedTrees = trees.value.map(t => t.label);
+  for (const group of sections.value) {
+    if (!inspected.value.includes(group.id)) continue;
+    let count = group.available.filter(i => keys.has(i.key)).length;
+    for (const item of group.available) {
+      if (keys.has(item.key)) continue;
+      if (group.id !== "files" && count >= 20) break;
+      if (item.tree) {
+        if (count + dirs.length >= 20) break;
+        if ([...dirs,...pickedTrees].some(path => intersects(path,item.label)) ||
+            sections.value.some(g => g.items.some(i => i.key.startsWith("o:") && keys.has(i.key) && intersects(i.label,item.label)))) continue;
+        pickedTrees.push(item.label);
+      }
+      if (item.key.startsWith("o:") && [...dirs,...pickedTrees].some(p => intersects(p,item.label))) continue;
+      keys.add(item.key);
+      count++;
+    }
+  }
+  return keys;
+});
+const bulkCount = computed(() => bulkKeys.value.size + bulkTargets.value.length);
+function selectBatch(on: boolean) {
+  const keys = bulkKeys.value;
+  targetIds.value = on ? [...bulkTargets.value] : [];
+  touchedFiles = true;
+  for (const group of sections.value)
+    for (const item of group.available) draft.choices[item.key] = on && keys.has(item.key);
+  restoreSelection();
 }
 watch(
   () => [props.recent, props.days],
@@ -577,6 +651,7 @@ function schedule() {
     clear();
     return;
   }
+  if (props.scanStatus) return;
   debounce = window.setTimeout(() => void preview(), 250);
 }
 onBeforeUnmount(() => clearTimeout(debounce));
@@ -588,30 +663,12 @@ function changeGroup(id: string, on: boolean) {
   wanted.value = on
     ? [...wanted.value, id]
     : wanted.value.filter((k) => k !== id);
-  if (!on) {
+  clearTimeout(debounce);
+  if (review.value) {
+    if (id === "artifacts" && on)
+      targetSelection.value = targetSelection.value.slice(0, Math.max(0, 20 - trees.value.length));
     restoreSelection();
-    if (
-      !review.value &&
-      wanted.value.every((k) => k === "files" || k === "tools")
-    )
-      schedule();
-    return;
   }
-  if (
-    review.value &&
-    ((id === "files" && report.value?.files) ||
-      (id === "tools" && report.value?.caches.length) ||
-      (id === "images" && docker.value) ||
-      (id === "build" && docker.value))
-  ) {
-    restoreSelection();
-    return;
-  }
-  if (wanted.value.some((k) => !["files", "tools"].includes(k))) {
-    clear();
-    return;
-  }
-  schedule();
 }
 async function preview(pickRepo = false) {
   clearTimeout(debounce);
@@ -622,8 +679,14 @@ async function preview(pickRepo = false) {
     !wanted.value.includes("trees")
   )
     wanted.value = [...wanted.value, "artifacts", "trees"];
-  if (pending.value || running.value || props.disabled || !wanted.value.length)
+  if (pending.value || running.value || actionBlocked.value || !wanted.value.length)
     return;
+  const previousTargets = new Map(
+    (pickRepo ? [] : targetIds.value).map((id) => {
+      const row = targets.value[id];
+      return [row.path, row.bytes] as const;
+    }),
+  );
   clear();
   results.value = [];
   receipt.value = undefined;
@@ -650,6 +713,8 @@ async function preview(pickRepo = false) {
           return;
         }
         report.value = p;
+        if (has("files") && p.files) inspected.value.push("files");
+        if (has("tools")) inspected.value.push("tools");
         if (has("files") && !p.files)
           issues.value.push("无法读取当前用户的 Temp 目录，未检查临时文件。");
         while (report.value?.page?.more && p.files) {
@@ -697,10 +762,11 @@ async function preview(pickRepo = false) {
       has("images") ||
       (has("build") && !props.recent && props.days)
     );
+    const withSources=includeDocker && !sharedDocker.busy.value && !sharedDocker.current();
     if (sources) {
       step.value = "正在检查项目与 AI 遗留文件…";
       try {
-        const data = await invoke<Batch | null>("quick_sources", {
+        const fetchSources = () => invoke<Batch | null>("quick_sources", {
           id: props.project?.id ?? props.scanId ?? null,
           position: pickRepo ? null : (props.project?.index ?? null),
           projects: has("artifacts"),
@@ -708,30 +774,35 @@ async function preview(pickRepo = false) {
           custom: has("custom"),
           trees: has("trees"),
           pick: pickRepo,
-          docker: includeDocker,
+          docker: withSources,
         });
+        const request=fetchSources();
+        if(withSources) await sharedDocker.read(false,async()=> (await request)?.docker??null);
+        const data=await request;
         if (n !== epoch) return;
         if (data) {
           batch.value = data;
-          if (includeDocker) {
+          inspected.value.push(...["artifacts", "ai", "custom", "trees"].filter(has));
+          if (withSources) {
             docker.value = data.docker;
             if (!docker.value)
               issues.value.push(
                 "Docker 未读取，请检查 Docker Desktop 是否已启动。",
               );
           }
-          if (data.partial)
-            issues.value.push("部分位置不可读或已达检查上限，结果不完整。");
+          if (data.notes?.length)
+            issues.value.push(...data.notes.map((key) => inspectionNotes[key] ?? "部分位置未完成检查。"));
+          else if (data.partial) issues.value.push("部分位置未完成检查。");
         } else issues.value.push("已取消项目与 AI 检查。");
       } catch {
         if (n !== epoch) return;
         issues.value.push("未能核对项目，请指定主仓库重试。");
       }
     }
-    if (includeDocker && !sources) {
+    if (includeDocker && (!sources || !withSources)) {
       try {
         step.value = "正在核对本机 Docker 资源…";
-        const d = await invoke<Docker | null>("read_docker");
+        const d = await sharedDocker.read();
         if (n !== epoch) return;
         if (d) docker.value = d;
         else issues.value.push("未读取 Docker。");
@@ -743,11 +814,23 @@ async function preview(pickRepo = false) {
       }
     }
     if (!report.value && !docker.value && !batch.value) return;
+    if (docker.value) {
+      inspected.value.push("images","build");
+      if(sharedDocker.current()?.[0]!==docker.value[0]) expired.value=true;
+    }
     review.value = true;
     restoreSelection(true);
+    if (previousTargets.size) {
+      // Indices belong to one preview only. Recheck eligibility before restoring a choice.
+      targetIds.value = targets.value.flatMap((row, id) =>
+        row.selectable && previousTargets.get(row.path) === row.bytes ? [id] : [],
+      ).slice(0, Math.max(0, 20 - trees.value.length));
+      if (targetIds.value.length !== previousTargets.size)
+        issues.value.push("部分已选目录发生变化，已取消勾选，请核对。");
+    }
     timer = window.setTimeout(
       () => (expired.value = true),
-      docker.value ? 115000 : 270000,
+      docker.value ? Math.max(0,sharedDocker.readAt.value+120000-Date.now()) : 270000,
     );
   } finally {
     if (n === epoch) {
@@ -764,7 +847,7 @@ async function execute() {
     !countSelected.value ||
     expired.value ||
     running.value ||
-    props.disabled ||
+    actionBlocked.value ||
     (permanent.value && !canDelete.value)
   )
     return;
@@ -775,6 +858,7 @@ async function execute() {
   emit("lock", true);
   results.value = [];
   receipt.value = undefined;
+  partial.value=false;
   const log = (s: string) => {
     if (n === epoch) results.value.push(s);
   };
@@ -802,11 +886,15 @@ async function execute() {
         entries,
         ...(channel ? { progress: channel } : {}),
         ...(permanent.value ? { permanent: true } : {}),
+      }).catch((e)=> {
+        log(e==="busy"?"临时文件未处理，另一个任务正在运行。":"临时文件未收到执行结果，请查看清理记录。");
+        return undefined;
       });
-      if (!outcome) {
+      if(outcome===undefined){partial.value=true;}
+      else if (!outcome) {
         log("临时文件操作已取消。");
         return;
-      }
+      } else {
       const blocked = outcome.items;
       if (permanent.value) receipt.value = fileReceipt(entries.length, outcome);
       else
@@ -821,15 +909,16 @@ async function execute() {
       if (blocked.length) {
         const failed = new Set(blocked);
         for (const file of files.value)
-          if (failed.has(file.index!)) log("未确认 · " + file.label);
-        return;
+          if (failed.has(file.index!)) log(file.label+" · "+(outcome.reasons?.[file.index!]??"未完成，请查看清理记录"));
+        partial.value=true;
+      }
       }
     }
     if (outputs.value.length && live() && batch.value) {
       const failed = await invoke<number[] | null>("quick_outputs", {
         revision: batch.value.revision,
         indices: outputs.value.map((i) => i.index),
-      });
+      }).catch(()=>outputs.value.map(i=>i.index!));
       if (!failed) {
         log("已取消文件隔离");
         return;
@@ -841,7 +930,7 @@ async function execute() {
         for (const i of outputs.value)
           if (failed.includes(i.index!))
             log("未隔离，文件已变化、受保护或被占用 · " + i.label);
-        return;
+        partial.value=true;
       }
     }
 
@@ -864,11 +953,14 @@ async function execute() {
           ...(eraseTrees.value ? { permanent: true } : {}),
           ...(targetIds.value.length ? { targets: targetIds.value } : {}),
         },
-      );
-      if (!outcome) {
+      ).catch(()=>undefined);
+      if(outcome===undefined){
+        partial.value=true;
+        log("所选目录未收到执行结果，请查看清理记录。");
+      }else if (!outcome) {
         log("已取消目录操作");
         return;
-      }
+      }else{
       const done = outcome.items;
       const end = local.length + targetIds.value.length;
       if (eraseTrees.value || targetIds.value.length || combined) {
@@ -889,7 +981,7 @@ async function execute() {
               ? eraseTrees.value
                 ? " · 已永久删除，分支已保留"
                 : " · 已暂存"
-              : " · 操作未完成，请核对修改、分支、保护及委托状态"),
+              : " · " + (outcome.reasons?.[i] || "未处理，任务已暂停")),
         ),
       );
       targetIds.value.forEach((id, i) =>
@@ -897,7 +989,7 @@ async function execute() {
           targets.value[id].path +
             (done[local.length + i]
               ? " · 已永久删除"
-              : " · 删除未完成，请复查目录变化或占用"),
+              : " · " + (outcome.reasons?.[local.length+i] || "未处理，任务已暂停")),
         ),
       );
       if (combined)
@@ -906,17 +998,17 @@ async function execute() {
             f.label +
               (done[local.length + targetIds.value.length + i]
                 ? " · 已永久删除"
-                : " · 未确认删除"),
+                : " · "+(outcome.reasons?.[end+i]??"未完成，请查看清理记录")),
           ),
         );
       if (
         done.length !==
           local.length +
             targetIds.value.length +
-            (combined ? files.value.length : 0) ||
-        done.some((v) => !v)
-      )
-        return;
+            (combined ? files.value.length : 0)
+      ) throw new Error("missing results");
+      if(done.some(v=>!v)) partial.value=true;
+      }
     }
     for (const t of trees.value.filter((t) => draft.tickets[t.key]?.trim())) {
       if (!live() || !batch.value) return;
@@ -932,7 +1024,9 @@ async function execute() {
               ? " · 已取消"
               : " · 未确认，请在工作树与依赖中核对交付、占用和修改状态"),
         );
-        return;
+        if(result===null) return;
+        partial.value=true;
+        continue;
       }
       log(
         t.label + " · 已暂存 " + result[0] + " 个文件，可在工作树与依赖中恢复",
@@ -950,31 +1044,44 @@ async function execute() {
           generation: docker.value[0],
           images: images.map((i) => i.index),
           days: build ? props.days : null,
-        });
+        }).catch(()=>labels.map(()=>"unconfirmed"));
+        if(done[0]!=="cancelled" && sharedDocker.view.value?.[0]===docker.value[0]) sharedDocker.invalidate();
         for (const [i, label] of labels.entries()) {
           const ok = done[i] === (build && i === 0 ? "pruned" : "removed");
           log(
             label +
               " · " +
-              (ok ? "已处理" : done[i] === "cancelled" ? "已取消" : "未确认"),
+              (ok ? "已处理" : done[i] === "cancelled" ? "已取消" : done[i]==="expired" ? "清单过期，请重新读取" : "未收到结果，请重新读取 Docker 资源"),
           );
-          if (!ok) return;
+          if (done[i] === "cancelled") return;
+          if (!ok) partial.value=true;
         }
       }
     }
-    for (const item of chosen.value.filter((i) => i.key.startsWith("t"))) {
-      if (!live()) return;
-      const kind = item.key.slice(1);
-      const r = await invoke<{
-        code: number;
-        before: number;
-        after: number | null;
-      } | null>("cache_apply", { kind }).catch((e)=>{log(kind+" · "+cacheError(e));return undefined});
-      if(r===undefined)return;
-      log(kind+" · "+cacheResult(r));
-      if (!r || r.code !== 0 || r.after == null) return;
+    const kinds = chosen.value.filter(i => i.key.startsWith("t")).map(i=>i.key.slice(1));
+    if(kinds.length && live()){
+      type CacheReceipt = NonNullable<Parameters<typeof cacheResult>[0]>;
+      type CacheOutcome = {Ok:CacheReceipt}|{Err:string};
+      const runCaches=async ():Promise<CacheOutcome[]|null>=>{
+        if(kinds.length>1) return invoke("cache_apply_batch",{kinds});
+        const receipt=await invoke<CacheReceipt|null>("cache_apply",{kind:kinds[0]});
+        return receipt?[{Ok:receipt}]:null;
+      };
+      const outcomes=await runCaches().catch(e=>kinds.map(()=>({Err:String(e)})));
+      if(!outcomes){log("已取消，未运行缓存命令。");return;}
+      kinds.forEach((kind,i)=>{
+        const item=outcomes[i];
+        if(!item||"Err" in item){
+          log(kind+" · "+cacheError(item?.Err));
+          partial.value=true;
+        }else{
+          log(kind+" · "+cacheResult(item.Ok));
+          if(item.Ok.code!==0||item.Ok.after==null) partial.value=true;
+        }
+      });
     }
     if (live()) {
+      if(partial.value){log("处理结束，部分项目未完成。");return;}
       completed.value = true;
       log(
         receipt.value
@@ -983,11 +1090,11 @@ async function execute() {
       );
     }
   } catch {
-    log("操作未确认。请先核对清理记录和本机状态。");
+    log("未收到完整结果，已完成的操作不会撤销。请查看清理记录。");
   } finally {
     progress.value = "";
     if (n === epoch) {
-      if (!completed.value)
+      if (!completed.value && !partial.value)
         log("已停止，后续操作未继续。");
       for (const i of chosen.value) draft.choices[i.key] = false;
       clear();
@@ -1010,6 +1117,12 @@ async function execute() {
         "
       >{{ tr(' 返回扫描范围 ') }}</button>
     </p>
+    <div class="summary category-toggle">
+      <b>{{ tr('清理类别') }}</b>
+      <button class="inv-link" data-all-groups :disabled="running || pending || disabled" @click="toggleGroups">
+        {{ allGroups ? tr('取消全选类别') : tr('全选类别') }}
+      </button>
+    </div>
     <p v-if="review" class="lead">
       <ShieldCheck />{{ tr('清理预览 · 查看明细可逐项选择。容器和卷不会被移除。') }}<span
         v-if="docker"
@@ -1046,12 +1159,16 @@ async function execute() {
             ><small>{{ group.id === "build" && (recent || !days) ? tr('请在长期未用中选择具体天数') : displayMessage(group.help) }}</small></span
           >
         </label>
-        <template v-if="review">
+        <small v-if="review && !pending && wanted.includes(group.id) && !inspected.includes(group.id)" class="not-checked">
+          {{ tr('此类别尚未检查，点“更新预览”后可选。') }}
+        </small>
+        <template v-if="review && inspected.includes(group.id)">
           <div
             v-for="g in sections.filter((v) => v.id === group.id)"
             :key="g.id"
             class="choices"
           >
+            <small v-if="g.id === 'trees' || (g.id === 'artifacts' && targets.length)">{{ tr('工作树和构建目录合计每批最多 20 项。') }}</small>
             <template v-if="g.id === 'files' && report?.page">
               <div class="temp-info" role="status">
                 {{ tr('{0} {1} 个目录项 · 符合时间范围 {2} 个文件，共 {3}', report.page.more ? tr('正在检查') : tr('已检查'), report.page.visited.toLocaleString(language()), g.items.length, size(g.items.reduce((sum, i) => sum + (i.bytes ?? 0), 0))) }}
@@ -1092,10 +1209,15 @@ async function execute() {
             <template v-if="g.id === 'artifacts' && targets.length">
               <div class="summary">
                 <strong
-                  >{{ tr('target 占用 {0}{1}', size(targetSize), targets.some((t) => t.partial) ? tr('（部分统计）') : "") }}</strong
+                  >{{ tr('可清理构建目录 {0} 个 · {1}', targets.length - excludedTargets.length, size(targetSize)) }}</strong
                 ><span>{{ tr('整目录永久删除 · 不限时间') }}</span>
+                <button v-if="targetProjects.length" class="inv-link" data-all-targets
+                  :disabled="running || pending || !bulkTargets.length"
+                  @click="targetIds = targetIds.length === bulkTargets.length ? [] : [...bulkTargets]">
+                  {{ targetIds.length === bulkTargets.length ? tr('取消选择构建目录') : tr('本批选中 {0} 个目录', bulkTargets.length) }}
+                </button>
               </div>
-              <div class="scroll">
+              <div v-if="targetProjects.length" class="scroll">
                 <details
                   v-for="(project, pos) in targetProjects"
                   :key="project.path"
@@ -1120,11 +1242,20 @@ async function execute() {
                     <span style="overflow-wrap: anywhere"
                       >{{ size(row.bytes) }} ·
                       {{ row.path.replace(/^\\\\\?\\/, "")
-                      }}<small v-if="!row.selectable">{{ row.partial ? tr('部分统计，含受保护或不可读内容') : tr('仅统计，未识别为独立构建目录') }}</small></span
-                    >
+                      }}</span>
                   </label>
                 </details>
               </div>
+              <details v-if="excludedTargets.length" data-excluded-targets>
+                <summary>{{ tr('仅统计，不参与清理（{0}）', excludedTargets.length) }}</summary>
+                <div class="scroll">
+                  <p v-for="row in excludedTargets" :key="row.path" style="overflow-wrap: anywhere">
+                    {{ row.path.replace(/^\\\\\?\\/, "") }}
+                    <small>{{ size(row.bytes) }}{{ row.partial ? tr('（部分统计）') : '' }} ·
+                      {{ row.reason ? displayMessage(row.reason) : tr('未识别为独立构建目录') }}</small>
+                  </p>
+                </div>
+              </details>
               <small>{{ tr('以下是按时间筛选的零散文件，可能已计入目录占用。') }}</small>
             </template>
             <small
@@ -1249,10 +1380,10 @@ async function execute() {
     <div class="extras">
       <button
         class="inv-link"
-        :disabled="pending || running || disabled"
+        :disabled="pending || running || actionBlocked"
         @click="preview(true)"
       >{{ tr(' 指定项目或 Git 主仓库… ') }}</button>
-      <button class="inv-link" :disabled="pending || running" @click="reset">{{ tr(' 重置选择 ') }}</button>
+
     </div>
     <label v-if="trees.some((t) => !draft.tickets[t.key]?.trim())" class="hard"
       ><input
@@ -1262,19 +1393,19 @@ async function execute() {
         data-erase-trees
       />{{ tr('永久删除所选本地工作树，保留分支（不勾选则暂存，不释放空间）') }}</label
     >
-    <label v-if="trees.some((t) => !draft.tickets[t.key]?.trim())" class="hard"
+    <label v-if="!eraseTrees && trees.some((t) => !draft.tickets[t.key]?.trim())" class="hard"
       ><input
         type="checkbox"
         v-model="allowUnmerged"
         :disabled="running"
-      />{{ tr('包括未合入 main 的干净工作树（永久删除时也包括合并状态未知的分支）') }}</label
+      />{{ tr('暂存时包括未合入 main 的干净工作树') }}</label
     >
     <label v-if="canDelete" class="hard"
       ><input
         type="checkbox"
         v-model="permanent"
         :disabled="running"
-      />{{ tr('永久清除所选低风险临时文件，无法恢复') }}</label
+      />{{ files.every(i=>i.low) ? tr('永久清除所选低风险临时文件，无法恢复') : tr('永久清除所选临时文件，无法恢复') }}</label
     >
     <div v-if="!pending && (issues.length > 1 || results.length)" ref="resultDetails" tabindex="-1">
       <p v-for="s in issues" :key="s">{{ displayMessage(s) }}</p>
@@ -1293,16 +1424,20 @@ async function execute() {
     </component>
     <p v-if="overlap" class="hard">{{ tr(' 已选整个目录，请取消其中重复勾选的零散文件。 ') }}</p>
     <div class="actions">
+      <div v-if="scanStatus && !running && !pending" class="scan-status" data-scan-status>
+        <b>{{ scanStatus }}</b>
+        <small role="status">{{ tr('可以先选清理类别，文件盘点结束后再预览或执行清理。') }}</small>
+      </div>
       <Feedback v-if="!pending && !running && results.length" class="plan-result"
         :tone="completed ? 'success' : 'warning'"
-        :title="completed ? tr('已处理选中内容') : tr('操作已停止，请核对处理结果')"
+        :title="completed ? tr('已处理选中内容') : partial ? tr('部分项目未完成') : tr('操作已停止')"
         :detail="resultSummary">
         <button @click="showDetails">{{ tr('查看明细') }}</button>
       </Feedback>
       <Feedback v-else-if="!pending && !running && issues.length" class="plan-result"
         :tone="review ? 'warning' : issues[0].startsWith('已取消') ? 'info' : 'error'"
         :urgent="previewFailed && !issues[0].startsWith('已取消')"
-        :title="review ? tr('部分内容未能检查') : issues[0].startsWith('已取消') ? tr('预览已取消') : tr('未能生成预览，尚未清理文件')"
+        :title="review ? tr('检查提示') : issues[0].startsWith('已取消') ? tr('预览已取消') : tr('未能生成预览，尚未清理文件')"
         :detail="issues[0]">
         <button v-if="issues.length > 1" @click="showDetails">{{ tr('查看 {0} 条详情', issues.length) }}</button>
       </Feedback>
@@ -1311,7 +1446,10 @@ async function execute() {
                 .length) }}</b><small>{{ tr('只读预览，可逐项取消。') }}</small>
       </div>
       <div v-else>
-        <b>{{ expired ? tr('预览已过期') : tr('已选 {0} 项', countSelected) }}</b><small v-if="files.length"
+        <b>{{ tr('已选 {0} 项', countSelected) }}</b>
+        <small v-if="needsPreview">{{ tr('新增类别尚未检查，已有结果仍可选择。') }}</small>
+        <small v-if="expired">{{ tr('预览已过期，请重新核对后继续确认。') }}</small>
+        <small v-if="files.length"
           >{{ permanent ? tr('永久清除') : tr('可恢复隔离') }} {{ amount
           }}{{ permanent ? "" : tr(' · 不释放空间') }}</small
         ><small v-if="outputs.length"
@@ -1325,26 +1463,30 @@ async function execute() {
           >{{ tr('缓存维护和永久移除无法撤销，实际释放量以执行结果为准。') }}</small
         >
       </div>
+      <button v-if="review && !pending && bulkCount" data-all-ready class="inv-link"
+        :disabled="running" @click="selectBatch(countSelected < bulkCount)">
+        {{ countSelected >= bulkCount ? tr('取消全选') : tr('全选本批 {0} 项', bulkCount) }}
+      </button>
       <button class="outline" v-if="pending" @click="cancelRead">{{ tr(' 取消检查 ') }}</button>
 
       <button
-        :class="review ? 'outline' : 'primary'"
+        :class="review && !expired ? 'outline' : 'primary'"
         data-quick-preview
         :disabled="
-          disabled ||
+          actionBlocked ||
           running ||
           pending ||
           !wanted.some((k) => k !== 'build' || (!recent && !!days))
         "
         @click="preview()"
       >
-        <RefreshCw v-if="expired" />{{ expired || review ? tr('重新检查') : previewFailed ? tr('重新预览') : tr('预览清理') }}
+        <RefreshCw v-if="expired" />{{ expired && countSelected ? tr('重新核对') : review ? tr('更新预览') : previewFailed ? tr('重新预览') : tr('预览清理') }}
       </button>
       <button
         v-if="review && !expired && !pending"
         class="primary"
         data-quick-run
-        :disabled="overlap || running || disabled || !countSelected"
+        :disabled="overlap || running || actionBlocked || !countSelected"
         @click="execute"
       >
         {{ running ? displayMessage(progress) || tr('处理中…') : tr('继续确认') }}
@@ -1405,6 +1547,8 @@ label input {
 .muted {
   color: #766e87;
 }
+.category-toggle { padding:8px 20px; }
+.not-checked { margin-left:32px; }
 .part > label {
   padding: 4px 2px;
   border: 0;
@@ -1452,6 +1596,11 @@ p {
   background: #fbfaff;
 }
 .actions > div { flex: 1 1 200px; }
+.actions > .scan-status {
+  flex-basis: 100%;
+  color: #523892;
+  font-size: 14px;
+}
 .actions > .plan-result {
   flex-basis: 100%;
   max-height: 23vh;
@@ -1520,6 +1669,8 @@ svg {
 .actions { border-radius: 0 0 10px 10px; }
 @media (max-height: 640px) {
   .part, .actions { padding: 10px 16px; }
-  .part > label { gap: 12px; padding: 1px 0; }
+  .category-toggle { padding:8px 20px; }
+.not-checked { margin-left:32px; }
+.part > label { gap: 12px; padding: 1px 0; }
 }
 </style>

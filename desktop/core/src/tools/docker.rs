@@ -79,7 +79,7 @@ pub struct Maintenance {
     pub before: Vec<[String; 4]>,
     pub after: Option<Inventory>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Inventory {
     pub rows: Vec<Item>,
     pub totals: Vec<[String; 4]>,
@@ -259,6 +259,9 @@ impl Inventory {
             rusqlite::params![resource(&self.engine, r), locked],
         )?;
         Ok("updated")
+    }
+    pub fn quick_image_id(&self, index: usize) -> Option<&str> {
+        self.quick_image(index).then(|| self.rows[index].id.as_str())
     }
     pub fn quick_image(&self, index: usize) -> bool {
         self.rows.get(index).is_some_and(|r| {

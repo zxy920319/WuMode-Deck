@@ -44,7 +44,7 @@ it("requests only a closed tool and action and never treats installation as logi
   expect(v.text()).toContain("文件已变更");
   v.unmount();
 });
-it("drops mismatched, cancelled and late results", async () => {
+it("rejects mismatched results and retains completed reads after collapsing", async () => {
   const v = mount(InstallCheck);
   call
     .mockResolvedValueOnce({ tool: "agy", status: "verified" })
@@ -66,7 +66,7 @@ it("drops mismatched, cancelled and late results", async () => {
   await v.find("details").trigger("toggle");
   finish({ tool: "codex", status: "verified" });
   await flushPromises();
-  expect(v.text()).not.toContain("已核验");
+  expect(v.text()).toContain("已核验");
   v.unmount();
 });
 it("keeps the online volume and drops stale values on disconnect", async () => {
@@ -92,7 +92,7 @@ it("keeps the online volume and drops stale values on disconnect", async () => {
   }
   v.unmount();
 });
-it("clears quota snapshots on timeout and on an unavailable volume", async () => {
+it("retains the last successful capacity snapshot on timeout and failed refresh", async () => {
   vi.useFakeTimers();
   const v = mount(VolumeSnapshot);
   try {
@@ -106,14 +106,14 @@ it("clears quota snapshots on timeout and on an unavailable volume", async () =>
     expect(call).toHaveBeenCalledWith("selected_capacity");
     expect(v.text()).toContain("已用 2.00 GiB");
     await vi.advanceTimersByTimeAsync(15000);
-    expect(v.find("progress").exists()).toBe(false);
+    expect(v.find("progress").exists()).toBe(true);
     await v.get("button").trigger("click");
     await flushPromises();
     expect(v.text()).toContain("可用 1.00 GiB");
     await v.get("button").trigger("click");
     await flushPromises();
     expect(v.text()).toContain("容量不可用");
-    expect(v.find("progress").exists()).toBe(false);
+    expect(v.find("progress").exists()).toBe(true);
   } finally {
     vi.useRealTimers();
     v.unmount();
