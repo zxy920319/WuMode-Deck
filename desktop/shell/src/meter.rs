@@ -148,7 +148,8 @@ pub async fn token_meter(
     if request["action"] == "analyze" && request["previewConfirmed"] != true {
         return Err("请先确认脱敏预览".into());
     }
-    let selection = if matches!(
+    let automatic = request["action"] == "track_start" && request["latest"] == true;
+    let selection = if !automatic && matches!(
         request["action"].as_str(),
         Some("import" | "rebuild" | "track_start")
     ) {
@@ -176,7 +177,10 @@ pub async fn token_meter(
     }
     let desktop = d.clone();
     let value =
-        tauri::async_runtime::spawn_blocking(move || run(&desktop, &request, selection.as_deref()))
+        tauri::async_runtime::spawn_blocking(move || {
+            let selection = if automatic { Some(meter::latest_codex()?) } else { selection };
+            run(&desktop, &request, selection.as_deref())
+        })
             .await
             .map_err(|_| "用量读取已中断")??;
     visible()

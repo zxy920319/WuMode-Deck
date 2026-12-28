@@ -7,6 +7,8 @@ mod sources;
 mod store;
 pub(crate) mod structure;
 mod tracking;
+mod discovery;
+pub use discovery::latest_codex;
 mod trends;
 pub(crate) mod turns;
 pub use tracking::Tracking;

@@ -21,6 +21,7 @@ export type Snapshot = {
   items: Record<string, any>[];
   shared?: boolean;
   events: JournalEvent[];
+  decisionsUnavailable?: boolean;
   markersUnavailable?: boolean;
   login?: string;
   hub?: boolean;
