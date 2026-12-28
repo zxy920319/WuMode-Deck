@@ -72,12 +72,12 @@ fn error(e: Box<dyn std::error::Error + Send + Sync>) -> Value {
     };
     json!({"state":code})
 }
-fn key(link: &Link, p: &str, r: &Repository) -> String {
+fn key(origin: &str, device: &str, p: &str, r: &Repository) -> String {
     format!(
         "{:x}",
         Sha256::digest(format!(
             "{}|{}|{}|{}|{}",
-            link.origin, link.device, p, r.id, r.binding_revision
+            origin, device, p, r.id, r.binding_revision
         ))
     )
 }
@@ -198,6 +198,98 @@ fn original_ticket_only() {
     }
 }
 
+use crate::tools::onboarding::{self, Project};
+
+// Resolve one registration on first use, then keep it even if another device
+// later has access to more projects. Revocation must never select a fallback.
+pub fn workspace_rows(dir: &Path, mut rows: Vec<Project>) -> onboarding::Result<Vec<Project>> {
+    let linked = load(dir).map_err(|_| "unavailable")?;
+    let c = db(dir).map_err(|_| "unavailable")?;
+    let tx = c.unchecked_transaction().map_err(|_| "unavailable")?;
+    let scope = hub_scope(&tx).map_err(|_| "unavailable")?;
+    if scope.as_deref() == Some("") { return Err("unconfigured"); }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_registration(id INTEGER PRIMARY KEY, origin TEXT NOT NULL, device TEXT NOT NULL, workspace TEXT NOT NULL)").map_err(|_| "unavailable")?;
+    let saved: Option<(String,String,String)> = tx.query_row("SELECT origin,device,workspace FROM deck_registration WHERE id=1", [],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|_| "unavailable")?;
+    if let Some((origin,device,workspace)) = &saved {
+        rows.retain(|p| p.origin == *origin && p.device_id == *device && (workspace.is_empty() || p.workspace_id == *workspace) && p.business_access);
+        if rows.is_empty() { return Err("inactive"); }
+    } else {
+        if let Some(origin) = scope.as_deref().or_else(|| linked.as_ref().map(|l| l.origin.as_str())) {
+            rows.retain(|p| p.origin == origin);
+        }
+        if !rows.iter().any(|p| p.business_access) { return Ok(rows); }
+        rows.retain(|p| p.business_access);
+        let first = &rows[0];
+        if rows.iter().any(|p| p.workspace_id != first.workspace_id || p.origin != first.origin) {
+            return Err("changed");
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for p in &rows {
+            let count = counts.entry(p.device_id.clone()).or_insert((0usize,0usize));
+            count.0 += 1;
+            count.1 += usize::from(!p.use_device_flag);
+        }
+        let device = counts.into_iter().max_by_key(|(_,counts)| *counts).ok_or("changed")?.0;
+        rows.retain(|p| p.device_id == device);
+    }
+    let row = rows.first().ok_or("empty")?;
+    if saved.as_ref().is_none_or(|s| s.2.is_empty()) {
+        tx.execute("INSERT OR REPLACE INTO deck_registration VALUES(1,?,?,?)",
+            [&row.origin,&row.device_id,&row.workspace_id]).map_err(|_| "changed")?;
+    }
+    tx.commit().map_err(|_| "changed")?;
+    Ok(rows)
+}
+
+pub fn workspace_catalog(dir: &Path, thread: &str) -> onboarding::Result<Vec<Project>> {
+    if deck_hub(dir).map_err(|_| "unavailable")?.as_deref() == Some("") { return Err("unconfigured"); }
+    let mut rows = workspace_rows(dir, onboarding::list(thread)?)?;
+    if let Some(anchor) = rows.iter().find(|p| p.business_access && p.access_pending) {
+        anchor.verify(thread, true)?;
+        rows = workspace_rows(dir, onboarding::list(thread)?)?;
+        if rows.iter().any(|p| p.access_pending) { return Err("pending"); }
+    }
+    Ok(rows)
+}
+
+fn still_current(dir: &Path, row: &Project) -> bool {
+    db(dir).and_then(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM deck_registration WHERE id=1 AND origin=? AND device=? AND workspace=?)",
+        [&row.origin,&row.device_id,&row.workspace_id], |r| r.get::<_,bool>(0))?)).unwrap_or(false)
+}
+
+#[test]
+fn business_catalog_stays_on_one_registration_until_disconnect() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let d = dir.path();
+    let row = |device: &str, project: &str| Project {device_id:device.into(),project_id:project.into(),
+        origin:"https://h.test".into(),workspace_id:"one".into(),business_access:true,access_pending:false,use_device_flag:true,name:None};
+    let rows = workspace_rows(d,vec![row("a","p"),row("b","p"),row("b","q")]).unwrap();
+    assert_eq!(rows.len(),2);
+    assert!(rows.iter().all(|r| r.device_id=="b"));
+    assert_eq!(workspace_rows(d,vec![row("b","new")]).unwrap()[0].project_id,"new");
+    assert_eq!(workspace_rows(d,vec![row("a","p")]),Err("inactive"));
+    let mut revoked = row("b","p");
+    revoked.business_access=false;
+    assert_eq!(workspace_rows(d,vec![revoked]),Err("inactive"));
+    set_deck_hub(d,"",None)?;
+    assert!(!still_current(d,&rows[0]));
+    assert_eq!(workspace_rows(d,vec![row("b","p")]),Err("unconfigured"));
+    Ok(())
+}
+
+fn route_error(reason: &str) -> Value {
+    json!({"state":match reason {
+        "inactive" | "restricted" => "business_denied",
+        "client" | "unsupported" => "client",
+        "offline" => "offline",
+        "pending" => "pending",
+        "changed" => "changed",
+        "unconfigured" => "unpaired",
+        _ => "unavailable",
+    }})
+}
+
 pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>) -> Result<Value> {
     let check = q.check.clone();
     if q.task.is_some() && (check.is_none() || q.device.is_none()) {
@@ -208,45 +300,54 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
     {
         return Err("diagnosis is read only".into());
     }
-    let Some(l) = load(dir)? else {
-        return Ok(json!({"state":"unpaired"}));
+    if deck_hub(dir)?.as_deref() == Some("") { return Ok(json!({"state":"unpaired"})); }
+    let link = load(dir)?;
+    let c = db(dir)?;
+    let pinned = c.table_exists(None,"deck_registration")? && c.query_row("SELECT EXISTS(SELECT 1 FROM deck_registration WHERE id=1)",[],|r| r.get::<_,bool>(0))?;
+    drop(c);
+    let catalog = onboarding::thread().and_then(|thread| workspace_catalog(dir, &thread));
+    let rows = match catalog {
+        Ok(rows) => rows,
+        Err("unconfigured") if !pinned => vec![],
+        Err(reason) => return Ok(route_error(reason)),
     };
-    if q.device.as_ref().is_some_and(|v| *v != l.device) {
-        return Ok(json!({"state":"changed"}));
-    }
+    let unified = rows.first().filter(|row| row.business_access);
     let instance = id()?;
-    let projects: Vec<String> = match l.call(&instance, &l.root, "projects", json!({})) {
-        Ok(v) => serde_json::from_value(v)?,
-        Err(e) => return Ok(error(e)),
+    let (origin, device, projects) = if let Some(row) = unified {
+        (row.origin.clone(), row.device_id.clone(), rows.iter().map(|r| r.project_id.clone()).collect::<Vec<_>>())
+    } else {
+        if pinned { return Ok(route_error("inactive")); }
+        let Some(l) = &link else { return Ok(json!({"state":"unpaired"})); };
+        let projects: Vec<String> = match l.call(&instance, &l.root, "projects", json!({})) {
+            Ok(v) => serde_json::from_value(v)?,
+            Err(e) => return Ok(error(e)),
+        };
+        (l.origin.clone(),l.device.clone(),projects.into_iter().filter(|p| target(&format!("https://local.invalid/?project={p}")).is_ok() && p.len()==36).collect())
     };
-    let projects: Vec<_> = projects
-        .into_iter()
-        .filter(|p| target(&format!("https://local.invalid/?project={p}")).is_ok() && p.len() == 36)
-        .collect();
-    if !same_link(dir, &l) {
-        return Ok(json!({"state":"changed"}));
-    }
-    let mut out = json!({"state":"listed","origin":l.origin,"device":l.device,"projects":projects});
-    let Some(p) = q.project.as_deref() else {
-        return Ok(out);
+    if q.device.as_ref().is_some_and(|id| id != &device) { return Ok(route_error("changed")); }
+    let receiver = link.as_ref().filter(|l| l.origin == origin);
+    let current = || unified.map_or_else(|| receiver.is_some_and(|l| same_link(dir,l)), |r| still_current(dir,r));
+    if !current() { return Ok(route_error("changed")); }
+    let mut out = json!({"state":"listed","origin":origin,"device":device,"projects":projects,"business":unified.is_some(),"receiver":receiver.is_some()});
+    let Some(p) = q.project.as_deref() else { return Ok(out); };
+    if !projects.iter().any(|id| id == p) { return Ok(json!({"state":"denied"})); }
+    let fetch = || -> std::result::Result<Value,Value> {
+        if !current() { return Err(route_error("changed")); }
+        if unified.is_some() {
+            return rows.iter().find(|r| r.project_id == p).ok_or_else(|| route_error("changed"))?
+                .business_summary().map_err(route_error);
+        }
+        let l = receiver.ok_or_else(|| route_error("changed"))?;
+        l.call(&instance, p, "project-summary", json!({})).map_err(error)
     };
-    if !projects.iter().any(|id| id == p) {
-        return Ok(json!({"state":"denied"}));
-    }
-    let fetch = || l.call(&instance, p, "project-summary", json!({}));
     let s = match fetch() {
-        Err(e) => {
-            if !same_link(dir, &l) {
-                return Ok(json!({"state":"changed"}));
-            }
-            out["state"] = error(e)["state"].clone();
-            if out["state"] == "denied" {
-                out["state"] = json!("summary_denied");
-            }
-            if out["state"] == "unsupported"
-                && let Some(check) = &check
-            {
-                inspect(dir, &l, p, &mut out, check, q.task.as_deref())?;
+        Err(err) => {
+            if !current() { return Ok(route_error("changed")); }
+            if unified.is_some() { return Ok(err); }
+            out["state"] = err["state"].clone();
+            if out["state"] == "denied" { out["state"] = json!("summary_denied"); }
+            if out["state"] == "unsupported" && let (Some(check),Some(l)) = (&check,receiver) {
+                inspect(dir, l, p, &mut out, check, q.task.as_deref())?;
             }
             return Ok(out);
         }
@@ -255,23 +356,22 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
             Err(_) => return Ok(json!({"state":"unsupported"})),
         },
     };
-    if !same_link(dir, &l) {
-        return Ok(json!({"state":"changed"}));
-    }
+    if !current() { return Ok(route_error("changed")); }
+    if check.is_some() && receiver.is_none() { return Ok(json!({"state":"receiver_required"})); }
     out["summary"] = json!(s);
     out["state"] = json!("ready");
-    out["board"] = json!(format!("{}/app/#board?project={p}", l.origin));
+    out["board"] = json!(format!("{}/app/#board?project={p}", origin));
     let Some(repo) = &s.repository else {
         out["match"] = json!("no_repository");
         if let Some(check) = &check {
-            inspect(dir, &l, p, &mut out, check, q.task.as_deref())?;
-            if !same_link(dir, &l) {
+            inspect(dir, receiver.ok_or("receiver")?, p, &mut out, check, q.task.as_deref())?;
+            if !current() {
                 return Ok(json!({"state":"changed"}));
             }
         }
         return Ok(out);
     };
-    let k = key(&l, p, repo);
+    let k = key(&origin, &device, p, repo);
     let existing = remembered(dir, &k)?;
     let explicit = picked.is_some() || q.choice.is_some();
     let mut candidate = picked.or(existing);
@@ -306,7 +406,7 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
         }
     }
     if let Some(check) = &check {
-        inspect(dir, &l, p, &mut out, check, q.task.as_deref())?;
+        inspect(dir, receiver.ok_or("receiver")?, p, &mut out, check, q.task.as_deref())?;
     }
     if check.is_some()
         || q.locate
@@ -316,9 +416,9 @@ pub fn read(dir: &Path, q: Query, pin: Option<[u8; 32]>, picked: Option<PathBuf>
     {
         let latest = match fetch() {
             Ok(v) => v,
-            Err(e) => return Ok(error(e)),
+            Err(e) => return Ok(e),
         };
-        if !same_link(dir, &l)
+        if !current()
             || safe_summary(latest, p)
                 .ok()
                 .is_none_or(|v| json!(v) != out["summary"])
@@ -352,12 +452,12 @@ mod tests {
             merge_policy: Default::default(),
         };
         let tmp = tempfile::tempdir()?;
-        let k = key(&link, "p", &r);
+        let k = key(&link.origin, &link.device, "p", &r);
         remember(tmp.path(), &k, tmp.path())?;
         assert_eq!(remembered(tmp.path(), &k)?.unwrap(), tmp.path());
-        assert_ne!(k, key(&link, "b", &r));
+        assert_ne!(k, key(&link.origin, &link.device, "b", &r));
         link.device = id()?;
-        assert_ne!(k, key(&link, "p", &r));
+        assert_ne!(k, key(&link.origin, &link.device, "p", &r));
         let view = json!({"items":[{"github":"A/Demo","path":"one","id":"a"},{"github":"a/demo","path":"two","id":"b"},{"github":"fork/demo","path":"fork","id":"c"}]});
         assert_eq!(list(&view, "a/demo").len(), 2);
         Ok(())

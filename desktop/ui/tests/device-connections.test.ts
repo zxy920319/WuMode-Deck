@@ -299,7 +299,8 @@ it("offers the existing Hub projects without requiring another pairing or a fold
   await flushPromises();
   expect(v.get(".workspace-lead").text()).toContain("Hub 已连接");
   expect(v.get(".workspace-lead").text()).toContain("已找到 1 个项目");
-  expect(v.text()).not.toMatch(/选择项目|连接其他 Hub|更改 Hub 地址|当前工作目标/);
+  expect(v.text()).not.toMatch(/连接其他 Hub|更改 Hub 地址|当前工作目标/);
+  expect(v.findAll("button").some(b => b.text() === "选择项目")).toBe(false);
   expect(v.get(".disconnect").text()).toBe("断开连接");
   expect(v.find(".directory").exists()).toBe(false);
   expect(invoke.mock.calls.map(([op])=>op)).not.toContain("pair_hub");
@@ -314,5 +315,32 @@ it("takes the user directly to component diagnostics when the task client fails"
   await action!.trigger("click");
   expect(v.emitted("advanced")).toHaveLength(1);
   expect(v.text()).toContain("版本不匹配");
+  v.unmount();
+});
+
+it("browses workspace projects without a receiver or a per-project switch", async () => {
+  invoke.mockReset();
+  invoke.mockImplementation(async (op) => {
+    if (op === "assistant_connection") return null;
+    if (op === "hub_projects") return {...view, selected:null,projects:[project,{...project,name:null,project_id:"hidden-id"}]};
+    if (op === "project_browser") return {state:"listed", projects:[project.project_id],business:true,receiver:false};
+  });
+  const v = mount(DeviceConnections,{ props:{check:"verified"} });
+  await flushPromises();
+  expect(v.findAll(".project-browser")).toHaveLength(1);
+  const browser = v.get(".project-browser");
+  expect(browser.text()).toContain("工作区授权");
+  expect(browser.get("select").text()).not.toContain("hidden-id");
+  expect(v.text()).toContain("另有 1 条本机记录");
+  expect(invoke.mock.calls.some(([op])=>op==="project_browser")).toBe(false);
+  await browser.get("select").setValue(project.project_id);
+  await flushPromises();
+  expect(invoke).toHaveBeenLastCalledWith("project_browser",expect.objectContaining({query:expect.objectContaining({device:project.device_id})}));
+  expect(browser.get("select").text()).toContain(project.name);
+  invoke.mockImplementation(async op => {if(op==="hub_projects")throw "inactive";return null;});
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(v.find(".project-browser").exists()).toBe(false);
+  expect(v.text()).not.toContain(project.name);
   v.unmount();
 });

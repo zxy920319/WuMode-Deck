@@ -87,7 +87,7 @@ pub async fn pair_hub(
             },
         );
         let result = result.and_then(|device| {
-            set_deck_hub(&d.dir, &origin, None).map_err(|_| "changed")?;
+            set_deck_hub(&d.dir, &origin, Some(&device)).map_err(|_| "changed")?;
             Ok(device)
         });
         PAIRING.store(0, Ordering::SeqCst);
@@ -256,7 +256,7 @@ fn execute(
             } else {
                 None
             };
-            let mut projects = match onboarding::list(&thread) {
+            let mut projects = match wumode_core::model_settings::assistant::projects::workspace_catalog(&d.dir, &thread) {
                 Ok(rows) => rows,
                 Err("unconfigured") => {
                     // A missing Client profile is not proof of an empty Hub.
@@ -280,6 +280,7 @@ fn execute(
                 projects.retain(|p| p.origin == *hub);
                 if projects.is_empty() { return Err("empty"); }
             }
+            let previous = previous.filter(|old| projects.iter().any(|row| row.same(old)));
             let resume = syncing.is_none() && previous.is_none() && projects.len() > 1;
             let mut selected = match syncing.as_ref().or(previous.as_ref()) {
                 Some(old) => projects.iter().position(|p| old.same(p)),
@@ -301,7 +302,7 @@ fn execute(
                 }
                 p.name = cached
                     .iter()
-                    .find(|old| old.same(p))
+                    .find(|old| !p.business_access && old.same(p))
                     .and_then(|old| old.name.clone());
                 if p.name.is_none() {
                     missing.push(p);

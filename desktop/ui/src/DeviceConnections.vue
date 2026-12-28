@@ -12,6 +12,7 @@ import {
 } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
 import { receiverMessage } from "./receiver";
+import ProjectBrowser from "./ProjectBrowser.vue";
 import AssistantLink from "./AssistantLink.vue";
 import HubProjectPicker from "./HubProjectPicker.vue";
 
@@ -162,7 +163,7 @@ const disconnecting = ref(false);
 const failure = ref("");
 const origin = computed(() => selection.value?.origin || picker.value?.origin || assistant.value?.origin);
 const needsPair = computed(() => disconnected.value || (picker.value?.needsPair && assistant.value?.missing));
-const linked = computed(() => !needsPair.value && !!(origin.value || assistant.value?.connected || picker.value?.empty));
+const linked = computed(() => !needsPair.value && !!(origin.value || assistant.value?.connected || picker.value?.empty || picker.value?.accessLost));
 async function disconnect() {
   if (disconnecting.value) return;
   disconnecting.value = true;
@@ -183,6 +184,7 @@ const state = computed(() => {
   if (needsPair.value) return "未连接 Hub";
   if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";
+  if (picker.value?.accessLost) return "工作区授权待核对";
   if (chooseProject.value || assistant.value?.connected) return "Hub 已连接";
   if (!props.check || picker.value?.busy) return "正在检查连接";
   return picker.value?.empty ? "工作区暂无项目" : "暂时无法连接 Hub";
@@ -243,9 +245,12 @@ defineExpose({ sync });
     <div class="wu-grow">
       <div class="identity">
         <h2>{{ computer || tr('这台电脑') }}</h2>
-        <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ !needsPair && selection ? displayMessage(title) : displayMessage(state) }}</span>
+        <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ !needsPair && selection && !picker?.accessLost ? displayMessage(title) : displayMessage(state) }}</span>
       </div>
-      <p v-if="linked">{{ origin }} · {{ tr('已找到 {0} 个项目', picker?.projectCount || assistant?.projects || 0) }}</p>
+      <p v-if="linked">{{ origin }}<template v-if="picker?.hasProjects"> · {{ tr('已找到 {0} 个项目', picker.businessDevice ? Object.keys(picker.names).length : picker.projectCount) }}</template></p>
+      <p v-if="picker?.businessDevice && picker.projectCount > Object.keys(picker.names).length" class="wu-muted">
+        {{ tr('另有 {0} 条本机记录暂时无法从 Hub 核实，已从可选项目中隐藏。', picker.projectCount - Object.keys(picker.names).length) }}
+      </p>
       <p v-if="!needsPair && selection && !authorized">{{ access === 'revoked' ? tr('授权已撤销。请先断开连接，再重新连接 Hub。') : displayMessage(note) }}</p>
       <p v-if="!needsPair && action" class="wu-warn">{{ displayMessage(action) }}</p>
       <p v-if="!needsPair && picker?.failure && !picker.needsPair" role="alert">{{ displayMessage(picker.failure) }}</p>
@@ -287,6 +292,9 @@ defineExpose({ sync });
       @refresh="check"
     />
   </div>
+  <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
+    :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"
+    :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()" />
   <div v-show="!needsPair" class="task-settings">
   <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
   <div class="wu-panel workspace-rows">
@@ -294,7 +302,7 @@ defineExpose({ sync });
       <Terminal aria-hidden="true" />
       <div class="wu-grow">
         <b>{{ tr('工单审核与开发') }}</b>
-        <p>{{ displayMessage(receiver) }}<template v-if="assistant?.development !== undefined">
+        <p>{{ displayMessage(receiver) }}<template v-if="assistant?.connected"> · {{tr('接收范围 {0} 个项目', assistant.projects || 0)}}</template><template v-if="assistant?.development !== undefined">
             ·
             {{ assistant.development ? tr('已允许手机开发派发') : tr('未开启手机开发派发') }}</template
           >
@@ -331,6 +339,7 @@ defineExpose({ sync });
       v-if="props.check && !disconnected"
       ref="assistant"
       :collapsed="!expanded"
+      :workspace-browser="!!picker?.businessDevice || !!picker?.failed && !picker.needsPair"
       :check="props.check"
       :paused="paused"
       @tasks="emit('tasks')"
@@ -413,7 +422,7 @@ defineExpose({ sync });
 </template>
 <style scoped>
 .task-settings, .workspace-lead + .wu-panel { margin-top: 20px; }
-#local-execution :deep(.project-browser) { margin-top: 18px; }
+.project-browser, #local-execution :deep(.project-browser) { margin-top: 18px; }
 .disconnect { color: #a43731; }
 .workspace-lead {
   margin-bottom: 0;

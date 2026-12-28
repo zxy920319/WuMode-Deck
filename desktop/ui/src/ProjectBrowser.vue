@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
-import { ref, onBeforeUnmount } from "vue";
-const emit = defineEmits<{ tasks: [] }>();
+import { ref, onBeforeUnmount, computed, watch } from "vue";
+const emit = defineEmits<{ tasks: []; refresh: [] }>();
 const ticket = ref("");
 const phases: Record<string, string> = {
   unknown: "执行状态待核实",
@@ -18,7 +18,7 @@ const phases: Record<string, string> = {
   waiting: "等待中",
   merge: "等待合并",
 };
-const props = defineProps<{ device: string; origin: string; check?: string }>();
+const props = defineProps<{ device: string; origin: string; check?: string; workspace?:boolean; names?:Record<string,string> }>();
 type Check = {
   code: string;
   state: string;
@@ -70,6 +70,7 @@ type Snapshot = {
     differences?: Difference[];
   };
   state: string;
+  receiver?: boolean;
   projects?: string[];
   summary?: {
     name: string;
@@ -86,8 +87,21 @@ const ids = ref<string[]>([]),
   selected = ref(""),
   data = ref<Snapshot>(),
   busy = ref(false);
+const visibleIds = computed(() => props.workspace ? Object.keys(props.names ?? {}) : ids.value);
+watch(visibleIds, current => {
+  if (props.workspace && selected.value && !current.includes(selected.value)) forget();
+});
+function refreshList() {
+  if (!props.workspace) return read();
+  forget();
+  emit("refresh");
+}
 const errors: Record<string, string> = {
   denied: "当前设备无法访问此项目，请刷新列表并核对设备权限。",
+  business_denied: "当前工作区登记无法访问此项目。请在 Hub 的访问管理中核对设备授权。",
+  pending: "项目还在同步，请刷新列表。",
+  client: "请更新本机 Client 后重新检查。",
+  receiver_required: "请先开启本机任务接收，再检查任务执行条件。",
   summary_denied: "这台电脑能看到项目，但 Hub 拒绝了读取项目名称、仓库和协作设置的请求。请在项目看板的设备设置中核对读取权限。",
   changed: "项目或设备已变化，请刷新项目。",
   unpaired: "本机连接已断开。",
@@ -152,6 +166,7 @@ async function read(mode = "list", choice?: string) {
   clear();
   const id = seq;
   if (mode === "list") selected.value = "";
+  if (props.workspace && !selected.value) return;
   busy.value = true;
   const project = selected.value || null;
   try {
@@ -173,6 +188,8 @@ async function read(mode = "list", choice?: string) {
     if (id !== seq) return;
     const value = result ?? previous;
     if (!value) return;
+    if (props.workspace && (value.state === "business_denied" || value.state === "changed" ||
+        value.state === "denied")) emit("refresh");
     ids.value = value.projects ?? [];
     if (!ids.value.includes(selected.value)) selected.value = "";
     data.value = value;
@@ -194,20 +211,21 @@ async function read(mode = "list", choice?: string) {
   <section class="wu-panel project-browser" :aria-label="tr('Hub 项目')">
     <div class="wu-actions">
       <strong>{{ tr('Hub 项目') }}</strong>
-      <button class="outline" :disabled="busy" @click="read()">
-        {{ ids.length ? tr('刷新列表') : tr('查看项目') }}
+      <button class="outline" :disabled="busy" @click="refreshList">
+        {{ workspace || ids.length ? tr('刷新列表') : tr('查看项目') }}
       </button>
     </div>
-    <p>{{ tr('按当前电脑授权浏览。选择目录仅记录在本机，不改变手机派发权限。') }}</p>
+    <p v-if="workspace">{{tr('已使用工作区授权，可查看现有和新建项目，无需逐个授权。')}}</p>
+    <p v-else>{{ tr('按当前电脑授权浏览。选择目录仅记录在本机，不改变手机派发权限。') }}</p>
     <select
-      v-if="ids.length"
+      v-if="visibleIds.length"
       v-model="selected"
       :aria-label="tr('浏览项目')"
       @change="read('summary')"
     >
       <option value="">{{ tr('选择项目查看摘要') }}</option>
-      <option v-for="p in ids" :key="p" :value="p">
-        {{ data?.summary?.project_id === p ? data.summary.name : p }}
+      <option v-for="p in visibleIds" :key="p" :value="p">
+        {{ data?.summary?.project_id === p ? data.summary.name : names?.[p] || p }}
       </option>
     </select>
     <p v-if="busy" role="status">{{ tr('正在核对项目…') }}</p>
@@ -221,7 +239,10 @@ async function read(mode = "list", choice?: string) {
       <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
     </div>
     <template v-if="data?.summary">
-      <h3>{{ data.summary.name }}</h3>
+      <div class="wu-actions"><h3>{{ data.summary.name }}</h3>
+        <button v-if="workspace" class="wu-link" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
+      </div>
+      <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
       <p v-if="!data.summary.repository">{{ tr('此项目没有绑定仓库，无需选择目录。') }}</p>
       <template v-else>
         <p>
@@ -250,7 +271,7 @@ async function read(mode = "list", choice?: string) {
       v-if="
         selected &&
         ids.includes(selected) &&
-        (data?.summary || data?.state === 'unsupported')
+        data?.receiver !== false && (data?.summary || data?.state === 'unsupported')
       "
       class="checks"
     >

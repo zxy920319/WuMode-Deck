@@ -97,9 +97,9 @@ async function checkDevice() {
           : "unsupported"
         : (link.phase ?? "checking");
     projectScope.value = link?.projects
-      ? "已连接 " + link.projects + " 个项目。"
+      ? "可接收 " + link.projects + " 个项目的审核任务。"
       : !link
-        ? "尚未连接 Hub。"
+        ? "尚未开启工单审核。"
         : link.phase === "unavailable"
           ? "暂时无法核对项目范围。"
           : link.phase === "recovering" || link.phase === "checking"

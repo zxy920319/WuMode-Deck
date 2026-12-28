@@ -470,6 +470,11 @@ pub fn set_deck_hub(dir: &Path, origin: &str, expected: Option<&str>) -> Result<
             }
         } else if link.origin != origin { return Err("changed".into()); }
     }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_registration(id INTEGER PRIMARY KEY, origin TEXT NOT NULL, device TEXT NOT NULL, workspace TEXT NOT NULL);
+        DELETE FROM deck_registration")?;
+    if !origin.is_empty() && let Some(device) = expected {
+        tx.execute("INSERT INTO deck_registration VALUES(1,?,?,'')", [origin,device])?;
+    }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_hub(id INTEGER PRIMARY KEY, origin TEXT NOT NULL)")?;
     tx.execute("INSERT OR REPLACE INTO deck_hub VALUES(1,?)", [origin])?;
     tx.commit()?;

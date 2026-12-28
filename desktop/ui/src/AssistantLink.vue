@@ -6,7 +6,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { Monitor, Boxes, ShieldCheck, Cloud, Layers } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
 import ProjectBrowser from "./ProjectBrowser.vue";
-const props = defineProps<{ check?: string; paused?: boolean; collapsed?: boolean }>();
+const props = defineProps<{ check?: string; paused?: boolean; collapsed?: boolean; workspaceBrowser?: boolean }>();
 const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const developmentAgent = ref("codex");
 type Link = {
@@ -392,8 +392,8 @@ onUnmounted(() => {
     <div class="wu-row">
       <ShieldCheck />
       <div class="wu-grow">
-        <b>{{ connected ? tr('Hub 已连接') : tr('Hub 连接') }}</b>
-        <p>{{ connected ? tr('包含之后新建的项目，不更改本机文件访问范围') : unavailable || link === undefined ? tr('请检查网络和 Hub 服务，原有连接已保留。') : resuming ? tr('正在恢复连接，无需重复配对。') : link ? tr('请在 Hub 确认这台电脑。') : tr('尚未开启工单审核。') }}</p>
+        <b>{{ workspaceBrowser ? tr('工单接收范围') : connected ? tr('Hub 已连接') : tr('Hub 连接') }}</b>
+        <p>{{ connected ? workspaceBrowser ? tr('仅统计可接收任务的项目，不影响工作区项目访问。') : tr('包含之后新建的项目，不更改本机文件访问范围') : unavailable || link === undefined ? tr('请检查网络和 Hub 服务，原有连接已保留。') : resuming ? tr('正在恢复连接，无需重复配对。') : link ? tr('请在 Hub 确认这台电脑。') : tr('尚未开启工单审核。') }}</p>
       </div>
       <button v-if="!connected && (unavailable || resuming || link === undefined)" class="wu-link" :disabled="busy" @click="sync()">{{tr('重试连接')}}</button>
       <button v-else-if="!connected && link" class="wu-link" :disabled="busy" @click="sync('open')">{{tr('去 Hub 确认')}}</button>
@@ -411,7 +411,7 @@ onUnmounted(() => {
       <span v-else-if="ready" class="wu-ok">{{tr('可接收')}}</span>
     </div>
   </div>
-  <ProjectBrowser @tasks="emit('tasks')" v-if="link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
+  <ProjectBrowser @tasks="emit('tasks')" v-if="!workspaceBrowser && link?.device && !paused" :key="link.device + link.origin" :device="link.device" :origin="link.origin" :check="check" />
   <h2 class="wu-title">{{ tr('运行偏好') }}</h2>
   <div class="wu-panel">
     <div class="wu-row">
