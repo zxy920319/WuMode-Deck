@@ -972,6 +972,35 @@ async fn codebuddy_available(window: tauri::WebviewWindow) -> Result<bool, ()> {
     run_from_main(&window, wumode_core::tools::harness::codebuddy_available).await
 }
 #[tauri::command]
+async fn login_codex(window:tauri::WebviewWindow)->Result<(),()> {
+    run_from_main(&window.clone(),move ||{
+        if !cleanup::confirm_action(&window,"打开 Codex 自带的登录流程？登录完成后回到这里重新检查。","登录 Codex"){return Ok(())}
+        model_settings::connection::login_codex()
+    }).await
+}
+#[tauri::command]
+async fn test_ai_connection(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    preference: Preference,
+    purpose: Option<Use>,
+) -> Result<(), &'static str> {
+    require_main(&window).map_err(|_| "changed")?;
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        static CHECK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = CHECK.try_lock().map_err(|_| "busy")?;
+        model_settings::connection::check(&dir, preference, purpose, || require_main(&window).is_ok(), |preview| {
+            require_main(&window).is_ok() && rfd::MessageDialog::new()
+                .set_parent(&window)
+                .set_title(crate::language::text("测试连接 · 可能消耗 AI 额度"))
+                .set_description(preview)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show() == rfd::MessageDialogResult::Ok
+        })
+    }).await.map_err(|_| "provider")?
+}
+#[tauri::command]
 async fn ai_catalog(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -2333,7 +2362,7 @@ fn main() {
             project_link::hub_projects,
             project_link::hub_relocation,
             project_link::workspace_access,
-            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, ai_catalog, model_settings_read,
+            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read,
             model_settings_impact,
             model_settings_update,
             invalidate_binding,

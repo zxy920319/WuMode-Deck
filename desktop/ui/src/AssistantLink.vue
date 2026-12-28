@@ -201,7 +201,7 @@ async function configureDevelopment() {
     configuring.value = false;
   }
 }
-defineExpose({ sync, ready, development: computed(() => link.value ? !!link.value.development : undefined), title });
+defineExpose({ sync, ready, connected, development: computed(() => link.value ? !!link.value.development : undefined), title });
 const configured = ref("正在读取…");
 async function readModel() {
   type Profile = { invalid: boolean; preference?: { model: string } };

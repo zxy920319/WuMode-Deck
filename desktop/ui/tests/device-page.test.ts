@@ -570,3 +570,35 @@ it("keeps an uncertain removal beside the model and only reads the catalog on re
   expect(v.find(".removal-error").exists()).toBe(false);
   v.unmount();
 });
+
+it("tests the selected agent only on demand and keeps settings when cancelled or signed out", async () => {
+  deviceOnly = false;
+  let answer = "login";
+  invoke.mockReset().mockImplementation(async (op: string) => {
+    if (op === "test_ai_connection") {
+      if (answer) throw answer;
+      return null;
+    }
+    if (op === "ai_catalog") return [];
+    if (op.endsWith("_available")) return true;
+    return {revision: 2, preference: null};
+  });
+  const v=mount(AiPage);
+  await flushPromises();
+  expect(invoke.mock.calls.some(([op])=>op==="test_ai_connection")).toBe(false);
+  const test = v.get('[aria-label="测试连接 · Codex"]');
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("去登录");
+  expect(invoke).toHaveBeenCalledWith("test_ai_connection",expect.objectContaining({purpose:null,preference:expect.objectContaining({protocol:"codex"})}));
+  answer="";
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("连接成功");
+  answer="denied";
+  await test.trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("连接成功");
+  expect(invoke.mock.calls.some(([op])=>["model_settings_update","login_codex"].includes(op))).toBe(false);
+  v.unmount();
+});

@@ -29,8 +29,9 @@ use windows_sys::Win32::{
     UI::Shell::*,
 };
 
-// Never accept any of these from an IPC request. A new build needs review.
+// Trust anchors are native constants, never supplied by the UI.
 const CODEX: &str = "69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403";
+const DSH_PUBLISHER: &str = "7053603b8526e028fc7a8290fc758413ded1cd24d3cdd7c9673dba9d598c92b8";
 const HOST: &str = "d7a480e68dd9577b48ffd57d6bf3989af00d7e9843f523caae09e7f375a5a0c1";
 const WRAPPER: &str = "c6c38be7f9f66a7bfb96d5ac9490618f9713df5ffb552cb7e66b831affb20ab9";
 const ARCHIVE: &str = "dcba596dba0a2658307a1565ff0bce2b01303d826e6b8fe52d977cff6eda4e96";
@@ -91,7 +92,7 @@ const RUNTIME: &[(&str, &str)] = &[
     ),
 ];
 // These final vendor-signed files differ from the build-time directory.
-// Only these exact signed images in this exact pinned archive are recognized.
+// Updated versions of these modules require the pinned DeepSeek publisher.
 const NATIVE: &[(&str, u64, &str)] = &[
     (
         r"lib\native\win32-x64\frame-forwarding.node",
@@ -448,6 +449,27 @@ impl Pins {
         self.redirects.push((path.to_owned(), expected, pin));
         Ok(())
     }
+    // Signed standalone releases can change contents without changing publisher.
+    // Keep the verified image open and record its actual digest for every receipt.
+    fn standalone(&mut self, path: &Path, baseline: &str, publisher: &str) -> Result<()> {
+        self.dir(path.parent().ok_or("file parent")?)?;
+        let mut f = open(path, false)?;
+        if links(&f)? != 1 {
+            return Err("shared executable".into());
+        }
+        let mut hash = Sha256::new();
+        io::copy(&mut f, &mut hash)?;
+        let digest = format!("{:x}", hash.finalize());
+        f.rewind()?;
+        if digest == baseline {
+            signed(path, &f)?;
+        } else {
+            verify_pinned_signature(path, &f, Some(digest_bytes(publisher)))?;
+        }
+        self.files.push(f);
+        self.origins.push((path.to_owned(), digest));
+        Ok(())
+    }
     pub(super) fn file(&mut self, path: &Path, digest: &str) -> Result<File> {
         self.dir(path.parent().ok_or("file parent")?)?;
         let mut f = open(path, false)?;
@@ -456,7 +478,7 @@ impl Pins {
         }
         let mut hash = Sha256::new();
         io::copy(&mut f, &mut hash)?;
-        if format!("{:x}", hash.finalize()) != digest {
+        if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(digest) {
             let component = match digest {
                 CODEX => "codex",
                 HOST => "host",
@@ -480,6 +502,21 @@ pub struct Package {
     image: PathBuf,
     entry: Option<PathBuf>,
 }
+fn digest_bytes(hex: &str) -> [u8; 32] {
+    std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+}
+fn codex_release(base: &Path, release: &Path) -> bool {
+    release.parent() == Some(base.join("releases").as_path())
+        && release
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix("-x86_64-pc-windows-msvc"))
+            .is_some_and(|v| {
+                v.starts_with(|c: char| c.is_ascii_digit())
+                    && v.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+            })
+}
 impl Package {
     pub(super) fn stage(&self, dir: &Path, live: impl Fn() -> bool) -> Result<Self> {
         if self.tool != Tool::Dsh {
@@ -502,7 +539,7 @@ impl Package {
             source.rewind()?;
             io::copy(&mut source, &mut File::create_new(&dest)?)?;
             let copied = pins.file(&dest, digest)?;
-            if digest == HOST {
+            if path == &self.image {
                 signed(&dest, &copied)?
             }
         }
@@ -523,28 +560,60 @@ impl Package {
         let (image, entry) = match tool {
             Tool::Codex => {
                 let base = home.join(r".codex\packages\standalone");
-                let release = base.join(r"releases\0.175.0-x86_64-pc-windows-msvc");
+                let release = target(&base.join("current"))?;
+                if !codex_release(&base, &release) {
+                    return Err("unexpected Codex release path".into());
+                }
                 pins.junction(
                     &programs.join(r"OpenAI\Codex\bin"),
                     base.join(r"current\bin"),
                 )?;
                 pins.junction(&base.join("current"), release.clone())?;
                 let exe = release.join(r"bin\codex.exe");
-                let f = pins.file(&exe, CODEX)?;
-                signed(&exe, &f)?;
+                pins.standalone(
+                    &exe,
+                    CODEX,
+                    "87cd17ecd3016604e7d12360c4dc39240097aff9cdf2d623b8efb9d2e737864b",
+                )?;
                 (exe, None)
             }
             Tool::Dsh => {
                 let root = programs.join("DeepSeek Harness");
                 pins.file(&root.join(r"resources\runtime\cli\bin\dsh.cmd"), WRAPPER)?;
                 let exe = root.join("DeepSeek Harness.exe");
-                let f = pins.file(&exe, HOST)?;
-                signed(&exe, &f)?;
+                pins.standalone(&exe, HOST, DSH_PUBLISHER)?;
+                let legacy = pins.origins.last().is_some_and(|(_, h)| h == HOST);
                 let anchor = header_anchor(&exe)?;
                 let path = root.join(r"resources\app.asar");
-                let mut ar = pins.file(&path, ARCHIVE)?;
+                // Pin the open archive while verifying every entry against the
+                // manifest authenticated by the signed Electron host.
+                pins.dir(path.parent().ok_or("archive path")?)?;
+                let mut ar = open(&path, false)?;
+                if links(&ar)? != 1 {
+                    return Err("shared archive".into());
+                }
+                let mut digest = Sha256::new();
+                io::copy(&mut ar, &mut digest)?;
+                let actual = format!("{:x}", digest.finalize());
+                if legacy && actual != ARCHIVE {
+                    return Err("archive changed".into());
+                }
+                ar.rewind()?;
+                pins.origins.push((path.clone(), actual));
+                pins.files.push(ar.try_clone()?);
                 for (file, digest) in RUNTIME {
-                    pins.file(&root.join(file), digest)?;
+                    let file = root.join(file);
+                    if !legacy && file.extension().is_some_and(|v| v == "dll") {
+                        match pins.file(&file, digest) {
+                            Ok(_) => {}
+                            Err(e) if e.is::<DigestMismatch>() => {
+                                pins.standalone(&file, digest, DSH_PUBLISHER)?
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    } else {
+                        pins.file(&file, digest)?;
+                    }
                 }
                 archive(
                     &mut ar,
@@ -552,21 +621,24 @@ impl Package {
                     &root.join(r"resources\app.asar.unpacked"),
                     &mut pins,
                 )?;
-                if pins.files.len() != 3 + RUNTIME.len() + 1754 {
-                    return Err("incomplete package".into());
-                }
                 (exe, Some(path.join(CLI.replace('/', r"\"))))
             }
             Tool::Agy => {
                 let exe = home.join(r"AppData\Local\agy\bin\agy.exe");
-                let f = pins.file(&exe, AGY)?;
-                signed(&exe, &f)?;
+                pins.standalone(
+                    &exe,
+                    AGY,
+                    "2029505d14baf18af60a0d1a7d8b56447db643b32faa849d4c08d2ab1ff3a4fd",
+                )?;
                 (exe, None)
             }
             Tool::Grok => {
                 let exe = home.join(r".grok\bin\grok.exe");
-                let f = pins.file(&exe, GROK)?;
-                signed(&exe, &f)?;
+                pins.standalone(
+                    &exe,
+                    GROK,
+                    "148ae8d5c2af4772eb2b6909d51ab2bc24cb55f439982a740e5b254cdf99b82c",
+                )?;
                 (exe, None)
             }
             _ => return Err("no reviewed profile".into()),
@@ -592,16 +664,23 @@ impl Package {
         self.tool
     }
     pub fn hash(&self) -> [u8; 32] {
-        let hex = if self.tool == Tool::Agy {
-            AGY
-        } else if self.tool == Tool::Grok {
-            GROK
-        } else if self.tool == Tool::Codex {
-            CODEX
-        } else {
-            HOST
+        let (_, digest) = self
+            .pins
+            .origins
+            .iter()
+            .find(|(path, _)| path == &self.image)
+            .expect("verified image");
+        digest_bytes(digest)
+    }
+    pub fn baseline(&self) -> bool {
+        let digest = match self.tool {
+            Tool::Codex => CODEX,
+            Tool::Grok => GROK,
+            Tool::Agy => AGY,
+            Tool::Dsh => HOST,
+            _ => return false,
         };
-        std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+        self.hash() == digest_bytes(digest)
     }
     pub fn executable(&self) -> &Path {
         &self.image
@@ -629,6 +708,7 @@ fn archive(ar: &mut File, anchor: &str, external: &Path, pins: &mut Pins) -> Res
         return Err("signed header mismatch".into());
     }
     let tree: Value = serde_json::from_slice(&data)?;
+    let legacy = pins.origins.iter().any(|(_, h)| h == HOST);
     let mut todo = vec![(PathBuf::new(), &tree)];
     let mut cli = false;
     while let Some((parent, node)) = todo.pop() {
@@ -657,15 +737,19 @@ fn archive(ar: &mut File, anchor: &str, external: &Path, pins: &mut Pins) -> Res
                 if let Some((_, len, digest)) =
                     NATIVE.iter().find(|(name, _, _)| Path::new(name) == rel)
                 {
-                    let f = pins.file(&path, digest)?;
-                    if f.metadata()?.len() != *len {
-                        return Err("native module size".into());
+                    if legacy {
+                        let f = pins.file(&path, digest)?;
+                        if f.metadata()?.len() != *len {
+                            return Err("native module size".into());
+                        }
+                        signed(&path, &f)?;
+                    } else {
+                        pins.standalone(&path, digest, DSH_PUBLISHER)?;
                     }
-                    signed(&path, &f)?;
                 } else if pins.file(&path, hash)?.metadata()?.len() != size {
                     return Err("external size".into());
                 }
-            } else if rel == Path::new(CLI) {
+            } else if !legacy || rel == Path::new(CLI) {
                 let offset = item["offset"].as_str().ok_or("offset")?.parse::<u64>()?;
                 ar.seek(SeekFrom::Start(
                     (8 + word(4) as u64).checked_add(offset).ok_or("overflow")?,
@@ -676,7 +760,7 @@ fn archive(ar: &mut File, anchor: &str, external: &Path, pins: &mut Pins) -> Res
                 {
                     return Err("entry mismatch".into());
                 }
-                cli = true;
+                cli |= rel == Path::new(CLI);
             }
         }
     }
@@ -742,5 +826,43 @@ mod tests {
         assert!(signed(&exe, &pinned).is_err());
         assert!(archive(&mut pinned, &hash, &actual, &mut p).is_err());
         Ok(())
+    }
+}
+
+#[test]
+fn accepts_version_changes_only_inside_the_codex_release_tree() {
+    let root = Path::new("standalone");
+    let file = "3.1.0-beta.4-x86_64-pc-windows-msvc";
+    assert!(codex_release(root, &root.join("releases").join(file)));
+    assert!(!codex_release(root, &root.join("other").join(file)));
+    assert!(!codex_release(root, &root.join("releases").join("random")));
+}
+
+#[test]
+fn local_component_hex_case_does_not_change_trust() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("client.exe");
+    fs::write(&path, b"sample")?;
+    let upper = format!("{:X}", Sha256::digest(b"sample"));
+    let mut pins = Pins::default();
+    pins.file(&path, &upper)?;
+    assert!(pins.file(&path, &"A".repeat(64)).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads installed agent packages and runs only version/help commands"]
+fn installed_connection_probes() {
+    for tool in [Tool::Codex, Tool::Dsh, Tool::Agy, Tool::Grok] {
+        let p = Package::verify(tool).unwrap_or_else(|e| panic!("{tool:?} installation: {e}"));
+        let c = super::harness::inspect(&p).unwrap_or_else(|e| panic!("{tool:?} inspection: {e}"));
+        eprintln!(
+            "{tool:?} version {}, json {}, permissions {}, policy {}, diagnostics {}",
+            c.version, c.json, c.permission_flag, c.policy_flag, c.diagnostic_bytes
+        );
+        assert!(
+            c.json && c.permission_flag && c.policy_flag && c.diagnostic_bytes == 0,
+            "{tool:?}"
+        );
     }
 }

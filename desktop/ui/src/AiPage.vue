@@ -1,7 +1,16 @@
+<script lang="ts">
+import { ref, reactive } from "vue";
+import { windowSession } from "./scanSession";
+const useChecks = windowSession(() => ({
+  installed: new Map<string,Promise<boolean>>(),
+  results: reactive<Record<string,string>>({}),
+  probing: ref(""),
+}));
+</script>
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
-import { ref, onMounted, computed, nextTick, reactive } from "vue";
+import { onMounted, computed, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, Monitor, ListChecks, Layers, X } from "@lucide/vue";
 import { Bot } from "@lucide/vue";
@@ -85,11 +94,15 @@ const tools = [
 });
 type LocalTool = typeof tools[number];
 const native = new Map(tools.map(tool => [tool.protocol, tool]));
-async function checkTool(tool: LocalTool) {
+async function checkTool(tool: LocalTool, force = true) {
   if (tool.checking) return;
   tool.checking = true;
+  if (force) delete results[probeKey(tool.model)];
   try {
-    tool.ready = await invoke(tool.protocol + "_available") === true;
+    if(force || !installed.has(tool.protocol)) {
+      installed.set(tool.protocol,invoke<boolean>(tool.protocol + "_available").then(v=>v===true,()=>false));
+    }
+    tool.ready = await installed.get(tool.protocol)!;
   } catch {
     tool.ready = false;
   } finally {
@@ -130,9 +143,65 @@ function effective(p: Use) {
   const own = saved.value[p];
   return own?.invalid || own?.preference ? own : saved.value.default;
 }
+const { probing, results, installed } = useChecks();
+const probeMessages: Record<string,string> = {
+  ok: "连接成功",
+  login: "登录已失效，请重新登录",
+  missing: "未找到程序，请检查安装位置",
+  installation: "无法核验程序来源或安装文件，请检查安装",
+  unsupported: "当前工具缺少所需命令，请检查安装",
+  timeout: "连接超时，请重试",
+  offline: "无法连接，请检查网络或服务地址",
+  credential: "缺少凭据，请检查密钥配置",
+  settings: "配置已变化，请重新检查",
+  changed: "配置或窗口状态已变化，请重试",
+  busy: "另一个连接测试正在进行",
+  invalid: "服务已响应，但返回格式不兼容",
+  provider: "调用失败，请检查服务或账号后重试",
+  signing: "请在 Codex 完成登录，然后重新检查",
+};
+function probeKey(m: Model) {
+  const purpose=active(m);
+  return JSON.stringify([m.protocol,m.endpoint,m.model,m.credential,m.timeout_seconds,purpose,purpose&&saved.value[purpose]?.revision]);
+}
+function result(m: Model) {return results[probeKey(m)]}
+function probeText(m: Model) {
+  return probing.value===probeKey(m) ? "正在测试连接…" : probeMessages[result(m)] || "";
+}
+async function probe(m: Model) {
+  if(probing.value||busy.value)return;
+  const key=probeKey(m);
+  probing.value=key;
+  try {
+    await invoke("test_ai_connection",{preference:{...m},purpose:active(m)??null});
+    results[key]="ok";
+    const tool=native.get(m.protocol);
+    if(tool){tool.ready=true;installed.set(tool.protocol,Promise.resolve(true));}
+  }catch(e){
+    const reason=String(e);
+    const tool=native.get(m.protocol);
+    if(tool && ["login","missing","installation","unsupported"].includes(reason)){
+      tool.ready=false;
+      installed.delete(tool.protocol);
+    }
+    if(reason!=="denied")results[key]=Object.hasOwn(probeMessages,reason)?reason:
+      ["fields","truncated","format"].includes(reason)?"invalid":"provider";
+  }finally{probing.value=""}
+}
+const installation = ref<InstanceType<typeof InstallCheck>>();
+async function locate(tool:LocalTool){
+  await open("tool");
+  await nextTick();
+  await installation.value?.locate(tool.protocol);
+}
+async function login(tool:LocalTool){
+  const key=probeKey(tool.model);
+  try{await invoke("login_codex");results[key]="signing"}catch{results[key]="installation"}
+}
 const connection = computed(() => {
   const profile = saved.value.default;
   if (!profile?.preference) return "";
+  if (probeText(profile.preference)) return probeText(profile.preference);
   const cli = native.get(profile.preference.protocol);
   if (cli?.ready === false) return "命令行不可用，请检查安装和登录";
   const recent = rows.filter(r => effective(r.id) === profile && callHistory(r.id))
@@ -309,11 +378,11 @@ async function read() {
     if (id === generation) message.value = "无法读取 AI 设置，请重新检查。";
   }
 }
-function refreshTools() {
+function refreshTools(force = true) {
   void read();
-  for (const tool of tools) void checkTool(tool);
+  for (const tool of tools) void checkTool(tool,force);
 }
-onMounted(refreshTools);
+onMounted(()=>refreshTools(false));
 function name(p: Use) {
   const s = saved.value[p];
   return s?.invalid
@@ -487,7 +556,7 @@ async function choose(p: Use, source: string) {
     </Feedback>
     </template>
   </div>
-  <h2 class="wu-title">{{ tr(' 我的 AI') }}<button
+  <h2 class="wu-title ai-heading">{{ tr(' 我的 AI') }}<button class="wu-link" @click="add">{{ tr('添加 AI') }}</button><button
       class="wu-link"
       @click="
         message = '';
@@ -500,7 +569,8 @@ async function choose(p: Use, source: string) {
       <Terminal />
       <div class="wu-grow">
         <b>{{ tool.name }}</b>
-        <p>{{ displayMessage(describe(tool.model)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ purposeList(tool) }}</p>
+        <p v-if="probeText(tool.model)" role="status" :class="result(tool.model)==='ok'?'wu-ok':'wu-muted'">{{ tr(probeText(tool.model)) }}</p>
+        <p v-else>{{ displayMessage(describe(tool.model)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ purposeList(tool) }}</p>
       </div>
       <span :class="tool.ready ? 'wu-ok' : 'wu-muted'">{{
         tool.checking ? tr('检查中') : tool.protocol === 'codex'
@@ -516,6 +586,10 @@ async function choose(p: Use, source: string) {
           @change="toggleUse($event, tool, 'default')"
         />{{ tr('设为默认') }}
       </label>
+      <button v-if="tool.protocol==='codex' && result(tool.model)==='login'" class="primary" @click="login(tool)">{{tr('去登录')}}</button>
+      <button v-else-if="['missing','installation'].includes(result(tool.model))" class="wu-link" @click="locate(tool)">{{tr('检查安装位置')}}</button>
+      <button v-else-if="['unsupported','signing'].includes(result(tool.model))" class="wu-link" @click="checkTool(tool)">{{tr('重新检测')}}</button>
+      <button class="wu-link" :aria-label="tr('测试连接')+' · '+tool.name" :disabled="busy || !!probing || tool.checking" @click="probe(tool.model)">{{tr('测试连接')}}</button>
       <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
     </div>
     <div
@@ -526,10 +600,12 @@ async function choose(p: Use, source: string) {
       <Layers />
       <div class="wu-grow">
         <b>{{ m.model }}</b>
+        <p v-if="probeText(m)" role="status" :class="result(m)==='ok'?'wu-ok':'wu-muted'">{{tr(probeText(m))}}</p>
         <p>
           {{ m.endpoint }} · {{ supportsReview(m) ? tr('分析与审核') : tr('仅分析') }}
         </p>
       </div>
+      <button class="wu-link" :aria-label="tr('测试连接')+' · '+m.model" :disabled="busy || !!probing || !!removing" @click="probe(m)">{{ result(m)&&result(m)!=='ok'?tr('重新连接'):tr('测试连接') }}</button>
       <span class="wu-muted">{{ active(m) ? tr('已配置') : tr('已保存') }}</span>
       <button
         v-if="active(m)"
@@ -627,8 +703,7 @@ async function choose(p: Use, source: string) {
       <Feedback v-if="toolUse && changes[toolUse]" v-bind="feedback(toolUse)" class="tool-feedback" reveal>
         <button v-if="changes[toolUse] === 'unknown'" :disabled="busy" @click="checkUse(toolUse)">{{ tr('重新读取') }}</button>
       </Feedback>
-      <InstallCheck
-    /></template>
+      <InstallCheck ref="installation" /></template>
     <ModelSettings
       :followers="followers"
       v-if="mode === 'model'"
@@ -641,6 +716,13 @@ async function choose(p: Use, source: string) {
 </template>
 
 <style scoped>
+.ai-heading + .wu-panel p[role="status"] { display:block; margin-top:4px; white-space:normal; }
+.ai-heading { display:flex; align-items:center; gap:12px; }
+.ai-heading button:first-of-type { margin-left:auto; }
+.ai-heading button { margin:0; }
+.ai-heading + .wu-panel .wu-row { flex-wrap:wrap; gap:12px; }
+.ai-heading + .wu-panel .wu-grow { min-width:min(200px,100%); }
+
 .model-lead .model-icon { flex-shrink:0; width:48px; height:48px; padding:10px; background:#f0ebff; border-radius:14px; color:#6545b9; margin:0 4px; }
 .use-feedback { margin-block: 10px; }
 .removal-error { flex-basis: 100%; }

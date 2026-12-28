@@ -58,6 +58,7 @@ import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
 const connected = ref<boolean>();
 const canReceive = ref(false);
+const receiverVerified = ref(false);
 const monitorLink = ref("checking");
 const projectScope = ref("正在检查…");
 const pendingDevice = ref<"pendingCheck" | "recovering" | "checking" | "awaiting" | "">("");
@@ -81,6 +82,7 @@ async function checkDevice() {
     });
     if (current !== deviceRead) return;
     connected.value = !!link?.projects;
+    receiverVerified.value = link?.receiverCheck === "verified";
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
     if (connected.value) void development.refresh();
     monitorLink.value = !link
@@ -912,7 +914,7 @@ onUnmounted(() => {
     <button data-access class="device-foot" @click="configure(2)">
       <HardDrive /><span
         >{{ ui.computer }}<small
-          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : ui.notReady : pendingDevice ? ui[pendingDevice] : ui.offline }}</small
+          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : ui.offline }}</small
         ></span
       >
     </button>

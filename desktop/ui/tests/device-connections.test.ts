@@ -288,3 +288,14 @@ it("offers the existing Hub projects without requiring another pairing or a fold
   expect(invoke.mock.calls.map(([op])=>op)).not.toContain("pair_hub");
   v.unmount();
 });
+
+it("takes the user directly to component diagnostics when the task client fails", async()=>{
+  const v=open(()=>report(),"CLIENT_HASH_MISMATCH");
+  await flushPromises();
+  const action=v.findAll(".workspace-rows button").find(b=>b.text()==="检查组件");
+  expect(action).toBeDefined();
+  await action!.trigger("click");
+  expect(v.emitted("advanced")).toHaveLength(1);
+  expect(v.text()).toContain("版本不匹配");
+  v.unmount();
+});

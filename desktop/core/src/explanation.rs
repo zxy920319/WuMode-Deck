@@ -101,6 +101,7 @@ pub struct Selection {
 }
 #[derive(Clone, Copy, serde::Serialize, PartialEq)]
 pub enum Facts {
+    ConnectionTest,
     ProcessName,
     SpaceItem {
         files: u64,
@@ -190,7 +191,7 @@ impl Facts {
                     && (1..=16).contains(&authorized)
                     && (1..=authorized).contains(&recent.saturating_add(historical))
             }
-            Self::ProcessName => key.source == Source::Home && key.repository.is_none(),
+            Self::ConnectionTest | Self::ProcessName => key.source == Source::Home && key.repository.is_none(),
             Self::SpaceItem { files, .. } | Self::Inventory { files, .. } => {
                 key.source == Source::Vault && key.repository.is_none() && files > 0
             }

@@ -223,15 +223,53 @@ pub struct Capability {
     pub flags_exit: u32,
     pub diagnostic_bytes: usize,
 }
+impl Capability {
+    // Version is diagnostic only. Account and policy checks remain per operation.
+    fn supports_analysis(&self) -> bool {
+        self.flags_exit == 0
+            && self.json
+            && self.permission_flag
+            && self.policy_flag
+            && self.diagnostic_bytes == 0
+    }
+}
+#[test]
+fn capability_is_independent_of_version_but_not_policy() {
+    let mut c = Capability {
+        version: false,
+        json: true,
+        permission_flag: true,
+        policy_flag: true,
+        flags_exit: 0,
+        diagnostic_bytes: 0,
+    };
+    assert!(c.supports_analysis());
+    c.version = true;
+    c.permission_flag = false;
+    assert!(!c.supports_analysis());
+    c.permission_flag = true;
+    c.policy_flag = false;
+    assert!(!c.supports_analysis());
+}
+
 pub(super) fn pinned_version(tool: Tool) -> Result<&'static str> {
     tool.profile()
         .map(|(version, _)| version)
         .ok_or_else(|| "unsupported".into())
 }
+fn version_response(code: u32, output: &[u8]) -> bool {
+    code == 0 && std::str::from_utf8(output).is_ok_and(|s| s.bytes().any(|b| b.is_ascii_digit()))
+}
+#[test]
+fn version_probe_is_not_a_release_allowlist() {
+    assert!(version_response(0, b"codex-cli 3.0.0"));
+    assert!(!version_response(1, b"3.0.0"));
+    assert!(!version_response(0, b""));
+}
 /// These are advertised switches only and do not authorize a turn.
 pub fn inspect(p: &Package) -> Result<Capability> {
     let w = Workspace::new()?;
-    let version = pinned_version(p.tool())?;
+
     if p.tool() == Tool::Agy || p.tool() == Tool::Grok {
         let v = w.probe(p, &["--version"])?;
         let h = w.probe(p, &["--help"])?;
@@ -242,15 +280,14 @@ pub fn inspect(p: &Package) -> Result<Capability> {
                 h.agy_flags
             };
         return Ok(Capability {
-            version: v.code == 0
-                && std::str::from_utf8(&v.stdout)?
-                    .split_whitespace()
-                    .any(|s| s == version),
+            version: version_response(v.code, &v.stdout),
             json: flags,
             permission_flag: flags,
             policy_flag: flags,
             flags_exit: h.code,
-            diagnostic_bytes: v.diagnostics,
+            // AGY and Grok can print their help to stderr. This is the
+            // inspected payload, not a failed connection.
+            diagnostic_bytes: if flags { 0 } else { h.diagnostics },
         });
     }
     let (sub, permission, policy) = match p.tool() {
@@ -262,15 +299,12 @@ pub fn inspect(p: &Package) -> Result<Capability> {
     let help = w.probe(p, &[sub, "--help"])?;
     let text = std::str::from_utf8(&help.stdout)?;
     Ok(Capability {
-        version: v.code == 0
-            && std::str::from_utf8(&v.stdout)?
-                .split_whitespace()
-                .any(|s| s == version),
+        version: version_response(v.code, &v.stdout),
         json: help.code == 0 && text.contains("--json"),
         permission_flag: help.code == 0 && text.contains(permission),
         policy_flag: help.code == 0 && text.contains(policy),
         flags_exit: help.code,
-        diagnostic_bytes: help.diagnostics + v.diagnostics,
+        diagnostic_bytes: help.diagnostics,
     })
 }
 
@@ -795,11 +829,7 @@ pub(crate) fn dsh_edit_checkout(
 pub fn dsh_available() -> Result<bool> {
     let package = Package::verify(Tool::Dsh)?;
     let cap = inspect(&package)?;
-    Ok(cap.version
-        && cap.json
-        && cap.permission_flag
-        && cap.policy_flag
-        && cap.diagnostic_bytes == 0)
+    Ok(cap.supports_analysis())
 }
 pub(crate) fn json_body(raw: &str) -> std::result::Result<&str, &'static str> {
     let s = raw.trim();
@@ -1033,11 +1063,7 @@ pub(crate) fn agy_edit_checkout(
 pub fn agy_available() -> Result<bool> {
     let package = Package::verify(Tool::Agy)?;
     let cap = inspect(&package)?;
-    Ok(cap.version
-        && cap.json
-        && cap.permission_flag
-        && cap.policy_flag
-        && cap.diagnostic_bytes == 0)
+    Ok(cap.supports_analysis())
 }
 fn grok_path(path: &std::path::Path) -> Result<String> {
     let text = path.to_str().ok_or("invalid path")?.to_owned();
@@ -1212,11 +1238,7 @@ pub(crate) fn grok_edit_checkout(
 pub fn grok_available() -> Result<bool> {
     let package = Package::verify(Tool::Grok)?;
     let cap = inspect(&package)?;
-    Ok(cap.version
-        && cap.json
-        && cap.permission_flag
-        && cap.policy_flag
-        && cap.diagnostic_bytes == 0)
+    Ok(cap.supports_analysis())
 }
 /// One read-only answer on the installed Grok CLI route.
 pub(crate) fn grok_json(prompt: &str, active: impl Fn() -> bool) -> Result<String> {
@@ -1639,13 +1661,8 @@ fn run_sample(
     let structured = args.contains(&"--output-schema");
     let codex = p.tool() == Tool::Codex;
     let cap = inspect(p)?;
-    if !cap.version
-        || !cap.json
-        || !cap.permission_flag
-        || !cap.policy_flag
-        || cap.diagnostic_bytes != 0
-    {
-        return Err("version or flags unconfirmed".into());
+    if !cap.supports_analysis() {
+        return Err("required switches unconfirmed".into());
     }
     if codex
         && (!matches!(

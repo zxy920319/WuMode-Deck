@@ -11,6 +11,7 @@ import {
   X,
 } from "@lucide/vue";
 import DeviceArt from "./DeviceArt.vue";
+import { receiverMessage } from "./receiver";
 import AssistantLink from "./AssistantLink.vue";
 import HubProjectPicker from "./HubProjectPicker.vue";
 import HubRelocation from "./HubRelocation.vue";
@@ -173,6 +174,7 @@ const state = computed(() => {
 const receiver = computed(() => {
   if (props.paused) return "已暂停接收新任务";
   if (props.offline) return "任务接收状态待核实";
+  if (receiverMessage(props.check)) return receiverMessage(props.check);
   if (assistant.value?.ready) return "可接收工单审核";
   return assistant.value?.title || "正在核对任务接收状态";
 });
@@ -299,18 +301,21 @@ defineExpose({ sync });
       @refresh="check"
     />
   </div>
-  <h2 class="wu-title">{{ tr('任务接收（可选）') }}</h2>
+  <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
   <div class="wu-panel workspace-rows">
     <div class="wu-row">
       <Terminal aria-hidden="true" />
       <div class="wu-grow">
-        <b>{{ tr('工具与受托任务') }}</b>
+        <b>{{ tr('工单审核与开发') }}</b>
         <p>{{ displayMessage(receiver) }}<template v-if="assistant?.development !== undefined">
             ·
             {{ assistant.development ? tr('已允许手机开发派发') : tr('未开启手机开发派发') }}</template
           >
         </p>
       </div>
+      <button v-if="props.check && props.check !== 'verified' && !paused" class="primary" @click="emit('advanced')">{{tr('检查组件')}}</button>
+      <button v-else-if="assistant?.connected && !assistant.ready && !paused" class="primary" @click="emit('ai')">{{tr('配置 AI')}}</button>
+      <button v-else-if="assistant?.ready" class="wu-link" @click="emit('tasks')">{{tr('查看任务')}}</button>
       <button
         ref="toggle"
         class="wu-link"

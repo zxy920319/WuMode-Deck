@@ -61,9 +61,19 @@ async function check(action: "default" | "select" | "recheck") {
     busy.value = false;
   }
 }
+const panel=ref<HTMLDetailsElement>();
+defineExpose({
+  async locate(id:string){
+    if (!Object.hasOwn(tools,id) || !panel.value || busy.value) return;
+    tool.value=id as keyof typeof tools;
+    panel.value.open=true;
+    panel.value.scrollIntoView?.({block:"nearest"});
+    await check("select");
+  }
+});
 </script>
 <template>
-  <details class="install">
+  <details class="install" ref="panel">
     <summary>{{ tr("本机工具检查") }}</summary>
     <p>
       {{

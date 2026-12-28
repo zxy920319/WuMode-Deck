@@ -1,6 +1,7 @@
 //! Local preferences. Only an explicit, individually reviewed CPU question can send data.
 pub mod assistant;
 pub mod calls;
+pub mod connection;
 pub mod cpu;
 pub mod process;
 pub mod space;
