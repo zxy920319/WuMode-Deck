@@ -76,8 +76,8 @@ pub(super) fn availability() -> Value {
             crate::tools::package::Package::verify(t).ok()?;
             Some(version)
         });
-        let status=if version.is_none()&&!candidate(tool){"未找到可核验安装"}else if tool=="codex"{"需选择会话"}else{"未授权计量"};
-        json!({"tool":tool,"status":status,"checked":checked,"version":version,"unit":if tool=="codex"{Some("Token")}else{None::<&str>},"control":false})
+        let status=if version.is_none()&&!candidate(tool){"未找到可核验安装"}else if tool=="codex"{"需选择会话"}else if tool=="dsh"{"需选择会话"}else{"未授权计量"};
+        json!({"tool":tool,"status":status,"checked":checked,"version":version,"unit":if matches!(tool, "codex"|"dsh"){Some("Token")}else{None::<&str>},"control":false})
     });
     json!(rows)
 }

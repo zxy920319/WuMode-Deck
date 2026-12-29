@@ -1,4 +1,5 @@
 mod analysis;
+mod dsh;
 pub(crate) mod budget;
 mod parse;
 pub(crate) mod pulse;
@@ -186,6 +187,9 @@ pub fn execute(dir: &Path, q: &Value, selection: Option<&Path>) -> Result<Value,
     }
     if action == "compare" {
         return crate::overview::sessions::comparison::query(dir, q);
+    }
+    if action == "dsh_snapshot" {
+        return dsh::read(selection.ok_or(DENIED)?);
     }
     if action == "sources" {
         return Ok(sources::availability());

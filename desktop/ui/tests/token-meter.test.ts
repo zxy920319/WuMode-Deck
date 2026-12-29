@@ -442,3 +442,32 @@ it("never substitutes a different response for a stale repeat id",async()=>{
   expect(v.text()).toContain("缺少可核实的轮次");
   v.unmount();
 });
+
+it("keeps a selected DSH snapshot separate and discards late results after dismissal", async () => {
+  const snapshot = {
+    responses: 2, known: 1, unattributed: 1, atMs: null,
+    models: [{model: "unknown", rows: 2, known: 1, total: 25}],
+    totals: {input: null, output: null, total: null},
+  };
+  let reply!: (v: unknown) => void;
+  api(q => q.action === "dsh_snapshot"
+    ? new Promise(resolve => {reply = resolve;})
+    : q.action === "read" ? report : []);
+  const w = open();
+  await flushPromises();
+  expect(asked().some(q => q.action === "dsh_snapshot")).toBe(false);
+  await w.get("[data-dsh-select]").trigger("click");
+  expect(asked().at(-1)).toEqual({action: "dsh_snapshot"});
+  await w.get("[data-dsh-dismiss]").trigger("click");
+  reply(snapshot);
+  await flushPromises();
+  expect(w.find("[data-dsh-summary]").exists()).toBe(false);
+  await w.get("[data-dsh-select]").trigger("click");
+  reply(snapshot);
+  await flushPromises();
+  expect(w.get("[data-dsh-summary]").text()).toContain("1 / 2");
+  expect(w.get(".tm-amount strong").text()).toBe("240");
+  await w.get("[data-dsh-dismiss]").trigger("click");
+  expect(w.find("[data-dsh-summary]").exists()).toBe(false);
+  w.unmount();
+});
