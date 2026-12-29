@@ -307,6 +307,11 @@ async function remove(m: Model) {
   }
   if (!removalFailed.value) await read();
 }
+const profileEditor = ref<InstanceType<typeof ModelSettings>>();
+function dismissEditor() {
+  if (profileEditor.value) profileEditor.value.beforeLeave(() => dialog.value?.close());
+  else dialog.value?.close();
+}
 const dialog = ref<HTMLDialogElement>(),
   mode = ref(""),
   purpose = ref<Use>("default"),
@@ -636,6 +641,7 @@ async function choose(p: Use, source: string) {
     :class="{ 'wu-dialog--model': mode === 'model' }"
     ref="dialog"
     aria-labelledby="ai-dialog-title"
+    @cancel.prevent="dismissEditor"
     @close="mode = ''"
   >
     <header>
@@ -649,7 +655,7 @@ async function choose(p: Use, source: string) {
         class="wu-dialog-close"
         type="button"
         :aria-label="tr('关闭')"
-        @click="dialog?.close()"
+        @click="dismissEditor"
       >
         <X aria-hidden="true" />
       </button>
@@ -706,7 +712,7 @@ async function choose(p: Use, source: string) {
         <button v-if="changes[toolUse] === 'unknown'" :disabled="busy" @click="checkUse(toolUse)">{{ tr('重新读取') }}</button>
       </Feedback>
       <InstallCheck ref="installation" /></template>
-    <ModelSettings
+    <ModelSettings ref="profileEditor"
       :followers="followers"
       v-if="mode === 'model'"
       :initial-purpose="purpose"
