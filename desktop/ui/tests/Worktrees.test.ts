@@ -913,3 +913,25 @@ it("keeps polling during confirmation and stops only the current batch", async (
     w.unmount();
   } finally { vi.useRealTimers(); }
 });
+
+it("separates AppData selection from twelve worktrees and lists retained branches", async () => {
+  const items = Array.from({length:12},(_,i)=>({...item,path:'D:/'+i,token:String(i),eligible:true,pending:false}))
+  call.mockResolvedValueOnce({...data,items})
+  const {w,click,cancel} = await screen()
+  await click("可以清理")
+  call.mockResolvedValueOnce({rows:[{token:"app",kind:"temp",estimate:100,path:"C:/temp"}],skipped:[]})
+  await click("扫描 AppData")
+  expect(w.text()).toContain("全选工作区 12 项")
+  expect(w.text()).toContain("全选 AppData 1 项")
+  const app = w.get('.app-data fieldset input')
+  await app.setValue(true)
+  await w.get('.cleanbar input').setValue(true)
+  expect(w.get('[data-branch-preview]').text()).toContain('topic')
+  await app.setValue(false)
+  expect(w.get('.cleanbar').text()).toContain('已选 12 项')
+  await click("核对清理范围")
+  expect(w.findAll('[data-branch-impact] p')).toHaveLength(12)
+  expect(w.get('.confirm-actions .danger-solid').text()).toContain('保留分支')
+  await cancel()
+  expect(call.mock.calls.some(([,a])=>(a as any)?.action==='confirm_commit')).toBe(false)
+})

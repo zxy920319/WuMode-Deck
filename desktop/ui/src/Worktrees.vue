@@ -390,6 +390,8 @@ const checked = ref<string[]>([]);
 const chosen = computed(() =>
   eligible.value.filter((r) => checked.value.includes(r.token)),
 );
+const selectedBranches = computed(() => chosen.value.filter(r => !r.kind && !r.cache && !r.artifact));
+const keptBranches = computed(() => confirmation.value?.items.filter(r => !r.kind) ?? []);
 const sum = (rows: Item[]) =>
   rows.some((r) => !hasKnownSize(r))
     ? "大小待核对"
@@ -1521,7 +1523,7 @@ onMounted(() => {
               @change="
                 checkRows(localRows, ($event.target as HTMLInputElement).checked)
               "
-            />{{ tr('全选') }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
+            />{{ tr('全选工作区 {0} 项', localRows.length) }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
           >
           <strong>{{ tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
           <button
@@ -1535,6 +1537,12 @@ onMounted(() => {
             "
           >{{ tr(' 核对清理范围 ') }}</button>
         </div>
+        <p v-if="selectedBranches.length" class="section-hint" data-branch-preview>
+          {{ tr('本次保留本地分支 · {0}', selectedBranches.map(r => r.branch || tr('分支未核实')).join('、')) }}
+        </p>
+        <p v-if="eligible.length" class="section-hint">
+          {{ tr('工作区单独计数，不含 AppData。手动永久删除工作树保留分支，只有已授权的自动回收可能移除符合条件的本地分支。') }}
+        </p>
         <p v-if="eligible.length" class="section-hint">{{ tr(' 历史产物仅删除清单中的文件，保留目录。目录变化或被占用时只跳过该项。手动清理不会开启自动清理。 ') }}</p>
         <template v-for="b in breakdown" :key="b.label">
           <div v-if="b.count" class="category">
@@ -1569,6 +1577,7 @@ onMounted(() => {
                 <strong
                   >{{ r.cache ? r.branch : short(r.path) }}<small>{{ r.path }}</small
                   ><small>{{ r.kind || r.external ? displayMessage(r.reason) : tr('{0} → {1} · 已确认合并满 24 小时', r.branch, r.target) }}</small><small v-if="r.cache">{{ displayMessage(cacheInfo(r)) }}</small>
+                  <small>{{ r.cache ? tr('只删缓存，保留源码') : r.artifact ? tr('永久删除清单文件') : tr('永久删除目录，保留分支') }}</small>
                   <small v-if="r.artifact">{{ tr('仅手动清理 · {0}', r.releaseFiles?.join("、")) }}</small>
                   <small v-if="r.origin">{{ tr('关联任务 {0} · {1} 已结束', r.origin.task.slice(0, 8), fmtTime(r.origin.ended)) }}</small></strong
                 >
@@ -1856,6 +1865,11 @@ onMounted(() => {
             <strong>{{ tr('确认前请看') }}</strong>
             <span>{{ displayMessage(confirmation.warning) }}</span>
           </div>
+          <section v-if="keptBranches.length" data-branch-impact>
+            <b>{{ tr('保留的本地分支') }}</b>
+            <p v-for="r in keptBranches" :key="r.path">{{ r.branch || tr('分支未核实') }} · {{ r.path }}</p>
+          </section>
+          <b>{{ tr('所选目录与文件') }}</b>
           <ul class="confirm-list">
             <li
               v-for="(item, i) in confirmation.items"
@@ -1967,7 +1981,7 @@ onMounted(() => {
               @click="commitConfirmation"
             >
               {{
-                confirmBusy ? ui.processing : displayMessage(confirmation.confirmLabel)
+                confirmBusy ? ui.processing : confirmation.action === 'clean' && keptBranches.length ? tr('永久清理所选目录，保留分支') : displayMessage(confirmation.confirmLabel)
               }}
             </button>
             <button v-else type="button" class="primary" :disabled="confirmBusy"
