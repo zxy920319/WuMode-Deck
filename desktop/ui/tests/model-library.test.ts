@@ -62,3 +62,31 @@ it("distinguishes no scan, missing folders and unmatched files without touching 
   expect(v.text()).toContain("核对工作流中的权重名称");
   v.unmount();
 });
+
+it("ignores a previous scan reply and retries only the current model directory", async () => {
+  setActivePinia(createPinia());
+  const store = useInventory();
+  const call = vi.mocked(invoke).mockReset();
+  let resolveOld!: (rows: unknown[]) => void;
+  call.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+    .mockRejectedValueOnce(Error("unavailable"))
+    .mockResolvedValueOnce([]);
+  const scan = (id: number) => ({
+    id, status: "complete", ranges: ["folder-" + id], content_check: false,
+  } as Scan);
+  store.history = [scan(1)];
+  const v = mount(ModelLibrary);
+  await flushPromises();
+  store.history = [scan(2)];
+  await flushPromises();
+  expect(v.get("[role=alert]").text()).toContain("未能加载");
+  resolveOld([]);
+  await flushPromises();
+  await v.get("[role=alert] button").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("folder-2");
+  expect(v.text()).toContain("未识别模型文件");
+  expect(call.mock.calls.map(([op, args]) => [op, (args as { id: number }).id]))
+    .toEqual([["results", 1], ["results", 2], ["results", 2]]);
+  v.unmount();
+});
