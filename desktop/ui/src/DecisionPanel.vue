@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ReviewHandoff from "./ReviewHandoff.vue";
 import { tr, displayMessage, language } from "./messages";
-import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
+import { inject, type Ref, computed, nextTick, ref, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ListChecks, ArrowUpRight, RefreshCw, Clock3 } from "@lucide/vue";
 type Source = "sessions" | "hub" | "pulls" | "pulls_shared" | "trees";
@@ -17,6 +17,7 @@ type Entry = Flags & {
   targets: Target[];
 };
 type Slice = {
+  fetchedAt?: number;
   decisions?: Entry[];
   partial?: boolean;
   decisionsUnavailable?: boolean;
@@ -35,6 +36,7 @@ const emit = defineEmits<{
   manage: [];
   close: [];
 }>();
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
 const local = ref<Sources>({});
 const snapshots = computed(() => props.data ?? local.value);
 const flags = ref<Record<string, Flags>>({});
@@ -51,7 +53,7 @@ const names = { sessions: "会话", pulls: "GitHub", trees: "缓存" };
 const loading = computed(() =>
   Object.values(props.loading ?? busy.value).some(Boolean),
 );
-const issues = computed(() =>
+const missing = computed(() =>
   Object.entries(names)
     .filter(([id]) => {
       const slice = snapshots.value[id as keyof Sources];
@@ -62,12 +64,20 @@ const issues = computed(() =>
         slice?.partial
       );
     })
-    .map(([, name]) => name),
+    .map(([id]) => id as keyof Sources),
 );
+const issues = computed(() => missing.value.map(id => names[id]));
+const coverage = computed(() => Object.entries(names).flatMap(([key, name]) => {
+  const snapshot = snapshots.value[key as keyof Sources];
+  if (!snapshot?.decisions) return [];
+  const scope = snapshot.hub ? tr("含 Hub") : displayMessage(name);
+  return [snapshot.fetchedAt ? tr("已核对 {0} · {1}", scope, new Date(snapshot.fetchedAt * 1000).toLocaleTimeString(language())) : scope];
+}));
 const entries = computed(() => {
   const rows = new Map<string, Entry>();
   if (!visible.value) return [];
   for (const src of Object.values(snapshots.value)) {
+    if (src?.hub && !hubConfigured.value) continue;
     for (const entry of src?.decisions ?? []) {
       if (
         expected.value.has(entry.token) || entry.expiry <= clock.value ||
@@ -98,6 +108,7 @@ const count = ref(4);
 let generation = 0;
 let timer = 0;
 async function load(src: Source) {
+  if (!hubConfigured.value && src === "hub") return;
   if (props.data) {
     emit("refresh", src);
     return;
@@ -106,6 +117,7 @@ async function load(src: Source) {
   const id =
     src === "hub" ? "sessions" : src === "pulls_shared" ? "pulls" : src;
   if (busy.value[id]) return;
+  lastSource[id] = src;
   const current = generation;
   delete local.value[id];
   unavailable.value[id] = false;
@@ -116,6 +128,7 @@ async function load(src: Source) {
     if (!Array.isArray(value?.decisions)) throw Error();
     local.value[id] = {
       ...value,
+      fetchedAt: value.fetchedAt ?? Math.floor(Date.now()/1000),
       hub: src === "hub",
       shared: src === "pulls_shared",
     };
@@ -123,6 +136,13 @@ async function load(src: Source) {
     if (generation === current) unavailable.value[id] = true;
   } finally {
     if (generation === current) busy.value[id] = false;
+  }
+}
+const lastSource: Partial<Record<keyof Sources, Source>> = {};
+function retryMissing() {
+  for (const key of missing.value) {
+    const source = snapshots.value[key];
+    void load(source?.hub ? "hub" : source?.shared ? "pulls_shared" : lastSource[key] ?? key);
   }
 }
 function refresh() {
@@ -161,7 +181,7 @@ async function mark(entry: Entry, action: string, event: MouseEvent) {
       const target = trigger.isConnected
         ? trigger
         : current?.querySelector<HTMLButtonElement>(".decision-head button") ??
-          panel.value.querySelector<HTMLButtonElement>(".decision-head button");
+          panel.value.querySelector<HTMLButtonElement>(".decision-head button[aria-pressed], .decision-head button[aria-label]:not(.decision-total)");
       target?.focus();
     }
   }
@@ -221,9 +241,9 @@ onUnmounted(() => {
 <template>
   <section ref="panel" class="decisions" :aria-label="tr('需要你处理')">
     <div class="decision-head">
-      <strong
-        ><ListChecks />{{ tr('需要你处理 ') }}<span data-decision-count>{{ active.length }}</span></strong
-      >
+      <button class="decision-total" :aria-label="tr('显示全部待处理')" @click="showLater = false; count = active.length || 4">
+        <ListChecks />{{ tr('需要你处理 ') }}<span data-decision-count>{{ !active.length && (loading || issues.length || expired || !coverage.length) ? '—' : active.length }}</span>
+      </button>
       <button
         v-if="deferred.length || showLater"
         @click="showLater = !showLater"
@@ -242,7 +262,7 @@ onUnmounted(() => {
     </div>
     <div class="decision-controls">
       <button
-        v-if="!data && !snapshots.sessions?.hub"
+        v-if="hubConfigured && !data && !snapshots.sessions?.hub"
         :disabled="!!(loading || pending)"
         @click="load('hub')"
       >{{ tr(' 核对 Hub ') }}</button>
@@ -258,10 +278,12 @@ onUnmounted(() => {
       >
         {{ snapshots.pulls.shared ? tr('仅默认范围') : tr('含协作仓库') }}
       </button>
+      <span v-if="coverage.length" :aria-label="tr('已核对的决定来源')">{{ project ? project + " · " : "" }}{{ coverage.join(" / ") }}</span>
+      <button v-if="issues.length" :disabled="loading" @click="retryMissing">{{ tr('仅重试未核对来源') }}</button>
       <span v-if="loading">{{ tr('正在核对…') }}</span>
-      <span v-else-if="!shown.length && (!issues.length || data) && !expired">{{ showLater ? tr('暂无暂缓项') : data ? tr('已读取的记录中暂无待处理事项') : tr('已核对范围暂无待办') }}</span>
-      <span v-if="expired || (!data && issues.length)" class="decision-warning" role="status"
-        >{{ !data && issues.length ? tr('{0} 部分不可用。', issues.map((item) => displayMessage(item)).join(language() === "en-US" ? ", " : "、")) : "" }}{{ expired ? tr('部分证据过期，请刷新。') : "" }}</span
+      <span v-else-if="!shown.length && coverage.length && !issues.length && !expired">{{ showLater ? tr('暂无暂缓项') : data ? tr('已读取的记录中暂无待处理事项') : tr('已核对范围暂无待办') }}</span>
+      <span v-if="expired || issues.length" class="decision-warning" role="status"
+        >{{ data && issues.length ? tr("决定来源未核对") + " · " + issues.map(displayMessage).join(" / ") : issues.length ? tr('{0} 部分不可用。', issues.map((item) => displayMessage(item)).join(language() === "en-US" ? ", " : "、")) : "" }}{{ expired ? tr('部分证据过期，请刷新。') : "" }}</span
       >
     </div>
     <div v-if="message" role="status">{{ displayMessage(message) }}</div>
@@ -318,21 +340,21 @@ onUnmounted(() => {
 }
 .decision-head,
 .decision-controls,
-.decision-head strong {
+.decision-head .decision-total {
   display: flex;
   align-items: center;
   gap: 4px 8px;
   flex-wrap: wrap;
 }
-.decision-head strong,
+.decision-head .decision-total,
 .decision-head b {
   color: var(--wu-ink);
   margin-right: auto;
 }
-.decision-head strong {
+.decision-head .decision-total {
   font-size: 15px;
 }
-.decision-head strong span {
+.decision-head .decision-total span {
   color: var(--wu-accent);
 }
 .decision-controls,
