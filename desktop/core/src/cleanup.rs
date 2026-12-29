@@ -187,7 +187,7 @@ pub(crate) fn blocked(p: &Path) -> bool {
             )
     })
 }
-pub fn add(dir: &Path, path: &Path, kind: &str) -> Result<()> {
+fn rule_grant(dir: &Path, path: &Path, kind: &str) -> Result<Grant> {
     let g = Grant::local(path, &[dir.to_owned()], false)?;
     if !matches!(kind, "allow" | "protect" | "exclude")
         || g.root.parent().and_then(Path::parent).is_none()
@@ -199,8 +199,71 @@ pub fn add(dir: &Path, path: &Path, kind: &str) -> Result<()> {
     {
         return Err("invalid rule".into());
     }
+    Ok(g)
+}
+
+/// Summarize only directory rules. File eligibility is still checked on every
+/// preview. An allow rule must not replace an exclusion at the same path.
+#[derive(PartialEq, Eq)]
+pub struct RuleChange {
+    pub effect: &'static str,
+    pub source: String,
+    path: String,
+    kind: String,
+    scope: Vec<u8>,
+    existing: Vec<Rule>,
+}
+
+fn rule_change(c: &Connection, g: &Grant, kind: &str) -> Result<RuleChange> {
     let path = g.root.to_str().ok_or("unsupported path")?.to_lowercase();
-    let changed = database(dir)?.execute(
+    let existing: Vec<_> = rules(c)?
+        .into_iter()
+        .filter(|r| r.id > 0 && Path::new(&path).starts_with(&r.path))
+        .collect();
+    let parent = existing
+        .iter()
+        .filter(|r| r.kind != "allow" && (r.path != path || kind == "allow"))
+        .min_by_key(|r| r.kind != "protect");
+    let (effect, source) = match parent {
+        Some(r) if r.path == path && kind == "allow" => (
+            "该目录已受保护或排除。必须先移除原规则，不能直接改为允许。",
+            r.path.clone(),
+        ),
+        Some(r) if r.kind == "protect" => ("保护范围内，跳过清理。", r.path.clone()),
+        Some(r) => ("排除范围内，跳过清理。", r.path.clone()),
+        None if kind == "protect" => ("保护该目录及子目录，跳过清理。", path.clone()),
+        None if kind == "exclude" => ("排除该目录及子目录，跳过清理。", path.clone()),
+        None => ("允许列为清理候选。仍需核验具体文件，本次不清理。", path.clone()),
+    };
+    Ok(RuleChange {
+        effect,
+        source,
+        path,
+        kind: kind.to_owned(),
+        scope: g.scope()?,
+        existing,
+    })
+}
+
+pub fn preview_rule(dir: &Path, path: &Path, kind: &str) -> Result<RuleChange> {
+    rule_change(&database(dir)?, &rule_grant(dir, path, kind)?, kind)
+}
+
+pub fn add(dir: &Path, path: &Path, kind: &str) -> Result<()> {
+    save_rule(dir, path, kind, None)
+}
+
+pub fn save_rule(dir: &Path, path: &Path, kind: &str, expected: Option<&RuleChange>) -> Result<()> {
+    let g = rule_grant(dir, path, kind)?;
+    let path = g.root.to_str().ok_or("unsupported path")?.to_lowercase();
+    let mut c = database(dir)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(expected) = expected
+        && &rule_change(&tx, &g, kind)? != expected
+    {
+        return Err("changed".into());
+    }
+    let changed = tx.execute(
         "INSERT INTO cleanup_rules(path,kind,identity) VALUES(?,?,?)
          ON CONFLICT(path) DO UPDATE SET kind=excluded.kind,identity=excluded.identity,id=excluded.id
          WHERE cleanup_rules.kind='allow' OR excluded.kind!='allow'",
@@ -209,6 +272,7 @@ pub fn add(dir: &Path, path: &Path, kind: &str) -> Result<()> {
     if changed != 1 {
         return Err("remove protection first".into());
     }
+    tx.commit()?;
     Ok(())
 }
 pub fn remove(dir: &Path, id: i64) -> Result<()> {
@@ -884,6 +948,30 @@ mod recovery_tests {
             path,
         })
     }
+    #[test]
+    fn directory_rule_preview_respects_overlaps_and_rechecks_before_save() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("files");
+        let nested = root.join("child");
+        let db = tmp.path().join("state");
+        fs::create_dir(&db)?;
+        fs::create_dir_all(&nested)?;
+        let first = preview_rule(&db, &nested, "allow")?;
+        assert!(first.effect.contains("允许列为"));
+        assert!(records(&db)?.rules.is_empty());
+        add(&db, &root, "protect")?;
+        assert!(save_rule(&db, &nested, "allow", Some(&first)).is_err());
+        let next = preview_rule(&db, &nested, "allow")?;
+        assert!(next.effect.contains("保护范围"));
+        save_rule(&db, &nested, "allow", Some(&next))?;
+        assert_eq!(records(&db)?.rules.len(), 2);
+        add(&db, &root, "exclude")?;
+        assert!(preview_rule(&db, &nested, "allow")?.effect.contains("排除范围"));
+        assert!(preview_rule(&db, &root, "allow")?.effect.contains("不能直接"));
+        assert!(add(&db, &root, "allow").is_err());
+        Ok(())
+    }
+
     #[test]
     fn space_preview_limits_candidates_to_exact_file_or_subtree() -> Result<()> {
         let tmp = tempfile::tempdir()?;

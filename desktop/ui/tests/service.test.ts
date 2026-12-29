@@ -27,3 +27,15 @@ it("reads only on demand without changing the protocol session", async () => {
   expect(v.text()).toContain("读取中断");
   expect(v.text()).not.toContain("23 个文件");
 });
+
+it("distinguishes an incomplete response from a verified absence of a full scan", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({reply:{}}).mockResolvedValueOnce({reply:{}, job:{id:5,state:"running"},last:null});
+  const v=mount(Status);
+  await v.get("[data-health]").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("未读完");
+  await v.get("[data-health]").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("尚无完整盘点记录");
+  expect(v.text()).toContain("扫描中");
+});

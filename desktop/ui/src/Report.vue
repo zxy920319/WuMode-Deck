@@ -165,6 +165,7 @@ watch(
   <component
     :is="compact ? 'div' : 'main'"
     :class="{ 'patrol-panel': compact }"
+    data-ux="policies"
   >
     <header v-if="!compact">
       <div>
@@ -182,6 +183,8 @@ watch(
         <p id="patrol-hint">
           {{ !hasFolders && !running ? tr('自动巡检只检查常用目录。请先添加一个可用的文件夹。') : tr('空闲 5 分钟后才巡检常用目录，操作键鼠即停止。每小时检查磁盘余量。') }}
         </p>
+        <p v-if="!running && hasFolders">{{ tr('开启巡检不新增删除授权。已授权的项目收尾与缓存预算将按原条件恢复，确认前会列出项目。') }}</p>
+        <p v-else-if="running">{{ tr('停止巡检会关闭全局自动删除，项目授权将保留并暂停执行。') }}</p>
       </div>
       <button
         type="button"
@@ -204,7 +207,8 @@ watch(
       :disabled="busy || stale"
       @click="load('stop')"
     >{{ tr(' 关闭旧版巡检与提醒 ') }}</button>
-    <button v-else-if="data && !error" class="patrol-manage" @click="emit('manage')">{{ tr(' 在常用目录中管理自动巡检 ') }}</button>
+    <button v-if="!compact" class="patrol-manage" @click="openTrees">{{ tr('核对项目授权与最近回收') }}</button>
+    <button v-if="!compact && data && !error" class="patrol-manage" @click="emit('manage')">{{ tr(' 在常用目录中管理自动巡检 ') }}</button>
     <p v-if="!compact && data && !hasFolders && !running && !error">{{ tr(' 在「文件盘点」保存常用目录后，就能开启自动巡检。 ') }}</p>
     <p v-if="message">{{ displayMessage(message) }}</p>
     <WorkspaceQueue v-if="(!compact && (data || error)) || message" />
@@ -244,7 +248,7 @@ watch(
                 : requestEnable()
           "
         >
-          {{ !running ? tr('已关闭') : !trees && treeError ? tr('重试') : trees?.enabled ? paused ? tr('已暂停') : tr('已开启') : tr('已关闭') }}
+          {{ stale ? tr('待确认') : !running ? tr('已关闭') : !trees && treeError ? tr('重试') : !trees ? tr('核对中…') : trees?.enabled ? paused ? tr('已暂停') : tr('已开启') : tr('已关闭') }}
           <i aria-hidden="true"></i>
         </button>
       </div>

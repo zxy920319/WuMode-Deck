@@ -1,4 +1,6 @@
 <script setup lang="ts">
+defineProps<{searchActive?:boolean}>();
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
@@ -409,6 +411,8 @@ const checked = ref<string[]>([]);
 const chosen = computed(() =>
   eligible.value.filter((r) => checked.value.includes(r.token)),
 );
+const selectedBranches = computed(() => chosen.value.filter(r => !r.kind && !r.cache && !r.artifact));
+const keptBranches = computed(() => confirmation.value?.items.filter(r => !r.kind) ?? []);
 const sum = (rows: Item[]) =>
   rows.some((r) => !hasKnownSize(r))
     ? "大小待核对"
@@ -578,6 +582,7 @@ type Progress = {
   stopping?: boolean;
   cleaning?: boolean;
   enabled?: boolean;
+  scheduled?: boolean;
   paused?: boolean;
   next?: number;
   done: number;
@@ -626,7 +631,8 @@ async function tick() {
       if (pendingRequested) showPending();
     }
     if (result && !result.total && typeof result.enabled === "boolean") {
-      if (data.value.enabled !== result.enabled && !busy.value)
+      if ((data.value.enabled !== result.enabled ||
+          (result.scheduled != null && result.scheduled !== data.value.scheduled)) && !busy.value)
         await run("read");
       data.value.paused = result.paused;
       data.value.next = result.next;
@@ -961,6 +967,45 @@ async function revealPending() {
   await run("read");
   if (pendingRequested) showPending();
 }
+const grants = computed(() => [
+  ...(data.value.projects ?? []).flatMap(p => p.policy?.automatic ? [{
+    id: p.id, repo: p.repo, project: true,
+    rule: tr('项目收尾 · 完工且闲置 {0} 小时 · 每种保留 {1} 个任务版本 · {2}', p.policy.hours, p.policy.keep, p.policy.types.map(t => displayMessage(t)).join(" / ")),
+  }] : []),
+  ...(data.value.budgets ?? []).flatMap(b => b.limits?.automatic ? [{
+    id: b.id, repo: b.repo, project: false,
+    rule: tr('缓存预算 · 闲置 {0} 小时 · {1}', b.limits.hours, [
+      b.limits.cap && tr('缓存超过 {0}', format(b.limits.cap)),
+      b.limits.reserve && tr('磁盘可用低于 {0}', format(b.limits.reserve)),
+    ].filter(Boolean).join(tr(' 或 '))),
+  }] : []),
+]);
+const dependency = computed(() => error.value || data.value.scheduled == null
+  ? tr('巡检状态未知，请刷新')
+  : !data.value.scheduled ? tr('常用目录巡检已关闭，当前不执行')
+    : data.value.paused ? tr('巡检已暂停，当前不执行') : tr('等待空闲巡检并复核条件'));
+function latest(repo: string) {
+  const row = data.value.history.filter(r => r.repo === repo).sort((a,b) => b.time - a.time)[0];
+  if (!row) return tr('暂无项目回收记录');
+  const result = row.pending ? tr('待确认') : row.failed ? tr('失败') : row.skipped ? tr('已跳过') : tr('已回收');
+  return tr('项目最近记录 · {0} · {1} · {2}', fmtTime(row.time), row.manual ? tr('手动') : tr('来源待核对'), result);
+}
+async function inspectGrant(id: string, project: boolean) {
+  changeTab(project ? "项目与资源" : "可以清理");
+  await nextTick();
+  if (project) await insights.value?.selectProject(id);
+  else chooseBudget(data.value.budgets?.find(b => b.id === id));
+  await nextTick();
+  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees .cache-budget");
+  if (panel) {
+    panel.open = true;
+    panel.querySelector("summary")?.focus();
+    panel.scrollIntoView?.({ block: "nearest" });
+  }
+}
+function managePatrol() {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: "report" }));
+}
 const heading = ref<HTMLHeadingElement>();
 function focusPage() {
   heading.value?.focus();
@@ -989,6 +1034,7 @@ onMounted(() => {
         </p>
       </div>
       <div class="head-actions">
+        <FunctionSearch :active="searchActive" />
         <button type="button" class="outline" :disabled="!!busy || !!progress" @click="emit('overview')">{{ ui.overview }}</button>
         <span v-if="busy && busy !== 'scan'" role="status" class="busy-chip">
           {{ busy === "ask" ? ui.preparingAI : ui.processing }}
@@ -1041,6 +1087,21 @@ onMounted(() => {
       </div>
     </section>
 
+    <details class="policy-list" data-ux="policies">
+      <summary>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
+        <strong v-if="grants.length"> · {{ dependency }}</strong>
+      </summary>
+      <p>{{ tr('全局删除和项目规则分别授权，都依赖常用目录巡检。手动清理不会启用规则。') }}</p>
+      <button @click="managePatrol">{{ tr('管理巡检与全局删除') }} ↗</button>
+      <button @click="openHistory">{{ tr('核对项目授权与最近回收') }}</button>
+      <p v-if="error || !data.projects || !data.budgets" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
+      <article v-for="grant in grants" :key="grant.project + grant.id">
+        <b>{{ grant.repo }}</b> · {{ tr('已授权') }} · {{ dependency }}
+        <p>{{ grant.rule }}</p>
+        <span>{{ latest(grant.repo) }}</span>
+        <button :disabled="!!busy" @click="inspectGrant(grant.id, grant.project)">{{ tr('核对或撤销授权') }}</button>
+      </article>
+    </details>
     <div v-if="data.enabled && recent.length" class="submetrics">
       <span v-for="m in monthly" :key="m.label">
         {{ tr('{0} · {1} 个 · {2}', displayMessage(m.label), m.count, m.size) }}
@@ -1546,7 +1607,7 @@ onMounted(() => {
               @change="
                 checkRows(localRows, ($event.target as HTMLInputElement).checked)
               "
-            />{{ tr('全选') }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
+            />{{ tr('全选工作区 {0} 项', localRows.length) }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
           >
           <strong>{{ tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
           <button
@@ -1560,6 +1621,12 @@ onMounted(() => {
             "
           >{{ tr(' 核对清理范围 ') }}</button>
         </div>
+        <p v-if="selectedBranches.length" class="section-hint" data-branch-preview>
+          {{ tr('本次保留本地分支 · {0}', selectedBranches.map(r => r.branch || tr('分支未核实')).join('、')) }}
+        </p>
+        <p v-if="eligible.length" class="section-hint">
+          {{ tr('工作区单独计数，不含 AppData。手动永久删除工作树保留分支，只有已授权的自动回收可能移除符合条件的本地分支。') }}
+        </p>
         <p v-if="eligible.length" class="section-hint">{{ tr(' 历史产物仅删除清单中的文件，保留目录。目录变化或被占用时只跳过该项。手动清理不会开启自动清理。 ') }}</p>
         <template v-for="b in breakdown" :key="b.label">
           <div v-if="b.count" class="category">
@@ -1594,6 +1661,7 @@ onMounted(() => {
                 <strong
                   >{{ r.cache ? r.branch : short(r.path) }}<small>{{ r.path }}</small
                   ><small>{{ r.kind || r.external ? displayMessage(r.reason) : tr('{0} → {1} · 已确认合并满 24 小时', r.branch, r.target) }}</small><small v-if="r.cache">{{ displayMessage(cacheInfo(r)) }}</small>
+                  <small>{{ r.cache ? tr('只删缓存，保留源码') : r.artifact ? tr('永久删除清单文件') : tr('永久删除目录，保留分支') }}</small>
                   <small v-if="r.artifact">{{ tr('仅手动清理 · {0}', r.releaseFiles?.join("、")) }}</small>
                   <small v-if="r.origin">{{ tr('关联任务 {0} · {1} 已结束', r.origin.task.slice(0, 8), fmtTime(r.origin.ended)) }}</small></strong
                 >
@@ -1881,6 +1949,11 @@ onMounted(() => {
             <strong>{{ tr('确认前请看') }}</strong>
             <span>{{ displayMessage(confirmation.warning) }}</span>
           </div>
+          <section v-if="keptBranches.length" data-branch-impact>
+            <b>{{ tr('保留的本地分支') }}</b>
+            <p v-for="r in keptBranches" :key="r.path">{{ r.branch || tr('分支未核实') }} · {{ r.path }}</p>
+          </section>
+          <b>{{ tr('所选目录与文件') }}</b>
           <ul class="confirm-list">
             <li
               v-for="(item, i) in confirmation.items"
@@ -1992,7 +2065,7 @@ onMounted(() => {
               @click="commitConfirmation"
             >
               {{
-                confirmBusy ? ui.processing : displayMessage(confirmation.confirmLabel)
+                confirmBusy ? ui.processing : confirmation.action === 'clean' && keptBranches.length ? tr('永久清理所选目录，保留分支') : displayMessage(confirmation.confirmLabel)
               }}
             </button>
             <button v-else type="button" class="primary" :disabled="confirmBusy"
@@ -2249,6 +2322,10 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
   font-size: 12px;
   line-height: 1.55;
 }
+.policy-list { margin: 8px 0; overflow-wrap: anywhere; }
+.policy-list summary { cursor: pointer; }
+.policy-list article { margin-block: 10px; padding-inline-start: 14px; border-inline-start: 2px solid var(--wu-accent); }
+.policy-list button { color: var(--wu-accent); }
 .mode-card {
   cursor: default;
 }
