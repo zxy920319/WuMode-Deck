@@ -222,8 +222,11 @@ pub async fn deletion_summary(
             return Err("hidden");
         }
         let j = d.job.lock().map_err(|_| "busy")?;
-        if j.patrol.restore_unverified || j.patrol.config != cfg
-            || j.paused != paused || j.patrol.running != running || j.quitting
+        if j.patrol.restore_unverified
+            || j.patrol.config != cfg
+            || j.paused != paused
+            || j.patrol.running != running
+            || j.quitting
         {
             return Err("changed");
         }

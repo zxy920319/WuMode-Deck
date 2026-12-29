@@ -22,7 +22,10 @@ impl Session {
     }
 }
 // Do not publish a late snapshot after hiding, pausing, or leaving the view.
-fn current_read<T>(valid: impl Fn() -> bool, read: impl FnOnce() -> Result<T, ()>) -> Result<Option<T>, ()> {
+fn current_read<T>(
+    valid: impl Fn() -> bool,
+    read: impl FnOnce() -> Result<T, ()>,
+) -> Result<Option<T>, ()> {
     if !valid() {
         return Ok(None);
     }
@@ -38,14 +41,23 @@ fn resident_snapshot_skips_inactive_and_drops_late_replies() {
     use std::cell::Cell;
     let active = Cell::new(false);
     let valid = || active.get();
-    assert_eq!(current_read::<usize>(valid, || panic!("inactive read")), Ok(None));
+    assert_eq!(
+        current_read::<usize>(valid, || panic!("inactive read")),
+        Ok(None)
+    );
     active.set(true);
-    assert_eq!(current_read(valid, || Ok(Vec::<String>::new())), Ok(Some(vec![])));
+    assert_eq!(
+        current_read(valid, || Ok(Vec::<String>::new())),
+        Ok(Some(vec![]))
+    );
     assert_eq!(current_read::<usize>(valid, || Err(())), Err(()));
-    assert_eq!(current_read(valid, || {
-        active.set(false);
-        Ok(42)
-    }), Ok(None));
+    assert_eq!(
+        current_read(valid, || {
+            active.set(false);
+            Ok(42)
+        }),
+        Ok(None)
+    );
 }
 
 #[tauri::command]

@@ -163,7 +163,8 @@ pub fn review_conditions(
                     && g["id"] == id(v)
                     && v["path"].as_str().is_some_and(|s| {
                         let path = norm(Path::new(s));
-                        path.starts_with(norm(repo)) && !roots.iter().any(|r| norm(r).starts_with(&path))
+                        path.starts_with(norm(repo))
+                            && !roots.iter().any(|r| norm(r).starts_with(&path))
                     })
             }) {
                 "ready"
@@ -259,7 +260,8 @@ fn patrol_inner(
 }
 
 #[test]
-fn budget_review_distinguishes_protected_manual_and_authorized_without_running_cleanup() -> crate::Result<()> {
+fn budget_review_distinguishes_protected_manual_and_authorized_without_running_cleanup()
+-> crate::Result<()> {
     let dir = tempfile::tempdir()?;
     let state = dir.path();
     let repo = state.join("fixture");
@@ -275,23 +277,33 @@ fn budget_review_distinguishes_protected_manual_and_authorized_without_running_c
         "limits":{"hours":24,"cap":100,"reserve":0,"automatic":true}});
     save(&c, &format!("budget{project}"), &policy)?;
     let roots = [repo.clone()];
-    let review = |row:&Value| -> crate::Result<Value> {
-        Ok(review_conditions(state,&json!({"items":[row]}),&roots)?[0]["status"].clone())
+    let review = |row: &Value| -> crate::Result<Value> {
+        Ok(review_conditions(state, &json!({"items":[row]}), &roots)?[0]["status"].clone())
     };
     assert_eq!(review(&row)?, "ready");
     for flag in ["protected", "held", "manualOnly", "active", "pending"] {
         let mut guarded = row.clone();
         guarded[flag] = json!(true);
-        assert!(!eligible(&guarded,24));
-        assert_eq!(review(&guarded)?, if matches!(flag,"protected"|"held") {"protected"} else {"waiting"});
-        let totals = summary(state,&json!({"items":[guarded]}))?;
-        assert_eq!(totals[0]["bytes"],512);
-        assert_eq!(totals[0]["trial"],json!([0,0,0]));
+        assert!(!eligible(&guarded, 24));
+        assert_eq!(
+            review(&guarded)?,
+            if matches!(flag, "protected" | "held") {
+                "protected"
+            } else {
+                "waiting"
+            }
+        );
+        let totals = summary(state, &json!({"items":[guarded]}))?;
+        assert_eq!(totals[0]["bytes"], 512);
+        assert_eq!(totals[0]["trial"], json!([0, 0, 0]));
     }
     let data = json!({"items":[row]});
-    assert_eq!(review_conditions(state,&data,&[])?[0]["status"],"outside");
-    assert_eq!(load(&c,"budget")?,vec![policy]);
-    assert!(load(&c,"notified:")?.is_empty());
+    assert_eq!(
+        review_conditions(state, &data, &[])?[0]["status"],
+        "outside"
+    );
+    assert_eq!(load(&c, "budget")?, vec![policy]);
+    assert!(load(&c, "notified:")?.is_empty());
     assert!(path.exists());
     Ok(())
 }

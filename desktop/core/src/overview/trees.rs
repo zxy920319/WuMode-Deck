@@ -608,7 +608,10 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
         .sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
     for row in &mut view.items {
         if row["error"].is_null() && row["prunable"] != true {
-            let key = (normal(Path::new(text(&row["repo"]))), normal(Path::new(text(&row["path"]))));
+            let key = (
+                normal(Path::new(text(&row["repo"]))),
+                normal(Path::new(text(&row["path"]))),
+            );
             if let Some(size) = measurements.remove(&key) {
                 row["inventory"] = size;
             }

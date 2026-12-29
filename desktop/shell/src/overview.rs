@@ -10,7 +10,7 @@ fn active(d: &Desktop) -> bool {
 }
 
 pub(super) fn read(d: &Desktop, source: &str) -> Result<Value, String> {
-    read_scope(d,source,None)
+    read_scope(d, source, None)
 }
 
 fn read_scope(d: &Desktop, source: &str, project: Option<&str>) -> Result<Value, String> {
@@ -116,7 +116,9 @@ pub async fn workspace_read(
         return Err("工作区窗口不可用".into());
     }
     let d = state.inner().clone();
-    if project.as_ref().is_some_and(|key| source != "pulls" || key.len() > 512 || key.is_empty() || !visible(&window)) {
+    if project.as_ref().is_some_and(|key| {
+        source != "pulls" || key.len() > 512 || key.is_empty() || !visible(&window)
+    }) {
         return Err("请核对工作区项目".into());
     }
     let data = tauri::async_runtime::spawn_blocking(move || read_scope(&d, &source, project.as_deref()))

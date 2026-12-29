@@ -130,7 +130,11 @@ fn missing_receipt_is_not_zero_and_remote_pause_cannot_be_disabled_locally() -> 
     start(&mut run, "execution")?;
     assert_eq!(check(&c, "demo", &run)?, ("incomplete", true));
     let scope = keys(&run["binding"], &run["ticket"], "demo");
-    let advisory = Policy { tokens: 1000, pause: false, ..Default::default() };
+    let advisory = Policy {
+        tokens: 1000,
+        pause: false,
+        ..Default::default()
+    };
     save(&c, &scope[2], 0, &advisory)?;
     assert_eq!(check(&c, "demo", &run)?, ("reached", true));
     run["tokenBudget"] = json!(0);

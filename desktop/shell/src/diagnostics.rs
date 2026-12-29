@@ -372,7 +372,11 @@ pub async fn agy_usage(
         };
         use wumode_core::tools::harness::usage;
         usage::antigravity(active).map_err(|error| {
-            if error.is::<usage::SignInRequired>() { "sign_in_required" } else { "unavailable" }
+            if error.is::<usage::SignInRequired>() {
+                "sign_in_required"
+            } else {
+                "unavailable"
+            }
         })
     })
     .await
