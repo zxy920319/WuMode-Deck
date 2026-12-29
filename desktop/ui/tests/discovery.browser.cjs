@@ -210,9 +210,49 @@ const aliases={
      assert.equal((await ids()).length,40);
      await ctx.setOffline(false);
      await p.waitForSelector('.catalog-list [data-id="budget"]');
-     console.log("Hub + budget navigation, offline revocation and reconnection OK");
+     const filters=p.locator(".directory .filters button");
+     await filters.nth(4).press("Space");
+     const budget=p.locator('.catalog-list [data-id="budget"]');
+     await budget.focus();
+     await ctx.setOffline(true);
+     await budget.waitFor({state:"detached"});
+     assert(await filters.nth(4).evaluate(el=>el===document.activeElement),"revoked row must return focus to selected group");
+     assert.equal(await p.locator(".directory section").count(),1);
+     await ctx.setOffline(false);
+     await budget.waitFor();
+     assert(await filters.nth(4).evaluate(el=>el===document.activeElement));
+     await filters.first().press("Enter");
+     const original=await ids();
+     for(let group=1;group<=7;group++){
+       await filters.nth(group).press("Enter");
+       assert.deepEqual(await p.locator(".directory h2").allTextContents(),[await filters.nth(group).innerText()]);
+       assert.equal(await p.locator('.directory .filters [aria-pressed=true]').count(),1);
+       const subset=await ids();
+       assert(subset.length>0);
+       assert.deepEqual(subset,original.filter(id=>subset.includes(id)));
+     }
+     await filters.first().press("Space");
+     assert.deepEqual(await ids(),original);
+     console.log("All seven filters, keyboard, Hub + budget navigation, revocation focus and reconnection OK");
     }
     if(scene==="首次使用"){
+     const entries=p.locator(".start-row");
+     assert.deepEqual(await entries.evaluateAll(nodes=>nodes.map(el=>el.dataset.start)),["monitor","scan","newTask"]);
+     for(const [id,target] of [["monitor",'[data-ux="monitor"]'],["scan","[data-storage-center][open]"],["newTask","dialog[open]"]]){
+       const row=p.locator('[data-start="'+id+'"]');
+       assert(await row.evaluate(b=>document.getElementById(b.getAttribute("aria-describedby"))?.textContent.length>0));
+       for(const action of ["Enter","Space",".symbol",".name","svg:last-child"]){
+         await p.evaluate(()=>{window.calls.length=0});
+         if(action==="Enter"||action==="Space")await row.press(action);
+         else await row.locator(":scope > "+action).click();
+         await p.locator(target).first().waitFor({timeout:3000});
+         const writes=await p.evaluate(()=>window.calls.filter(([op,a])=>/start_monitor|start_inventory_folder|start_scan|run_task|local_task|approve_proposal/.test(op)||a?.action?.kind==="register"));
+         assert.deepEqual(writes,[]);
+         await key(p,"Escape");
+         await p.locator('[data-start="'+id+'"]:focus').waitFor({timeout:3000});
+       }
+     }
+     console.log("Starter rows, keyboard, hit targets, no writes and focus restoration",width);
      await p.locator(".find-start").focus();await open(p);
      if(width===840){
        await fill(p,"自动删除","policies");await key(p,"Enter");
