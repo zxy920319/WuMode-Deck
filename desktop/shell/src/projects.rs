@@ -7,6 +7,12 @@ use wumode_core::{
 #[serde(rename_all = "lowercase", tag = "kind", deny_unknown_fields)]
 pub enum Action {
     List,
+    Home,
+    Browse,
+    Register {
+        name: String,
+        root: [u8; 16],
+    },
     Pick,
     Save {
         rev: Option<Revision>,
@@ -23,6 +29,8 @@ pub enum Action {
 #[derive(Serialize)]
 pub struct View {
     items: Vec<projects::Project>,
+    candidate: Option<String>,
+    tasks: Option<Vec<wumode_core::edits::task::book::Task>>,
     choices: Vec<saved::Choice>,
     page: Option<projects::Page>,
     picked: Option<[u8; 16]>,
@@ -53,8 +61,63 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
     let mut page = None;
     let mut picked = None;
     let dir = &d.dir;
+    let mut candidate = None;
+    let mut tasks = None;
     match action {
         Action::List => {}
+        Action::Home => {
+            tasks = Some(
+                wumode_core::edits::task::book::list(dir)
+                    .map_err(|_| "无法读取本机任务，请重试。")?,
+            );
+        }
+        Action::Browse => {
+            let path = rfd::FileDialog::new()
+                .set_parent(w)
+                .set_title(crate::language::text("选择本机项目目录"))
+                .pick_folder()
+                .ok_or("已取消选择，未登记项目。")?;
+            let entry = projects::inspect(dir, &path).map_err(|_| directory_error(&path))?;
+            picked = Some(entry.id);
+            candidate = Some(entry.label.clone());
+            *d.local_task
+                .candidate
+                .lock()
+                .map_err(|_| "请重新选择目录")? = Some(entry);
+        }
+        Action::Register { name, root } => {
+            let mut selected = d
+                .local_task
+                .candidate
+                .lock()
+                .map_err(|_| "请重新选择目录")?;
+            let saved;
+            let chosen = if let Some(item) = selected.as_ref().filter(|s| s.id == root) {
+                item
+            } else {
+                let mut path = std::path::PathBuf::new();
+                saved::authorize(dir, root, false, |p| {
+                    path = p.into();
+                    true
+                })
+                .map_err(|_| "目录已变更或无权访问，请重新选择。")?;
+                saved = projects::inspect(dir, &path).map_err(|_| directory_error(&path))?;
+                &saved
+            };
+            let item = projects::register(dir, chosen, &name, |n, p| {
+                ask("仅保存项目名称和位置？不扫描、不改动原文件。", n, p)
+            })
+            .map_err(|e| match e.to_string().as_str() {
+                "name" => "名称需要 1 至 60 个可见字符。",
+                "declined" => "已取消登记，原项目未更改。",
+                "name conflict" => "项目名称已存在，请更换名称。",
+                "path conflict" => "此目录已登记，请选择其他目录。",
+                "limit" => "本机项目已达上限。",
+                _ => "目录已变更或无权访问，请重新选择。",
+            })?;
+            picked = Some(item.root);
+            *selected = None;
+        }
         Action::Pick => {
             let path = rfd::FileDialog::new()
                 .set_parent(w)
@@ -112,6 +175,8 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
     }
     Ok(View {
         items,
+        candidate,
+        tasks,
         choices,
         page,
         picked,

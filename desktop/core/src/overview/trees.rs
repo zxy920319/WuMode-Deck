@@ -535,8 +535,9 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
         review::panel(dir).map_err(|_| "盘点不可读，请在 Workspace 管理中重新扫描")?
     };
     let rows = panel["items"].as_array().ok_or("盘点数据不完整")?;
-    // The project index includes checkouts without a cleanup candidate. Reuse
-    // its repository pointers only; an old scan never grants directory access.
+    // The project index includes checkouts without a cleanup candidate. Keep
+    // historical counts private until a current, authorized checkout matches.
+    let mut measurements = BTreeMap::new();
     if !roots.is_empty() {
         match review::workspace::projects::list(dir) {
             Ok(groups) => {
@@ -544,6 +545,17 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
                     let repo = Path::new(text(&group["repo"]));
                     if group["common"].is_string() && allowed(repo, &roots) {
                         repos.insert(normal(repo), PathBuf::from(display(repo)));
+                        if name.is_none() && group["partial"] != true {
+                            for tree in group["trees"].as_array().into_iter().flatten() {
+                                if tree["verified"] == true {
+                                    let path = normal(Path::new(text(&tree["path"])));
+                                    measurements.insert((normal(repo), path), json!({
+                                        "cache":tree["bytes"].as_u64(), "at":group["time"].as_u64(),
+                                        "logical":tree["disk"]["logical"].as_u64(), "scanned":tree["disk"]["time"].as_u64()
+                                    }));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -594,13 +606,36 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
     }
     view.events
         .sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
+    for row in &mut view.items {
+        if row["error"].is_null() && row["prunable"] != true {
+            let key = (normal(Path::new(text(&row["repo"]))), normal(Path::new(text(&row["path"]))));
+            if let Some(size) = measurements.remove(&key) {
+                row["inventory"] = size;
+            }
+        }
+    }
     // Resolve only exact, still-authorized checkouts. Never infer a Hub link from a folder name.
     let mut registrations = Vec::new();
     if name.is_none() {
         match crate::projects::list(dir) {
             Ok(book) => {
                 for project in book.into_iter().filter(|p| !p.archived) {
-                    let Some(path) = saved_paths.get(&project.root) else { continue; };
+                    // A location-only project is selectable without a scan grant.
+                    // Resolve its pinned identity only after inventory. Never add it
+                    // to the roots we enumerate, or inspect a .git directory here.
+                    let location;
+                    let path = if project.location.is_some() {
+                        let Ok(p) = crate::projects::resolve(dir, &project) else {
+                            view.partial = true;
+                            continue;
+                        };
+                        location = normal(&p);
+                        &location
+                    } else if let Some(path) = saved_paths.get(&project.root) {
+                        path
+                    } else {
+                        continue;
+                    };
                     let tree = view.items.iter().find(|row| row["error"].is_null()
                         && normal(Path::new(text(&row["path"]))) == *path);
                     let repo = tree.and_then(|t| t["github"].as_str());
@@ -644,6 +679,31 @@ mod tests {
             "{args:?} {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn registered_locations_can_be_selected_without_inventory_permission() -> crate::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("state");
+        std::fs::create_dir(&dir)?;
+        for name in ["Alpha", "Beta"] {
+            let path = temp.path().join(name);
+            std::fs::create_dir(&path)?;
+            let chosen = crate::projects::inspect(&dir, &path)?;
+            crate::projects::register(&dir, &chosen, name, |_, _| true)?;
+        }
+        let result = query(&dir)?;
+        let rows = result["registrations"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["key"], rows[1]["key"]);
+        assert!(rows.iter().all(|row| row["tree"].is_null()));
+        assert!(result["items"].as_array().unwrap().is_empty());
+        assert!(saved::list(&dir)?.is_empty());
+        std::fs::rename(temp.path().join("Beta"), temp.path().join("Moved"))?;
+        let result = query(&dir)?;
+        assert_eq!(result["registrations"].as_array().unwrap().len(), 1);
+        assert_eq!(result["partial"], true);
+        Ok(())
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Explicit local task scope. Never inherits authority from a model or a Hub text request.
 use super::*;
 mod actions;
+pub mod book;
 pub mod stale;
 use std::process::Command;
 use std::time::{Duration, Instant};

@@ -1,4 +1,5 @@
-//! Project registrations are versioned references to independently revocable saved selections.
+//! Local registrations store either a location or a legacy revocable saved selection.
+//! Neither record is a scan, edit or execution grant.
 use super::*;
 use crate::{
     coordinator::local_data,
@@ -14,6 +15,10 @@ pub struct Project {
     pub name: String,
     pub root: Id,
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub added: u64,
 }
 impl Project {
     pub(super) fn label(&self) -> String {
@@ -67,6 +72,114 @@ fn existing(records: &[Project], rev: Revision) -> Result<&Project> {
         .find(|r| r.id == rev.id && r.version == rev.version && !r.archived)
         .ok_or("stale registration".into())
 }
+/// Selected by a trusted native picker. Its path never comes from web IPC.
+pub struct Candidate {
+    pub id: Id,
+    pub label: String,
+}
+pub fn inspect(dir: &Path, chosen: &Path) -> Result<Candidate> {
+    let grant = Grant::local(chosen, &[dir.to_owned()], false)?;
+    Ok(Candidate {
+        id: grant.scope()?[..16].try_into()?,
+        label: saved::label(&grant.root)?,
+    })
+}
+
+/// Keep the same native directory handles across confirmation and use.
+pub fn pin(dir: &Path, chosen: &Candidate) -> Result<Grant> {
+    let grant = Grant::local(Path::new(&chosen.label), &[dir.to_owned()], false)?;
+    if grant.scope()?[..16] != chosen.id || saved::label(&grant.root)? != chosen.label {
+        return Err("root changed".into());
+    }
+    Ok(grant)
+}
+
+pub fn resolve(dir: &Path, item: &Project) -> Result<PathBuf> {
+    if item.archived {
+        return Err("archived".into());
+    }
+    if let Some(path) = &item.location {
+        let candidate = inspect(dir, Path::new(path))?;
+        if candidate.id != item.root {
+            return Err("root changed".into());
+        }
+        return Ok(candidate.label.into());
+    }
+    let mut repo = PathBuf::new();
+    saved::authorize(dir, item.root, false, |path| {
+        repo = path.into();
+        true
+    })?;
+    Ok(repo)
+}
+
+pub fn register(
+    dir: &Path,
+    chosen: &Candidate,
+    name: &str,
+    confirm: impl FnOnce(&str, &str) -> bool,
+) -> Result<Project> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.chars().count() > 60
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    {
+        return Err("name".into());
+    }
+    let grant = pin(dir, chosen)?;
+    if !confirm(name, &chosen.label) {
+        return Err("declined".into());
+    }
+    let saved = saved::list(dir)?;
+    let mut c = db(dir)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let records = all(&tx)?;
+    if records.len() >= 128 {
+        return Err("limit".into());
+    }
+    grant.check_root()?;
+    for old in records.iter().filter(|r| !r.archived) {
+        let label = old.location.as_ref().or_else(|| {
+            saved
+                .iter()
+                .find(|s| s.id == old.root)
+                .and_then(|s| s.label.as_ref())
+        });
+        if old.root == chosen.id
+            || label.is_some_and(|s| s.to_lowercase() == chosen.label.to_lowercase())
+        {
+            return Err("path conflict".into());
+        }
+        if old.name.to_lowercase() == name.to_lowercase() {
+            return Err("name conflict".into());
+        }
+    }
+    let item = Project {
+        id: tx.query_row("SELECT randomblob(16)", [], |r| r.get(0))?,
+        version: 1,
+        name: name.into(),
+        root: chosen.id,
+        archived: false,
+        location: Some(chosen.label.clone()),
+        added: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis() as u64,
+    };
+    let sealed = local_data(
+        entropy(item.id, item.version),
+        &serde_json::to_vec(&item)?,
+        true,
+    )?;
+    tx.execute(
+        "INSERT INTO project_book VALUES(?,?,?)",
+        params![item.id, item.version, sealed],
+    )?;
+    tx.commit()?;
+    Ok(item)
+}
+
 pub fn update(
     dir: &Path,
     rev: Option<Revision>,
@@ -87,6 +200,8 @@ pub fn update(
             name: String::new(),
             root: [0; 16],
             archived: false,
+            location: None,
+            added: 0,
         }
     };
     let _grant = if let Some((name, root)) = edit {
@@ -99,6 +214,7 @@ pub fn update(
         {
             return Err("name".into());
         }
+        item.location = None;
         item.name = name;
         item.root = root;
         Some(saved::authorize(dir, root, false, |path| {
@@ -127,8 +243,17 @@ pub fn update(
         )? || records.iter().any(|r| {
             r.id != item.id
                 && !r.archived
-                && r.root == item.root
-                && r.name.to_lowercase() == item.name.to_lowercase()
+                && (r.root == item.root
+                    // Legacy saved selections disambiguate equal names by root and ID.
+                    // Location-only registrations always reserve their display name.
+                    || (r.location.is_some() && r.name.to_lowercase() == item.name.to_lowercase())
+                    || r.location.as_ref().is_some_and(|s| {
+                        _grant.as_ref().is_some_and(|g| {
+                            saved::label(&g.root)
+                                .ok()
+                                .is_some_and(|label| label.to_lowercase() == s.to_lowercase())
+                        })
+                    }))
         }))
     {
         return Err("conflict".into());
@@ -241,6 +366,66 @@ pub fn query(dir: &Path, q: Query, confirm: impl FnOnce(&str, &str) -> bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_registration_is_not_a_scan_or_saved_directory() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let dir = state.path();
+        let a = tempfile::tempdir()?;
+        let b = tempfile::tempdir()?;
+        fs::write(a.path().join("keep.txt"), "keep")?;
+        let first = inspect(dir, a.path())?;
+        let second = inspect(dir, b.path())?;
+        assert!(register(dir, &first, " ", |_, _| panic!()).is_err());
+        assert!(register(dir, &first, "cancel", |_, _| false).is_err());
+        assert!(list(dir)?.is_empty());
+        let item = register(dir, &first, " Alpha ", |n, _| n == "Alpha")?;
+        assert_eq!(item.name, "Alpha");
+        assert!(register(dir, &second, "aLPHA", |_, _| true).is_err());
+        assert!(
+            register(
+                dir,
+                &inspect(dir, &a.path().join("."))?,
+                "different",
+                |_, _| true
+            )
+            .is_err()
+        );
+        assert_eq!(
+            resolve(dir, &item)?.canonicalize()?,
+            a.path().canonicalize()?
+        );
+        assert!(saved::list(dir)?.is_empty());
+        assert!(crate::history(dir)?.is_empty());
+        assert_eq!(fs::read_dir(a.path())?.count(), 1);
+        assert_eq!(fs::read_to_string(a.path().join("keep.txt"))?, "keep");
+        b.close()?;
+        assert!(register(dir, &second, "gone", |_, _| true).is_err());
+        assert_eq!(list(dir)?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn rechecks_identity_and_concurrent_registration_at_confirmation() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let dir = state.path();
+        let a = tempfile::tempdir()?;
+        let b = tempfile::tempdir()?;
+        let first = inspect(dir, a.path())?;
+        let second = inspect(dir, b.path())?;
+        let tampered = Candidate {
+            id: first.id,
+            label: second.label.clone(),
+        };
+        assert!(pin(dir, &tampered).is_err());
+        let result = register(dir, &first, "Draft", |_, _| {
+            register(dir, &second, "draft", |_, _| true).is_ok()
+        });
+        assert!(result.is_err());
+        let items = list(dir)?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].root, second.id);
+        assert!(saved::list(dir)?.is_empty());
+        Ok(())
+    }
     #[test]
     fn scoped_project_versions_and_pages() -> Result<()> {
         let state = tempfile::tempdir()?;
