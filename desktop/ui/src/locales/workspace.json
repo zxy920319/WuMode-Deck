@@ -1321,5 +1321,18 @@
   "暂时读不到本机会话，请刷新重试。": "Local sessions could not be read. Refresh to retry.",
   "暂时无法读取远程开发会话，可在设备连接中查看手机开发状态。": "Remote development sessions are unavailable. Check mobile development under Device connections.",
   "找不到 Codex 目录，请手动选择会话文件。": "Codex directory not found. Choose a session file manually.",
-  "未找到可读取的 Codex 会话，请先使用 Codex 或手动选择会话文件。": "No readable Codex session found. Use Codex or select a session file manually."
+  "未找到可读取的 Codex 会话，请先使用 Codex 或手动选择会话文件。": "No readable Codex session found. Use Codex or select a session file manually.",
+  "本机 {0} 项": "Local {0}",
+  "本机未核对": "Local not checked",
+  "Hub {0} 项": "Hub {0}",
+  "Hub 核对中": "Checking Hub",
+  "Hub 未核对": "Hub not checked",
+  "本机上次读取 {0}": "Local tasks last read {0}",
+  "Hub 任务记录上次读取 {0}": "Hub tasks last read {0}",
+  "仅重试 Hub 任务": "Retry Hub tasks only",
+  "已核对的决定来源": "Verified decision sources",
+  "决定来源未核对": "Decision sources unavailable",
+  "仅重试未核对来源": "Retry unavailable sources only",
+  "已核对 {0} · {1}": "Checked {0} · {1}",
+  "显示全部待处理": "Show all pending decisions"
 }
