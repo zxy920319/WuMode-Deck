@@ -1359,7 +1359,11 @@ async function execute() {
                         "
                       />
                       <span
-                        >{{ i.label }}<small>{{ displayMessage(i.note) }}</small></span
+                        >{{ i.label }}<small>{{ displayMessage(i.note) }}</small>
+                        <small>{{ i.tree ? (eraseTrees && !draft.tickets[i.key]?.trim() ? tr('永久删除目录，保留分支') : tr('暂存可恢复，释放 0 字节')) :
+                          g.id === 'files' && permanent ? tr('永久删除清单文件') :
+                          ['files','artifacts','ai','custom'].includes(g.id) ? tr('隔离可恢复，释放 0 字节') :
+                          g.id === 'images' ? tr('永久移除镜像，不进隔离区') : tr('只清理缓存，不可撤销') }}</small></span
                       ></label
                     >
                     <DockerResource v-if="docker && (g.id === 'images' || g.id === 'build')"
@@ -1441,8 +1445,8 @@ async function execute() {
       <Feedback v-else-if="!pending && !running && issues.length" class="plan-result"
         :tone="review ? 'warning' : issues[0].startsWith('已取消') ? 'info' : 'error'"
         :urgent="previewFailed && !issues[0].startsWith('已取消')"
-        :title="review ? tr('检查提示') : issues[0].startsWith('已取消') ? tr('预览已取消') : tr('未能生成预览，尚未清理文件')"
-        :detail="issues[0]">
+        :title="review ? tr('检查提示') : issues[0].startsWith('已取消') ? tr('预览已取消') : tr('尚未清理文件 · 未能生成预览')"
+        :detail="previewFailed ? tr('本次预览范围：{0}。{1}', sections.map(g => displayMessage(g.name)).join('、'), displayMessage(issues[0])) : issues[0]">
         <button v-if="issues.length > 1" @click="showDetails">{{ tr('查看 {0} 条详情', issues.length) }}</button>
       </Feedback>
       <div v-if="!review || pending">

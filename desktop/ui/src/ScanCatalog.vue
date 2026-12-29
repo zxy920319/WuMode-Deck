@@ -19,6 +19,7 @@ const recent = new WeakMap<object, { id: number; pending: Promise<Catalog>; mapp
 </script>
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import ModelLibrary from "./ModelLibrary.vue";
 import Feedback from "./Feedback.vue";
 import RegisteredTrees from "./RegisteredTrees.vue";
 import AskIcon from "./AskIcon.vue";
@@ -122,13 +123,26 @@ const labels = {
   projects: "项目与工作树",
   models: "模型与绘画",
   docker: "Docker",
-  agents: "Agent 与会话",
+  agents: "AI 工具目录占用",
   skills: "Skills",
   mcp: "MCP",
   plugins: "插件",
   folders: "目录与小文件",
   cache: "开发工具缓存",
 };
+type Category = keyof typeof labels;
+const primary: Category[] = ["map", "projects", "models"];
+const extraTabs = (Object.keys(labels) as Category[]).filter(key => !primary.includes(key));
+const extraMenu = ref<HTMLDetailsElement>();
+function closeMenu() {
+  if (!extraMenu.value) return;
+  extraMenu.value.open = false;
+  extraMenu.value.querySelector("summary")?.focus();
+}
+function sessions() {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: "sessions" }));
+}
+const catalogFailure = ref("");
 const autoDocker = store.dockerPending && !store.archived;
 if (autoDocker) store.dockerPending = false;
 const dockerOpened = ref(autoDocker);
@@ -145,7 +159,7 @@ defineExpose({
         })),
   folderBytes: (path:string) => all.value.find(r=> r.path.toLowerCase()===path.toLowerCase())?.bytes,
   loadingSuggestions: () => loading.value || busy.value,
-  message: () => msg.value,
+  message: () => catalogFailure.value || msg.value,
   cachePage: () => {
     tab.value = "cache";
   },
@@ -163,6 +177,7 @@ function clear() {
   usage.value = info.value = undefined;
   if (popup.value?.open) popup.value.close();
   catalog.value = undefined;
+  catalogFailure.value = "";
   loading.value = busy.value = false;
   msg.value = "";
   picked.value = [];
@@ -212,14 +227,13 @@ async function load() {
     }
   } catch (e) {
     if (n === seq)
-      msg.value =
-        typeof e === "string" ? e : "分类暂不可用，仍可查看文件明细。";
+      catalogFailure.value = typeof e === "string" ? e : tr("分类暂不可用，仍可查看文件明细。");
   } finally {
     if (n === seq) loading.value = false;
   }
 }
 function visible() {
-  if (!document.hidden && !loading.value && !catalog.value && !msg.value) void load();
+  if (!document.hidden && !loading.value && !catalog.value && !msg.value && !catalogFailure.value) void load();
 }
 document.addEventListener("visibilitychange", visible);
 onBeforeUnmount(() => {
@@ -451,18 +465,24 @@ async function use(indices: number[], save: boolean) {
     ><button class="inv-link" @click="store.mapDirs = []">{{ tr('清除目录筛选') }}</button>
   </div>
   <nav class="catalog" :aria-label="tr('扫描结果分类')">
-    <button
-      v-for="(label, key) in labels"
-      :key="key"
-      :aria-pressed="tab === key"
-      @click="tab = key"
-    >
-      {{ displayMessage(label) }}
+    <button v-for="key in primary" :key="key" :aria-pressed="tab === key" @click="tab = key; if (extraMenu) extraMenu.open = false">
+      {{ displayMessage(labels[key]) }}
     </button>
+    <details ref="extraMenu" class="categories" @keydown.esc.stop.prevent="closeMenu">
+      <summary>{{ tr('全部分类') }}<span v-if="extraTabs.includes(tab)"> · {{ displayMessage(labels[tab]) }}</span></summary>
+      <div>
+        <button v-for="key in extraTabs" :key="key" :aria-pressed="tab === key" @click="tab = key; closeMenu()">{{ displayMessage(labels[key]) }}</button>
+      </div>
+    </details>
   </nav>
+  <div v-if="catalogFailure" role="status" class="category-warning">
+    <strong>{{ tr('目录分类未读出，已保留盘点结果。') }}</strong>
+    <button :disabled="loading" @click="load">{{ tr('只重试分类') }}</button>
+    <details><summary>{{ tr('详情') }}</summary>{{ catalogFailure }} · {{ tr('仍可查看已索引文件，不会重新扫描。') }}</details>
+  </div>
   <p v-if="loading && tab!=='map'" role="status">{{ tr('正在根据扫描记录归纳常用目录…') }}</p>
   <Feedback class="catalog-result" v-if="msg" :tone="catalog ? 'info' : 'warning'" :title="msg">
-    <button v-if="!catalog" :disabled="loading" @click="load">{{ tr('重试') }}</button>
+    <button v-if="tab === 'agents' && !store.archived" :disabled="busy" @click="measure">{{ tr('重试用户目录统计') }}</button>
   </Feedback>
   <SpaceDetails
     v-if="analysis"
@@ -506,10 +526,11 @@ async function use(indices: number[], save: boolean) {
       v-if="!store.archived && tab === 'agents'"
     >
       <div class="inv-bar">
-        <b>{{ tr('本机 AI 工具 · 用户目录') }}</b
-        ><button class="outline" :disabled="busy" @click="measure">
+        <b>{{ tr('本机 AI 工具 · 用户目录') }}</b>
+        <button class="outline" :disabled="busy" @click="measure">
           {{ usage ? tr('刷新统计') : tr('只读统计使用量') }}
         </button>
+        <button class="inv-link" @click="sessions">{{ tr('查看已授权的会话活动') }} ↗</button>
       </div>
       <small
         >{{ tr('另行统计用户主目录内的常见数据位置，跳过链接和受保护路径。会话、技能、插件和 MCP 按文件标记计数，不读取内容。') }}</small
@@ -529,6 +550,7 @@ async function use(indices: number[], save: boolean) {
         >
       </div>
     </section>
+    <ModelLibrary v-if="tab === 'models' && !store.archived" embedded />
     <h2 v-if="tab === 'cache'" style="margin-top: 24px">{{ tr(' 扫描发现的缓存和依赖位置 ') }}</h2>
     <div class="tools">
       <button
@@ -698,6 +720,13 @@ async function use(indices: number[], save: boolean) {
   margin: 12px 0;
 }
 .catalog-result { margin-block: 12px; }
+.categories summary {cursor:pointer; padding:6px 10px; color:var(--wu-accent)}
+.categories[open] {flex-basis:100%}
+.categories div,.category-warning {display:flex; align-items:center; flex-wrap:wrap; gap:4px}
+.category-warning {color:#744817; background:#fff7e9; padding:4px 8px; border-radius:8px; font-size:14px; overflow-wrap:anywhere}
+.category-warning button {color:var(--wu-accent); min-height:28px}
+.category-warning summary {cursor:pointer}
+.category-warning details[open] {flex-basis:100%}
 .catalog button {
   padding: 6px 9px;
 }
@@ -929,6 +958,11 @@ small,
     grid-column: 1/-1;
     justify-self: end;
   }
+}
+@media (max-height:680px), (max-width:900px) {
+  .catalog {margin:3px 0; gap:2px}
+  .catalog button,.categories summary {font-size:14px; padding:4px 6px; min-height:30px}
+  .picked.scan-warning:not([open]) {margin:2px 0; padding:4px 9px}
 }
 .picked.scan-warning{background:#fff7e9;color:#744817;margin:8px 0;padding:9px 14px;font-size:14px;border:1px solid #f1dfbf}
 </style>

@@ -158,7 +158,11 @@ fn both_transports_and_failures() -> Result<()> {
             let answer = ask(addr);
             peer.join().unwrap();
             assert_eq!(answer.is_ok(), status == 200 && !missing);
-            assert!(ask(addr).is_err());
+            if let Err(error) = answer {
+                assert_eq!(failure_code(error.as_ref()), if missing { "model" } else { "auth" });
+            }
+            let offline = ask(addr).err().ok_or("service still online")?;
+            assert_eq!(failure_code(offline.as_ref()), "port");
         }
         chosen.endpoint.port = 81;
         assert!(chosen.save(state.path()).is_err());

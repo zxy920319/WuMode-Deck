@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, inject, type Ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { stage } from "./development";
 
@@ -56,6 +56,7 @@ type Instance = {
 type Snapshot = { project: string; items: Instance[]; refreshed: boolean };
 const props = defineProps<{
   tools: Record<string, string>;
+  accountOnly?: boolean;
   finding?: { tool: string; status: string; version: string | null };
 }>();
 type AccountUsage = {
@@ -68,7 +69,10 @@ const reading = ref(false);
 const view = ref<Snapshot>();
 const message = ref("");
 const busy = ref(false);
-const filter = ref("");
+const filter = ref(props.accountOnly ? "agy" : "");
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
+const accountTime = ref<number>();
+watch(hubConfigured, clear);
 const project = ref("");
 const projects = computed(() => [
   ...new Set(view.value?.items.map((r) => r.project)),
@@ -87,6 +91,7 @@ function clear() {
   revision++;
   clearTimeout(expiry);
   usage.value = undefined;
+  accountTime.value = undefined;
   reading.value = false;
   busy.value = false;
   message.value = "";
@@ -102,7 +107,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", visibility);
 });
 async function load(refresh: boolean) {
-  if (busy.value) return;
+  if (busy.value || !hubConfigured.value || props.accountOnly) return;
   clear();
   const id = revision;
   busy.value = true;
@@ -136,10 +141,19 @@ async function readUsage() {
   try {
     const snapshot = await invoke<AccountUsage>("agy_usage");
     if (revision !== id || filter.value !== "agy") return;
+    if (!Array.isArray(snapshot.windows) || !snapshot.recordedAt) throw Error();
     usage.value = snapshot;
-    expiry = setTimeout(clear, 15000);
+    expiry = setTimeout(() => {
+      if (revision !== id) return;
+      clear();
+      accountTime.value = snapshot.recordedAt;
+      message.value = language() === "en-US" ? "Snapshot expired. Check the account again." : "额度快照已过期，请重新查询账号。";
+    }, 15000);
   } catch {
-    if (revision === id) message.value = "无法读取额度，请核对 AGY 版本、登录和网络。";
+    if (revision === id) {
+      accountTime.value = Date.now()/1000;
+      message.value = "无法读取额度，请核对 AGY 版本、登录和网络。";
+    }
   } finally {
     if (revision === id) busy.value = reading.value = false;
   }
@@ -182,10 +196,11 @@ function install(r: Instance) {
 }
 </script>
 <template>
-  <details
-    class="instances"
+  <component :is="accountOnly ? 'div' : 'details'" v-if="hubConfigured || accountOnly"
+    :class="{instances: !accountOnly}"
     @toggle="($event.target as HTMLDetailsElement).open || clear()"
   >
+    <template v-if="!accountOnly">
     <summary>{{ tr('受托工具实例、额度与接入诊断') }}</summary>
     <p>{{ tr(' 只读本机显示当前开发项目的委托。核对 Hub 后，还可查看同一配对下其他已授权项目中能确认归属的当前委托。不会查找其他聊天或调用模型。 ') }}</p>
     <div class="actions">
@@ -221,8 +236,9 @@ function install(r: Instance) {
       >{{ tr(' 核对 Hub ') }}</button>
     </div>
     <p>{{ tr(' 委托额度按实例单独显示。「只读本机」仅重读本机证据，不查询账号。核对 Hub 仅用于确认授权和委托活动。 ') }}</p>
+    </template>
     <section v-if="filter === 'agy'" :aria-label="tr('Antigravity 账号额度')">
-      <button type="button" class="outline" :disabled="busy" @click="readUsage">{{ tr(' 查询 AGY 账号额度 ') }}</button>
+      <button type="button" class="outline" :disabled="busy" :data-ux="accountOnly ? 'quota' : undefined" @click="readUsage">{{ tr(' 查询 AGY 账号额度 ') }}</button>
       <p>{{ tr('仅查询本机当前登录账号，不调用模型，不归入项目委托。结果显示 15 秒。') }}</p>
       <template v-if="usage">
         <p>{{ tr('来源 AGY {0} · 查询于 {1}', usage.version, displayMessage(when(usage.recordedAt))) }}</p>
@@ -233,6 +249,7 @@ function install(r: Instance) {
       </template>
     </section>
     <p role="status" v-if="busy || message">
+      <span v-if="accountTime">{{ when(accountTime) }} · </span>
       {{ reading ? tr('正在核对账号额度…') : busy ? tr('正在核对…') : displayMessage(message) }}
     </p>
     <template v-if="view">
@@ -323,7 +340,7 @@ function install(r: Instance) {
       </article>
       <p>{{ tr(' 核对 Hub 时，仅查询已授权的 Codex 会话。Hook 状态来自本次启动记录和本机活动队列，正常上报表示已有回执，不代表当前在线。 ') }}</p>
     </template>
-  </details>
+  </component>
 </template>
 <style scoped>
 .instances {

@@ -136,7 +136,7 @@ async function launch(turn: number, anchor: number[]) {
     </div>
     <template v-if="enabled">
       <div class="wu-row">
-        <label
+        <label class="preview-origin"
           >{{ tr("模拟来源") }}
           <select v-model="origin" :disabled="busy">
             <option value="hub">Hub</option>
@@ -191,6 +191,18 @@ async function launch(turn: number, anchor: number[]) {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.waza-settings .preview-origin {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.waza-settings .preview-origin select {
+  flex: none;
+  width: auto;
+  min-width: 12ch;
+  padding-inline-end: 2rem;
+  max-width: 100%;
 }
 .waza-settings .pack-name {
   flex: 1 1 110px;

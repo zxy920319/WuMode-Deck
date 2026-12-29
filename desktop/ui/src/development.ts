@@ -13,6 +13,9 @@ export type Run = {
   dispatchPhase?: string;
   turn: number;
   started?: number;
+  lastAnswer?: number;
+  sequence?: number;
+  receiptRecovered?: boolean;
   summary?: string;
   branch?: string;
   changes?: string;
@@ -74,7 +77,15 @@ function sameRun(a: Run, b: Run) {
 export const useDevelopment = defineStore("development", () => {
   const rows = shallowRef<Run[]>([]),
     error = ref(false),
-    busy = ref(false);
+    busy = ref(false),
+    checkedAt = ref(0);
+  let generation = 0;
+  function clear() {
+    generation++;
+    busy.value = error.value = false;
+    checkedAt.value = nextSync = 0;
+    rows.value = [];
+  }
   const active = computed(() => rows.value.filter(running));
   const pending = computed(() => rows.value.filter(attention));
   let nextSync = 0;
@@ -82,19 +93,22 @@ export const useDevelopment = defineStore("development", () => {
     if (busy.value || document.hidden) return;
     if (!localOnly && !sync && Date.now() >= nextSync && rows.value.some(r => ["failed","stopped","review","pending","retryable"].includes(r.phase))) sync = true;
     if (sync) nextSync = Date.now() + 60000;
+    const id = generation;
     busy.value = true;
     try {
       const result = await invoke<Run[]>("development_history", { sync });
+      if (id !== generation) return;
       if (!Array.isArray(result)) throw Error();
       const previous = rows.value;
       if (previous.length !== result.length || result.some((r, i) => !sameRun(r, previous[i])))
         rows.value = result;
-      if (sync) error.value = false;
+      if (sync || !checkedAt.value) error.value = false;
+      if (!error.value) checkedAt.value = Date.now();
     } catch {
-      error.value = true;
+      if (id === generation) error.value = true;
     } finally {
-      busy.value = false;
+      if (id === generation) busy.value = false;
     }
   }
-  return { rows, active, pending, refresh, error, busy };
+  return { rows, active, pending, refresh, error, busy, checkedAt, clear };
 });

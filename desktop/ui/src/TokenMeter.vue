@@ -6,7 +6,7 @@ import RunExpectations, { type BoundRun,type Rules } from "./RunExpectations.vue
 import RepeatReview, { type Repeats } from "./RepeatReview.vue";
 import TurnReview, { type Review } from "./TurnReview.vue";
 import CacheTrend from "./CacheTrend.vue";
-import { computed, ref, onBeforeUnmount, watch } from "vue";
+import { computed, nextTick, ref, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, FilePlus2, MonitorCog, ShieldCheck } from "@lucide/vue";
 type Metrics = Record<
@@ -74,7 +74,7 @@ type Item = {
   model: string;
   total: number | null;
 };
-const props = defineProps<{ session?: string; run?: BoundRun }>();
+const props = defineProps<{ session?: string; issueTurn?: number; run?: BoundRun; budgetRequest?: string }>();
 const rules=ref<Rules>();
 const emit = defineEmits<{ changed: [session: string] }>();
 const data = ref<Report | null>(null),
@@ -338,6 +338,18 @@ async function load(action: string, params: object = {}) {
       data.value = result;
       tracking.value = result.tracking;
       clear();
+      if (action === "read" && props.issueTurn && result.session === props.session) {
+        const match = [...result.rows].reverse().find(r =>
+          r.turn === props.issueTurn && r.issue?.trim() && r.issue !== "未归类");
+        if (match) {
+          turn.value = String(match.turn);
+          limit.value = Math.max(limit.value, visible.value.findIndex(r=>r.id===match.id) + 1);
+          select(match);
+          await nextTick();
+          if (disposed || generation !== seq) return;
+          detail.value?.closest(".token-meter")?.querySelector<HTMLElement>('.tm-toggle[aria-expanded="true"]')?.focus();
+        } else message.value = "原问题或轮次已变化，请核对最新记录。";
+      }
       if (action === "correct") message.value = "已保存修正。";
       if (action === "analyze")
         message.value = "已更新问题归类，保留所有人工修正。";
@@ -440,7 +452,7 @@ const analyze = () => {
         <p v-for="m in data.sourceInfo.models" :key="m.model">{{m.model}} · {{m.known}} / {{m.rows}} · {{fmt(m.total)}} Token</p>
       </template>
     </details>
-    <ExecutionBudget />
+    <ExecutionBudget :key="budgetRequest || run?.request" :request="budgetRequest || run?.request" :reveal="budgetRequest !== undefined" />
     <p v-if="error" class="tm-error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="tracking?.disconnected" class="tm-warning">{{ tr(' 跟踪已中断，仅显示上次保存的记录。请核对来源并重新选择文件。 ') }}</p>
     <div v-if="tracking?.active && !live" class="tm-line tm-warning">{{ tr(' 正在跟踪另一会话 · ') }}{{ tracking.session.slice(0, 8) }}

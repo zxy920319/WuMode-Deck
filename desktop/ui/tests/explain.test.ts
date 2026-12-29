@@ -47,6 +47,7 @@ it("lists local models only on demand and consumes the override on the first att
   await v.get("textarea").setValue("summary");
   call.mockResolvedValueOnce(null);
   await v.get("[data-ask]").trigger("click");
+  await v.get("[data-confirm-ask]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith("explain_local", {
     request: {
@@ -59,6 +60,7 @@ it("lists local models only on demand and consumes the override on the first att
   expect(v.get(".local-source select").element.value).toBe("");
   call.mockResolvedValueOnce(null);
   await v.get("[data-ask]").trigger("click");
+  await v.get("[data-confirm-ask]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith("explain_local", {
     request: { kind: "ask", generation: 5, question: "summary" },
@@ -124,6 +126,7 @@ it("never sends renderer facts and drops late answers after clearing", async () 
   await flushPromises();
   await v.get("textarea").setValue("解释统计");
   await v.get("[data-ask]").trigger("click");
+  await v.get("[data-confirm-ask]").trigger("click");
   expect(call).toHaveBeenLastCalledWith("explain_local", {
     request: { kind: "ask", question: "解释统计", generation: 5 },
   });
@@ -151,6 +154,7 @@ it("renders only the last three exchanges as text", async () => {
   for (let i = 1; i <= 4; i++) {
     await v.get("textarea").setValue("question" + i);
     await v.get("[data-ask]").trigger("click");
+  await v.get("[data-confirm-ask]").trigger("click");
     await flushPromises();
   }
   expect(v.findAll("article")).toHaveLength(3);
@@ -211,5 +215,42 @@ it("binds the review model menu and save to review only", async () => {
   ]);
   expect(v.text()).toContain("当前审核模型");
   expect(v.find("[data-select-facts]").exists()).toBe(false);
+  v.unmount();
+});
+
+it.each([
+  ["port", "核对端口"],["auth", "要求认证"],["model", "刷新模型列表"],
+])("shows actionable, sanitized %s diagnostics and does not resend after configuration", async (fault, hint) => {
+  call.mockResolvedValueOnce(config).mockResolvedValueOnce(sample).mockResolvedValueOnce({fault, raw:"secret"});
+  const v=await open();
+  await v.get("[data-select-facts]").trigger("click");
+  await flushPromises();
+  await v.get("textarea").setValue("summary");
+  await v.get("[data-ask]").trigger("click");
+  await v.get("[data-cancel-ask]").trigger("click");
+  expect(call).toHaveBeenCalledTimes(2);
+  await v.get("[data-ask]").trigger("click");
+  await v.get("[data-confirm-ask]").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain(hint);
+  expect(v.get("code").text()).toBe("http://127.0.0.1:11434 · ollama · " + fault);
+  expect(v.text()).not.toContain("secret");
+  await v.get("[data-fix-service]").trigger("click");
+  await v.findAll("button").find(b=>b.text()==="返回原扫描")!.trigger("click");
+  expect(call.mock.calls.filter(([,a]) => (a as any)?.request?.kind === "ask")).toHaveLength(1);
+  v.unmount();
+});
+
+it("invalidates unsent confirmation on scan change", async () => {
+  call.mockResolvedValueOnce(config).mockResolvedValueOnce(sample);
+  const v=await open();
+  await v.get("[data-select-facts]").trigger("click");
+  await flushPromises();
+  await v.get("textarea").setValue("summary");
+  await v.get("[data-ask]").trigger("click");
+  expect(v.text()).toContain("最近三轮");
+  await v.setProps({id:9});
+  expect(v.find("[data-confirm-ask]").exists()).toBe(false);
+  expect(call).toHaveBeenLastCalledWith("close_explanation");
   v.unmount();
 });

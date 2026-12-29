@@ -7,7 +7,7 @@ export type Handoff = {
   source: string;
   preview?: string;
   expiry: number;
-  targets: { id: string; request?: string; ticket?: string }[];
+  targets: { id: string; ref?: string; request?: string; ticket?: string }[];
 };
 const props = defineProps<{
   entry: Handoff;
@@ -22,8 +22,12 @@ const pending = ref(false),
   message = ref(""),
   hidden = ref(false);
 let mounted = true;
+function reread() {
+  if (mounted && !document.hidden) emit("refresh");
+}
 onBeforeUnmount(() => {
   mounted = false;
+  window.removeEventListener("focus",reread);
 });
 async function decide(mode: "expected" | "copy" | "board") {
   const e = props.entry;
@@ -64,6 +68,7 @@ async function decide(mode: "expected" | "copy" | "board") {
     if (mode === "board") {
       if (raw !== "board") throw Error();
       message.value = "已打开原票。仅在 Hub 确认后才会发出请求。";
+      window.addEventListener("focus",reread,{once:true});
       return;
     }
     const reply = JSON.parse(raw);

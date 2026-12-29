@@ -1,0 +1,16 @@
+import {it,expect} from "vitest";
+import {matches} from "../src/functionSearch";
+it.each([
+ ["查看余额","balance","quota"],["AGY 额度","AGY quota","quota"],
+ ["AI 花了多少钱","AI cost","usage"],["找模型","find models","library"],
+ ["GGUF","GGUF","library"],["显存不够","low VRAM","monitor"],
+ ["自动删除","auto delete","policies"],["恢复文件","restore files","restore"],
+ ["AI 一直重复","AI repeats","repeat"],["缺少模型","missing model","workflow"]
+])("finds %s without pairing",(zh,en,page)=>{
+ expect(matches(zh,false,false)[0]?.page).toBe(page);
+ expect(matches(en,true,false)[0]?.page).toBe(page);
+});
+it("does not offer Hub-only destinations while unpaired",()=>{
+ expect(matches("terminal",true,false)).toEqual([]);
+ expect(matches("terminal",true,true)[0].page).toBe("terminal");
+});
