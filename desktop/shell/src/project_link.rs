@@ -7,6 +7,31 @@ fn available(window: &tauri::WebviewWindow) -> bool {
     require_main(window).is_ok() && product_enabled()
 }
 
+// Read only the local Deck registration. A project count of zero can also
+// mean offline or no receiving grant. Never probe the network from the rail.
+#[tauri::command]
+pub async fn deck_pairing(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> Result<bool, ()> {
+    if !product_enabled() || !matches!(window.label(), "main" | "worktrees")
+        || !window.is_visible().unwrap_or(false)
+    {
+        return Err(());
+    }
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        match deck_hub(&dir).map_err(|_| ())? {
+            Some(origin) => Ok(!origin.is_empty()),
+            None => model_settings::assistant::settings(&dir, None, None)
+                .map(|s| !s.is_null())
+                .map_err(|_| ()),
+        }
+    })
+    .await
+    .map_err(|_| ())?
+}
+
 #[tauri::command]
 pub async fn workspace_access(
     state: State<'_, Arc<Desktop>>,

@@ -104,7 +104,7 @@ aside {
   background: url("./logo.svg") center / contain no-repeat;
 }
 aside p,
-small {
+aside small {
   color: #c3b9d7;
   padding: 0 14px;
   font-size: 13px;
@@ -116,7 +116,7 @@ aside button:hover,
 aside .selected {
   background: #453260;
 }
-small {
+aside small {
   margin-top: auto;
 }
 main {

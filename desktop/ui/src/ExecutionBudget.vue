@@ -1,4 +1,15 @@
+<script lang="ts">
+// Retain edits across tab unmounts only in this webview, keyed by the native
+// grant-bound budget scope. Neither draft nor selected scope goes to disk.
+type Draft = { version: number; tokens: string; amount: string; pause: boolean; model: string; rates: string[] };
+const drafts = new Map<string, Draft>();
+let lastEdited = "";
+</script>
 <script setup lang="ts">
+import { inject, type Ref, onMounted, nextTick, onBeforeUnmount } from "vue";
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
+const props = defineProps<{ request?: string; repository?: string; reveal?: boolean }>();
+const panel = ref<HTMLDetailsElement>();
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { language } from "./messages";
@@ -11,6 +22,7 @@ type Policy = {
   price: Price | null;
 };
 type Entry = {
+  request?: string;
   scope: string;
   level: "project" | "ticket" | "run";
   label: string;
@@ -65,6 +77,37 @@ const label = (item: Entry) =>
   })[item.level] +
   " · " +
   item.label.replace(/^https:\/\/github.com\//, "").replace(/\.git$/, "");
+function snapshot() {
+  return { tokens: tokens.value, amount: amount.value, pause: pause.value, model: model.value, rates: [...rates.value] };
+}
+const initial = ref("");
+const dirty = computed(() => !!selected.value && initial.value !== JSON.stringify(snapshot()));
+const outdated = ref(false);
+function remember() {
+  const entry = selected.value;
+  if (!entry || outdated.value) return;
+  if (dirty.value) {
+    drafts.set(entry.scope, { version: entry.version, ...snapshot() });
+    lastEdited = entry.scope;
+  } else if (drafts.get(entry.scope)?.version === entry.version) drafts.delete(entry.scope);
+}
+onBeforeUnmount(remember);
+onMounted(async () => {
+  if (!hubConfigured.value || !props.reveal || !panel.value) return;
+  panel.value.open = true;
+  await nextTick();
+  panel.value.querySelector("summary")?.focus();
+  panel.value.scrollIntoView?.({ block:"nearest" });
+  void load();
+});
+function switchScope(key: string) {
+  remember();
+  select(key);
+}
+function discardDraft() {
+  drafts.delete(scope.value);
+  select(scope.value);
+}
 function select(key: string) {
   scope.value = key;
   const p = selected.value?.policy;
@@ -76,10 +119,22 @@ function select(key: string) {
   rates.value = price
     ? [price.input, price.cached, price.output].map((n) => String(n / unit))
     : ["", "", ""];
+  initial.value = JSON.stringify(snapshot());
+  const draft = drafts.get(key);
+  outdated.value = !!draft && draft.version !== selected.value?.version;
+  if (draft) {
+    tokens.value = draft.tokens;
+    amount.value = draft.amount;
+    model.value = draft.model;
+    pause.value = draft.pause;
+    rates.value = [...draft.rates];
+  }
   message.value = "";
 }
+const repositoryKey = (name: string) => name.replace(/^https:\/\/github.com\//i, "").replace(/\.git$/i, "").toLowerCase();
 async function load(policy?: Policy) {
-  if (busy.value) return;
+  if (busy.value || !hubConfigured.value) return;
+  remember();
   const old = selected.value;
   busy.value = true;
   message.value = "";
@@ -94,13 +149,25 @@ async function load(policy?: Policy) {
           }
         : { action: "budgets" };
     const result = await invoke<{ items: Entry[] }>("token_meter", { request });
-    items.value = result.items;
+    // The native save result is a transactional re-read of all authorized policies.
+    if (policy && old) {
+      const row = result.items.find(item => item.scope === old.scope);
+      if (!row || row.version !== old.version + 1 || row.policy.tokens !== policy.tokens ||
+        row.policy.pause !== policy.pause || row.policy.cents !== policy.cents ||
+        (["model","input","cached","output"] as const).some(k => row.policy.price?.[k] !== policy.price?.[k])) throw new Error();
+      drafts.delete(old.scope);
+    }
+    const rows = result.items;
+    const project = rows.find(item => item.level === "project");
+    const wrongRepo = props.repository !== undefined &&
+      (!project || !props.repository || repositoryKey(project.label) !== repositoryKey(props.repository));
+    items.value = wrongRepo ? [] : props.request
+      ? rows.filter(item => item.level === "run" && item.request === props.request) : rows;
     loaded.value = true;
     select(
-      items.value.find((item) => item.scope === old?.scope)?.scope ??
-        items.value.find((item) => !!status(item))?.scope ??
-        items.value[0]?.scope ??
-        "",
+      items.value.find(item => item.scope === old?.scope)?.scope ??
+      (props.repository ? project?.scope : items.value.find(item => item.scope === lastEdited && drafts.has(lastEdited))?.scope) ??
+      items.value.find(item => !!status(item))?.scope ?? items.value[0]?.scope ?? "",
     );
     if (policy)
       message.value = t(
@@ -117,7 +184,7 @@ async function load(policy?: Policy) {
   }
 }
 function save() {
-  if (!selected.value) return;
+  if (!selected.value || outdated.value) return;
   const hasRate = !!model.value || rates.value.some(Boolean);
   const [input, cached, output] = rates.value.map((n) =>
     Math.round(Number(n) * unit),
@@ -150,6 +217,7 @@ function save() {
 </script>
 <template>
   <details
+    v-if="hubConfigured" ref="panel" data-ux="budget"
     class="execution-budget"
     @toggle="($event.target as HTMLDetailsElement).open && !loaded && load()"
   >
@@ -160,7 +228,7 @@ function save() {
         :aria-label="t('预算范围', 'Budget scope')"
         :disabled="busy"
         :value="scope"
-        @change="select(($event.target as HTMLSelectElement).value)"
+        @change="switchScope(($event.target as HTMLSelectElement).value)"
       >
         <option v-for="item in items" :key="item.scope" :value="item.scope">
           {{ label(item) }} {{ status(item) }}
@@ -175,8 +243,8 @@ function save() {
     <p v-if="loaded && !items.length">
       {{
         t(
-          "在此电脑绑定开发项目后设置预算。",
-          "Bind a development project on this computer to set a budget.",
+          "当前对象无适用的远程开发预算。请核对本机项目绑定和执行记录。",
+          "No applicable remote budget. Check the bound project and run.",
         )
       }}
     </p>
@@ -226,7 +294,17 @@ function save() {
           "Local Codex review and development only, including cached input. Missing calls are excluded. Check provider quotas separately in AI and models.",
         )
       }}</small>
+      <p class="effective">
+        {{ t("生效中的本机上限", "Active local limits") }} ·
+        {{ selected.policy.tokens ? fmt(selected.policy.tokens) + " Token" : t("Token 不限", "No token limit") }} ·
+        {{ selected.policy.cents ? "$" + selected.policy.cents / 100 : t("费用不限", "No cost limit") }} ·
+        {{ selected.policy.pause ? t("暂停下一轮", "Pause next turn") : t("只提醒", "Notify only") }}
+      </p>
       <form @submit.prevent="save">
+        <p v-if="dirty || outdated" role="status">
+          {{ outdated ? t("生效版本已变化，旧草稿不能直接保存。", "The policy changed. This old draft cannot be saved.") : t("草稿尚未生效", "Draft · not applied") }}
+          <button type="button" :disabled="busy" @click="discardDraft">{{ t("放弃草稿", "Discard draft") }}</button>
+        </p>
         <fieldset :disabled="busy">
           <label
             >{{ t("Token 上限", "Token limit") }}
@@ -289,7 +367,7 @@ function save() {
             "Cumulative on this device. Alerts start at 80%. Pause blocks the next call at the limit or if required data is missing. One call may exceed the cap. Clearing local limits preserves any Hub limit.",
           )
         }}</small>
-        <button type="submit" :disabled="busy">
+        <button type="submit" :disabled="busy || outdated">
           {{ t("保存预算", "Save budget") }}
         </button>
       </form>
@@ -306,6 +384,14 @@ function save() {
 .execution-budget summary {
   cursor: pointer;
   font-weight: 600;
+}
+.execution-budget small, .effective {
+  color: #514762;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .execution-budget small, .effective { color: CanvasText; }
 }
 .execution-budget small {
   display: block;

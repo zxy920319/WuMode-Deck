@@ -74,7 +74,7 @@ type Item = {
   model: string;
   total: number | null;
 };
-const props = defineProps<{ session?: string; issueTurn?: number; run?: BoundRun }>();
+const props = defineProps<{ session?: string; issueTurn?: number; run?: BoundRun; budgetRequest?: string }>();
 const rules=ref<Rules>();
 const emit = defineEmits<{ changed: [session: string] }>();
 const data = ref<Report | null>(null),
@@ -452,7 +452,7 @@ const analyze = () => {
         <p v-for="m in data.sourceInfo.models" :key="m.model">{{m.model}} · {{m.known}} / {{m.rows}} · {{fmt(m.total)}} Token</p>
       </template>
     </details>
-    <ExecutionBudget />
+    <ExecutionBudget :key="budgetRequest || run?.request" :request="budgetRequest || run?.request" :reveal="budgetRequest !== undefined" />
     <p v-if="error" class="tm-error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="tracking?.disconnected" class="tm-warning">{{ tr(' 跟踪已中断，仅显示上次保存的记录。请核对来源并重新选择文件。 ') }}</p>
     <div v-if="tracking?.active && !live" class="tm-line tm-warning">{{ tr(' 正在跟踪另一会话 · ') }}{{ tracking.session.slice(0, 8) }}
