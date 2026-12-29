@@ -1,10 +1,11 @@
 # Run from the repository root with PowerShell 7. Uses the official WiX 3.14.1 NuGet archive.
-param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$Thumbprint,[version]$Version='0.1.1',[switch]$Worktree042,[switch]$StageOnly)
+param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$Thumbprint,[version]$Version='0.1.1',[switch]$Worktree042,[switch]$StageOnly,
+      [Parameter(Mandatory)][string]$SignTool)
 $ErrorActionPreference='Stop'
 $env:DEEPSEEK_API_KEY=$null
 if($Thumbprint -notmatch '^[A-Fa-f0-9]{40}$'){throw 'Invalid signing pin'}
-$cert=Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint"
-if($cert.Subject -ne 'CN=Witchup'){throw 'Wrong identity'}
+. "$PSScriptRoot/../desktop/installer/publisher.ps1"
+Assert-WuModePublisher $Thumbprint
 $src=(Resolve-Path $Source).Path
 $out=Join-Path $src "Witchup-RC-$Version-x64.msi"
 if($Worktree042){
@@ -19,15 +20,13 @@ if(!(Test-Path $zip)){Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/
 $hash=[Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes((Resolve-Path $zip))))
 if($hash -cne 'UnChdB0hjeAgMK0v4C+QjEUhZB1OO1PLttenMhi4T3HV58TClIpk6s9nSMm2SLSqIsAaEmdBPD9APCBQ9nn70A=='){throw 'Unexpected WiX archive'}
 Expand-Archive -LiteralPath $zip -DestinationPath "$stage/wix"
-foreach($file in 'WuMode.exe','WuMode-File-Worker.exe'){
-    $sig=Get-AuthenticodeSignature "$src/$file"
-    if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $Thumbprint){throw 'Unexpected signer'}
+foreach($file in 'WuMode.exe','WuMode-File-Worker.exe','wumode-client.exe'){
+    Assert-WuModeFile "$src/$file"
 }
 $report=& "$src/WuMode.exe" doctor | Out-String
 if($LASTEXITCODE -ne 0 -or $report -notmatch 'WebView2=true Worker=true signedPolicy=true' -or
    (!($Worktree042 -and $StageOnly) -and $report -notmatch 'Client=true')){throw "Self check failed $report"}
 if($Worktree042){
-    . "$PSScriptRoot/../desktop/installer/receiver-gate.ps1"
     $cli=Join-Path $src 'wumode-client.exe'
     $signature=Get-AuthenticodeSignature -LiteralPath $cli
     if($signature.Status -ne 'Valid'){throw 'CLIENT_SIGNATURE_INVALID'}
@@ -62,6 +61,5 @@ if($Worktree042){
 if($LASTEXITCODE){throw 'Candle failed'}
 & "$stage/wix/tools/light.exe" -nologo -out $out "$stage/rc.wixobj"
 if($LASTEXITCODE){throw 'Light failed'}
-$sig=Set-AuthenticodeSignature -LiteralPath $out -Certificate $cert -HashAlgorithm SHA256
-if($sig.Status -ne 'Valid'){throw $sig.StatusMessage}
+Set-CandidateSignature $out $Thumbprint $SignTool
 Get-FileHash $out

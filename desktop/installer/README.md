@@ -1,5 +1,36 @@
 # Windows x64 installation rehearsal
 
+## WuMode signing transition
+
+New self-signed builds use the WuMode certificate `7659F19EFED17A64E7D5FF38842D7B8823412D34`.
+For the versioned per-user MSI, pass the absolute Microsoft SDK `-SignTool`
+path and this `-Thumbprint` to both `validation/local-rc.ps1` and
+`validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
+timestamps. Use the same reviewed signed Client file for the bundled and
+standalone copies. The Client from WuMode-Cli commit
+`837a4f3bb76e075412c5b67092161063bf3003b2` has the signed SHA-256
+`26dbbcac3a07179c50a4e6aca858e574de3b6527a76adcba179f852dad246602`.
+Re-signing changes its digest. Review and register the replacement before
+building. Historical entries in the receiver policy only verify past pairs.
+
+The shipped 0.1.68 installer uses a different upgrade family from the
+component updater. For that version, finish or recover any pending work
+with its original installer first. Keep the old MSI, configuration backup
+and standalone Client. Verify the newer per-user MSI against its independent
+SHA-256, Windows trust, timestamp and WuMode pin before running it with
+Deck closed. Never alter the old updater to accept a different publisher.
+Use Windows Installer rollback for a failed transaction. After success,
+check registration, all three signed images, startup settings and `doctor`.
+The versioned MSI materializes `cli/wumode.exe` from the exact same
+cabinet entry as `wumode-client.exe`. Check their digests match and
+`--local-client-info` reports ready. The independent CLI stays untouched.
+
+New internal component transactions reject the old signer. Recovery of a
+previously started LocalPreview transaction still checks its original
+signer, SHA-256 certificate pin and recorded intent. Self-signed builds
+remain in the test channel. Never install a certificate from the package
+automatically.
+
 Run PowerShell 7.2+ from a clean checkout with the Rust MSVC toolchain, Windows SDK, Node and the locked Cargo and npm dependencies cached. These are build prerequisites only. The first command downloads WiX 3.14.1 from its upstream release if absent. The SHA-256 pin matches the [Tauri MSI bundler](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/windows/msi/mod.rs). For offline use supply the same archive with `-WixArchive`.
 
 ```powershell

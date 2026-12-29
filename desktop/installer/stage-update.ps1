@@ -16,6 +16,8 @@ if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
     ([version]$Version).Build -gt 65535) { throw 'Invalid release version' }
 $name = "WuMode-$Version-x64.msi"
 if ($InternalSigned) {
+    . "$PSScriptRoot/receiver-gate.ps1"
+    Assert-WuModePublisher $SignerThumbprint
     if (!$OfflineMsi) { throw 'Internal packages must be supplied offline' }
     $name = "WuMode-$Version-x64-internal.msi"
 }

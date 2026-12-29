@@ -1,6 +1,21 @@
 #requires -Version 7.2
 # The signed MSI carries this policy in components.json. A loose file never
 # grants runtime trust. The executable pins the selected digest separately.
+function Assert-WuModePublisher([string]$Thumbprint) {
+    if ($Thumbprint -ne '7659F19EFED17A64E7D5FF38842D7B8823412D34') {
+        throw 'Expected the WuMode code signing certificate'
+    }
+}
+
+function Get-PreviewCertificateHash([string]$Thumbprint, [bool]$Recovery) {
+    # A pending transaction also has to match its on-disk intent and prior baseline.
+    if ($Recovery -and $Thumbprint -eq '75809A309210F8FA716BA6BA331E6A0A873075DD') {
+        return 'AD6595FD8B826D0EFD29A8ADA22C9AB141B9BB6AF24EDA9DC52BEE3FFBC1F903'
+    }
+    Assert-WuModePublisher $Thumbprint
+    return '60B07EA8756FDB0A7C787FB4E2C8FA73F84DC3DE06535C38238B31342C90C6B4'
+}
+
 function Assert-ClientPolicy($Policy, [string]$Digest, [string]$Publisher) {
     if ($Policy.schema -isnot [long] -or $Policy.schema -ne 1 -or
         $Policy.protocol -isnot [long] -or $Policy.protocol -ne 1 -or
@@ -30,6 +45,12 @@ function Assert-ReceiverReport([string]$Text, [int]$ExitCode) {
 
 function Assert-LocalReceiver([string]$Directory, [switch]$StageOnly) {
     $app=Join-Path $Directory 'WuMode.exe'
+    $bundled = Join-Path $Directory 'cli/wumode.exe'
+    $client = Join-Path $Directory 'wumode-client.exe'
+    if (!(Test-Path -LiteralPath $bundled -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $bundled).Hash -ne (Get-FileHash -LiteralPath $client).Hash) {
+        throw 'Bundled CLI missing or mismatched'
+    }
     $staged=& $app --verify-staged-rpc | Out-String
     if($LASTEXITCODE -ne 0 -or $staged.Trim() -cne 'staged_rpc_verified=true'){
         throw 'Staged RPC Client verification failed'

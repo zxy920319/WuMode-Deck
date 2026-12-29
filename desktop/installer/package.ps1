@@ -24,7 +24,7 @@ $previousClient = Get-CompatEnv 'WUMODE_CLIENT_SHA256' 'WITCHUP_CLIENT_SHA256'
 if (!$Rehearsal -and !$InternalVerifier -and ($ClientHash -notmatch '^[A-Fa-f0-9]{64}$' -or $ClientHash -match '^0+$')) {
     throw 'A production build requires the reviewed Client SHA-256 (-ClientHash).'
 }
-. "$PSScriptRoot/receiver-gate.ps1"
+. "$PSScriptRoot/publisher.ps1"
 $production = !$Rehearsal -and !$InternalVerifier
 if ($production) {
     # Discovery and RPC use the same installed image but separate approvals.
@@ -38,6 +38,7 @@ if ($production) {
     $bin = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.local\bin'
     $client = Join-Path $bin 'wumode.exe'
     if (!(Test-Path -LiteralPath $client -PathType Leaf)) { $client = Join-Path $bin 'witchup.exe' }
+    Assert-WuModeFile $client
     $publisher = (Get-AuthenticodeSignature -LiteralPath $client).SignerCertificate.Thumbprint
     Assert-ClientPolicy $policy $DesktopRpcHash $publisher
     if ((Get-FileHash -LiteralPath $client).Hash -ne $DesktopRpcHash) { throw 'CLIENT_HASH_MISMATCH' }
@@ -50,6 +51,8 @@ if ($Rehearsal) {
         !$SignTool -or ![IO.Path]::IsPathFullyQualified($SignTool)) {
         throw 'Release requires SignerThumbprint, TimestampServer and an absolute SDK SignTool path'
     }
+    $leaf = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SignerThumbprint"
+    if ($InternalVerifier -or $leaf.Subject -eq $leaf.Issuer) { Assert-WuModePublisher $SignerThumbprint }
     $sdk = Get-AuthenticodeSignature -LiteralPath $SignTool
     if ($sdk.Status -ne 'Valid' -or $sdk.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
         throw 'Expected Microsoft-signed SDK tool'
@@ -64,6 +67,9 @@ function Set-PackageSignature([string]$Path) {
         return
     }
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.SignerCertificate.Subject -eq $signature.SignerCertificate.Issuer) {
+        Assert-WuModePublisher $signature.SignerCertificate.Thumbprint
+    }
     if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
         $signature.SignerCertificate.Thumbprint -ne $SignerThumbprint) { throw 'Unexpected signer or timestamp' }
 }

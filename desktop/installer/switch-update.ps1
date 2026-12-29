@@ -33,9 +33,8 @@ if (!(Test-Path -LiteralPath $data -PathType Container) -and (Test-Path -Literal
 $marker=Join-Path $data 'update.pending'
 $manifest=Join-Path $root 'components.json'
 $exe=Join-Path $root 'WuMode.exe'
-# Explicit, local-only continuity for the existing Witchup developer installation.
-# Never infer a trusted pin from the supplied MSI or its release metadata.
-$previewPin='AD6595FD8B826D0EFD29A8ADA22C9AB141B9BB6AF24EDA9DC52BEE3FFBC1F903'
+. "$PSScriptRoot/receiver-gate.ps1"
+if ($InternalSigned -and !$Recover) { Assert-WuModePublisher $SignerThumbprint }
 function Assert-PreviewSigner($Signature) {
     if ($Signature.Status -ne 'Valid' -or !$Signature.TimeStamperCertificate -or
         $Signature.SignerCertificate.Thumbprint -ne $SignerThumbprint -or
@@ -44,6 +43,7 @@ function Assert-PreviewSigner($Signature) {
     }
 }
 if ($LocalPreview) {
+    $previewPin=Get-PreviewCertificateHash $SignerThumbprint ([bool]$Recover)
     if ($InternalSigned -or $root -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WuMode Preview')) {
         throw 'Expected existing local Preview installation'
     }
