@@ -10,7 +10,9 @@ const useChecks = windowSession(() => ({
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
-import { onMounted, computed, nextTick } from "vue";
+import DataDestinations from "./DataDestinations.vue";
+import ToolInstances from "./ToolInstances.vue";
+import { onMounted, computed, nextTick, inject, type Ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, Monitor, ListChecks, Layers, X } from "@lucide/vue";
 import { Bot } from "@lucide/vue";
@@ -18,6 +20,9 @@ import ModelChange from "./ModelChange.vue";
 const change = ref<InstanceType<typeof ModelChange>>();
 import ModelSettings from "./ModelSettings.vue";
 import InstallCheck from "./InstallCheck.vue";
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
+function openLibrary() { window.dispatchEvent(new CustomEvent("deck-go", {detail:"library"})); }
 const uses = ["default", "explain", "ticket_review"] as const;
 type Use = (typeof uses)[number];
 type Profile = {
@@ -241,6 +246,13 @@ function callHistory(p: Use) {
     call.model ?? tr('命令行默认模型（具体型号未上报）'),
   ].join(" · ");
 }
+const reviewRoute = computed(() => {
+  const profile = effective("ticket_review");
+  const model = profile?.preference;
+  if (!model || profile?.invalid || !supportsReview(model) || changes.value.ticket_review === "unknown" || changes.value.default === "unknown")
+    return displayMessage(purposeInfo("ticket_review"));
+  return model.model + " · " + describe(model);
+});
 function purposeInfo(p: Use) {
   const profile = effective(p);
   if (profile?.invalid) return "配置无效，请重新选择。";
@@ -475,6 +487,7 @@ async function choose(p: Use, source: string) {
       </p>
       <p v-if="saved.default?.preference && !saved.default.invalid && changes.default !== 'unknown'">{{ tr('已保存 · {0}', displayMessage(connection)) }}</p>
       <p>{{ tr('{0}。更改配置可能使未完成的结果失效。 ', displayMessage(followers)) }}</p>
+      <p>{{ t('功能单独指定的模型优先。整次盘点、粘贴审核和开发执行不跟随默认 AI。','Feature overrides take precedence. Whole scans, pasted reviews and development tasks keep separate settings.') }}</p>
     </div>
     <div class="default-controls">
       <select
@@ -510,13 +523,15 @@ async function choose(p: Use, source: string) {
   <Feedback v-if="message && !mode" class="use-feedback" tone="warning" :title="displayMessage(message)" reveal>
     <button :disabled="busy" @click="read()">{{ tr('重新读取') }}</button>
   </Feedback>
+  <DataDestinations :revision="JSON.stringify(uses.map(k => saved[k]?.revision))" :review="reviewRoute" :hub="hubConfigured" />
   <h2 class="wu-title">{{ tr('按用途选择') }}</h2>
   <div class="wu-panel">
     <div class="wu-row">
       <Terminal />
       <div class="wu-grow">
         <b>{{ tr('开发任务') }}</b>
-        <p>{{ tr(' 本机工作树任务可选择 Codex、DeepSeek Harness、Antigravity、Grok 或 CodeBuddy。Hub 受托任务沿用手机上选择的工具。 ') }}</p>
+        <p v-if="!hubConfigured">{{ t("本机工作树任务按次选择工具，登录和执行授权需单独核对。","Choose a CLI per local task. Verify login and execution permissions separately.") }}</p>
+        <p v-else>{{ tr(' 本机工作树任务可选择 Codex、DeepSeek Harness、Antigravity、Grok 或 CodeBuddy。Hub 受托任务沿用手机上选择的工具。 ') }}</p>
       </div>
       <button class="wu-link" @click="open('tool')">{{ tr('管理本机工具') }}</button>
     </div>
@@ -566,11 +581,14 @@ async function choose(p: Use, source: string) {
       "
     >{{ tr(' 重新检查 ') }}</button>
   </h2>
+  <h3>{{ t('命令行开发工具','Development CLIs') }}</h3>
+  <p>{{ t('沿用各工具的本机登录。安装、保存配置和连接测试均不会授予开发执行权限。','Uses each tool’s local login. Installation, saved preferences and connection tests do not grant permission to execute tasks.') }}</p>
   <div class="wu-panel">
     <div v-for="tool in tools" :key="tool.protocol" class="wu-row">
       <Terminal />
       <div class="wu-grow">
         <b>{{ tool.name }}</b>
+        <ToolInstances v-if="tool.protocol === 'agy'" account-only :tools="{agy:'AGY'}" />
         <p v-if="probeText(tool.model)" role="status" :class="result(tool.model)==='ok'?'wu-ok':'wu-muted'">{{ tr(probeText(tool.model)) }}</p>
         <p v-else>{{ displayMessage(describe(tool.model)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ purposeList(tool) }}</p>
       </div>
@@ -594,6 +612,10 @@ async function choose(p: Use, source: string) {
       <button class="wu-link" :aria-label="tr('测试连接')+' · '+tool.name" :disabled="busy || !!probing || tool.checking" @click="probe(tool.model)">{{result(tool.model) && result(tool.model)!=="ok" ? tr("重新测试") : tr("测试连接")}}</button>
       <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
     </div>
+  </div>
+  <h3>{{ t('分析服务','Analysis services') }}</h3>
+  <p>{{ t('本机或兼容接口可配置为分析默认。工单审核仅支持本机免密 HTTP 或受支持的命令行。','Set a local or compatible service for analysis. Ticket review requires local anonymous HTTP or a supported CLI.') }}</p>
+  <div class="wu-panel">
     <div
       class="wu-row"
       v-for="(m, i) in models.filter((x) => !native.has(x.protocol))"
@@ -604,7 +626,7 @@ async function choose(p: Use, source: string) {
         <b>{{ m.model }}</b>
         <p v-if="probeText(m)" role="status" :class="result(m)==='ok'?'wu-ok':'wu-muted'">{{tr(probeText(m))}}</p>
         <p>
-          {{ m.endpoint }} · {{ supportsReview(m) ? tr('分析与审核') : tr('仅分析') }}
+          {{ m.endpoint }} · {{ m.credential === 'anonymous' ? t('免密','Anonymous') : t('已配置凭据','Stored credential') }} · {{ supportsReview(m) ? tr('分析与审核') : tr('仅分析') }}
         </p>
       </div>
       <button class="wu-link" :aria-label="tr('测试连接')+' · '+m.model" :disabled="busy || !!probing || !!removing" @click="probe(m)">{{ result(m)&&result(m)!=='ok'?tr('重新连接'):tr('测试连接') }}</button>
@@ -631,6 +653,8 @@ async function choose(p: Use, source: string) {
       <button class="wu-link" @click="open('tool')">{{ tr('管理') }}</button>
     </div>
   </div>
+  <h3>{{ t('模型文件','Model files') }}</h3>
+  <button class="outline" @click="openLibrary">{{ t('打开本机模型库','Open local model library') }}</button>
   <dialog
     class="wu-dialog"
     :class="{ 'wu-dialog--model': mode === 'model' }"
@@ -657,13 +681,13 @@ async function choose(p: Use, source: string) {
     <template v-if="mode === 'add'">
       <div class="wu-row">
         <Terminal />
-        <div>{{ tr(' 命令行工具 ') }}<p>{{ tr('Codex、DSH、Antigravity、Grok、CodeBuddy 等开发工具') }}</p>
+        <div>{{ t('命令行开发工具 · 使用本机登录','Development CLIs · local login') }}<p>{{ tr('Codex、DSH、Antigravity、Grok、CodeBuddy 等开发工具') }}</p>
         </div>
         <button class="outline" @click="open('tool')">{{ tr('选择工具') }}</button>
       </div>
       <div class="wu-row">
         <Layers />
-        <div>{{ tr(' 本机模型或兼容服务 ') }}<p>{{ tr('Ollama、llama.cpp、OpenAI 兼容接口') }}</p>
+        <div>{{ t('分析服务 · 本机模型或兼容接口','Analysis services · local models or compatible endpoints') }}<p>{{ tr('Ollama、llama.cpp、OpenAI 兼容接口') }}</p>
         </div>
         <button class="primary" @click="open('model')">{{ tr('配置模型') }}</button>
       </div></template
