@@ -201,3 +201,23 @@ it("exposes offline starters and their restrictions without starting work", asyn
   expect(call.mock.calls.map(([op]) => op)).toEqual(["project_index"]);
   home.unmount();
 });
+
+it("uses the most recently updated branch even when the index is unordered", async () => {
+  const task = { repo: "D:/repo", phase: "pending", codex: false, result: "", path: "D:/copies" };
+  const tasks = [
+    { ...task, branch: "old", title: "Older task", updated: 100 },
+    { ...task, branch: "fresh", title: "Latest task", updated: 300 },
+    { ...task, branch: "middle", title: "Another task", updated: 200 },
+  ];
+  call.mockResolvedValueOnce({
+    items: [{ id: [4], root: [6], name: "Local", archived: false, location: task.repo }],
+    choices: [],
+    tasks,
+  });
+  const home = mount(DiscoveryHome, { props: { online: false } });
+  await flushPromises();
+  expect(home.get(".task-title h2").text()).toBe("Latest task");
+  expect(home.get("[data-project-id] .row-branch").text()).toBe("fresh");
+  expect(tasks.map(t => t.branch)).toEqual(["old", "fresh", "middle"]);
+  home.unmount();
+});

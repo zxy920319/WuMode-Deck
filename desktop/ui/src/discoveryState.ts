@@ -206,7 +206,7 @@ export const useDiscovery = windowSession(() => {
       if (id !== loadId) return;
       state.items = data.items;
       state.choices = data.choices;
-      state.tasks = data.tasks;
+      state.tasks = [...data.tasks].sort((a, b) => b.updated - a.updated);
       state.ready = true;
       state.readError = "";
     } catch {
