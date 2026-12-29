@@ -20,8 +20,12 @@ export interface DeletionReview {
   projects: GrantCheck[] | null;
   budgets: GrantCheck[] | null;
 }
+export const nonBlank = (value: unknown) =>
+  typeof value === "string" && value.trim().length > 0;
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 export function knownProject(v: GrantCheck, budget: boolean) {
-  if (!v || typeof v.repo !== "string" || !v.repo) return false;
+  if (!v || !nonBlank(v.repo)) return false;
   const g = v.grant;
   if (g === null) return !budget && v.status === "unapproved";
   if (!g || typeof g.automatic !== "boolean") return false;
@@ -38,13 +42,13 @@ export function knownProject(v: GrantCheck, budget: boolean) {
   )
     return false;
   return budget
-    ? Number.isFinite(g.cap) &&
-        Number.isFinite(g.reserve) &&
+    ? count(g.cap) &&
+        count(g.reserve) &&
         !!(g.cap || g.reserve)
     : Array.isArray(g.types) &&
         g.types.length > 0 &&
-        g.types.every((t) => typeof t === "string") &&
-        Number.isInteger(g.keep);
+        g.types.every(nonBlank) &&
+        count(g.keep);
 }
 export function reviewKnown(v: DeletionReview | undefined) {
   return (
@@ -58,7 +62,7 @@ export function reviewKnown(v: DeletionReview | undefined) {
     v.hour < 24 &&
     Array.isArray(v.roots) &&
     (!v.scheduled || v.roots.length > 0) &&
-    v.roots.every((p) => typeof p === "string" && p) &&
+    v.roots.every(nonBlank) &&
     Array.isArray(v.projects) &&
     v.projects.every((p) => knownProject(p, false)) &&
     Array.isArray(v.budgets) &&
