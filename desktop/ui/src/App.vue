@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import WorkspaceOverview from "./WorkspaceOverview.vue";
 import { initialPage } from "./startPage";
@@ -218,7 +219,8 @@ async function navigate(d:Destination) {
       case "files": section.value="files"; pane.value="disk"; break;
       case "library": case "workflow": section.value="library"; break;
       case "monitor": openMonitor(); break;
-      case "processes": case "resident": section.value="processes"; break;
+      case "resident": openMonitor(); break;
+      case "processes": section.value="processes"; break;
       case "report": case "policies": section.value="report"; break;
       case "restore":
         section.value="cleanup";
@@ -884,6 +886,7 @@ onUnmounted(() => {
     @click.capture="navigateRail"
   >
     <div class="brand"><span>WuMode <span>Deck</span></span></div>
+    <FunctionSearch active />
     <button data-home :aria-current="!settings && section === 'home' ? 'page' : undefined"
       :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
       <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
