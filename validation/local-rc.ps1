@@ -1,18 +1,17 @@
 # Run from the repository root with PowerShell 7 after building desktop/ui.
 param([Parameter(Mandatory)][string]$Thumbprint,[Parameter(Mandatory)][string]$Client,[Parameter(Mandatory)][string]$ClientHash,
-      [switch]$Worktree042,[string]$DesktopRpcHash,[string]$SkillHash,[switch]$StageOnly)
+      [switch]$Worktree042,[string]$DesktopRpcHash,[string]$SkillHash,[switch]$StageOnly,
+      [Parameter(Mandatory)][string]$SignTool)
 $ErrorActionPreference='Stop'
 $env:DEEPSEEK_API_KEY=$null
 if($Thumbprint -notmatch '^[A-Fa-f0-9]{40}$' -or $ClientHash -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Invalid pin'}
+. "$PSScriptRoot/../desktop/installer/publisher.ps1"
+Assert-WuModePublisher $Thumbprint
 $cert=Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint"
-if($cert.Subject -ne 'CN=Witchup' -or !$cert.HasPrivateKey){throw 'Missing signing identity'}
-function Set-CandidateSignature([string]$Path) {
-    $result=Set-AuthenticodeSignature -LiteralPath $Path -Certificate $cert -HashAlgorithm SHA256
-    if($result.Status -ne 'Valid'){throw $result.StatusMessage}
-}
+if(!$cert.HasPrivateKey -or !$cert.Verify()){throw 'Missing signing identity'}
 if((Get-FileHash -LiteralPath $Client).Hash -ne $ClientHash){throw 'Unexpected Client'}
+Assert-WuModeFile $Client
 if($Worktree042){
-    . "$PSScriptRoot/../desktop/installer/receiver-gate.ps1"
     if ($DesktopRpcHash -ne $ClientHash -or $SkillHash -notmatch '^[a-f0-9]{64}$' -or $SkillHash -match '^0+$') {
         throw 'Supply the reviewed RPC Client and embedded Skill hashes.'
     }
@@ -34,14 +33,18 @@ cargo build --locked --release -p wumode-file-worker
 if($LASTEXITCODE){throw 'Worker build failed'}
 $worker=Join-Path $dir 'WuMode-File-Worker.exe'
 Copy-Item target/release/WuMode-File-Worker.exe $worker
-Set-CandidateSignature $worker
+Set-CandidateSignature $worker $Thumbprint $SignTool
 $env:WUMODE_WORKER_IMAGE_SHA256=(Get-FileHash $worker).Hash
 Copy-Item -LiteralPath $Client -Destination "$dir/wumode-client.exe"
+if($Worktree042){
+    $null=New-Item -ItemType Directory -Path "$dir/cli"
+    Copy-Item -LiteralPath "$dir/wumode-client.exe" -Destination "$dir/cli/wumode.exe"
+}
 cargo build --locked --release -p wumode-desktop --features local-rc -j 6
 if($LASTEXITCODE){throw 'Desktop build failed'}
 $app=Join-Path $dir 'WuMode.exe'
 Copy-Item target/release/WuMode.exe $app
-Set-CandidateSignature $app
+Set-CandidateSignature $app $Thumbprint $SignTool
 if($Worktree042){
     Assert-LocalReceiver $dir -StageOnly:$StageOnly
 }

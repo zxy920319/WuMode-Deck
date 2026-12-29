@@ -34,6 +34,10 @@
     {
       "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD",
       "sha256": "6b2102d1837004bdcbaee966f7af0eb1d273e4dfde6df3c39d2bd35ad57259d2"
+    },
+    {
+      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
+      "sha256": "26dbbcac3a07179c50a4e6aca858e574de3b6527a76adcba179f852dad246602"
     }
   ],
   "revoked": []
