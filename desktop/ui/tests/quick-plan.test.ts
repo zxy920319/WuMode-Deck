@@ -414,7 +414,8 @@ it("keeps a failed preview beside the retry action without applying anything", a
   mock.mockRejectedValueOnce("读取失败");
   await v.get("[data-quick-preview]").trigger("click");
   await flushPromises();
-  expect(v.get(".actions [role=alert]").text()).toBeTruthy();
+  expect(v.get(".actions [role=alert]").text()).toContain("尚未清理文件");
+  expect(v.get(".actions [role=alert]").text()).toContain("临时文件与日志");
   expect(v.get("[data-quick-preview]").text()).toContain("重新预览");
   await v.get("[data-quick-preview]").trigger("click");
   await flushPromises();

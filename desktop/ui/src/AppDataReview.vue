@@ -145,15 +145,15 @@ async function run(clean: boolean) {
         <div class="top">
           <label><input type="checkbox" :checked="selected.length === rows.length"
             :indeterminate="selected.length > 0 && selected.length < rows.length"
-            @change="selected = ($event.target as HTMLInputElement).checked ? rows.map(r => r.token) : []" />{{ tr(' 全选 ') }}{{ rows.length }}{{ tr(' 项 · 预计 ') }}{{ displayMessage(format(total(rows))) }}</label>
-          <button type="button" class="primary" :disabled="!selected.length" @click="run(true)">{{ tr(' 核对所选 {0} 项 · {1}', selected.length, displayMessage(format(amount))) }}
+            @change="selected = ($event.target as HTMLInputElement).checked ? rows.map(r => r.token) : []" />{{ tr('全选 AppData {0} 项 · 预计 ', rows.length) }}{{ displayMessage(format(total(rows))) }}</label>
+          <button type="button" class="primary" :disabled="!selected.length" @click="run(true)">{{ tr(' 核对 AppData 所选 {0} 项 · {1}', selected.length, displayMessage(format(amount))) }}
           </button>
         </div>
         <div class="choices">
           <label v-for="r in rows" :key="r.token" class="choice">
             <input v-model="selected" type="checkbox" :value="r.token" :aria-label="r.path" />
             <span><b>{{ displayMessage(r.kind) }}</b> {{ r.compact ? tr('· 整理数据库') : tr('· {0} 个文件', r.files) }}
-              <small>{{ r.path }}</small><small>{{ displayMessage(r.detail) }}</small></span>
+              <small v-if="!r.compact">{{ tr('永久删除清单文件') }}</small><small>{{ r.path }}</small><small>{{ displayMessage(r.detail) }}</small></span>
             <b>{{ displayMessage(format(r.estimate)) }}</b>
           </label>
         </div>

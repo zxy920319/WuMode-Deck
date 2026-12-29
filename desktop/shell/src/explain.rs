@@ -87,6 +87,7 @@ pub enum Response {
     Models { generation: u64, names: Vec<String> },
     Selected { generation: u64, facts: Facts },
     Answer(Assessment),
+    Failure { fault: &'static str },
 }
 #[tauri::command]
 pub fn close_explanation(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow) {
@@ -131,7 +132,10 @@ fn handle(
                 .map(Choice::from),
         )),
         Request::Models { purpose, endpoint } => {
-            let list = endpoint.models().map_err(|_| ())?;
+            let list = match endpoint.models() {
+                Ok(list) => list,
+                Err(e) => return Ok(Response::Failure { fault: wumode_core::explanation::local::failure_code(e.as_ref()) }),
+            };
             let names = list.iter().map(|m| m.name.clone()).collect();
             if !valid() {
                 return Err(());
@@ -157,8 +161,10 @@ fn handle(
                 }
                 (*menu, models.get(index).ok_or(())?.clone())
             };
-            if !endpoint.models().map_err(|_| ())?.contains(&model) || !valid() {
-                return Err(());
+            match endpoint.models() {
+                Ok(list) if list.contains(&model) && valid() => {}
+                Ok(_) => return Ok(Response::Failure { fault: "model" }),
+                Err(e) => return Ok(Response::Failure { fault: wumode_core::explanation::local::failure_code(e.as_ref()) }),
             }
             let config = Settings {
                 endpoint,
@@ -205,7 +211,10 @@ fn handle(
                 Some(id) => Arc::new(ctx.once(&d.dir, &id).map_err(|_| ())?),
                 None => ctx,
             };
-            let result = ctx.ask(&d.dir, &question, valid).map_err(|_| ())?;
+            let result = match ctx.ask(&d.dir, &question, valid) {
+                Ok(answer) => answer,
+                Err(e) => return Ok(Response::Failure { fault: wumode_core::explanation::local::failure_code(e.as_ref()) }),
+            };
             if !valid() {
                 return Err(());
             }

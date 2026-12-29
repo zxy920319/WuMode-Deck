@@ -130,7 +130,9 @@ it("requests MFT only for one explicit scan on a capable drive", async () => {
   await v.get("[data-mft]").setValue(true);
   await v.get("[data-all]").trigger("click");
   expect(v.find("[data-mft]").exists()).toBe(false);
+  expect(v.get("[data-mft-reset]").text()).toContain("一个磁盘");
   await v.findAll("input")[1].setValue(false);
+  expect(v.get("[data-mft-reset]").text()).toContain("重新勾选");
   expect(v.get("[data-mft]").element).toHaveProperty("checked", false);
   await v.get("[data-mft]").setValue(true);
   call.mockResolvedValueOnce(false);
@@ -142,4 +144,22 @@ it("requests MFT only for one explicit scan on a capable drive", async () => {
   );
   expect(v.get("[data-mft]").element).toHaveProperty("checked", false);
   v.unmount();
+});
+
+it("lists only workflow directories without scanning and retains the draft across navigation", async () => {
+  const v = await open();
+  await v.get("[data-all]").trigger("click");
+  call.mockResolvedValueOnce([{ id: [7], label: "F:/Flows" }]);
+  await v.get("select").setValue("flows");
+  await flushPromises();
+  expect(v.text()).toContain("不读对话或密钥");
+  expect(v.text()).toContain("F:/Flows");
+  expect(v.find(".disk-grid").exists()).toBe(false);
+  await v.get("[data-start-disks]").trigger("click");
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["list_disks","scan_choices"]);
+  await v.get("select").setValue("files");
+  v.unmount();
+  const back = await open();
+  expect(back.findAll(".disk-grid input").filter(i => i.element.checked)).toHaveLength(2);
+  back.unmount();
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, onBeforeUnmount } from "vue";
+import { computed, nextTick, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import LocalSource from "./LocalSource.vue";
 const once = ref("");
@@ -9,6 +9,7 @@ const props = defineProps<{
   id?: number;
   started?: number;
   status?: string;
+  scope?: string;
   review?: boolean;
 }>();
 type Endpoint = { protocol: "ollama" | "compatible"; port: number };
@@ -51,11 +52,61 @@ const chosen = ref<Config | null>(null),
   menu = ref<Menu>(),
   sample = ref<Stats>(),
   turns = ref<{ question: string; answer: Reply; temporary: boolean }[]>([]);
+const confirmSend = ref(false);
+const editor = ref<HTMLTextAreaElement>();
+const configuring = ref(false);
+const diagnostic = ref("");
+const copyStatus = ref("");
+const target = computed(() => "http://127.0.0.1:" + endpoints[server.value].port);
+function describe(code: string) {
+  const hints: Record<string,string> = {
+    port: tr("无法连接本机端口。请启动服务并核对端口和协议。"),
+    auth: tr("服务要求认证。请选择允许匿名访问的本机服务，不会借用其他密钥。"),
+    model: tr("模型不可用。请刷新模型列表，选择已安装的模型并保存。"),
+    changed: tr("扫描或配置已变化，请重新核对统计。"),
+    service: tr("无法确认本机服务，请核对端口、模型及认证要求。"),
+  };
+  const safe = Object.hasOwn(hints, code) ? code : "service";
+  diagnostic.value = [target.value, endpoints[server.value].protocol, safe].join(" · ");
+  error.value = hints[safe];
+}
+async function copyDiagnostic() {
+  try {
+    await navigator.clipboard.writeText(diagnostic.value);
+    copyStatus.value = tr("已复制");
+  } catch { copyStatus.value = tr("请手动复制上面的诊断信息。"); }
+}
+async function configure() {
+  const draft = question.value;
+  clear();
+  question.value = draft;
+  configuring.value = true;
+  await nextTick();
+  serverSelect.value?.focus();
+}
+const serverSelect = ref<HTMLSelectElement>();
+const reviewButton = ref<HTMLButtonElement>();
+async function returnToScan() {
+  configuring.value = false;
+  menu.value = undefined;
+  index.value = -1;
+  set(chosen.value);
+  await nextTick();
+  reviewButton.value?.focus();
+}
+watch(() => [props.id, props.started, props.status], () => {
+  clear();
+  if (opened) describe("changed");
+});
+watch([question, once], () => { confirmSend.value = false; });
 let turn = 0,
   timer = 0,
   opened = false;
 function clear() {
   once.value = "";
+  confirmSend.value = false;
+  diagnostic.value = copyStatus.value = "";
+  configuring.value = false;
   ++turn;
   clearTimeout(timer);
   busy.value = false;
@@ -84,6 +135,8 @@ function set(config: Config | null) {
 async function load(kind: string, id?: number, started?: number) {
   if (busy.value) return;
   const token = ++turn;
+  confirmSend.value = false;
+  diagnostic.value = copyStatus.value = "";
   if (kind === "models") {
     menu.value = undefined;
     index.value = -1;
@@ -118,6 +171,11 @@ async function load(kind: string, id?: number, started?: number) {
       { request: props.review ? { ...request, purpose: "review" } : request },
     );
     if (turn !== token) return;
+    if (result && "fault" in result) {
+      describe(String(result.fault));
+      if (kind === "save") { menu.value = undefined; index.value = -1; }
+      return;
+    }
     if (result === null && kind !== "config") {
       error.value = "已取消。";
       return;
@@ -129,8 +187,10 @@ async function load(kind: string, id?: number, started?: number) {
     } else if (kind === "models") {
       menu.value = result as Menu;
       index.value = -1;
-      if (!menu.value.names.length)
+      if (!menu.value.names.length) {
+        describe("model");
         error.value = "没有可用本地模型。不会下载模型或转到云端。";
+      }
     } else if (kind === "select") {
       sample.value = result as Stats;
       timer = window.setTimeout(
@@ -147,18 +207,15 @@ async function load(kind: string, id?: number, started?: number) {
       ].slice(-3);
       question.value = "";
     }
-  } catch {
+  } catch (reason) {
     if (token === turn && kind === "save") {
       menu.value = undefined;
       index.value = -1;
     }
-    if (token === turn)
-      error.value =
-        kind === "select"
-          ? "需要十分钟内的最新完整扫描和已保存的模型。"
-          : kind === "ask"
-            ? "未取得有效回答。请核对快照、模型和服务后重试，或清空后重新选择。"
-            : "无法确认设置或读取本机服务。请检查端口、模型及是否要求认证。不会借用其他工具的密钥。";
+    if (token === turn) {
+      describe(typeof reason === "string" ? reason : "service");
+      if (kind === "select") error.value = "需要十分钟内的最新完整扫描和已保存的模型。";
+    }
   } finally {
     if (token === turn) {
       busy.value = false;
@@ -187,16 +244,19 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <details data-explain @toggle="toggle">
-    <summary>{{ review ? tr('本机审核模型设置') : tr('解释这次盘点') }}</summary>
+    <summary>{{ review ? tr('本机审核模型设置') : tr('让本机 AI 解释本次扫描') }}</summary>
+    <p v-if="!review && scope">{{ tr('仅针对最近一次扫描 · {0}，不受目录筛选影响。', scope) }}</p>
+    <p v-if="!review && status !== 'complete'">{{ tr('仅完整扫描可用于本机解释。') }}</p>
     <p v-if="review">{{ tr(' 选择工单审核用的本机模型。刷新列表不会发送工单。 ') }}</p>
     <p v-else>{{ tr(' 仅连接本机回环服务，不借用登录凭据。只发送汇总数字、问题和最近三轮问答。不会发送文件名或文件原文。GPU 状态未知，不据此判断能否推理。 ') }}</p>
     <p v-if="chosen">{{ tr(' 当前{0}模型 · {1} · 127.0.0.1 端口 {2} · {3} 秒 ', review ? tr('审核') : tr('解释'), chosen.name, chosen.endpoint.port, chosen.timeout) }}</p>
     <template v-if="!sample">
       <div class="fields">
         <select
+          ref="serverSelect"
           v-model="server"
           :aria-label="review ? tr('本机审核服务') : tr('本机解释服务')"
-          @change="clear"
+          @change="menu = undefined; index = -1; error = diagnostic = ''"
           :disabled="busy"
         >
           <option v-for="(e, i) in endpoints" :key="i" :value="i">
@@ -251,8 +311,11 @@ onBeforeUnmount(() => {
           "
         >{{ tr(' 取消 ') }}</button>
       </div>
+      <button v-if="configuring" class="outline" :disabled="busy" @click="returnToScan">{{ tr('返回原扫描') }}</button>
       <button
+        ref="reviewButton"
         v-if="
+          !configuring &&
           !review &&
           chosen &&
           !menu &&
@@ -277,6 +340,7 @@ onBeforeUnmount(() => {
       </article>
       <LocalSource purpose="inventory" v-model="once" :current="chosen ?? undefined" :busy="busy" @ready="sourceReady = $event" />
       <textarea
+        ref="editor"
         v-model="question"
         maxlength="600"
         :disabled="busy"
@@ -284,14 +348,28 @@ onBeforeUnmount(() => {
         :placeholder="tr('例如，哪些统计会影响结果的完整性？请勿填写密钥或私人内容。')"
       />
       <button
+        v-if="!confirmSend"
         data-ask
         :disabled="busy || !sourceReady || !question.trim() || question.length > 600"
-        @click="load('ask')"
+        @click="confirmSend = true"
       >
         {{ turns.length ? tr('追问') : tr('请求解释') }}
       </button>
+      <div v-if="confirmSend" class="confirm-send">
+        <p>{{ tr('将发送上方汇总数字和问题「{0}」。', question.trim()) }}
+          {{ once ? tr('本次不带入或保存历史问答。') : tr('附带同一扫描最近三轮问答，不附加文件名、正文或凭据。') }}
+        </p>
+        <button data-confirm-ask :disabled="busy || !sourceReady" @click="load('ask')">{{ tr('确认发送') }}</button>
+        <button data-cancel-ask @click="confirmSend = false; editor?.focus()">{{ tr('取消') }}</button>
+      </div>
       <button class="outline" data-clear-answer @click="clear">{{ tr(' 清空并结束 ') }}</button>
     </template>
+    <div v-if="diagnostic">
+      <code>{{ diagnostic }}</code>
+      <button @click="copyDiagnostic">{{ tr('复制脱敏诊断') }}</button>
+      <button v-if="sample" data-fix-service @click="configure">{{ tr('配置本机服务') }}</button>
+      <span role="status">{{ copyStatus }}</span>
+    </div>
     <p v-if="busy || error" role="status">
       {{ busy ? tr('等待本机服务响应…') : displayMessage(error) }}
     </p>
@@ -305,6 +383,8 @@ details {
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
+details:not([open]) {padding: 4px 8px; margin: 3px 0; background: none; color: var(--wu-accent); font-size: 14px}
+.confirm-send {padding:8px; border-inline-start:2px solid var(--wu-accent)}
 summary {
   font-weight: 600;
   cursor: pointer;
