@@ -10,6 +10,7 @@ import ProjectStar from "./ProjectStar.vue";
 import { receptionReady } from "./receiver";
 import AskIcon from "./AskIcon.vue";
 import ScanHistory from "./ScanHistory.vue";
+import ServiceStatus from "./ServiceStatus.vue";
 import ScanChanges from "./ScanChanges.vue";
 import PatrolGrowth from "./PatrolGrowth.vue";
 import FolderButton from "./FolderButton.vue";
@@ -618,6 +619,12 @@ async function connectionChanged(event?: Event) {
 }
 const excludePrivate = ref(false);
 const historyView = computed(() => section.value === "history");
+async function showInspectionHistory() {
+  settings.value = false;
+  section.value = "history";
+  await nextTick();
+  document.querySelector<HTMLElement>(".inspection-history [data-health]")?.focus();
+}
 const hash = false,
   reconcile = false;
 const panel = ref<InstanceType<typeof DeskPanel>>();
@@ -1029,6 +1036,7 @@ onUnmounted(() => {
     v-if="settings"
     :offline="offline"
     :binding-floor="bindingFloor"
+    @history="showInspectionHistory"
     @retry="connectionChanged()"
     :paused="store.state.paused"
     @tasks="
@@ -1311,6 +1319,9 @@ onUnmounted(() => {
     </p>
     <p role="status" v-if="store.history[0]?.status === 'offline'">{{ tr(' 卷离线，本次未更新盘点。恢复后请重新选择目录。 ') }}</p>
     <template v-if="historyView">
+      <section class="inspection-history" :aria-label="tr('本次扫描与上次完整盘点')">
+        <ServiceStatus />
+      </section>
       <ScanHistory
         v-if="store.history.length"
         :rows="store.history"
@@ -1321,7 +1332,7 @@ onUnmounted(() => {
         :scope="rangeSummary"
         @open="openResult"
       />
-      <section v-else class="empty page-empty">
+      <section v-else-if="!blockingText && !store.stale && store.state.sequence >= 0" class="empty page-empty">
         <Clock3 aria-hidden="true" />
         <h2>{{ tr('暂无扫描记录') }}</h2>
         <span>{{ tr('完成或取消一次扫描后，记录会显示在这里。') }}</span>
@@ -1628,6 +1639,15 @@ main.inventory-view .inv-tabs{margin-bottom:14px}
 .drive-history i{width:7px;height:7px;background:#f39227;border-radius:50%}
 .changes-summary,.result-more,.scan-extra{font-size:14px;color:#574b72}
 .changes-summary{margin:8px 0 12px}
+.inspection-history{margin-block:10px;padding:8px 14px}
+@media (max-height:680px), (max-width:900px) {
+  .inventory-view:has(.result-summary) {padding: 10px 14px;}
+  .inventory-view .result-summary {gap:4px 8px}
+  .inventory-view .changes-summary {margin:3px 0}
+  .inventory-view .inventory-results {padding:6px 8px}
+  .inventory-view .inventory-results .result-toolbar {gap:3px}
+  .inventory-view .result-controls {gap:4px}
+}
 .scan-extra{margin:14px 0}
 .result-summary summary,.changes-summary summary,.scan-extra summary{cursor:pointer}
 .result-summary .inv-link {padding:5px}
