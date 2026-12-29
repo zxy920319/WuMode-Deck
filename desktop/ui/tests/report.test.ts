@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import PatrolGrowth from "../src/PatrolGrowth.vue";
 import Worktrees from "../src/Worktrees.vue";
 import Report from "../src/Report.vue";
+import { setLanguage } from "../src/i18n";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 it("never arms on viewing or changing period, binds the export to the displayed scan", async () => {
   const call = vi.mocked(invoke),
@@ -50,6 +51,29 @@ it("never arms on viewing or changing period, binds the export to the displayed 
   ]);
 });
 const empty = { rows: [], choices: [], plan: { alerts: false, roots: [] } };
+it("translates patrol summaries, scheduled hours and action results in place", async () => {
+  vi.mocked(invoke).mockReset().mockImplementation(async op =>
+    op === "patrol" ? { ...empty, result: "已开启自动巡检" } : { pending: 0 });
+  const message = "已恢复持续授权，等待空闲。 · 目录已到期，等待空闲";
+  const view = mount(Report, { props: { size: String, message } });
+  try {
+    await flushPromises();
+    expect(view.text()).toContain(message);
+    setLanguage("en-US");
+    await flushPromises();
+    expect(view.text()).toContain("Recurring scan permission restored");
+    expect(view.text()).toContain(" · Scan due");
+    expect(view.text()).toContain("Automatic inspection is on");
+    await view.setProps({ message: "已完成目录检查，结果见扫描历史。 · 下次目录检查约在 3 小时后" });
+    expect(view.text()).toContain("Directory check complete. See scan history for results. · Next directory check in about 3 hours");
+    setLanguage("zh-CN");
+    await flushPromises();
+    expect(view.text()).toContain("已开启自动巡检");
+  } finally {
+    view.unmount();
+    setLanguage("zh-CN");
+  }
+});
 const saved = { ...empty, choices: [{ label: "D:/Work" }] };
 it.each([{ choices: [] }, { choices: [{ label: null }] }])(
   "disables the visible patrol switch without usable folders %j",
