@@ -724,6 +724,7 @@ async function use(indices: number[], save: boolean) {
 .categories[open] {flex-basis:100%}
 .categories div,.category-warning {display:flex; align-items:center; flex-wrap:wrap; gap:4px}
 .category-warning {color:#744817; background:#fff7e9; padding:4px 8px; border-radius:8px; font-size:14px; overflow-wrap:anywhere}
+.category-warning strong {font-size:14px; line-height:1.3; font-weight:600}
 .category-warning button {color:var(--wu-accent); min-height:28px}
 .category-warning summary {cursor:pointer}
 .category-warning details[open] {flex-basis:100%}

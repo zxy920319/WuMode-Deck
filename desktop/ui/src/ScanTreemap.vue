@@ -320,27 +320,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
     <Feedback v-else-if="error" tone="error" urgent :title="tr('空间地图暂不可用，索引可能已失效。')">
       <button data-retry-map @click="retry++">{{ tr('重新读取') }}</button>
     </Feedback>
-    <template v-else-if="data.length">
-      <section class="measures">
-        <div>
-          <small
-            ><HardDrive />{{ filtered ? tr('匹配逻辑大小') : tr('本层逻辑大小') }}</small
-          ><b>{{ size(total) }}</b>
-        </div>
-        <div>
-          <small><Folder />{{ tr('本层项目') }}</small
-          ><b>{{ data[0].items ?? data.length }}</b>
-        </div>
-        <div>
-          <small><Layers />{{ tr('最大项目') }}</small
-          ><b :title="data[0].name">{{ display(data[0].name) }}</b>
-        </div>
-        <div>
-          <small><ScanLine />{{ tr('占本层') }}</small><b>{{ percent(data[0]) }}</b>
-        </div>
-      </section>
-    </template>
-    <p v-else role="status">
+    <p v-else-if="!data.length" role="status">
       {{ filtered ? tr('当前目录没有匹配文件。') : tr('本层没有已索引文件。') }}
     </p>
     <section class="chart" v-if="data.length">
@@ -354,7 +334,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
           <button
             class="tile-open"
             :disabled="loading"
-            :aria-label="r.name + ' ' + size(r.bytes)"
+            :aria-label="r.name + ' ' + size(r.bytes) + ' · ' + percent(r)"
             :title="r.name + ' · ' + size(r.bytes)"
             @focus="hovered = r"
             @mouseenter="hovered = r"
@@ -393,6 +373,26 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
         "
       />
     </section>
+    <template v-if="!loading && !error && data.length">
+      <section class="measures">
+        <div>
+          <small
+            ><HardDrive />{{ filtered ? tr('匹配逻辑大小') : tr('本层逻辑大小') }}</small
+          ><b>{{ size(total) }}</b>
+        </div>
+        <div>
+          <small><Folder />{{ tr('本层项目') }}</small
+          ><b>{{ data[0].items ?? data.length }}</b>
+        </div>
+        <div>
+          <small><Layers />{{ tr('最大项目') }}</small
+          ><b :title="data[0].name">{{ display(data[0].name) }}</b>
+        </div>
+        <div>
+          <small><ScanLine />{{ tr('占本层') }}</small><b>{{ percent(data[0]) }}</b>
+        </div>
+      </section>
+    </template>
     <nav class="result-tabs" :aria-label="tr('盘点视图')">
       <button :aria-pressed="!ranking" @click="ranking = false">{{ tr(' 全部文件 ') }}</button>
       <button data-folders :aria-pressed="ranking" @click="ranking = true">{{ tr(' 本层排名 ') }}</button>
@@ -457,7 +457,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
 }
 .canvas {
   position: relative;
-  height: clamp(245px, 27vw, 350px);
+  height: clamp(185px, 38vh, 300px);
   margin: 4px 0;
 }
 .tile {
