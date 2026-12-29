@@ -279,6 +279,11 @@ pub async fn cleanup_pick(
             ticket.confirmed(&image()?,||check(&window,&d)).map_err(|_|"not confirmed")?;
             return Ok(Some(List{free_delta:space.and_then(Space::delta),number:s.number,rows:vec![]}))
         }
+        let rule = if matches!(action.as_str(), "allow" | "protect" | "exclude") {
+            Some(api::preview_rule(&d.dir, &path, &action).map_err(|_| "invalid rule")?)
+        } else {
+            None
+        };
         let prompt = match action.as_str() {
             "remove" => format!(
                 "移除该规则或文件偏好？\n{}",
@@ -294,7 +299,10 @@ pub async fn cleanup_pick(
                 path.display(),
                 review.as_ref().ok_or("missing")?.relative
             ),
-            _ => format!("{}，将更新该目录原有规则。\n{}", title, path.display()),
+            _ => {
+                let change = rule.as_ref().ok_or("invalid rule")?;
+                format!("{}\n{}\n{}\n命中路径\n{}", title, path.display(), change.effect, change.source)
+            },
         };
         let approved = if review.is_some() {
             confirm_action(&window, &prompt, "核对本机文件操作")
@@ -308,9 +316,9 @@ pub async fn cleanup_pick(
         let result = match action.as_str() {
             "remove" => api::remove(&d.dir, id),
             "restore" => review.ok_or("missing")?.confirmed(&d.dir, &path, &image()?),
-            _ => api::add(&d.dir, &path, &action),
+            _ => api::save_rule(&d.dir, &path, &action, rule.as_ref()),
         };
-        result.map_err(|_| "rejected")?;
+        result.map_err(|e| if rule.is_some() && e.to_string() == "changed" { "rule changed" } else { "rejected" })?;
         Ok(Some(List { free_delta: None,
             number: s.number,
             rows: vec![],

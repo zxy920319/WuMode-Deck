@@ -512,4 +512,11 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
     gap: 16px;
   }
 }
+@media (max-height:680px), (max-width:900px) {
+  .chart {padding:4px; margin-bottom:8px}
+  .measures {margin:2px 0; padding:4px; grid-template-columns:repeat(4, minmax(0,1fr))}
+  .measures div {padding:0 6px}
+  .measures small {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .measures b {font-size:15px; margin-top:1px}
+}
 </style>

@@ -133,6 +133,7 @@ export const useInventory = defineStore("inventory", () => {
   const quickProject=ref<{id:number,index:number,path:string}>();
   const cleanDraft=ref({wanted:["files"],choices:{} as Record<string,boolean>,tickets:{} as Record<string,string>, expanded:{} as Record<string,boolean>});
   const cleanRecent=ref(false),cleanDays=ref(30);
+  const draftDrives = ref<string[]>();
   const withDocker=ref(false),dockerPending=ref(false);
   const knownGroups=ref<Record<string,string>>({});
   const choicesInitialized=ref(false);
@@ -365,7 +366,7 @@ export const useInventory = defineStore("inventory", () => {
     filter,
     modelsOnly,
     showModels,
-    draftChoices,choicesInitialized,quickProject,pickedRecommendations,mapDirs,cleanDraft,cleanRecent,cleanDays,withDocker,dockerPending,knownGroups,
+    draftDrives,draftChoices,choicesInitialized,quickProject,pickedRecommendations,mapDirs,cleanDraft,cleanRecent,cleanDays,withDocker,dockerPending,knownGroups,
     busy,
     pending,
     load,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, shallowRef, computed, onMounted, watch } from "vue";
+import { ref, shallowRef, computed, nextTick, onMounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -10,7 +10,8 @@ import CheckoutRemoval from "./CheckoutRemoval.vue";
 import ExecutionContext from "./ExecutionContext.vue";
 import DelegationReview from "./DelegationReview.vue";
 import type { Review } from "./delegationReview";
-import { taskSnapshot, useTaskClock } from "./taskSnapshot";
+import { needs, useTaskCounts } from "./taskCounts";
+import { useTaskClock } from "./taskSnapshot";
 import { restoreFocus } from "./focus";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -98,7 +99,7 @@ const tasks = shallowRef<Task[]>([]),
   page = ref(0);
 const loading = ref(false),
   failed = ref(false);
-const mobile = computed(() => (view.value === 0 ? dev.pending : dev.active));
+const mobile = computed(() => !hubConfigured.value ? [] : view.value === 0 ? dev.pending : dev.active);
 const historySearch = ref<HTMLInputElement>();
 const previous = ref<HTMLButtonElement>();
 const next = ref<HTMLButtonElement>();
@@ -110,6 +111,13 @@ const developmentError = computed(() => dev.rows.length
   ? tr('开发任务暂时无法核对，显示上次记录。请检查设备连接后刷新。')
   : tr('无法读取开发任务。请检查设备连接后刷新。'),
 );
+const historyPanel = ref<HTMLElement>();
+const exactRequest = ref("");
+const focusedRequest = ref("");
+function showSessions() {
+  window.dispatchEvent(new CustomEvent("deck-go",{detail:"sessions"}));
+}
+watch(query, value=>{ if (value!==exactRequest.value) exactRequest.value=""; });
 const searchTerm = computed(() => query.value.trim().toLowerCase());
 const hasFilters = computed(() => !!(searchTerm.value || tool.value || filter.value));
 const includesTerm = (s?: string) => s?.toLowerCase().includes(searchTerm.value);
@@ -118,8 +126,9 @@ function resetHistory() {
   historySearch.value?.focus();
 }
 const matches = computed(() =>
-  dev.rows.filter(
+  (hubConfigured.value ? dev.rows : []).filter(
     (r) =>
+      (!exactRequest.value || r.request===exactRequest.value) &&
       (!tool.value || tool.value === runTool(r)) &&
       (!filter.value ||
         (filter.value === "changes" && !!r.changes) ||
@@ -140,6 +149,7 @@ const matches = computed(() =>
 const filtered = computed(() =>
   tasks.value.filter(
     (t) =>
+      (!exactRequest.value || t.request===exactRequest.value) &&
       (!tool.value || tool.value === t.tool.toLowerCase()) &&
       (!filter.value ||
         (filter.value === "changes"
@@ -180,7 +190,7 @@ watch(
   () => void refresh(),
 );
 onMounted(refresh);
-onMounted(() => void dev.refresh());
+onMounted(() => { if (hubConfigured.value) void dev.refresh(); });
 const view = ref(0);
 const historyHidden = () => view.value !== 2;
 watch(view, (next) => {
@@ -189,15 +199,20 @@ watch(view, (next) => {
 function refreshPage() {
   if (view.value !== 3) {
     inventory.refresh(true);
-    dev.refresh(true);
+    if (hubConfigured.value) dev.refresh(true);
   }
   void refresh();
 }
+const localTask = ref<InstanceType<typeof LocalTask>>();
 defineExpose({
+  newTask(projectRoot?:number[]) { localTask.value?.start(projectRoot); },
+  showView(index: 0 | 1) { view.value = index; },
   locate(request: string) {
     view.value = 2;
     tool.value = filter.value = "";
-    query.value = request;
+    page.value = 0;
+    focusedRequest.value="";
+    exactRequest.value = query.value = request;
   },
 });
 watch(
@@ -215,21 +230,26 @@ watch(
 );
 let ticks = 0;
 const clock = useTaskClock(1000, undefined, () => {
-  if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
+  if (hubConfigured.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
-const current = computed(() => {
-  const cards = taskSnapshot(inventory, Math.max(Date.now(), clock.value));
-  if (!cards) return null;
-  return [...cards].filter(
-    ([, p]) =>
-      !["declined", "withdrawn", "stopped", "proposed", "applied"].includes(p),
-  );
+const { hubConfigured, current, localRows, label: sourceLabel, last, known } = useTaskCounts(clock);
+const visible = computed(() => localRows(view.value === 0));
+watch(hubConfigured, enabled=>{ if (!enabled && view.value===3) view.value=2; });
+watch([exactRequest, matches, filtered, loading, focusedRequest, ()=>dev.busy], async()=>{
+  const id=exactRequest.value;
+  if (!id || focusedRequest.value===id || view.value!==2 || loading.value || dev.busy) return;
+  await nextTick();
+  if (id!==exactRequest.value || view.value!==2) return;
+  const rows = Array.from(historyPanel.value?.querySelectorAll<HTMLElement>("[data-run-request]") ?? [])
+    .filter(r=>r.dataset.runRequest===id);
+  if (rows.length!==1) return;
+  const row=rows[0];
+  const details=row.querySelector("details");
+  if (details) details.open=true;
+  row.focus();
+  row.scrollIntoView?.({block:"center"});
+  focusedRequest.value=id;
 });
-const needs = (phase: string) =>
-  ["review", "change_review", "unknown", "stopped_pending"].includes(phase);
-const visible = computed(() =>
-  current.value?.filter(([, p]) => needs(p) === (view.value === 0)),
-);
 function locate(id: string) {
   const target = Array.from(
     document.querySelectorAll<HTMLElement>("[data-proposal-request]"),
@@ -245,7 +265,7 @@ function locate(id: string) {
         <div>
           <h1>{{ tr('任务中心') }}</h1>
           <span v-if="view === 2"
-            >{{ tr('本机开发和受托任务各最近 100 条 · 回执送达不代表工单验收通过') }}</span
+            >{{ hubConfigured ? tr('本机开发和受托任务各最近 100 条 · 回执送达不代表工单验收通过') : tr('本机历史记录 · 最近 100 条') }}</span
           >
         </div>
         <button
@@ -256,25 +276,31 @@ function locate(id: string) {
           <RefreshCw />{{ loading || (view!==3 && dev.busy) ? tr('核对中…') : tr('刷新') }}
         </button>
       </header>
+      <LocalTask ref="localTask" class="wu-sheet" :answers="tasks.filter((t) => t.text && !t.pending)" />
       <div class="wu-tabs" role="group" :aria-label="tr('任务状态')">
         <button
-          v-for="(label, i) in ['需处理', '进行中', '历史记录','委托核对']"
+          v-for="(label, i) in hubConfigured ? ['需处理', '进行中', '历史记录','委托核对'] : ['需处理', '进行中', '历史记录']"
           :key="i"
           :aria-pressed="view === i"
           @click="view = i"
         >
           {{ displayMessage(label) }}
-          {{ i >= 2 ? "" : (current?.filter(([, p]) => needs(p) === (i === 0)).length ?? 0) + (i === 0 ? dev.pending.length : dev.active.length) }}
+          <span v-if="i < 2" class="source-count">{{ sourceLabel(i === 0) }}</span>
         </button>
       </div>
-      <DelegationReview v-if="view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
-      <Feedback v-else-if="view !== 2 && (!connected || inventory.state.paused)"
+      <div v-if="last || (view < 2 && !current) || (hubConfigured && dev.error)" class="source-retry" role="status">
+        <span>{{ last }}</span>
+        <button v-if="view < 2 && !current" class="wu-link" @click="inventory.refresh(true)">{{ tr('重新读取本机记录') }}</button>
+        <button v-if="hubConfigured && dev.error" class="wu-link" :disabled="dev.busy" @click="dev.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
+      </div>
+      <DelegationReview v-if="hubConfigured && view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
+      <Feedback v-else-if="hubConfigured && view !== 2 && (!connected || inventory.state.paused)"
         class="task-feedback" tone="warning"
         :title="inventory.state.paused ? tr('已暂停接收新任务') : tr('尚未确认 Hub 连接')"
         :detail="dev.error ? developmentError : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
         <button @click="emit('settings')">{{ tr('检查设备连接') }}</button>
       </Feedback>
-      <Feedback v-else-if="dev.error" class="task-feedback" tone="info"
+      <Feedback v-else-if="hubConfigured && dev.error" class="task-feedback" tone="info"
         :title="developmentError" />
       <div v-if="view < 2" class="wu-panel task-list">
         <DevelopmentRun v-for="r in mobile" :key="r.request" :run="r" />
@@ -282,13 +308,13 @@ function locate(id: string) {
           <button class="wu-link" @click="view = 1">{{ tr(' 查看正在执行的 {0} 项开发任务 → ', dev.active.length) }}</button>
         </div>
 
-        <div v-if="!current && !mobile.length" class="wu-row">{{ tr(' 本机任务记录暂时无法核对，请点击「刷新」。 ') }}</div>
+        <div v-if="!current" class="wu-row">{{ tr(' 本机任务记录暂时无法核对，请点击「刷新」。 ') }}</div>
         <div
           v-else-if="
             !visible?.length &&
             !mobile.length &&
             !dev.active.length &&
-            !dev.error
+            (!hubConfigured || known)
           "
           class="wu-row"
         >
@@ -317,13 +343,13 @@ function locate(id: string) {
       <details class="wu-sheet">
         <summary>{{ tr('更多任务工具') }}</summary>
         <InstallCheck />
-        <LocalTask :answers="tasks.filter((t) => t.text && !t.pending)" />
         <Schedule v-if="!inventory.state.batch?.length" />
-        <ExplainScan review />
-        <TicketReview />
-        <ExternalIndex />
       </details>
-      <section v-show="view === 2" class="history">
+      <ExternalIndex />
+      <ExplainScan data-review-settings review />
+      <TicketReview />
+      <section v-show="view === 2" ref="historyPanel" class="history">
+        <button class="wu-link" @click="showSessions">{{ tr('查看本机执行与外部观察') }}</button>
         <div class="tools">
           <div class="search">
             <Search /><input
@@ -350,20 +376,21 @@ function locate(id: string) {
             <option value="unknown">{{ tr('状态待核实') }}</option>
           </select>
           <button v-if="hasFilters" data-reset-history class="wu-link" @click="resetHistory">{{ tr('清除筛选') }}</button>
-          <span v-if="!loading && !failed && !dev.error" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
+          <span v-if="!loading && !failed && (!hubConfigured || known)" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
         </div>
         <p
           class="meta"
           role="status"
-          v-if="loading || failed || (!dev.error && !filtered.length && !matches.length)"
+          v-if="loading || failed || ((!hubConfigured || known) && !filtered.length && !matches.length)"
         >
           {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
         <DevelopmentRun v-for="r in matches" :key="r.request" v-memo="[r]" :run="r" />
         <article
           v-for="t in filtered.slice(page * 10, page * 10 + 10)"
+          tabindex="-1" :data-run-request="t.request"
           :key="t.cursor.join('-')"
-          v-memo="[t, language()]"
+          v-memo="[t, language(), hubConfigured]"
         >
           <div>
             <b
@@ -406,7 +433,7 @@ function locate(id: string) {
                 </li>
               </ol>
             </details>
-            <ExecutionContext :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
+            <ExecutionContext :expected="t.review ? {request:t.request,epoch:t.review.epoch,review:t.review}:undefined" :cursor="t.cursor" :phase="t.phase" :pending="t.pending" :labels="phases" />
             <CheckoutRemoval
               v-if="t.checkout === 'released'"
               :hidden="historyHidden"
@@ -433,6 +460,9 @@ function locate(id: string) {
   </main>
 </template>
 <style scoped>
+.source-count { display: block; font-size: 12px; font-weight: 400; }
+.source-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; font-size: 13px; }
+.wu-tabs button:has(.source-count) { flex-direction: column; gap: 2px; height: auto; }
 .history { margin-top: 12px; }
 .history .tools { padding: 0 0 16px; justify-content: flex-start; }
 .history .tools > span { margin-left: auto; }

@@ -642,6 +642,22 @@ fn stop_plan_while_workspace_owns_candidates() {
     assert!(plan::restore(&d.dir).unwrap().is_none());
 }
 
+fn returning_grants(state: &std::path::Path) -> Result<Vec<String>, String> {
+    use wumode_core::worktrees::patrol::review::workspace::{budget, projects};
+    let mut lines = vec![];
+    for (name, field, rows) in [
+        ("项目收尾", "policy", projects::list(state)),
+        ("缓存预算", "limits", budget::summary(state, &serde_json::json!({"items": []}))),
+    ] {
+        for row in rows.map_err(|_| "无法核对项目授权，未启用巡检")? {
+            if row[field]["automatic"] == true {
+                lines.push(format!("{} · {}", crate::language::text(name), row["repo"].as_str().ok_or("目录失效")?));
+            }
+        }
+    }
+    Ok(lines)
+}
+
 fn run(
     d: &Desktop,
     w: &tauri::WebviewWindow,
@@ -707,8 +723,9 @@ fn run(
             let choices = saved::list(&d.dir).map_err(|_| "无法读取目录")?;
             let config = automatic_plan(&choices, now())?;
             let mut note = String::from(
-                "每天空闲时检查以下常用目录，每小时检查本机磁盘空间。\n只查看文件信息，发现异常会提醒你，不会删除文件。\n\n",
+                "每天空闲时检查以下常用目录，每小时检查本机磁盘空间。\n空间检查只读，不会新增删除授权。\n\n",
             );
+            let grants = returning_grants(&d.dir)?;
             for rule in &config.roots {
                 let label = choices
                     .iter()
@@ -717,6 +734,13 @@ fn run(
                     .ok_or("目录失效")?;
                 note.push_str(label);
                 note.push('\n');
+            }
+            if !grants.is_empty() {
+                note.push_str("\n以下授权将按原条件恢复，符合条件时会永久删除：\n");
+                for grant in &grants {
+                    note.push_str(grant);
+                    note.push('\n');
+                }
             }
             note.push_str("\n下次打开 WuMode 会继续巡检，随时可以关闭。");
             let mut page = String::new();
@@ -739,6 +763,9 @@ fn run(
                 }
                 if !visible() {
                     return Err("窗口已隐藏".into());
+                }
+                if returning_grants(&d.dir)? != grants {
+                    return Err("授权已变化，未启用巡检".into());
                 }
                 let mut j = d.job.lock().unwrap();
                 plan::persist(&d.dir, Some(&config)).map_err(|_| "无法保存授权，巡检未启用")?;
