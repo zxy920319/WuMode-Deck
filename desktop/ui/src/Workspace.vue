@@ -23,7 +23,7 @@ const go = useNavigation(true, async (d:Destination) => {
       if (revision !== navigation || !overview.value) return false;
       await home.value?.verifyProject();
       if (revision !== navigation) return false;
-      home.value?.navigate({...d,page:"overview"});
+      if (!home.value || home.value.navigate({...d,page:"overview"}) === false) return false;
     } else if (overview.value && home.value?.project) await home.value.verifyProject();
     else await home.value?.projectsReady();
     if (revision !== navigation) return false;
