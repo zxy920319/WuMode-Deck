@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StartPage from "./StartPage.vue";
 import WazaSettings from "./WazaSettings.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale, setLanguage, saveFailed } from "./i18n";
@@ -264,6 +265,7 @@ onUnmounted(() => {
           </div>
         </div>
         <h2 class="wu-title">{{ ui.startup }}</h2>
+        <StartPage />
         <LoginEntry v-if="tab === 0" mode="general" />
         <WazaSettings v-if="tab === 0" />
         <h2 class="wu-title">{{ ui.background }}</h2>

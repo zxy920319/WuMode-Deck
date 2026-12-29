@@ -1,3 +1,5 @@
+import Report from "../src/Report.vue";
+import LocalMonitor from "../src/LocalMonitor.vue";
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
@@ -11,7 +13,7 @@ const mock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: (...args: unknown[]) =>
-    args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
+    args[0] === "deck_pairing" ? Promise.resolve(true) : args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
 }));
 const init = {
   ready: true,
@@ -125,7 +127,7 @@ it("keeps the metric, range and file filter through a round trip, with one activ
       (view.get('input[aria-label="筛选服务"]').element as HTMLInputElement)
         .value,
     ).toBe("搜索");
-    expect(view.findAll("tbody tr")).toHaveLength(10);
+    expect(view.getComponent(LocalMonitor).findAll("tbody tr")).toHaveLength(10);
     expect((view.get("select").element as HTMLSelectElement).value).toBe(
       "receive",
     );
@@ -152,6 +154,7 @@ it("keeps the metric, range and file filter through a round trip, with one activ
   }
 });
 beforeEach(() => {
+  localStorage.setItem("wumode.deck.startPage","files");
   mock.mockReset();
   setActivePinia(createPinia());
 });
@@ -2108,7 +2111,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       dialog.close();
       await v.get("[data-report]").trigger("click");
       await flushPromises();
-      const report = v.get("main");
+      const report = v.getComponent(Report);
       await report
         .findAll("button")
         .find((b) => b.text().includes("磁盘容量"))!
