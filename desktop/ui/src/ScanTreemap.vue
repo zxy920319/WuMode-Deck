@@ -371,6 +371,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
           <AskIcon
             v-if="!tiny && i !== 12 && !store.archived"
             :disabled="loading"
+            :label="r.folder ? undefined : tr('问这个文件')"
             @click="inspect(r, true)"
           />
         </div>

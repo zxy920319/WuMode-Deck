@@ -1247,6 +1247,14 @@ onUnmounted(() => {
           <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
         </details>
       </div>
+      <ExplainScan
+        v-if="!store.archived && store.latest && store.latest.available !== false && !store.state.busy"
+        :key="store.latest.id"
+        :id="store.latest.id"
+        :started="store.latest.started"
+        :status="store.latest.status"
+        :scope="rangeSummary(store.latest.ranges)"
+      />
       <details class="changes-summary" :key="currentDrive?.name ?? store.last.id">
         <summary>{{ tr('空间变化与扫描统计') }}</summary>
       <ScanChanges
@@ -1370,16 +1378,6 @@ onUnmounted(() => {
             </template>
           </ScanTreemap>
           <details class="scan-extra" v-if="!store.archived && store.latest"><summary>{{ tr('分析最近一次扫描') }}</summary>
-        <small v-if="store.last.id < 0"
-          >{{ tr('以下整次扫描分析仅针对最近扫描的范围 {0}。', displayMessage(rangeSummary(store.latest?.ranges))) }}</small
-        >
-        <ExplainScan
-          v-if="!store.archived && store.latest"
-          :key="store.last.id"
-          :id="store.latest.id"
-          :started="store.latest.started"
-          :status="store.latest.status"
-        />
         <p class="meta" v-if="store.last.mft_directories != null">
           <template v-if="store.last.mft_directories">{{ tr(' MFT 索引覆盖 {0} 个目录 ', store.last.mft_directories) }}</template>
           <template v-else-if="store.last.journal_directories != null">{{ tr(' 已用 USN 更新本地索引 ') }}</template>
@@ -1460,6 +1458,7 @@ onUnmounted(() => {
                         <Info />
                       </button>
                       <AskIcon
+                        :label="tr('问这个文件')"
                         v-if="!store.archived"
                         @click="
                           selection = {
