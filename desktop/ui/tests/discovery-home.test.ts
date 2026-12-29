@@ -178,3 +178,26 @@ it("does not submit an old review when the same request reappears after reconnec
   expect(q.find("aside").exists()).toBe(true);
   q.unmount();
 });
+
+it("exposes offline starters and their restrictions without starting work", async () => {
+  call.mockResolvedValueOnce({ items: [], choices: [], tasks: [] });
+  const home = mount(DiscoveryHome, { props: { online: false } });
+  await flushPromises();
+  expect(home.get(".opening h2").text()).toBe("先从这台电脑开始");
+  expect(home.find(".ongoing, .resume-line, [role=progressbar]").exists()).toBe(false);
+  const rows = home.findAll(".start-row");
+  const targets = ["monitor", "scan", "newTask"];
+  expect(rows.map(row => row.attributes("data-start"))).toEqual(targets);
+  for (const [i, row] of rows.entries()) {
+    expect(row.attributes("aria-label")).toBe(row.get("strong").text());
+    const hint = row.get("#" + row.attributes("aria-describedby"));
+    expect(hint.text()).toContain(["手动开始", "不移动文件", "确认后在独立目录"][i]);
+    await row.get([".symbol", "strong", "svg:last-child"][i]).trigger("click");
+  }
+  for (const button of home.findAll(".more button")) await button.trigger("click");
+  expect(home.emitted("go")).toEqual(
+    [...targets, "register", "tools", "all"].map(id => [id]),
+  );
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["project_index"]);
+  home.unmount();
+});
