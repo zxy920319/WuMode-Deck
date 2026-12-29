@@ -507,6 +507,7 @@ async function use(indices: number[], save: boolean) {
     v-if="dockerOpened && !store.archived"
     v-show="tab === 'docker'"
     :auto="autoDocker"
+    :source="tr('盘点 · 本机实时资源，保留目录筛选')"
   />
   <KeepAlive v-if="!store.archived">
     <CacheInventory

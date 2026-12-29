@@ -2,7 +2,8 @@ import { ref, shallowRef } from "vue";
 import { windowSession } from "./scanSession";
 import { invoke } from "@tauri-apps/api/core";
 export const kinds = { container: "容器", image: "镜像", volume: "卷" };
-type Row = {
+export type Row = {
+  references?: string[] | null;
   kind: keyof typeof kinds;
   id: string;
   name: string;
@@ -21,7 +22,7 @@ const status = {
   removed: "已确认移除",
   cancelled: "已取消",
   pruned: "缓存清理命令已完成，卷清单未变。",
-  unconfirmed: "未收到 Docker 的执行结果，请重新读取本机资源。",
+  unconfirmed: "资源、引用或快照可能已变化，执行结果未确认。请重新读取后核对。",
 };
 function createSession() {
   const view = shallowRef<Report>(),

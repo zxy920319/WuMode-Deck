@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
 import AskIcon from "./AskIcon.vue";
+import DockerResource from "./DockerResource.vue";
 
 import { onMounted, ref } from "vue";
 import { kinds,useDockerSession } from "./dockerSession";
 defineEmits<{ analyze: [string, string] }>();
 const props = defineProps<{
   auto?: boolean;
+  source?: string;
   explain?: boolean;
   initialDays?: number;
   focusKind?: string;
@@ -16,7 +18,7 @@ onMounted(() => {
 });
 const session=useDockerSession();
 const {view,busy,info,page,stale,before,readAt,run,reset}=session;
-const days=ref(props.initialDays??30);
+const days=ref(props.initialDays || 30);
 </script>
 <template>
   <section>
@@ -71,15 +73,17 @@ const days=ref(props.initialDays??30);
           </tr>
         </tbody>
       </table>
+      <p v-if="source">{{ source }} · {{ tr('镜像、卷与容器不受缓存时间筛选影响。') }}</p>
       <label
         >{{ tr('构建缓存 ') }}<select
           v-model.number="days"
           :disabled="busy || stale"
           :aria-label="tr('构建缓存时间范围')"
         >
-          <option v-for="d in [3, 7, 30, 90, 180]" :value="d" :key="d">{{ tr(' 超过 {0} 天未用 ', d) }}</option>
+          <option v-for="d in [1, 3, 7, 30, 90, 180]" :value="d" :key="d">{{ tr(' 超过 {0} 天未用 ', d) }}</option>
         </select></label
       >
+      <DockerResource :report="view" :key="view[0]" :source="source || tr('本机 Docker')" :days="days" :stale="stale" />
       <button
         data-prune
         :disabled="busy || stale"
@@ -100,7 +104,7 @@ const days=ref(props.initialDays??30);
         <tbody>
           <tr
             v-for="(row, i) in view[1].rows.slice(page * 30, page * 30 + 30)"
-            :key="i"
+            :key="[view[0], row.kind, row.id, i].join(':')"
           >
             <td>{{ displayMessage(kinds[row.kind]) }}</td>
             <td>
@@ -115,6 +119,7 @@ const days=ref(props.initialDays??30);
                   )
                 "
               />{{ row.name }}<br />{{ row.id.slice(0, 20) }}
+              <DockerResource :report="view" :index="page * 30 + i" :source="source || tr('本机 Docker')" :days="days" :stale="stale" />
             </td>
             <td>{{ row.size }}</td>
             <td>{{ displayMessage(row.state) }}</td>
@@ -122,7 +127,7 @@ const days=ref(props.initialDays??30);
               <button
                 class="outline"
                 data-remove
-                :disabled="busy || stale || !row.eligible || row.protected"
+                :disabled="busy || stale || !row.eligible || row.protected || view[1].rows.some(r => r !== row && r.kind === row.kind && r.id === row.id)"
                 @click="run({ kind: 'remove', index: page * 30 + i })"
               >
                 {{ row.eligible && !row.protected ? tr('移除') : tr('受保护') }}
