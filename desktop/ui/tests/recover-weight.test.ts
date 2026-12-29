@@ -29,3 +29,42 @@ it("requires a manual selection and sends no renderer file or URL", async () => 
   expect(v.text()).toContain("sample.gguf");
   v.unmount();
 });
+
+it("goes straight to local recovery, keeps focus and skips remote checks", async () => {
+  setActivePinia(createPinia());
+  const call = vi.mocked(invoke).mockClear().mockImplementation(async op =>
+    op === 'cleanup_records' ? {rules:[],holds:[]} : null);
+  const v=mount(Cleanup,{attachTo:document.body});
+  await flushPromises()
+  await v.get('[data-ux="restore"]').trigger("click")
+  for (const kind of ["tree","deps"]) {
+    const source=v.get("[data-restore-"+kind+"]")
+    await source.trigger("click")
+    await flushPromises()
+    const panel=v.get("[data-restore-panel]")
+    expect(panel.text()).toContain("0 字节")
+    expect(document.activeElement).toBe(panel.get("button").element)
+    await panel.get("button").trigger("click")
+    await flushPromises()
+    await panel.trigger("keydown",{key:"Escape"})
+    await flushPromises()
+    expect(document.activeElement).toBe(source.element)
+  }
+  expect(call.mock.calls.filter(([op])=>op !== 'cleanup_records')).toEqual([
+    ['completed_tree',{restore:true,ticket:'',url:''}],
+    ['completed_dependencies',{restore:true,tool:'uv'}]
+  ])
+  v.unmount()
+})
+it("does not invalidate the current plan when allowing a candidate is canceled", async () => {
+  setActivePinia(createPinia())
+  const call=vi.mocked(invoke).mockClear().mockImplementation(async op =>
+    op === 'cleanup_records' ? {rules:[],holds:[]} : null)
+  const v=mount(Cleanup,{props:{protectionOnly:true}})
+  await flushPromises()
+  await v.findAll("button").find(b=>b.text()==="允许列为清理候选")!.trigger('click')
+  await flushPromises()
+  expect(v.emitted("changed")).toBeUndefined()
+  expect(call.mock.calls.map(([op])=>op)).toEqual(['cleanup_records','cleanup_pick','cleanup_records'])
+  v.unmount()
+})
