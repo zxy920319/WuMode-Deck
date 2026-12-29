@@ -27,6 +27,7 @@ function Invoke-WuModeDelivery([string]$Operation, [hashtable]$Body) {
 $identity = @{ticket_id=$Ticket.ToString()}
 $context = Invoke-WuModeDelivery context $identity
 $work = $context.context.ticket
+if ($context.context.milestone) { throw 'Milestone child: reconcile the handoff in Deck and use milestone.ps1 for collective acceptance.' }
 if ($context.state -ne 'in_progress' -or $context.execution_id -ne $Execution.ToString() -or
     $context.snapshot_id -ne $Snapshot.ToString() -or $context.context_changed -or
     !$context.context.leaf -or $work.type -ne 'code' -or $work.project_id -ne $Project.ToString() -or
