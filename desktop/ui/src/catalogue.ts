@@ -984,7 +984,7 @@ export const norm = (t: string) =>
   t
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\s/·&，。？！：_\-]+/g, "");
+    .replace(/[\s\p{P}&]+/gu, "");
 export function match(q: string, f: Feature) {
   const query = norm(q);
   if (!query) return 1;
@@ -1002,6 +1002,15 @@ export function match(q: string, f: Feature) {
       : 0;
   if (norm(f.title).startsWith(query)) return 70;
   if (names.some((n) => norm(n).includes(query))) return 60;
+  const request = query
+    .replace(
+      /^(我想要?|我要|怎么|如何|帮我|哪里能|在哪|请)(查看|查询|查|看|找|打开|设置)?/,
+      "",
+    )
+    .replace(/(在哪里|在哪儿|在哪|怎么办|怎么弄|怎么查|一下|呢|吗)$/, "");
+  if (request.length >= 2 &&
+    request !== query &&
+    names.some((n) => norm(n) === request)) return 55;
   if (norm(f.hint).includes(query)) return 40;
   const words = q
     .trim()
@@ -1013,24 +1022,20 @@ export function match(q: string, f: Feature) {
     words.every((w) => names.some((n) => norm(n).includes(w)))
   )
     return 30;
-  const request = query
-    .replace(
-      /^(我想要?|我要|怎么|如何|帮我|哪里能|在哪|请)(查看|查询|查|看|找|打开|设置)?/,
-      "",
-    )
-    .replace(/(在哪里|在哪儿|在哪|怎么办|怎么弄|怎么查|一下|呢|吗)$/, "");
-  return request.length >= 2 &&
-    request !== query &&
-    names.some((n) => norm(n) === request)
-    ? 55
-    : 0;
+  return 0;
 }
 export function lookup(q: string, rows=features) {
+  const seen = new Set<string>();
   return rows
     .map((f) => ({ f, score: match(q, f) }))
     .filter((x) => x.score)
     .sort((a, b) => b.score - a.score)
-    .map((x) => x.f);
+    .map((x) => x.f)
+    .filter(({id}) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
 }
 
 export const workspaceKeys = [
