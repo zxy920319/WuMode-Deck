@@ -301,8 +301,22 @@ const assert = require("node:assert/strict");
           0,
         );
         await screen("map-" + lang + "-" + width);
-        await dlg.locator("[data-filter]").click();
-        await dlg.locator(".map-filters button").nth(1).click();
+        const filters = dlg.locator("[data-filter]");
+        const options = dlg.locator(".map-filters button");
+        assert.equal(await filters.getAttribute("aria-expanded"), "false");
+        assert.equal(await tile.evaluate(el => getComputedStyle(el.parentElement).gap), "3px");
+        assert(await dlg.locator("[data-block]").evaluateAll(blocks =>
+          blocks.length > 1 && blocks.every(b => b.innerText.includes("%") && !b.innerText.includes("NaN"))));
+        for (const [from, to] of [[0, 2], [2, 0], [0, 1]]) {
+          await filters.click();
+          assert.equal(await filters.getAttribute("aria-expanded"), "true");
+          assert.deepEqual(await options.evaluateAll(rows => rows.map(b => b.getAttribute("aria-pressed"))),
+            [0, 1, 2].map(i => String(i === from)));
+          await options.nth(to).click();
+          assert.equal(await filters.getAttribute("aria-expanded"), "false");
+          assert.equal(await options.count(), 0);
+        }
+        assert.equal((await calls("start_inventory_folder")).length, 1);
         const model = dlg.locator('[data-block="gguf"]');
         await model.focus();
         const scroll = await dlg
