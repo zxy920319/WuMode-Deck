@@ -585,6 +585,8 @@ mod tests {
         let b = binding()?;
         for owner in [&a, &b, &a] {
             let offer = Offer {
+                context_binding: None,
+                material: None,
                 transfer: None,
                 request: id()?,
                 ticket: id()?,
@@ -703,6 +705,8 @@ mod tests {
             let client = id()?;
             let session = id()?;
             let offer = Offer {
+                context_binding: None,
+                material: None,
                 transfer: None,
                 request: id()?,
                 ticket: id()?,

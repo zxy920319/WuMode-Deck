@@ -101,6 +101,7 @@ pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value
         }
         // Never send the full model transcript, launch details or credentials to the UI.
         out.push(json!({
+            "contextBinding":info["context_binding"],"contextEffective":info["context_effective"],"contextReads":info["context_reads"],
             "dispatchPhase":info["dispatch_phase"], "ticket":ticket, "request":request, "execution":execution, "phase":phase,
             "turn":turn, "title":info["title"], "key":info["key"], "project":info["project"],
             "summary":info["summary"], "blocked":info["blocked"], "branch":info["branch"],

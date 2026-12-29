@@ -6,6 +6,7 @@ fn mobile_resume() -> Result<()> {
     git(dir.path(), &["init"])?;
     let (thread, _, _) = turn(
         "codex",
+        false,
         dir.path(),
         None,
         "Create one.txt containing exactly MANGO. Remember the second filename is two.txt. Do not create the second file yet. Do not commit.",
@@ -18,6 +19,7 @@ fn mobile_resume() -> Result<()> {
     );
     turn(
         "codex",
+        false,
         dir.path(),
         Some(&thread),
         "Continue. Create the second file now with the same contents as the first. Do not commit.",
@@ -139,6 +141,8 @@ fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
         "First turn create alpha.txt containing APPLE, then stop and respond only with JSON state continue and a short summary. Do NOT create the second file in the first turn. Only after the user continues, create beta.txt containing PEAR and return JSON state done and a short summary."
     };
     let offer = || Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         request: request.clone(),
         ticket: ticket.clone(),
@@ -287,6 +291,8 @@ fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
 fn mobile_receipt_survives_reopen() -> Result<()> {
     let state = tempfile::tempdir()?;
     let o = Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         request: id()?,
         ticket: id()?,
@@ -354,6 +360,8 @@ fn mobile_stops_on_blocker_or_stall() -> Result<()> {
 #[test]
 fn mobile_selects_codex_dsh_agy_grok_and_codebuddy() {
     let offer = |agent: &str| Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         request: "r".into(),
         ticket: "t".into(),
@@ -388,6 +396,8 @@ fn mobile_rejects_stale_and_unauthorized_before_claim() -> Result<()> {
         project: id()?,
     };
     let o = || Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         request: id().unwrap(),
         ticket: "00000000-0000-0000-0000-000000000001".into(),
@@ -513,6 +523,8 @@ fn durable_question_replays_only_unacknowledged_progress() -> Result<()> {
         authorization: None,
     };
     let mut o = Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         ticket: id()?,
         request: id()?,
