@@ -1,6 +1,6 @@
 // From the repo root, run node desktop/ui/tests/feedback.browser.cjs with Playwright available.
 // CHROMIUM_PATH optionally selects a local Chromium executable. All IPC and HTTP are mocked.
-const { chromium } = require("playwright");
+const { chromium } = require(process.env.CHROMIUM_PATH ? "playwright-core" : "playwright");
 const { pathToFileURL } = require("node:url");
 (async () => {
   const b = await chromium.launch({
@@ -185,6 +185,18 @@ const { pathToFileURL } = require("node:url");
         await p.waitForTimeout(200);
       },
       click = async (s) => p.locator(s).first().click(),
+      visit = async (id) => {
+        if(id==="files"||id==="history"){
+          await click(".discovery-skin button:visible:has(.lucide-ellipsis)");
+          await click("[data-"+id+"]");
+        }else{
+          await p.keyboard.press("Control+k");
+          const q={processes:"本机进程",report:"巡检与报告",protection:"保护清单",cleanup:"清理与恢复"};
+          await p.locator(".finder input").fill(q[id]);
+          await click('.finder [data-id="'+id+'"]');
+        }
+        await p.waitForTimeout(100);
+      },
       resize = async (width, height) => p.setViewportSize({ width, height });
     const assert = require("node:assert/strict");
     let checks = 0;
@@ -233,6 +245,7 @@ const { pathToFileURL } = require("node:url");
               }
             return null;
           });
+        if(problem&&process.env.DECK_CAPTURE)await p.screenshot({path:require("node:path").join(process.env.DECK_CAPTURE,"feedback-failure.png"),fullPage:true});
         assert.equal(problem, null, s + " " + JSON.stringify(problem));
         checks++;
       }
@@ -394,20 +407,20 @@ const { pathToFileURL } = require("node:url");
     ]) {
       await resize(w, h);
       await load("paired");
-      await click("[data-files]");
+      await visit("files");
       await p.locator(".disk-grid").evaluate(el => el.scrollIntoView({block:"center"}));
       await visible(
         "[data-start-disks]",
         ".disk-grid label:first-child",
         ".disk-grid label:last-child",
       );
-      // The grouped rail scrolls on shorter screens. Keyboard navigation must reveal its footer.
-      await p.locator(".rail-pages .panel-link").focus();
-      await visible(".rail-pages .panel-link");
-      await p.locator(".rail-tools button:last-child").focus();
-      await visible(".rail-tools button:last-child");
-      assert(await p.locator(".wu-rail").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-      assert.equal(await p.locator("[aria-current=page]").innerText(), "文件盘点");
+      // The expanded rail scrolls on shorter screens. Keyboard navigation must reveal its footer.
+      await p.locator(".desk nav [data-access]:not(.device)").focus();
+      await visible(".desk nav [data-access]:not(.device)");
+      await p.locator(".desk nav .device").focus();
+      await visible(".desk nav .device");
+      assert(await p.locator(".desk nav").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.equal(await p.locator("[aria-current=page]").innerText(), "存储与清理");
       await p.locator(".disk-grid input").last().focus();
       for (const selector of [".inv-docker input", "[data-settings]", "[data-settings] + button"]) {
         await p.keyboard.press("Tab");
@@ -422,7 +435,9 @@ const { pathToFileURL } = require("node:url");
         ["report", "main:visible > header button:visible"],
         ["tasks", "[data-local-task] > summary"],
       ]) {
-        await click("[data-" + section + "]");
+        if (section==="processes") await click("[data-monitor]");
+        if (section==="tasks") await click("[data-tasks]");
+        else await visit(section);
         await visible("main:visible h1:visible", target);
         assert.equal(await p.evaluate(() => window.scrollY), 0);
         assert.equal(await p.locator("[aria-current=page]").count(), 1);
@@ -445,23 +460,23 @@ const { pathToFileURL } = require("node:url");
       await click("dialog[open] .wu-dialog-close");
       await click("[data-discard]");
       await p.locator("dialog[open]").waitFor({state:"hidden"});
-      await click("[data-files]");
-      await click("[data-cleanup]");
+      await visit("files");
+      await visit("cleanup");
       await click("[data-tool-cache]");
       await visible(".cache-hint button");
       await click(".cache-hint button");
       await visible("[data-start-disks]");
-      const protection = p.locator(".inv-protection");
+      const protection = p.locator(".desk nav [data-storage]");
       await protection.hover();
-      assert.equal(await protection.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(69, 50, 96)");
-      await click(".inv-protection");
+      assert.equal(await protection.getAttribute("aria-current"), "page");
+      await visit("protection");
       // Wait beyond QuickPlan's automatic preview delay before checking the actual destination.
       await p.waitForTimeout(400);
       await visible("[data-rules-title]");
       assert(await active("[data-rules-title]"));
       await load();
-      await click("[data-files]");
-      await click("[data-cleanup]");
+      await visit("files");
+      await visit("cleanup");
       await click(".clean-view .inv-tabs button:last-child");
       await p.waitForTimeout(400);
       assert.equal(await p.locator(".clean-view .inv-tabs button:last-child").getAttribute("aria-pressed"), "true");
@@ -484,7 +499,12 @@ const { pathToFileURL } = require("node:url");
       let f = '[data-purpose-feedback="ticket_review"]';
       await visible(f, f + " button");
       for (const key of ["F1", "Alt+Home", "click"]) {
-        if (key === "click") await click(".wu-rail .panel-link");
+
+        if (key === "click") {const more=p.locator(".subnav button:has(.lucide-ellipsis)");
+          const box=await more.boundingBox();
+          assert(box.y>=0&&box.y<60);
+          await p.mouse.click(box.x+box.width/2,box.y+box.height/2);
+          await click(".extras [data-inbox]");}
         else await p.keyboard.press(key);
         await p.waitForSelector("dialog[open]");
         await p.keyboard.press("Escape");
@@ -495,7 +515,7 @@ const { pathToFileURL } = require("node:url");
       await click(f + " button");
       assert.match(await p.locator(f).innerText(), /当前设置/);
       await load("many");
-      await click("[data-files]");
+      await visit("files");
       await visible(
         ".inventory-feedback",
         ".inventory-feedback button",
@@ -519,7 +539,7 @@ const { pathToFileURL } = require("node:url");
         return base(op,args);
       };
     });
-    await click("[data-files]");
+    await visit("files");
     await click("[data-exclude-private]:visible");
     assert.equal(await p.evaluate(() => window.calls.some(([op]) => op === "pick_scan")), false);
     assert.match(await p.locator("[data-start-disks]").innerText(),/扫描 C 盘/);
@@ -540,7 +560,7 @@ const { pathToFileURL } = require("node:url");
     await click(".disk-scan details summary:has-text('扫描预设')");
     assert.match(await p.locator(".disk-actions h2").first().innerText(),/跨盘模型库/);
     await click("button:has-text('返回磁盘扫描')");
-    await click("[data-cleanup]");
+    await visit("cleanup");
     await click(".inv-tabs button:has-text('最近产生')");
     await click("[data-tool-cache]");
     await click(".cache-hint button");
@@ -548,21 +568,24 @@ const { pathToFileURL } = require("node:url");
     assert.match(await p.locator(".clean-view .inv-tabs [aria-pressed=true]").innerText(),/最近产生/);
     assert(await active(".cache-hint button"));
     await click(".protect button");
-    assert.equal(await p.locator(".inv-protection").getAttribute("aria-current"),"page");
+    assert.equal(await p.locator(".desk nav [data-storage]").getAttribute("aria-current"),"page");
     assert.equal(await p.locator("[data-quick-preview]:visible").count(),0);
-    await click(".inv-protection");
+    await visit("protection");
     assert.equal(await p.locator("[data-back-cleanup]").count(),0);
     assert.equal(await p.locator("main:visible h1:visible").innerText(),"保护清单");
-    await p.locator(".inv-protection").focus();
+    await p.locator(".desk nav [data-storage]").focus();
     await p.keyboard.press("Control+Shift+e");
-    assert(await active(".settings-tabs button:first-child"));
+    await p.waitForSelector(".settings-tabs button:first-child:focus");
     await p.keyboard.press("Escape");
-    assert(await active(".inv-protection"));
+    await p.waitForSelector(".desk nav [data-storage]:focus");
     await click("[data-access]");
     for(let i=1;i<=4;i++){
       await click(".settings-tabs button:nth-child("+i+")");
-      await click(".device-foot");
-      assert(await active(".settings-tabs button:nth-child(3)"));
+      await click(".desk nav .device");
+      await p.waitForSelector("dialog[open][data-ux=device]");
+      await click("[data-device-settings]");
+      await p.waitForSelector(".settings-tabs button:nth-child(3)[aria-pressed=true]");
+      assert(await p.locator("[data-ux=device]").evaluate(el=>el.contains(document.activeElement)));
     }
     await click(".settings-tabs button:nth-child(2)");
     const ai = p.locator("select[aria-label='默认 AI']");
@@ -747,8 +770,8 @@ const { pathToFileURL } = require("node:url");
     }
     await resize(840, 570);
     await load("inventory-review");
-    await click("[data-files]");
-    if (!await p.locator("[data-model-filter]").first().isVisible()) await click("nav[aria-label] button");
+    await visit("files");
+    if (!await p.locator("[data-model-filter]").first().isVisible()) await click("nav.inv-tabs button");
     await click("[data-model-filter]");
     await click(".result-tabs button:first-child");
     const review = ".space-files td details summary";
@@ -759,7 +782,7 @@ const { pathToFileURL } = require("node:url");
     await p.locator(".space-files table").evaluate(e => e.scrollIntoView({block: "center"}));
     await visible(review, ".space-files .result-actions button:first-child");
     assert(await fits(), "expanded review fits inventory");
-    await click("[data-cleanup]");
+    await visit("cleanup");
     await click(".advanced-clean > summary");
     await click("[data-preview]");
     await click("[data-cleanup-entry]");

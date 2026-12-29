@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, shallowRef, computed, nextTick, onMounted, watch } from "vue";
+import { inject,type Ref,ref, shallowRef, computed, nextTick, onMounted, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -19,6 +19,10 @@ import ExternalIndex from "./ExternalIndex.vue";
 import ExplainScan from "./ExplainScan.vue";
 import TicketReview from "./TicketReview.vue";
 import LocalTask from "./LocalTask.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
+function beginGitTask() {
+  window.dispatchEvent(new CustomEvent("deck-go",{detail:"new-task"}));
+}
 import Schedule from "./Schedule.vue";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
@@ -99,7 +103,9 @@ const tasks = shallowRef<Task[]>([]),
   page = ref(0);
 const loading = ref(false),
   failed = ref(false);
-const mobile = computed(() => !hubConfigured.value ? [] : view.value === 0 ? dev.pending : dev.active);
+const grants=inject<Ref<{hub:boolean}>|undefined>("deckGrants",undefined);
+const online=computed(()=>hubConfigured.value&&(grants?.value.hub??true));
+const mobile = computed(() => !online.value ? [] : view.value === 0 ? dev.pending : dev.active);
 const historySearch = ref<HTMLInputElement>();
 const previous = ref<HTMLButtonElement>();
 const next = ref<HTMLButtonElement>();
@@ -126,7 +132,7 @@ function resetHistory() {
   historySearch.value?.focus();
 }
 const matches = computed(() =>
-  (hubConfigured.value ? dev.rows : []).filter(
+  (online.value ? dev.rows : []).filter(
     (r) =>
       (!exactRequest.value || r.request===exactRequest.value) &&
       (!tool.value || tool.value === runTool(r)) &&
@@ -190,7 +196,7 @@ watch(
   () => void refresh(),
 );
 onMounted(refresh);
-onMounted(() => { if (hubConfigured.value) void dev.refresh(); });
+onMounted(() => { if (online.value) void dev.refresh(); else dev.clear(); });
 const view = ref(0);
 const historyHidden = () => view.value !== 2;
 watch(view, (next) => {
@@ -199,7 +205,7 @@ watch(view, (next) => {
 function refreshPage() {
   if (view.value !== 3) {
     inventory.refresh(true);
-    if (hubConfigured.value) dev.refresh(true);
+    if (online.value) dev.refresh(true);
   }
   void refresh();
 }
@@ -230,11 +236,14 @@ watch(
 );
 let ticks = 0;
 const clock = useTaskClock(1000, undefined, () => {
-  if (hubConfigured.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
+  if (online.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
 const { hubConfigured, current, localRows, label: sourceLabel, last, known } = useTaskCounts(clock);
 const visible = computed(() => localRows(view.value === 0));
-watch(hubConfigured, enabled=>{ if (!enabled && view.value===3) view.value=2; });
+watch(online,enabled=>{
+  if(!enabled){dev.clear(); if(view.value===3)view.value=2;}
+  else { void inventory.refresh(true);void dev.refresh(true); }
+});
 watch([exactRequest, matches, filtered, loading, focusedRequest, ()=>dev.busy], async()=>{
   const id=exactRequest.value;
   if (!id || focusedRequest.value===id || view.value!==2 || loading.value || dev.busy) return;
@@ -259,15 +268,16 @@ function locate(id: string) {
 }
 </script>
 <template>
-  <main class="wu-page">
+  <main class="wu-page" data-ux="tasks">
     <div class="wu-wrap">
       <header>
         <div>
-          <h1>{{ tr('任务中心') }}</h1>
+          <h1>{{ language()==="en-US" ? "Sessions and tasks" : "会话与任务" }}</h1>
           <span v-if="view === 2"
             >{{ hubConfigured ? tr('本机开发和受托任务各最近 100 条 · 回执送达不代表工单验收通过') : tr('本机历史记录 · 最近 100 条') }}</span
           >
         </div>
+        <button class="primary" @click="beginGitTask">{{ language()==="en-US" ? "New task from Git" : "从 Git 仓库建任务" }}</button>
         <button
           class="outline"
           :disabled="loading || (view!==3 && dev.busy)"
@@ -279,7 +289,7 @@ function locate(id: string) {
       <LocalTask ref="localTask" class="wu-sheet" :answers="tasks.filter((t) => t.text && !t.pending)" />
       <div class="wu-tabs" role="group" :aria-label="tr('任务状态')">
         <button
-          v-for="(label, i) in hubConfigured ? ['需处理', '进行中', '历史记录','委托核对'] : ['需处理', '进行中', '历史记录']"
+          v-for="(label, i) in online ? ['需处理', '进行中', '历史记录','委托核对'] : ['需处理', '进行中', '历史记录']"
           :key="i"
           :aria-pressed="view === i"
           @click="view = i"
@@ -288,19 +298,20 @@ function locate(id: string) {
           <span v-if="i < 2" class="source-count">{{ sourceLabel(i === 0) }}</span>
         </button>
       </div>
-      <div v-if="last || (view < 2 && !current) || (hubConfigured && dev.error)" class="source-retry" role="status">
+      <div v-if="last || (view < 2 && !current) || (online && dev.error)" class="source-retry" role="status">
         <span>{{ last }}</span>
         <button v-if="view < 2 && !current" class="wu-link" @click="inventory.refresh(true)">{{ tr('重新读取本机记录') }}</button>
-        <button v-if="hubConfigured && dev.error" class="wu-link" :disabled="dev.busy" @click="dev.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
+        <button v-if="online && dev.error" class="wu-link" :disabled="dev.busy" @click="dev.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
       </div>
-      <DelegationReview v-if="hubConfigured && view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
+      <DelegationReview v-if="online && view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
+      <p v-else-if="hubConfigured&&!online" role="status">{{language()==='en-US'?'Hub offline. Local tasks are still available.':'Hub 已离线，本机任务仍可使用。'}}</p>
       <Feedback v-else-if="hubConfigured && view !== 2 && (!connected || inventory.state.paused)"
         class="task-feedback" tone="warning"
         :title="inventory.state.paused ? tr('已暂停接收新任务') : tr('尚未确认 Hub 连接')"
         :detail="dev.error ? developmentError : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
         <button @click="emit('settings')">{{ tr('检查设备连接') }}</button>
       </Feedback>
-      <Feedback v-else-if="hubConfigured && dev.error" class="task-feedback" tone="info"
+      <Feedback v-else-if="online && dev.error" class="task-feedback" tone="info"
         :title="developmentError" />
       <div v-if="view < 2" class="wu-panel task-list">
         <DevelopmentRun v-for="r in mobile" :key="r.request" :run="r" />
@@ -314,7 +325,7 @@ function locate(id: string) {
             !visible?.length &&
             !mobile.length &&
             !dev.active.length &&
-            (!hubConfigured || known)
+            (!online || known)
           "
           class="wu-row"
         >
@@ -339,7 +350,7 @@ function locate(id: string) {
           <button class="wu-link" @click="locate(id)">{{ tr('查看任务') }}</button>
         </div>
       </div>
-      <Batch v-if="inventory.state.batch?.length" />
+      <Batch v-if="online&&inventory.state.batch?.length" />
       <details class="wu-sheet">
         <summary>{{ tr('更多任务工具') }}</summary>
         <InstallCheck />
@@ -376,12 +387,12 @@ function locate(id: string) {
             <option value="unknown">{{ tr('状态待核实') }}</option>
           </select>
           <button v-if="hasFilters" data-reset-history class="wu-link" @click="resetHistory">{{ tr('清除筛选') }}</button>
-          <span v-if="!loading && !failed && (!hubConfigured || known)" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
+          <span v-if="!loading && !failed && (!online || known)" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
         </div>
         <p
           class="meta"
           role="status"
-          v-if="loading || failed || ((!hubConfigured || known) && !filtered.length && !matches.length)"
+          v-if="loading || failed || ((!online || known) && !filtered.length && !matches.length)"
         >
           {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
@@ -456,6 +467,7 @@ function locate(id: string) {
           >{{ tr(' 下一页 ') }}</button>
         </footer>
       </section>
+      <RelatedFeatures page="tasks" />
     </div>
   </main>
 </template>

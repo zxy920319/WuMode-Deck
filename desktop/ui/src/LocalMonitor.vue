@@ -14,6 +14,7 @@ import LocalModels from "./LocalModels.vue";
 import CpuExplanation from "./CpuExplanation.vue";
 import ServiceList, { type ServiceSnapshot } from "./ServiceList.vue";
 import SystemOverview from "./SystemOverview.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
 const hubConfigured = inject("hubConfigured", ref(true));
 const props = defineProps<{
@@ -359,7 +360,14 @@ function stop() {
   if (generation !== undefined) void release(generation);
   generation = undefined;
 }
+const readingToken=ref<number>();
+function retryReading() {
+  if (document.hidden || generation===undefined || !enabled.value || readingToken.value===version) return;
+  clearTimeout(timer);
+  void read(version,generation);
+}
 async function read(token: number, g: number) {
+  readingToken.value=token;
   let deadline = 0;
   try {
     const history = await Promise.race([
@@ -404,6 +412,7 @@ async function read(token: number, g: number) {
     }
   } finally {
     clearTimeout(deadline);
+    if (readingToken.value===token) readingToken.value=undefined;
   }
 }
 async function start() {
@@ -465,7 +474,7 @@ async function start() {
   } catch {
     if (token === version) {
       stop();
-      message.value = "本机计数器暂不可用。";
+      message.value = t("本机计数器暂不可用，请核对本机监控权限后重试。","Local counters unavailable. Check monitoring permissions and retry.");
     }
   } finally {
     clearTimeout(deadline);
@@ -535,16 +544,38 @@ const memory = (r: Reading) =>
     : ((r.total_bytes - r.available_bytes) / 1073741824).toFixed(1) + " GiB";
 const time = (n: number) =>
   new Date(n).toLocaleTimeString(language(), { hour12: false });
+// Keep only the three aggregate readings after an explicit stop. Never
+// retain process ids, services, tasks or an actionable generation.
+const frozen = ref<{at:number; meters: (number|null)[] }>();
+const sampleStart = ref(0);
+const duration = computed(() => Math.max(0, Math.floor(((latest.value?.at_ms || sampleStart.value) - sampleStart.value)/1000)));
+const meterTitles = computed(() => [
+  [t("显存","Video memory"), t("还能装下多大的模型？","How large a model will fit?")],
+  [t("内存","Memory"), t("系统还能同时运行多少程序？","How much memory is in use?")],
+  ["CPU", t("处理器现在忙吗？","How busy is the processor?")],
+]);
+function retainAndStop() {
+  const sample = latest.value;
+  if (sample && !stale.value) {
+    const bytes=sample.performance?.dedicated_bytes;
+    const capacity=sample.performance?.dedicated_total;
+    const vram=!expired.value && bytes!=null && capacity && bytes>=0 && bytes<=capacity ? 100*bytes/capacity : null;
+    frozen.value={at:sample.at_ms,meters:[vram,sampleValue(sample,"memory"),sampleValue(sample,"cpu")]};
+  }
+  stop();
+}
 </script>
 <template>
-  <main :class="{ live: !!latest }">
+  <main :class="{ live: !!latest }" data-ux="monitor">
     <header>
       <div>
         <h1>{{ tr('系统监控') }}</h1>
-        <span>{{ enabled ? tr('本机每 2 秒更新，隐藏到托盘后每 10 秒更新') : tr('运行模型时，查看整台电脑的显存和内存用量') }}</span>
+        <span v-if="enabled">{{ t("正在采样","Sampling") }} · {{ duration }} {{ t("秒","s") }} · {{ tr('本机每 2 秒更新，隐藏到托盘后每 10 秒更新') }}</span>
+        <span v-else-if="!stopStatus && frozen">{{ t("已停止 · 保留最后一次结果","Stopped · Last reading") }} · {{ time(frozen.at) }}</span>
+        <span v-else-if="!stopStatus">{{ t("尚未开始采样","Sampling has not started") }}</span>
       </div>
-      <button ref="monitorButton" data-monitor-stop class="outline" v-if="enabled" @click="stop">
-        <Square />{{ tr('停止监控 ') }}</button>
+      <button ref="monitorButton" data-monitor-stop class="outline" v-if="enabled" @click="retainAndStop">
+        <Square />{{ t("停止采样","Stop sampling") }}</button>
       <button
         v-else-if="stopStatus"
         ref="monitorButton"
@@ -561,9 +592,9 @@ const time = (n: number) =>
         :disabled="clearing"
         class="primary"
         v-else
-        @click="start"
+        @click="frozen=undefined; sampleStart=Date.now(); start()"
       >
-        <Activity />{{ tr('开始监控 ') }}</button>
+        <Activity />{{ t("开始采样","Start sampling") }}</button>
     </header>
     <Feedback v-if="stopStatus || message" style="margin-bottom: 16px"
       :tone="stopStatus && !stopFailed ? 'info' : 'warning'"
@@ -576,6 +607,8 @@ const time = (n: number) =>
         :visible="visible"
         :host="hasMonitor"
         :gpu="performanceCounters"
+        :retrying="readingToken!==undefined"
+        @retry="retryReading"
       >
         <template #cpu>
           <button data-explain-recent class="wu-link" :disabled="stale" @click="openCpu">{{ t('解释最近采样','Explain recent samples') }}</button>
@@ -809,22 +842,12 @@ const time = (n: number) =>
       <section v-if="!stopStatus" class="intro" :aria-busy="enabled">
         <h2 v-if="enabled">{{ tr('正在读取本机数据…') }}</h2>
         <template v-else>
-          <h2>{{ tr('运行本地 AI，先看这三项') }}</h2>
-          <div class="guide">
-            <div>
-              <b>{{ tr('GPU · 正在计算吗？') }}</b>
-              <p>{{ tr('生成文字或图片时，显卡使用率通常会上升。') }}</p>
-            </div>
-            <div>
-              <b>{{ tr('显存 · 模型装得下吗？') }}</b>
-              <p>{{ tr('模型和上下文会占用显存。可用空间越少，越容易加载失败。') }}</p>
-            </div>
-            <div>
-              <b>{{ tr('内存 · 电脑会卡吗？') }}</b>
-              <p>{{ tr('模型、编辑器和浏览器共用内存。快用满时，切换应用可能变慢。') }}</p>
-            </div>
+          <div v-for="([label, hint], i) in meterTitles" :key="label" class="discovery-meter">
+            <div><strong>{{ label }}</strong><b>{{ !frozen ? t("未采样","Not sampled") : percent(frozen.meters[i]) }}</b></div>
+            <div class="meter-track" aria-hidden="true"><i :style="{width:(frozen?.meters[i]??0)+'%'}" /></div>
+            <p>{{ hint }}</p>
           </div>
-          <p>{{ tr(' 点击「开始监控」即可查看本机。使用云端模型时，这里只显示你电脑上的开销。 ') }}</p>
+          <RelatedFeatures page="monitor" />
         </template>
         <p v-if="hubConfigured && !enabled" class="meta">
           {{ displayMessage(hubText) }}
@@ -869,7 +892,7 @@ const time = (n: number) =>
         :tone="historyResult" :urgent="historyResult === 'error'" class="history-feedback"
         :title="historyResult === 'success' ? tr('已清除本机和服务器的资源历史。') : tr('清除历史的结果尚未确认')"
         :detail="historyResult === 'error' ? tr('请先查看历史记录，核对清除结果后再操作。') : undefined" />
-      <div v-if="!enabled && !stopStatus" class="archive" @keydown.esc="confirming && confirmClear(false)">
+      <div v-if="!enabled && !stopStatus" class="archive" @keydown.esc="if (confirming) { $event.preventDefault(); confirmClear(false) }">
         <div>
           <b>{{ tr('最近 24 小时') }}</b>
           <p>{{ tr('资源读数保存在本机。停止后保留历史，未采样时段留空。') }}</p>
@@ -908,6 +931,11 @@ const time = (n: number) =>
   </main>
 </template>
 <style scoped>
+.discovery-meter {margin-bottom:16px;}
+.discovery-meter > div {display:flex; align-items:center; justify-content:space-between;}
+.discovery-meter .meter-track {height:7px; background:var(--wu-divider); border-radius:6px; margin-top:8px; overflow:hidden;}
+.discovery-meter i {height:100%; background:var(--wu-accent);}
+.discovery-meter p {font-size:13px; margin:4px 0; color:var(--wu-muted);}
 .resource-links {margin-top:16px;display:grid;gap:14px;min-width:0}
 .live {
   padding-top: 18px;

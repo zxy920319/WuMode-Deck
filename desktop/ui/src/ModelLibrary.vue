@@ -5,6 +5,7 @@ import { language, tr } from "./messages";
 import { useInventory } from "./inventory";
 import ModelReview from "./ModelReview.vue";
 import Publishers from "./Publishers.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 
 const props = defineProps<{ embedded?: boolean }>();
 const store = useInventory();
@@ -16,7 +17,7 @@ const categories: Record<string, string> = {
   model_blob: "缓存候选",
 };
 const scan = computed(() => store.last);
-type FileRow = { entry: number; path: string; category: string };
+type FileRow = { entry: number; path: string; category: string; bytes?: number };
 type Directory = {
   path: string;
   kind: string;
@@ -42,6 +43,10 @@ const matches = computed(() =>
 const page = computed(() => files.value.slice(0, 50));
 const go = (detail: string) =>
   window.dispatchEvent(new CustomEvent("deck-go", { detail }));
+function revealWorkflow() {
+  folders.value=false;
+}
+defineExpose({ revealWorkflow });
 // Use a separate page so the disk view keeps its filters and current selection.
 watch([() => scan.value?.id, folders], () => {
   search.value = "";
@@ -96,7 +101,7 @@ watch(
 </script>
 
 <template>
-  <section class="library" data-library>
+  <section class="library" data-library data-ux="library">
     <h2 v-if="!props.embedded">{{ t("模型库", "Model library") }}</h2>
     <p v-if="scan">
       {{ t("扫描范围", "Scan scope") }} · #{{ scan.id }} ·
@@ -112,7 +117,7 @@ watch(
       }}
     </p>
     <div class="actions">
-      <button class="outline" @click="go('files')">
+      <button class="outline" @click="go('scan')">
         {{ t("选择扫描目录", "Choose scan folder") }}
       </button>
       <button class="outline" @click="go('monitor')">
@@ -193,6 +198,7 @@ watch(
         <ul v-else>
           <li v-for="row in page" :key="row.entry">
             {{ row.path }} · {{ tr(categories[row.category] || "候选") }}
+            <template v-if="row.bytes!=null"> · {{ (row.bytes/1048576).toFixed(1) }} MiB</template>
           </li>
         </ul>
       </template>
@@ -213,7 +219,7 @@ watch(
           {{ tr("下一页") }}
         </button>
       </div>
-      <p v-if="store.archived">
+      <p v-if="store.archived" data-ux="workflow">
         {{
           t(
             "历史结果只读，请返回最新扫描核对依赖。",
@@ -243,6 +249,7 @@ watch(
       <summary>{{ tr("公开发布者目录") }}</summary>
       <Publishers />
     </details>
+    <RelatedFeatures v-if="!embedded" page="library" />
   </section>
 </template>
 

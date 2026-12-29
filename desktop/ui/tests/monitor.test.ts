@@ -24,6 +24,28 @@ beforeEach(() => {
   call.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
+it("takes only manual readings, freezes aggregate values on stop and discards the previous generation on restart", async () => {
+  const v=mount(LocalMonitor,{props:{visible:true}});
+  const meters=()=>v.findAll(".discovery-meter b").map(el=>el.text());
+  try {
+    expect(meters()).toEqual(["未采样","未采样","未采样"]);
+    expect(call).not.toHaveBeenCalled();
+    const reading=sample(7);
+    call.mockImplementation(async op => op==="start_local" ? 7 : op==="read_local"
+      ? [{...reading,cpu_percent:23,performance:{at_ms:reading.at_ms,dedicated_bytes:1,dedicated_total:4}}] : []);
+    await v.get("[data-monitor-start]").trigger("click");
+    await flushPromises();
+    await v.get("[data-monitor-stop]").trigger("click");
+    await flushPromises();
+    expect(meters()).toEqual(["25.0%","66.7%","23.0%"]);
+    expect(call.mock.calls.filter(([op])=>op==="stop_local")).toHaveLength(1);
+    expect(v.text()).toContain("保留最后一次结果");
+    call.mockImplementation(async op=>op==="start_local" ? null : []);
+    await v.get("[data-monitor-start]").trigger("click");
+    await flushPromises();
+    expect(meters()).toEqual(["未采样","未采样","未采样"]);
+  } finally { v.unmount(); }
+});
 it("opens the CPU source from the card without sending readings, returns to the same generation",async () => {
   const v=mount(LocalMonitor,{props:{visible:true}});
   expect(v.get('[data-ux="resident"]').text()).toContain('未采样');
@@ -44,6 +66,83 @@ it("opens the CPU source from the card without sending readings, returns to the 
   expect(call.mock.calls.some(([op])=>op==="explain_cpu")).toBe(false);
   window.removeEventListener("deck-go",listener);
   v.unmount();
+});
+it("preserves CPU and memory through missing GPU and expired counters, with a single manual retry in flight",async()=>{
+  vi.useFakeTimers();
+  const v=mount(LocalMonitor,{props:{visible:true}});
+  const meter=(key:string)=>v.get('[data-meter="'+key+'"]').text();
+  const basic={...sample(72),cpu_percent:16};
+  const valid={at_ms:basic.at_ms,dedicated_bytes:3*1024**3,dedicated_total:4*1024**3,busiest_gpu_percent:62};
+  const retry=()=>v.get("[data-retry-reading]").trigger("click");
+  let release!:(data:unknown)=>void;
+  let count=0;
+  call.mockImplementation(async op=>{
+    if(op==="start_local") return 72;
+    if(op!=="read_local") return [];
+    if(++count===1) return [basic];
+    if(count===2) return new Promise(resolve=>{release=resolve;});
+    return [{...basic,performance:valid}];
+  });
+  try {
+    await v.get("[data-monitor-start]").trigger("click");
+    await flushPromises();
+    expect(meter("gpu")).toContain("未取得显卡引擎读数");
+    expect(meter("vram")).toContain("未取得专用显存读数");
+    expect(meter("memory")).toContain("67%");
+    expect(meter("cpu")).toContain("16%");
+    await retry();
+    expect(v.get("[data-retry-reading]").attributes("disabled")).toBeDefined();
+    await retry();
+    expect(count).toBe(2);
+    release([{...basic,performance:{...valid,at_ms:basic.at_ms-16000}}]);
+    await flushPromises();
+    expect(meter("vram")).toContain("计数器已过期");
+    expect(meter("vram")).not.toContain("75%");
+    expect(meter("gpu")).not.toContain("62%");
+    expect(meter("cpu")).toContain("16%");
+    await retry();
+    await flushPromises();
+    expect(meter("gpu")).toContain("62%");
+    expect(meter("vram")).toContain("75%");
+    expect(v.find("[data-retry-reading]").exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2001);
+    const reads=call.mock.calls.filter(([op])=>op==="read_local");
+    expect(reads).toHaveLength(4);
+    expect(reads.every(([,args])=>(args as {generation:number}).generation===72)).toBe(true);
+    expect(call.mock.calls.filter(([op])=>op==="start_local")).toHaveLength(1);
+  } finally {v.unmount();}
+});
+it("recovers from denied startup, partial source failures and a broken stream without reusing stale samples",async()=>{
+  const v=mount(LocalMonitor);
+  const start=async()=>{await v.get("[data-monitor-start]").trigger("click");await flushPromises();};
+  const cpu=()=>v.get('[data-meter="cpu"]').text();
+  call.mockRejectedValueOnce(Error("private details"))
+    .mockResolvedValueOnce(31)
+    .mockResolvedValueOnce([{...sample(31),cpu_percent:45,available_bytes:null,service_status:"timeout"}])
+    .mockRejectedValueOnce(Error("private details"))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(32)
+    .mockResolvedValueOnce([{...sample(32),cpu_percent:28}]);
+  try {
+    await v.get("[data-services]").setValue(true);
+    await start();
+    expect(v.text()).toContain("核对本机监控权限后重试");
+    expect(v.text()).not.toContain("private details");
+    await start();
+    expect(v.text()).toContain("查询超时");
+    expect(v.get('[data-meter="memory"]').text()).toContain("缺少有效内存容量");
+    expect(cpu()).toContain("45%");
+    await v.get("[data-retry-reading]").trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("采样中断");
+    expect(v.find('[data-meter="cpu"]').exists()).toBe(false);
+    expect(call).toHaveBeenLastCalledWith("stop_local",{generation:31});
+    await start();
+    expect(cpu()).toContain("28%");
+    expect(cpu()).not.toContain("45%");
+    expect(v.text()).not.toContain("采样中断");
+    expect(call).toHaveBeenLastCalledWith("read_local",{generation:32});
+  } finally {v.unmount();}
 });
 it("requests a basic scope without optional service or PDH queries", async () => {
   const v = mount(LocalMonitor);

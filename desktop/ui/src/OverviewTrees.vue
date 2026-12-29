@@ -28,6 +28,12 @@ type Tree = {
   time?: number;
   title?: string;
   aliases?: string[];
+  inventory?: {
+    cache: number | null;
+    at: number | null;
+    logical: number | null;
+    scanned: number | null;
+  };
   ahead?: number;
   behind?: number;
   changed?: number;
@@ -62,6 +68,13 @@ const stamp = (s?: number) =>
     : "时间未知";
 const modified = (t: Tree) =>
   (t.changed ?? 0) + (t.untracked ?? 0) + (t.conflicts ?? 0);
+const tLabel = (zh:string,en:string) => language()==="en-US" ? en : zh;
+function size(bytes?:number|null) {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return tr('未知');
+  if (bytes < 1024) return bytes+" B";
+  const power = bytes < 1024**2 ? 1 : bytes < 1024**3 ? 2 : 3;
+  return (bytes/1024**power).toFixed(1)+" "+["","KiB","MiB","GiB"][power];
+}
 const attention = (t: Tree) =>
   !!(modified(t) || t.ahead || t.error || t.active || t.busy || t.prunable);
 const items = computed(() => {
@@ -169,11 +182,15 @@ watch(
         <span class="tree-text">
           <span class="tree-title"
             ><strong>{{ t.localName || t.project }}</strong
-            ><span v-if="t.main">{{ tr('主仓库') }}</span></span
+            ><span v-if="t.main!=null">{{ t.main ? tLabel('主工作树','Main worktree') : tLabel('开发副本','Linked worktree') }}</span></span
           >
           <span v-if="t.branch || t.head" class="tree-branch"
             >{{ t.branch || tr('游离 HEAD') }} · {{ t.head?.slice(0, 8) }}</span
           >
+          <span v-if="!t.error" class="tree-last">
+            {{ tLabel('上次盘点 · 逻辑大小','Last inventory · Logical size') }} {{ size(t.inventory?.logical) }}
+            · {{ tLabel('可重建缓存','Rebuildable cache') }} {{ size(t.inventory?.cache) }}
+          </span>
           <span class="tree-line" :class="{ warn: attention(t) }">
             <template v-if="t.error"
               >{{ displayMessage(t.error) }}{{ t.prunable ? tr(' · 失效登记') : "" }}</template
@@ -203,6 +220,10 @@ watch(
         >{{ tr(' 登记路径 · {0}', alias) }}
         </p>
         <template v-if="!t.error">
+          <p v-if="t.inventory?.scanned || t.inventory?.at">
+            {{ tLabel('目录索引时间','Directory index') }} {{ t.inventory.scanned ? stamp(t.inventory.scanned) : tr('未知') }}
+            · {{ tLabel('缓存盘点时间','Cache inventory') }} {{ t.inventory.at ? stamp(t.inventory.at) : tr('未知') }}
+          </p>
           <p v-if="data.fetchedAt">{{ tr(' Git 工作区 · {0} 核对 · {1}', displayMessage(stamp(data.fetchedAt)), modified(t) ? tr('有本地变更，发生时间未知') : tr('未检出可见变更')) }}
           </p>
           <p>{{ tr(' 跟踪分支 · {0} · {1}。远端实时状态未知。 ', t.upstream || tr('未知'), displayMessage(sync(t))) }}</p>

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
+import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { setLanguage } from "../src/i18n";
 import ToolInstances from "../src/ToolInstances.vue";
@@ -286,6 +287,55 @@ it("discards a late reply when the panel has been closed", async () => {
   v.unmount();
 });
 
+it("keeps quota manual without Hub, clears account changes and discards late results", async () => {
+  call.mockReset();
+  const v=mount(ToolInstances,{global:{provide:{hubConfigured:ref(false)}},props:{accountOnly:true,tools:{agy:"AGY"}}});
+  const read=()=>v.get('[data-ux="quota"]').trigger("click");
+  const result=(remainingPercent:number|null)=>({version:"1.6.4",recordedAt:123,windows:[{id:"gemini-weekly",remainingPercent,resetsAt:null}]});
+  try {
+    expect(v.text()).toMatch(/尚未查询.*登录 AGY/);
+    expect(call).not.toHaveBeenCalled();
+    call.mockRejectedValueOnce("sign_in_required");
+    await read();
+    await flushPromises();
+    expect(v.text()).toContain("尚未登录 AGY 或登录已过期");
+    expect(v.text()).not.toContain("%");
+    call.mockRejectedValueOnce("unavailable");
+    await read();
+    await flushPromises();
+    expect(v.text()).toMatch(/无法读取额度.*网络.*重试/);
+    expect(v.text()).not.toContain("尚未登录 AGY 或登录已过期");
+    expect(v.text()).not.toContain("%");
+    let finish!: (data:unknown)=>void;
+    call.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+    await read();
+    expect(v.get('[data-ux="quota"]').attributes("disabled")).toBeDefined();
+    await v.get("[data-clear-quota]").trigger("click");
+    call.mockResolvedValueOnce(result(37.25));
+    await read();
+    await flushPromises();
+    finish(result(92));
+    await flushPromises();
+    expect(v.text()).toContain("37.25%");
+    expect(v.text()).not.toMatch(/92%|预算|费用/);
+    window.dispatchEvent(new Event("blur"));
+    await flushPromises();
+    expect(v.text()).toContain("尚未查询");
+    expect(v.text()).not.toContain("37.25%");
+    call.mockResolvedValueOnce(result(null)).mockResolvedValueOnce(result(101)).mockResolvedValueOnce(result(0));
+    await read();
+    await flushPromises();
+    expect(v.text()).toContain("剩余未知");
+    await read();
+    await flushPromises();
+    expect(v.text()).toContain("无法读取额度");
+    expect(v.text()).not.toContain("101%");
+    await read();
+    await flushPromises();
+    expect(v.text()).toContain("剩余 0%");
+    expect(call.mock.calls.map(([op])=>op)).toEqual(Array(7).fill("agy_usage"));
+  } finally {v.unmount();}
+});
 it("separates the current AGY account from dispatches and clears switched or stale replies", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const w = mount(ToolInstances, { props: { tools: { agy: "AGY", dsh:"DSH" } } });

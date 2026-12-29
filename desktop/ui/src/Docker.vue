@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import AskIcon from "./AskIcon.vue";
 import DockerResource from "./DockerResource.vue";
 
@@ -26,7 +26,8 @@ const days=ref(props.initialDays || 30);
       {{ focusKind === "cache" ? tr('Docker 构建缓存') : focusKind === "images" ? tr('Docker 镜像与引用') : tr('本机 Docker') }}
     </h2>
     <p>{{ tr(' 默认保护所有容器。关联的镜像和卷不能移除。只连接本机管道。移除不会进入隔离区。运行中的容器和被引用的卷不能移除。 ') }}</p>
-    <button class="outline" data-docker :disabled="busy" @click="run()">{{ view ? tr('重新读取') : tr('读取本机资源') }}</button>
+    <p v-if="!busy && !view && !info">{{ language()==="en-US" ? "Current status not read. A snapshot lists images, containers and volumes without starting Docker." : "尚未读取当前状态。快照列出镜像、容器和卷的占用，不会启动 Docker。" }}</p>
+    <button :class="view?'outline':'primary'" data-docker :disabled="busy" @click="run()">{{ view ? tr('重新读取') : language()==="en-US" ? "Read local status" : "读取本机状态" }}</button>
     <button v-if="view" class="outline" :disabled="busy" @click="reset">{{ tr('清空快照') }}</button>
     <small v-if="view" data-docker-time>{{ tr('上次读取 {0}',new Date(readAt).toLocaleTimeString()) }} · {{ stale ? tr('当前为历史数据，请重新读取后再操作。') : tr('各页面共享本次结果') }}</small>
     <p v-if="busy || info" role="status">

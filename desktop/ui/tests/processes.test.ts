@@ -34,6 +34,76 @@ async function read(v: ReturnType<typeof open>, data = view()) {
   await v.get("[data-read-processes]").trigger("click");
   await flushPromises();
 }
+it("keeps all three snapshot pages idle until an explicit read", async () => {
+  const v=open();
+  for (const [page,selector] of [["processes","[data-read-processes]"],["resident","[data-resident]"],["docker","[data-docker]"]] as const) {
+    v.vm.select(page);
+    await flushPromises();
+    expect(v.get("main").attributes("data-ux")).toBe(page);
+    expect(v.get(selector).text()).toBe("读取本机状态");
+    expect(v.text()).toContain("尚未读取当前状态");
+    expect(call).not.toHaveBeenCalled();
+  }
+  v.unmount();
+});
+it("recovers independent process, Docker and Ollama snapshots without sampling or changing services",async()=>{
+  const v=open();
+  const click=async(selector:string)=>{
+    await v.get(selector).trigger("click");
+    await flushPromises();
+  };
+  const select=async(page:"docker"|"processes"|"resident")=>{
+    v.vm.select(page);
+    await flushPromises();
+    expect(v.get("main").attributes("data-ux")).toBe(page);
+  };
+  const process="[data-read-processes]";
+  const failure=()=>call.mockRejectedValueOnce(new Error("redacted_failure"));
+  try {
+    failure();
+    await click(process);
+    expect(v.text()).toContain("无法读取进程");
+    call.mockResolvedValueOnce(null);
+    await click(process);
+    expect(v.text()).toContain("已取消读取");
+    await read(v);
+    expect(v.text()).not.toContain("无法读取进程");
+    await v.get("[data-filter]").setValue("3030");
+    await select("resident");
+    failure();
+    await click("[data-resident]");
+    expect(v.text()).toContain("本机服务未响应");
+    call.mockResolvedValueOnce([7,[]]);
+    await click("[data-resident]");
+    expect(v.text()).toContain("当前没有驻留模型");
+    expect(v.find("[data-unload]").exists()).toBe(false);
+    call.mockResolvedValueOnce([8,[{name:"model-A",digest:"one",size:125,size_vram:25}]]);
+    await click("[data-resident]");
+    expect(v.text()).not.toContain("当前没有驻留模型");
+    expect(v.get('[data-model-name="model-A"]').text()).toContain("125");
+    call.mockResolvedValueOnce(null);
+    await click("[data-resident]");
+    expect(v.text()).toContain("已取消刷新");
+    expect(v.get("[data-unload]").attributes("disabled")).toBeDefined();
+    await select("docker");
+    failure();
+    await click("[data-docker]");
+    expect(v.text()).toContain("本机 Docker 不可用");
+    call.mockResolvedValueOnce([9,{rows:[],totals:[["Images","2","3GB","0"],["Containers","1","2MB","0"],["Local Volumes","1","1GB","0"]]}]);
+    await click("[data-docker]");
+    expect(v.text()).not.toContain("本机 Docker 不可用");
+    expect(v.text()).toMatch(/3GB.*2MB.*1GB/);
+    await select("processes");
+    expect(v.get<HTMLInputElement>("[data-filter]").element.value).toBe("3030");
+    expect(v.get("button.name").text()).toContain("sample");
+    expect(v.text()).not.toContain("redacted_failure");
+    expect(call.mock.calls.map(([op])=>op)).toEqual([
+      "read_processes","read_processes","read_processes",
+      "read_models","read_models","read_models","read_models",
+      "read_docker","read_docker",
+    ]);
+  } finally {v.unmount();}
+});
 it("limits selections, invalidates recycled PIDs and persists across pages", async () => {
   const v = open();
   expect(call).not.toHaveBeenCalled();

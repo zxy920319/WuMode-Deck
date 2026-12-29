@@ -121,7 +121,7 @@ async function launch(turn: number, anchor: number[]) {
 }
 </script>
 <template>
-  <h2 class="wu-title">{{ tr("Waza 桌面特效") }}</h2>
+  <h2 class="wu-title" data-ux="waza" tabindex="-1">{{ tr("Waza 桌面特效") }}</h2>
   <div class="wu-panel waza-settings">
     <div class="wu-row">
       <label

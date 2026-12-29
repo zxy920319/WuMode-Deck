@@ -737,10 +737,35 @@ it("keeps estimates separate from measured free-space changes", async () => {
   w.unmount();
 });
 
+it("clears cache estimates on project changes and never shows another project for an unknown path", async () => {
+  const first = { id:"a",repo:"D:/first",present:true,bytes:1024,trial:[1024,1024,512],limits:{cap:4096,reserve:0,hours:72,automatic:false} };
+  const second = { ...first,id:"b",repo:"D:/second",bytes:2048,trial:[2048,2048,512] };
+  call.mockResolvedValueOnce({...data,items:[],budgets:[first,second]});
+  const {w}=await screen();
+  try {
+    const calls=call.mock.calls.length;
+    await w.vm.revealFeature("cache","D:\\second");
+    const container=w.get('[data-ux="cache"]');
+    expect(container.text()).toContain("预算剩余 2.0 KiB");
+    await w.get("[data-cache-trial]").trigger("click");
+    expect(container.text()).toContain("72 小时 · 2.0 KiB");
+    await container.get("select").setValue("a");
+    expect(container.text()).toContain("预算剩余 3.0 KiB");
+    expect(container.text()).not.toContain("72 小时 · 2.0 KiB");
+    await w.vm.revealFeature("cache","D:/unverified");
+    expect(container.find("form").exists()).toBe(false);
+    expect(container.text()).toContain("该路径没有已核对的项目缓存");
+    expect(call).toHaveBeenCalledTimes(calls);
+  } finally {w.unmount();}
+});
 it("shows local trials and saves a report-only project budget by default", async () => {
   const b = { id: "repo", repo: "D:/repo", present: true, bytes: 8192, free: 12345, trial: [8192, 4096, 0] };
   call.mockResolvedValueOnce({ ...data, items: [], budgets: [b] });
   const { w } = await screen();
+  expect(w.text()).not.toContain("72 小时 · 4.0 KiB");
+  const calls = call.mock.calls.length;
+  await w.get("[data-cache-trial]").trigger("click");
+  expect(call).toHaveBeenCalledTimes(calls);
   expect(w.text()).toContain("72 小时 · 4.0 KiB");
   expect(w.get(".cache-budget input[type=checkbox]").element).toHaveProperty("checked", false);
   call.mockResolvedValueOnce({ ...data, items: [], budgets: [b] });

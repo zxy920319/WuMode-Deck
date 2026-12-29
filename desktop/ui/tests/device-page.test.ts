@@ -222,6 +222,7 @@ it("offers verified native Codex as a real default without changing anything on 
           : { revision: 7, preference: null },
     );
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   expect(invoke.mock.calls.some(([op]) => op === "model_settings_update")).toBe(
     false,
@@ -258,6 +259,7 @@ it("shows inherited DSH and separate Antigravity consent without launching a mod
     return op === "agy_available" || op === "dsh_available";
   });
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   const explain = v.get('[data-purpose="explain"]').text();
   const review = v.get('[data-purpose="ticket_review"]').text();
@@ -289,6 +291,7 @@ it("shows only matching per-purpose call history and hides it if the tool become
     return op === "agy_available" && installed;
   });
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   const history = v.get('[data-last-call="explain"]').text();
   expect(history).toContain("上次调用成功");
@@ -318,6 +321,29 @@ it("shows a sanitized review failure separately from the Hub connection", async 
   v.unmount();
 });
 
+it("distinguishes a failed tool check from a negative answer and retries only that tool", async () => {
+  deviceOnly=false;
+  let failed=true;
+  invoke.mockReset().mockImplementation(async (op:string)=>{
+    if(op==="ai_catalog") return [];
+    if(op==="model_settings_read") return {revision:3,preference:null};
+    if(op==="grok_available" && failed) throw Error("not for display");
+    if(op.endsWith("_available")) return op!=="dsh_available";
+  });
+  const v=mount(AiPage);
+  try {
+    await v.get("[data-check-tools]").trigger("click");
+    await flushPromises();
+    expect(v.text()).not.toContain("not for display");
+    const row=v.findAll(".wu-row").find(r=>r.text().includes("检查失败"))!;
+    expect(row.text()).toContain("Grok");
+    failed=false;
+    await row.findAll("button").find(b=>b.text()==="重新检测")!.trigger("click");
+    await flushPromises();
+    expect(row.text()).toContain("已安装");
+    expect(invoke.mock.calls.filter(([op])=>op.endsWith("_available"))).toHaveLength(6);
+  } finally { v.unmount(); }
+});
 it("keeps all five tool checks independent and lets unavailable overrides be cleared", async () => {
   deviceOnly = false;
   let release!: (value: boolean) => void;
@@ -333,6 +359,9 @@ it("keeps all five tool checks independent and lets unavailable overrides be cle
     };
   });
   const v = mount(AiPage);
+  await flushPromises();
+  expect(invoke.mock.calls.filter(([op]) => op.endsWith("_available"))).toHaveLength(0);
+  await v.get("[data-check-tools]").trigger("click");
   try {
     await flushPromises();
     const dialog = v.get('dialog[aria-labelledby="ai-dialog-title"]');
@@ -368,6 +397,7 @@ it("offers DeepSeek Harness as a selectable default like Codex", async () => {
           : { revision: 7, preference: null },
     );
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   await v
     .get('[aria-label="将本机 DeepSeek Harness 设为默认 AI"]')
@@ -405,6 +435,7 @@ it("offers Antigravity as a selectable default like Codex", async () => {
           : { revision: 8, preference: null },
     );
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   await v
     .get('[aria-label="将本机 Antigravity 设为默认 AI"]')
@@ -442,6 +473,7 @@ it("offers Grok as a selectable default like Codex", async () => {
           : { revision: 8, preference: null },
     );
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   await v.get('[aria-label="将本机 Grok 设为默认 AI"]').setValue(true);
   await flushPromises();
@@ -475,6 +507,7 @@ it("offers CodeBuddy as a selectable default like Codex", async () => {
           : { revision: 9, preference: null },
     );
   const v = mount(AiPage);
+  await v.get("[data-check-tools]").trigger("click");
   await flushPromises();
   await v.get('[aria-label="将本机 CodeBuddy 设为默认 AI"]').setValue(true);
   await flushPromises();

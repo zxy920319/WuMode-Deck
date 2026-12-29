@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StartPage from "./StartPage.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 import WazaSettings from "./WazaSettings.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale, setLanguage, saveFailed } from "./i18n";
@@ -264,6 +265,7 @@ onUnmounted(() => {
         </button>
       </div>
       <section class="wu-flat" v-show="tab === 0">
+        <RelatedFeatures page="settings" />
         <h2 class="wu-title"><label for="deck-language">{{ ui.language }}</label></h2>
         <div class="wu-panel">
           <div class="wu-row">
@@ -348,7 +350,7 @@ onUnmounted(() => {
         <Feedback v-if="message" :tone="messageTone" :title="displayMessage(message)" reveal />
       </section>
       <AiPage v-if="tab === 1" ref="ai" />
-      <section class="wu-flat" v-show="tab === 2">
+      <section class="wu-flat" v-show="tab === 2" data-ux="device">
         <DeviceConnections
           v-if="tab === 2"
           ref="device"

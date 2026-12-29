@@ -23,7 +23,27 @@ fn until(test: impl Fn() -> bool) -> bool {
     }
     false
 }
+fn home_test() -> bool {
+    std::env::args_os().skip(1).eq(["--deck-save-home"])
+        || std::env::args_os().skip(1).eq(["--deck-check-home"])
+}
 pub fn directory(tmp: &tempfile::TempDir) -> wumode_core::Result<std::path::PathBuf> {
+    if home_test() {
+        let name = std::env::var("WUMODE_TEST_HOME")?;
+        let suffix = name.strip_prefix("deck-home-").ok_or("invalid home fixture")?;
+        if suffix.len() != 24 || !suffix.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("invalid home fixture".into());
+        }
+        let dir = std::env::temp_dir().join(name);
+        if !dir.is_dir()
+            || std::fs::symlink_metadata(&dir)?.file_type().is_symlink()
+            || std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(std::path::PathBuf::from)
+                != Some(dir.join("webview"))
+        {
+            return Err("missing isolated WebView profile".into());
+        }
+        return Ok(dir.join("state"));
+    }
     let Ok(id) = wumode_core::names::env_var("WUMODE_TEST_REOPEN", "WITCHUP_TEST_REOPEN") else {
         return Ok(tmp.path().join("state"));
     };
@@ -59,7 +79,7 @@ pub fn start(app: AppHandle, tmp: tempfile::TempDir) {
         }
         .unwrap_or(79);
         drop(tmp);
-        if code == 0 && (TRAY_TEST.load(Ordering::Acquire) || std::env::args_os().len() == 1) {
+        if code == 0 && (home_test() || TRAY_TEST.load(Ordering::Acquire) || std::env::args_os().len() == 1) {
             tray_action(&app, "exit");
         } else {
             app.exit(code);
@@ -890,30 +910,130 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     if std::env::args_os().skip(1).eq(["--backup-review-smoke"]) {
         return Ok(if removed_tools_only(&w)? { 0 } else { 98 });
     }
-    if std::env::args_os().skip(1).eq(["--deck-navigation"]) {
-        // This probe uses only temporary state and the product's actual window bridge.
-        w.eval("document.querySelector('[data-home]')?.click()")?;
-        if !until(|| {
-            let _ = w.eval("if(document.querySelectorAll('[data-quick]').length===5 && document.querySelector('[data-quick=monitor]').getClientRects().length)location.hash='local-ready'");
-            w.url().is_ok_and(|s| s.fragment()==Some("local-ready"))
-        }) { return Ok(171); }
+    if home_test() {
+        let check = |condition: &str, tag: &str| {
+            let code = format!("if({condition}) location.hash='{tag}'");
+            until(|| {
+                let _ = w.eval(&code);
+                w.url().is_ok_and(|s| s.fragment() == Some(tag))
+            })
+        };
+        if std::env::args_os().skip(1).eq(["--deck-save-home"]) {
+            use wumode_core::projects;
+            if !check("document.querySelector('.starts .start-row') && !localStorage.getItem('wumode.deck.home.layout')", "clean") {
+                return Ok(211);
+            }
+            let dir = app.state::<Arc<Desktop>>().dir.clone();
+            let folder = dir.parent().ok_or("missing fixture")?.join("Example");
+            std::fs::create_dir(&folder)?;
+            let candidate = projects::inspect(&dir, &folder)?;
+            projects::register(&dir, &candidate, "Example", |_, _| true)?;
+            w.eval("window.dispatchEvent(new CustomEvent('deck-go',{detail:'layout'}))")?;
+            if !check("document.querySelector('dialog[open] .dk-choice button:last-child')", "layout") {
+                return Ok(212);
+            }
+            w.eval("document.querySelector('dialog[open] .dk-choice button:last-child').click();document.querySelector('dialog[open] input[type=checkbox]').click();localStorage.setItem('wumode.deck.language','en-US')")?;
+            if !check("['first','compact'].every((k,i)=>JSON.parse(localStorage.getItem('wumode.deck.home.layout'))?.[k]===[1,true][i])", "saved") {
+                return Ok(213);
+            }
+        } else {
+            if !check("document.documentElement.lang==='en-US' && document.querySelector('.dense .registered h2')?.innerText==='Example' && document.querySelector('.dense .tabs button[aria-pressed=true]')?.innerText==='Recent sessions'", "restored") {
+                return Ok(214);
+            }
+            w.eval("document.querySelector('.registered .priority').click()")?;
+            if !check("document.querySelectorAll('dialog[open] input[type=checkbox]').length===1 && !document.querySelector('dialog[open] input[type=checkbox]').checked && document.querySelector('dialog[open] input[maxlength]')?.value===''", "manual") {
+                return Ok(215);
+            }
+        }
+        return Ok(0);
+    }
+    if std::env::args_os().skip(1).eq(["--deck-navigation"]) || std::env::args_os().skip(1).eq(["--deck-projects"]) {
+        // Exercise the real WebView bridge with a disposable profile only.
+        if tmp.path().join("state") != app.state::<Arc<Desktop>>().dir {
+            return Ok(170);
+        }
+        let check = |win: &tauri::WebviewWindow, condition: &str, tag: &str| {
+            let code = format!("if({condition}) location.hash='{tag}'");
+            until(|| {
+                let _ = win.eval(&code);
+                win.url().is_ok_and(|s| s.fragment()==Some(tag))
+            })
+        };
+        if !check(&w, "document.querySelectorAll('.starts .start-row').length===3 && document.querySelectorAll('.catalog-list button').length===40", "discovery-home") {
+            return Ok(171);
+        }
+        if std::env::args_os().skip(1).eq(["--deck-projects"]) {
+            // Optional dwell for capturing the two fixture windows during interaction review.
+            let review = || {
+                if std::env::var_os("WUMODE_TEST_RECORD").is_some() {
+                    thread::sleep(Duration::from_millis(1150));
+                }
+            };
+            use wumode_core::projects;
+            let dir = tmp.path().join("state");
+            for name in ["Alpha", "Beta"] {
+                let folder = tmp.path().join(name);
+                std::fs::create_dir(&folder)?;
+                let candidate = projects::inspect(&dir, &folder)?;
+                projects::register(&dir, &candidate, name, |_, _| true)?;
+            }
+            w.eval("location.reload()")?;
+            if !check(&w, "document.querySelectorAll('[data-discovery-home] .row .name strong').length===2","two") {return Ok(201)}
+            review();
+            w.eval("var alpha=Array.from(document.querySelectorAll('[data-discovery-home] .row')).find(e=>e.innerText.includes('Alpha'));alpha.focus();alpha.click()")?;
+            if !check(&w, "document.querySelector('.dk-dialog-body h3')?.innerText==='Alpha'","detail") {return Ok(202)}
+            review();
+            w.eval("document.querySelector('.dk-dialog-body button').click()")?;
+            if !until(|| app.get_webview_window("worktrees").is_some()) { return Ok(203); }
+            let other = app.get_webview_window("worktrees").ok_or("missing workspace")?;
+            if !check(&other,"document.querySelector('.ws-actions select option:checked')?.innerText.includes('Alpha')","project-alpha") {return Ok(204)}
+            review();
+            other.eval("var picker=document.querySelector('.ws-actions select');picker.selectedIndex=Array.from(picker.options).findIndex(e=>e.innerText.includes('Beta'));picker.dispatchEvent(new Event('change',{bubbles:true}))")?;
+            if !check(&other,"document.querySelector('.ws-discovery-lead')?.innerText.includes('Beta')","project-beta") {return Ok(205)}
+            review();
+            other.eval("window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'k',cancelable:true}))")?;
+            if !check(&other,"document.activeElement?.matches('.finder input')","ws-search") {return Ok(206)}
+            review();
+            other.eval("var field=document.activeElement;field.value='PR';field.dispatchEvent(new Event('input',{bubbles:true}))")?;
+            if !check(&other,"document.querySelector('.finder [aria-selected=true]')?.dataset.id==='pulls'","ws-pr") {return Ok(207)}
+            review();
+            other.eval("field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))")?;
+            if !check(&other,"document.querySelector('.ws-detail')?.innerText.includes('GitHub') && document.querySelector('.ws-actions select option:checked')?.innerText.includes('Beta')","pr-beta"){return Ok(208)}
+            review();
+            other.eval("document.querySelector('.ws-discovery-bar .ws-link').click()")?;
+            if !check(&other,"document.querySelector('.ws-discovery-lead')?.innerText.includes('Beta')","back-beta"){return Ok(209)}
+            review();
+            other.eval("document.querySelector('.ws-discovery-bar .ws-link').click()")?;
+            if !until(|| w.is_focused().unwrap_or(false)) || !check(&w,"document.activeElement===alpha && !document.querySelector('dialog[open]')","back-alpha"){return Ok(210)}
+            review();
+            eprintln!("PASS native project Alpha, switch Beta, Ctrl+K > PR, return Beta, restore Alpha and focus");
+            return Ok(0);
+        }
+        w.eval("document.querySelector('[data-all]').click()")?;
+        if !check(&w, "document.querySelector('.directory')?.getClientRects().length && document.querySelectorAll('.directory section').length===7", "directory") {return Ok(177)}
+        w.eval("document.querySelector('.find-start').focus();document.querySelector('.find-start').click()")?;
+        if !check(&w, "document.activeElement?.matches('.finder input')", "input") {return Ok(178)}
+        w.eval("var q=document.activeElement;q.value='PR';q.dispatchEvent(new Event('input',{bubbles:true}))")?;
+        if !check(&w, "document.querySelectorAll('.finder [role=option]').length===1 && document.querySelector('.finder [aria-selected=true]')?.dataset.id==='pulls'", "pr") {return Ok(179)}
+        w.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")?;
+        if !check(&w, "document.activeElement?.matches('.find-start')", "restored") {return Ok(180)}
         w.eval("document.querySelector('[data-workspace]').click()")?;
         if !until(|| app.get_webview_window("worktrees").is_some()) { return Ok(172); }
         let other = app.get_webview_window("worktrees").ok_or("missing workspace")?;
-        if !until(|| {
-            let _=other.eval("if(document.querySelector('.ws-detail')?.getClientRects().length)location.hash='project-ready'");
-            other.url().is_ok_and(|s| s.fragment()==Some("project-ready"))
-        }) { return Ok(173); }
+        if !check(&other,"document.querySelector('.ws-tabs')?.getClientRects().length","project-ready") {return Ok(173)}
         other.eval("window.dispatchEvent(new CustomEvent('deck-go',{detail:'monitor'}))")?;
-        if !until(|| {
-            let _=w.eval("if(document.querySelector('[data-monitor-start]')?.getClientRects().length)location.hash='monitor-ready'");
-            w.url().is_ok_and(|s| s.fragment()==Some("monitor-ready"))
-        }) { return Ok(174); }
+        if !check(&w, "document.querySelector('[data-monitor-start]')?.getClientRects().length", "monitor-ready") {return Ok(174)}
+        w.eval("document.querySelector('[data-workspace]').click()")?;
+        if !until(|| other.is_focused().unwrap_or(false) && app.webview_windows().len() == 2) {return Ok(181)}
+        other.eval("window.dispatchEvent(new CustomEvent('deck-go',{detail:'home'}))")?;
+        if !check(&w,"document.querySelector('.starts .row')?.getClientRects().length","home-again"){return Ok(182)}
         other.close()?;
         w.close()?;
         if !until(|| matches!(w.is_visible(), Ok(false))) { return Ok(175); }
         tray_action(app,"open");
-        return Ok(if until(|| matches!(w.is_visible(), Ok(true))) {0} else {176});
+        if !until(|| matches!(w.is_visible(), Ok(true))) {return Ok(176)}
+        eprintln!("PASS native directory, PR exact match, focus, dual windows, reuse, monitor, tray");
+        return storage_discovery(app,tmp);
     }
     if std::env::args_os().skip(1).eq(["--startup-timing"]) {
         // A visible, focusable control and a renderer round trip after snapshot().
@@ -921,7 +1041,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         if !until(|| {
             let _ = w.eval(
                 r#"requestAnimationFrame(() => {
-                const button = document.querySelector('.wu-rail [data-home]');
+                const button = document.querySelector('.desk [data-home]');
                 if (!button?.getClientRects().length || document.hidden) return;
                 button.focus();
                 if (document.activeElement === button) location.hash = 'startup-ready';
@@ -1780,4 +1900,61 @@ fn proposal_test(w: &tauri::WebviewWindow, d: &Desktop) -> wumode_core::Result<i
         thread::sleep(Duration::from_millis(45));
     }
     Ok(86)
+}
+
+/// A real, disposable folder and index. Exercise WebView zoom independently
+/// of the user's Windows monitor scale and restore the original state on exit.
+fn storage_discovery(app:&AppHandle,tmp:&tempfile::TempDir)->wumode_core::Result<i32>{
+    let d=app.state::<Arc<Desktop>>();
+    if tmp.path().join("state")!=d.dir {return Ok(185)}
+    let w=app.get_webview_window("main").ok_or("missing main")?;
+    let original=w.inner_size()?;
+    let root=tmp.path().join("MapFixture");
+    std::fs::create_dir_all(root.join("project"))?;
+    std::fs::create_dir(root.join("__pycache__"))?;
+    for (name,bytes) in [("model.gguf",5400),("project/package.json",2400),("__pycache__/x.pyc",1400),("extra.txt",800)]{
+        std::fs::write(root.join(name),vec![65u8;bytes])?;
+    }
+    let item=scan(&d.dir,&worker_image()?,&Grant::inventory(&root,&d.dir,&[],false)?.quick()?,|_|{})?;
+    d.job.lock().unwrap().sequence+=1;
+    let key="wumode.deck.language";
+    w.eval(&format!("window._priorLocale=localStorage.getItem('{key}');window.dispatchEvent(new CustomEvent('deck-go',{{detail:'scanHistory'}}));"))?;
+    let result=(||->wumode_core::Result<i32>{
+        let check=|expr:&str,tag:&str|{
+            let code=format!("if({expr})location.hash='{tag}'");
+            until(||{let _=w.eval(&code);w.url().is_ok_and(|u|u.fragment()==Some(tag))})
+        };
+        let row=format!("document.querySelector('[data-page=scanHistory] [data-storage-link=\"{}\"]')",item.id);
+        if !check(&row,"map-ready"){return Ok(186)}
+        w.eval(&format!("{row}.click()"))?;
+        if !check("document.querySelectorAll('.storage-tiles button').length===4","map-four"){return Ok(187)}
+        w.set_size(tauri::LogicalSize::new(840.0,570.0))?;
+        for (i,(lang,zoom)) in [("zh-CN",1.0),("en-US",1.0),("zh-CN",1.25),("en-US",1.25)].into_iter().enumerate(){
+            w.set_zoom(zoom)?;
+            w.eval(&format!("localStorage.setItem('{key}','{lang}');dispatchEvent(new StorageEvent('storage',{{key:'{key}'}}))"))?;
+            let tag=format!("map-{i}-");
+            let code=format!(r#"requestAnimationFrame(()=>requestAnimationFrame(()=>{{
+              const first=document.querySelector('.storage-tiles button');
+              const box=first?.getBoundingClientRect();
+              const body=document.querySelector('.storage-scroll');
+              if(!box||document.documentElement.lang!=='{lang}'||body.scrollTop>0)return;
+              const visible=Math.min(box.bottom,body.getBoundingClientRect().bottom,innerHeight)-box.top;
+              const expected=Math.min(300,Math.max(185,innerHeight*.38));
+              if(visible>=85&&Math.abs(visible-expected)<2&&first.innerText.includes('54%')&&body.scrollWidth<=body.clientWidth+1)
+               location.hash='{tag}'+[innerWidth,innerHeight,devicePixelRatio,visible.toFixed(2),expected.toFixed(2)].join('-');
+            }}))"#);
+            w.eval(&code)?;
+            if !until(||w.url().is_ok_and(|u|u.fragment().is_some_and(|s|s.starts_with(&tag)))){return Ok(188)}
+            eprintln!("PASS WebView map lang={lang} zoom={zoom} Windows scale={} width-height-dpr-visible-expected={}",w.scale_factor()?,w.url()?.fragment().unwrap_or_default());
+            w.eval("{const b=document.querySelector('.storage-tiles button');b.focus();b.click()}")?;
+            if !check("document.activeElement?.matches('[data-back-map]')",&format!("detail-{i}")){return Ok(189)}
+            w.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")?;
+            if !check("document.activeElement?.matches('.storage-tiles button:first-child')",&format!("focus-{i}")){return Ok(190)}
+        }
+        Ok(0)
+    })();
+    w.eval(&format!("if(window._priorLocale===null)localStorage.removeItem('{key}');else localStorage.setItem('{key}',window._priorLocale);dispatchEvent(new StorageEvent('storage',{{key:'{key}'}}));window.dispatchEvent(new CustomEvent('deck-go',{{detail:'home'}}))"))?;
+    w.set_zoom(1.)?;
+    w.set_size(original)?;
+    result
 }

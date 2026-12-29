@@ -1,6 +1,7 @@
 <script setup lang="ts">
-defineProps<{searchActive?:boolean}>();
+const props=defineProps<{searchActive?:boolean;projectPath?:string;scopeUnavailable?:boolean}>();
 import FunctionSearch from "./FunctionSearch.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
@@ -378,10 +379,18 @@ function volumeResults(rows: RecordRow[]) {
 }
 const gib = 1024 ** 3;
 const budgetId = ref("");
-const budget = computed(() => data.value.budgets?.find((b) => b.id === budgetId.value) || data.value.budgets?.[0]);
+const samePath = (a:string,b:string) => !!a && !!b && a.replaceAll("/", "\\").toLowerCase()===b.replaceAll("/", "\\").toLowerCase();
+const targetProject = computed(()=> data.value.projects?.find(p=>samePath(p.repo,props.projectPath||"") || p.trees?.some(t=>samePath(t.path,props.projectPath||""))));
+const relevant = (repo:string) => !props.scopeUnavailable && (!props.projectPath || samePath(repo,props.projectPath)||samePath(repo,targetProject.value?.repo||""));
+const scopeBudgets = computed(()=>data.value.budgets?.filter(b=>relevant(b.repo))??[]);
+const budget = computed(() => error.value ? undefined : scopeBudgets.value.find((b) => b.id === budgetId.value) || scopeBudgets.value[0]);
 const alerts = computed(() => data.value.budgets?.filter((b) => b.alert).length ?? 0);
 const cap = ref(10), reserve = ref(0), hours = ref(72), automatic = ref(false);
+const trialShown = ref(false);
+const policyOpen = ref(false);
+const requestedCache = ref("");
 function chooseBudget(b?: Budget) {
+  trialShown.value = false;
   budgetId.value = b?.id ?? "";
   cap.value = b?.limits ? b.limits.cap / gib : 10;
   reserve.value = (b?.limits?.reserve ?? 0) / gib;
@@ -457,7 +466,7 @@ function changeTab(name: string) {
   }
 }
 const mode = computed(() =>
-  data.value.enabled
+  error.value || data.value.enabled==null ? tr("未知") : data.value.enabled
     ? data.value.paused
       ? "已暂停"
       : "已开启"
@@ -901,6 +910,7 @@ async function run(action: string, values: string[] = [], answerKey = "") {
     else {
       const result = await call<Panel | null>();
       if (revision !== scanRevision) return;
+      if(action==="read" && (!result || !Array.isArray(result.items)|| !Array.isArray(result.history))) throw Error(tr("授权清单可能不完整，请刷新"));
       if (!result) {
         noticeTone.value = "info";
         keepNotice.value = false;
@@ -967,12 +977,15 @@ async function revealPending() {
   await run("read");
   if (pendingRequested) showPending();
 }
-const grants = computed(() => [
-  ...(data.value.projects ?? []).flatMap(p => p.policy?.automatic ? [{
+const missingScope = computed(()=>props.scopeUnavailable || (!!props.projectPath && !targetProject.value && !scopeBudgets.value.length));
+const incompletePolicy = computed(()=>!data.value.projects || !data.value.budgets || data.value.projects.some(p=>
+  relevant(p.repo) && !!p.policy?.automatic && (!Array.isArray(p.policy.types) || !p.policy.hours || p.policy.keep==null)));
+const grants = computed(() => error.value || missingScope.value || busy.value==="read" ? [] : [
+  ...(data.value.projects ?? []).flatMap(p => relevant(p.repo) && p.policy?.automatic && Array.isArray(p.policy.types) ? [{
     id: p.id, repo: p.repo, project: true,
     rule: tr('项目收尾 · 完工且闲置 {0} 小时 · 每种保留 {1} 个任务版本 · {2}', p.policy.hours, p.policy.keep, p.policy.types.map(t => displayMessage(t)).join(" / ")),
   }] : []),
-  ...(data.value.budgets ?? []).flatMap(b => b.limits?.automatic ? [{
+  ...scopeBudgets.value.flatMap(b => b.limits?.automatic ? [{
     id: b.id, repo: b.repo, project: false,
     rule: tr('缓存预算 · 闲置 {0} 小时 · {1}', b.limits.hours, [
       b.limits.cap && tr('缓存超过 {0}', format(b.limits.cap)),
@@ -980,12 +993,13 @@ const grants = computed(() => [
     ].filter(Boolean).join(tr(' 或 '))),
   }] : []),
 ]);
-const dependency = computed(() => error.value || data.value.scheduled == null
+const dependency = computed(() => error.value || busy.value==="read" || data.value.scheduled == null
   ? tr('巡检状态未知，请刷新')
   : !data.value.scheduled ? tr('常用目录巡检已关闭，当前不执行')
+    : data.value.paused==null ? tr("巡检状态未知，请刷新")
     : data.value.paused ? tr('巡检已暂停，当前不执行') : tr('等待空闲巡检并复核条件'));
 function latest(repo: string) {
-  const row = data.value.history.filter(r => r.repo === repo).sort((a,b) => b.time - a.time)[0];
+  const row = data.value.history.filter(r => samePath(r.repo,repo)).sort((a,b) => b.time - a.time)[0];
   if (!row) return tr('暂无项目回收记录');
   const result = row.pending ? tr('待确认') : row.failed ? tr('失败') : row.skipped ? tr('已跳过') : tr('已回收');
   return tr('项目最近记录 · {0} · {1} · {2}', fmtTime(row.time), row.manual ? tr('手动') : tr('来源待核对'), result);
@@ -996,7 +1010,7 @@ async function inspectGrant(id: string, project: boolean) {
   if (project) await insights.value?.selectProject(id);
   else chooseBudget(data.value.budgets?.find(b => b.id === id));
   await nextTick();
-  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees .cache-budget");
+  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees [data-ux=cache]");
   if (panel) {
     panel.open = true;
     panel.querySelector("summary")?.focus();
@@ -1010,7 +1024,35 @@ const heading = ref<HTMLHeadingElement>();
 function focusPage() {
   heading.value?.focus();
 }
-defineExpose({ focusPage, reveal, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
+async function revealFeature(page: "cache"|"appdata"|"automation", path="") {
+  await initialRead;
+  if (busy.value || confirmation.value || progress.value) return;
+  if (page !== "automation") {
+    changeTab("可以清理");
+    if (cacheScope.value) {
+      checked.value = [];
+      cacheScope.value = undefined;
+    }
+  }
+  requestedCache.value = "";
+  trialShown.value=false;
+  if (page === "cache") {
+    const normalize = (s:string) => s.replaceAll("/", "\\").toLowerCase();
+    const found = path && (scopeBudgets.value.find(b=>normalize(b.repo)===normalize(path)) || (targetProject.value && scopeBudgets.value[0]));
+    if (found) chooseBudget(found);
+    else if (path) requestedCache.value = path;
+    trialShown.value=false;
+  }
+  await nextTick();
+  const el=document.querySelector<HTMLElement>(".trees [data-ux="+(page==="automation" ? "policies" : page)+"]");
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement) el.open = true;
+  const focus=el.querySelector<HTMLElement>("summary,h2") || el;
+  if (!focus.matches("summary")) focus.tabIndex=-1;
+  focus.focus({preventScroll:true});
+  el.scrollIntoView?.({block:"start"});
+}
+defineExpose({ focusPage, reveal, revealFeature, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
 onMounted(() => {
   initialRead = run("read");
   timer = setInterval(tick, 1200);
@@ -1087,20 +1129,27 @@ onMounted(() => {
       </div>
     </section>
 
-    <details class="policy-list" data-ux="policies">
-      <summary>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
+    <details class="policy-list" data-ux="policies" @toggle="policyOpen=($event.currentTarget as HTMLDetailsElement).open">
+      <summary v-if="error || missingScope || incompletePolicy || busy==='read'">{{ language()==="en-US" ? "Automation · permissions unverified" : "自动化状态 · 授权尚未核对" }}</summary>
+      <summary v-else>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
         <strong v-if="grants.length"> · {{ dependency }}</strong>
       </summary>
       <p>{{ tr('全局删除和项目规则分别授权，都依赖常用目录巡检。手动清理不会启用规则。') }}</p>
+      <p v-if="projectPath" data-automation-scope><bdi>{{projectPath}}</bdi></p>
+      <p data-patrol-state>{{language()==="en-US"?"Folder inspection":"常用目录巡检"}} · {{dependency}}</p>
+      <p v-if="missingScope" role="status">{{language()==="en-US"?"Project scope unknown. Return to overview to select a project.":"项目范围未知，请返回总览重新选择项目。"}}</p>
+      <p v-else-if="projectPath && !error && !grants.length">{{latest(targetProject?.repo||projectPath)}}</p>
       <button @click="managePatrol">{{ tr('管理巡检与全局删除') }} ↗</button>
       <button @click="openHistory">{{ tr('核对项目授权与最近回收') }}</button>
-      <p v-if="error || !data.projects || !data.budgets" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
+      <button v-if="error || incompletePolicy" data-retry-policies :disabled="!!busy" @click="run('read')">{{tr("刷新列表")}}</button>
+      <p v-if="error || incompletePolicy" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
       <article v-for="grant in grants" :key="grant.project + grant.id">
         <b>{{ grant.repo }}</b> · {{ tr('已授权') }} · {{ dependency }}
         <p>{{ grant.rule }}</p>
         <span>{{ latest(grant.repo) }}</span>
         <button :disabled="!!busy" @click="inspectGrant(grant.id, grant.project)">{{ tr('核对或撤销授权') }}</button>
       </article>
+      <RelatedFeatures v-if="policyOpen" page="automation"/>
     </details>
     <div v-if="data.enabled && recent.length" class="submetrics">
       <span v-for="m in monthly" :key="m.label">
@@ -1560,20 +1609,24 @@ onMounted(() => {
           <p>{{ tr('没有 Git 检出登记。只单列能核实的缓存或临时副本，不整目录删除。') }}</p>
           <p v-for="path in helpers" :key="path">{{ path }}</p>
         </details>
-        <AppDataReview :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
-        <StorageReview v-if="data.storage" :report="data.storage" :format="format" />
-        <details v-if="!cacheScope && budget" class="cache-budget">
+        <details v-if="!cacheScope && budget" class="cache-budget" data-ux="cache">
           <summary>{{ tr('缓存预算与试算') }}<span v-if="alerts">{{ tr(' · {0} 个项目触发提醒', displayMessage(alerts)) }}</span></summary>
-          <form @submit.prevent="saveBudget">
+          <div v-if="requestedCache" role="status">
+            {{ language()==="en-US" ? "No verified cache for this path." : "该路径没有已核对的项目缓存。" }} {{ requestedCache }}
+            <button type="button" class="outline" @click="requestedCache=''">{{ language()==="en-US" ? "Select another project" : "选择其他项目" }}</button>
+          </div>
+          <form v-else @submit.prevent="saveBudget">
             <select :aria-label="tr('预算项目')" :value="budget.id"
               @change="chooseBudget(data.budgets?.find(b => b.id === ($event.target as HTMLSelectElement).value))">
-              <option v-for="b in data.budgets" :key="b.id" :value="b.id">
+              <option v-for="b in scopeBudgets" :key="b.id" :value="b.id">
                 {{ b.alert ? tr('已超限 · ') : "" }}{{ b.repo }}{{ b.limits?.automatic ? tr(' · 已授权') : "" }}
               </option>
             </select>
             <template v-if="budget.present">
               <p>{{ tr('缓存独占 {0} · 磁盘可用 {1}', displayMessage(format(budget.bytes)), budget.free == null ? tr('未知') : displayMessage(format(budget.free))) }}</p>
-              <p>{{ tr('预计可回收 ') }}<span v-for="(label, i) in ['24 小时', '72 小时', '7 天']" :key="label">
+              <p v-if="budget.limits?.cap">{{ language()==="en-US" ? "Cache budget" : "缓存预算" }} {{ format(budget.limits.cap) }} · {{ language()==="en-US" ? "Remaining" : "预算剩余" }} {{ format(Math.max(0,budget.limits.cap-budget.bytes)) }}</p>
+              <button type="button" data-cache-trial class="outline" @click="trialShown=true">{{ language()==="en-US" ? "Estimate cache savings" : "试算缓存预算" }}</button>
+              <p v-if="trialShown" role="status">{{ tr('预计可回收 ') }}<span v-for="(label, i) in ['24 小时', '72 小时', '7 天']" :key="label">
                 {{ displayMessage(label) }} · <b>{{ displayMessage(format(budget.trial[i])) }}</b>
               </span></p>
               <div>
@@ -1592,7 +1645,9 @@ onMounted(() => {
               <button v-if="budget.limits" type="button" :disabled="!!busy" @click="run('budget_remove', [budget.id])">{{ tr('撤销预算和授权') }}</button>
             </div>
           </form>
+          <RelatedFeatures page="cache" />
         </details>
+        <p v-else-if="!cacheScope" data-ux="cache" tabindex="-1">{{ language()==="en-US" ? "No cache budget data yet. Check the inventory scope first." : "暂无缓存预算数据，请先核对盘点范围。" }}</p>
         <p v-if="eligible.some((r) => r.cache)" class="section-hint">{{ tr(' 手动清理 Rust 闲置单元无需等满 24 小时。清理后首次构建可能更慢。 ') }}</p>
         <div v-if="eligible.length" class="line cleanbar">
           <label
@@ -1672,6 +1727,8 @@ onMounted(() => {
             </details>
           </div>
         </template>
+        <AppDataReview :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
+        <StorageReview v-if="data.storage" :report="data.storage" :format="format" />
         <div class="empty-state small-empty" v-if="!eligible.length">
           <b>{{ data.summary ? tr('现在没有符合清理规则的目录。') : tr('请先扫描常用目录。') }}</b>
           <p v-if="data.summary">{{ tr(' 可以在「查看全部目录」里核对每个目录保留的原因。 ') }}</p>

@@ -4,13 +4,14 @@ import { ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, X, ChevronLeft, ChevronRight } from "@lucide/vue";
 const props = defineProps<{
+  fixed?: boolean;
   id: number;
   folder: string;
   models: boolean;
   partial: boolean;
   size: (n: number | null) => string;
 }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; checking:[value:boolean] }>();
 type Stats = {
   eligible: number;
   checked: number;
@@ -79,11 +80,13 @@ async function run() {
   reset();
   token = crypto.randomUUID();
   running.value = true;
+  emit("checking",true);
   stopping.value = false;
   timer = window.setInterval(() => void status(), 700);
   try {
     const page = await invoke<Page | null>("check_duplicates", {
       token,
+      ...(props.fixed ? {recorded:true} : {}),
       filter: {
         id: props.id,
         models: models.value,
@@ -104,6 +107,7 @@ async function run() {
   } finally {
     window.clearInterval(timer);
     running.value = false;
+    emit("checking",false);
     stopping.value = false;
   }
 }
@@ -132,6 +136,7 @@ async function read(next: number, entry?: number) {
 }
 onBeforeUnmount(() => {
   live = false;
+  emit('checking',false);
   window.clearInterval(timer);
   if (token) void status(true);
 });
@@ -139,7 +144,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="duplicates" :aria-label="tr('按范围查重')" role="region">
     <div class="config">
-      <label
+      <label v-if="!fixed"
         >{{ tr('查重范围') }}<select
           :aria-label="tr('查重范围')"
           v-model="folder"
@@ -190,6 +195,7 @@ onBeforeUnmount(() => {
         {{ result ? tr('重新查重') : tr('开始查重') }}
       </button>
       <button
+        v-if="!fixed"
         class="dismiss"
         :aria-label="tr('收起查重')"
         :disabled="running"
@@ -202,7 +208,7 @@ onBeforeUnmount(() => {
     <p v-if="running" role="status">
       {{ progress ? tr('已核对 {0} 个文件 · 读取 {1}', progress.checked.toLocaleString(language()), size(progress.read_bytes)) : tr('等待确认或正在筛选同大小文件…') }}
     </p>
-    <p v-else-if="!result">{{ tr(' 只核对索引中大小相同的候选，忽略搜索词。跳过空文件、硬链接和受保护文件，不会删除文件。 ') }}</p>
+    <p v-else-if="!result && !fixed">{{ tr(' 只核对索引中大小相同的候选，忽略搜索词。跳过空文件、硬链接和受保护文件，不会删除文件。 ') }}</p>
     <p v-if="message" role="status">{{ displayMessage(message) }}</p>
     <template v-if="result">
       <p role="status">
@@ -210,6 +216,8 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="partial || result.stats.skipped" class="incomplete">
         {{ tr('{0}{1}结果仅覆盖已核对的文件。 ', partial ? tr('原盘点范围不完整。') : "", result.stats.skipped ? tr('跳过 {0} 个已变化、链接或无法读取的候选。', result.stats.skipped) : "") }}</p>
+      <p v-if="fixed&&result.rows.length">{{tr("尚未处理")}}</p>
+      <p v-if="fixed&&result.stats.skipped">{{tr("若目录已变化，请重新选择或扫描。")}}</p>
       <div v-if="result.rows.length" class="groups">
         <template v-for="(row, i) in result.rows" :key="row.entry">
           <div
@@ -218,7 +226,7 @@ onBeforeUnmount(() => {
           >{{ tr(' 第 {0} 组　{1} 份 · 每份 {2}', displayMessage(row.group), row.copies, size(row.bytes)) }}
           </div>
           <div class="member">
-            <bdi>{{ row.path }}</bdi><button
+            <bdi>{{ row.path }}</bdi><span v-if="fixed">{{size(row.bytes)}}</span><button
               :disabled="busy"
               @click="read(offset, row.entry)"
             >

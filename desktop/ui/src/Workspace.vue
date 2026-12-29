@@ -9,26 +9,46 @@ import { useNavigation, type Destination } from "./deckNavigation";
 import { locale } from "./i18n";
 const {refresh: refreshHub}=provideHub();
 const unavailable = ref(false);
-let navigation=0;
+let navigation = 0;
 const go = useNavigation(true, async (d:Destination) => {
-  const revision=++navigation;
+  const revision = ++navigation;
   unavailable.value = false;
+  if (d.page === "cache" || d.page === "appdata" || d.page === "automation") {
+    if (!overview.value && manager.value && !manager.value.canLeave()) {
+      unavailable.value=true;
+      return false;
+    }
+    if (d.projectRoot || d.project) {
+      await showOverview();
+      if (revision !== navigation || !overview.value) return false;
+      await home.value?.verifyProject();
+      if (revision !== navigation) return false;
+      home.value?.navigate({...d,page:"overview"});
+    } else if (overview.value && home.value?.project) await home.value.verifyProject();
+    else await home.value?.projectsReady();
+    if (revision !== navigation) return false;
+    await manage();
+    if (revision !== navigation || overview.value) return false;
+    return manager.value?.revealFeature(d.page, home.value?.projectPath);
+  }
   if (d.page === "workspaces" || d.page==="trees" && d.path) return manage(d.path);
   await showOverview();
-  if (d.page==="budget") await refreshHub();
-  if (revision!==navigation) return false;
+  // A native deep link may arrive ahead of the first local project inventory
+  // and permission read. Resolve both before picking an execution budget.
+  if(d.projectRoot && overview.value) await home.value?.verifyProject();
+  if (d.page==="budget") await Promise.all([refreshHub(),home.value?.projectsReady()]);
+  if (revision !== navigation) return false;
   if (overview.value) return home.value?.navigate(d);
-  unavailable.value=true;
-  return false;
+  else {unavailable.value=true;return false;}
 },()=>unavailable.value=true);
 async function route(e?:Event) {
-  const revision=++navigation;
+  const request = ++navigation;
   try {
     const target=await invoke("deck_destination");
-    if (revision!==navigation) return;
+    if (request!==navigation) return;
     if (target) return go(target);
-  } catch { /* Older shells can still show the overview. */ }
-  if (e) return go({ page: "overview" });
+  } catch { if(request!==navigation)return; if (e) {unavailable.value=true;return;} }
+  if(e) await go({page:"overview"});
 }
 const overview = ref(new URLSearchParams(location.search).has("overview"));
 const home = ref<InstanceType<typeof WorkspaceOverview>>();
@@ -55,13 +75,27 @@ async function showPending() {
   await manager.value?.revealPending();
 }
 const showManage = () => void manage();
+function back(e:KeyboardEvent) {
+  if (e.key!=="Escape" || e.isComposing || e.defaultPrevented || e.repeat ||
+      document.querySelector("dialog[open], [role=dialog][aria-modal=true]") || (e.target instanceof HTMLElement && e.target.matches("input,textarea,select,[contenteditable=true]"))) return;
+  if (!overview.value && manager.value?.canLeave()) {
+    e.preventDefault();
+    void showOverview();
+  } else if (overview.value && home.value) {
+    e.preventDefault();
+    if (!home.value.goBack()) void home.value.returnToMain();
+  }
+}
 onMounted(() => {
+  window.addEventListener("keydown", back);
   void route();
   window.addEventListener("wumode-overview", route);
   window.addEventListener("wumode-pending", showPending);
   window.addEventListener("wumode-manage", showManage);
 });
 onUnmounted(() => {
+  navigation++;
+  window.removeEventListener("keydown", back);
   window.removeEventListener("wumode-overview", route);
   window.removeEventListener("wumode-pending", showPending);
   window.removeEventListener("wumode-manage", showManage);
@@ -75,9 +109,11 @@ onUnmounted(() => {
     v-show="overview"
     :active="overview"
     @manage="manage"
+    @scope-change="navigation++"
   />
   <Worktrees
-    v-if="opened"
+    v-if="opened && !overview"
+    :project-path="home?.projectPath" :scope-unavailable="home?.scopeUnavailable"
     ref="manager" :search-active="!overview"
     v-show="!overview"
     @overview="showOverview"

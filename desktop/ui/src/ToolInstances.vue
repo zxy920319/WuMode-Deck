@@ -101,10 +101,18 @@ function clear() {
 function visibility() {
   if (document.hidden) clear();
 }
+// No account identifier crosses IPC. Clear balances on app switches.
+function forgetAccount() {
+  if (usage.value || reading.value || accountTime.value) clear();
+}
 document.addEventListener("visibilitychange", visibility);
+window.addEventListener("blur",forgetAccount);
+window.addEventListener("pagehide",forgetAccount);
 onBeforeUnmount(() => {
   clear();
   document.removeEventListener("visibilitychange", visibility);
+  window.removeEventListener("blur",forgetAccount);
+  window.removeEventListener("pagehide",forgetAccount);
 });
 async function load(refresh: boolean) {
   if (busy.value || !hubConfigured.value || props.accountOnly) return;
@@ -134,14 +142,18 @@ async function load(refresh: boolean) {
   }
 }
 async function readUsage() {
-  if (busy.value || filter.value !== "agy") return;
+  if (busy.value || document.hidden || filter.value !== "agy") return;
   clear();
   const id = revision;
   busy.value = reading.value = true;
   try {
     const snapshot = await invoke<AccountUsage>("agy_usage");
     if (revision !== id || filter.value !== "agy") return;
-    if (!Array.isArray(snapshot.windows) || !snapshot.recordedAt) throw Error();
+    if (!Array.isArray(snapshot.windows) || snapshot.windows.length!==1 ||
+        !Number.isSafeInteger(snapshot.recordedAt) || snapshot.recordedAt<=0) throw Error();
+    const bucket=snapshot.windows[0];
+    if (bucket.id!=="gemini-weekly" || bucket.remainingPercent!==null &&
+       (!Number.isFinite(bucket.remainingPercent) || bucket.remainingPercent<0 || bucket.remainingPercent>100)) throw Error();
     usage.value = snapshot;
     expiry = setTimeout(() => {
       if (revision !== id) return;
@@ -149,10 +161,19 @@ async function readUsage() {
       accountTime.value = snapshot.recordedAt;
       message.value = language() === "en-US" ? "Snapshot expired. Check the account again." : "额度快照已过期，请重新查询账号。";
     }, 15000);
-  } catch {
+  } catch (reason) {
     if (revision === id) {
       accountTime.value = Date.now()/1000;
-      message.value = "无法读取额度，请核对 AGY 版本、登录和网络。";
+      const english = language() === "en-US";
+      if (reason === "sign_in_required") {
+        message.value = english
+          ? "AGY sign-in required. Sign in locally and check again."
+          : "尚未登录 AGY 或登录已过期。请在本机登录后重新查询。";
+      } else {
+        message.value = english
+          ? "Could not read quota. Check the CLI version and connection, then retry."
+          : "无法读取额度。请核对 AGY 版本和网络后重试。";
+      }
     }
   } finally {
     if (revision === id) busy.value = reading.value = false;
@@ -238,7 +259,11 @@ function install(r: Instance) {
     <p>{{ tr(' 委托额度按实例单独显示。「只读本机」仅重读本机证据，不查询账号。核对 Hub 仅用于确认授权和委托活动。 ') }}</p>
     </template>
     <section v-if="filter === 'agy'" :aria-label="tr('Antigravity 账号额度')">
+      <p v-if="!usage && !busy && !message">{{ language()==="en-US" ? "Not queried. Sign in to AGY locally before checking." : "尚未查询。请先在本机登录 AGY，再手动查询。" }}</p>
       <button type="button" class="outline" :disabled="busy" :data-ux="accountOnly ? 'quota' : undefined" @click="readUsage">{{ tr(' 查询 AGY 账号额度 ') }}</button>
+      <button v-if="reading || usage" type="button" class="wu-link" data-clear-quota @click="forgetAccount">
+        {{ language()==="en-US" ? "Clear before switching accounts" : "切换账号前清除" }}
+      </button>
       <p>{{ tr('仅查询本机当前登录账号，不调用模型，不归入项目委托。结果显示 15 秒。') }}</p>
       <template v-if="usage">
         <p>{{ tr('来源 AGY {0} · 查询于 {1}', usage.version, displayMessage(when(usage.recordedAt))) }}</p>

@@ -39,7 +39,7 @@ it("queries the current CLI account on demand without Hub or a filter and separa
       return {
         recordedAt: 100,
         version: "2.0",
-        windows: [{ id: "sample", remainingPercent: 21 }],
+        windows: [{ id: "gemini-weekly", remainingPercent: 21, resetsAt:null }],
       };
     return false;
   });

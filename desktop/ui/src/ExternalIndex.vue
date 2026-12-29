@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RelatedFeatures from "./RelatedFeatures.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ref, onBeforeUnmount } from "vue";
 
@@ -108,6 +109,12 @@ function preview() {
 <template>
   <details data-ux="external-index" @toggle="!($event.target as HTMLDetailsElement).open && revoke('')">
     <summary>{{ tr('核对外部会话索引') }}</summary>
+    <p role="status">{{ rows.length
+      ? language()==="en-US" ? "Imported into this preview only" : "仅导入本窗口预览"
+      : language()==="en-US" ? "Local index · Not imported" : "本机会话索引 · 未导入" }}</p>
+    <p>{{ language()==="en-US"
+      ? "The session summary covers the project ID, update time and links to worktrees and tasks. No message content is imported."
+      : "会话摘要仅含项目代号、更新时间、工作树与任务的关联，不导入对话正文。" }}</p>
     <p>{{ tr(' 只核对你提供的脱敏清单。不会查找会话、读取正文、上传或接管任务。切走页面、收起或到期会清除本次数据。 ') }}</p>
     <label
       >{{ tr('来源 ') }}<select v-model="source" :disabled="active">
@@ -140,9 +147,16 @@ function preview() {
           :aria-label="tr('脱敏会话索引')"
           :placeholder="[source, project, 31, 41, 101, 1700000000].join(',')"
         />
-        <button :disabled="!raw.trim()" @click="preview">{{ tr('核对关联') }}</button>
+        <button :disabled="!raw.trim()" @click="preview">{{ language()==="en-US" ? "Confirm preview import" : "确认导入预览并核对关联" }}</button>
       </template>
       <template v-else>
+        <p class="index-summary" role="status">
+          <strong>{{ source }} · {{ language()==="en-US" ? "Project" : "项目" }} {{ project }}</strong>
+          {{ language()==="en-US"
+            ? rows.length + " sessions · Last updated"
+            : rows.length + " 条会话 · 最后更新" }}
+          {{ new Date(Math.max(...rows.map(row=>row.updated))*1000).toLocaleString(language()) }}
+        </p>
         <p>{{ tr('来自手动清单，未经受托执行账本验证。代号仅在本次核对中有效。') }}</p>
         <table>
           <thead>
@@ -165,9 +179,12 @@ function preview() {
       </template>
     </template>
     <p role="status">{{ displayMessage(note) }}</p>
+    <RelatedFeatures page="external" />
   </details>
 </template>
 <style scoped>
+.index-summary {background:var(--deck-canvas,#f7f6fa);border-radius:8px;padding:12px;overflow-wrap:anywhere}
+.index-summary strong {display:block;margin-bottom:4px}
 details {
   padding: 12px 16px;
   border: 1px solid #d5dad9;

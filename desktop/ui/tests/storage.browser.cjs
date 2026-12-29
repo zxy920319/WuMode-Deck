@@ -1,5 +1,5 @@
 // Run from the repository root with Playwright available. In-memory build; all IPC and HTTP mocked.
-const { chromium } = require("playwright");
+const { chromium } = require(process.env.CHROMIUM_PATH ? "playwright-core" : "playwright");
 const { resolve } = require("node:path");
 const { createRequire } = require("node:module");
 const { pathToFileURL } = require("node:url");

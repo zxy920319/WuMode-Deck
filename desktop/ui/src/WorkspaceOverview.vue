@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import FunctionSearch from "./FunctionSearch.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
+import { useFeatureAccess } from "./catalogue";
+import { Folder, FolderGit2, FolderPlus, PanelsTopLeft } from "@lucide/vue";
+import { DeckButton } from "./design";
 import { tr, displayMessage } from "./messages";
 import { ui, locale } from "./i18n";
 import { inject, computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
@@ -23,6 +27,7 @@ import OverviewPulls from "./OverviewPulls.vue";
 import ProjectOverview from "./ProjectOverview.vue";
 import OverviewSessions from "./OverviewSessions.vue";
 import UsageCompare from "./UsageCompare.vue";
+import WorkspaceUsage from "./WorkspaceUsage.vue";
 import TokenMeter from "./TokenMeter.vue";
 import OverviewTrees from "./OverviewTrees.vue";
 import DecisionPanel from "./DecisionPanel.vue";
@@ -36,12 +41,11 @@ import {
   type Period,
 } from "./workspaceJournal";
 import "./workspaceOverview.css";
-import {useFeatureAccess} from "./catalogue";
-const t=(cn:string,en:string)=>locale.value==="en-US"?en:cn;
-const {allowed,setRepository}=useFeatureAccess();
 const hubConfigured = inject("hubConfigured", ref(true));
 const props = defineProps<{ active: boolean; embedded?: boolean }>();
-const emit = defineEmits<{ manage: [path?: string]; open:[page:string, id?:string, project?:string] }>();
+const { allowed, setRepository } = useFeatureAccess();
+const t = (zh:string, en:string) => locale.value === "en-US" ? en : zh;
+const emit = defineEmits<{ scopeChange: []; manage: [path?: string]; open:[page:string, id?:string, project?:string] }>();
 const panels = {
   sessions: OverviewSessions,
   pulls: OverviewPulls,
@@ -135,28 +139,22 @@ async function locateSession(request:string) {
 import { type Destination, reveal } from "./deckNavigation";
 const budgetRequest=ref<string>();
 const findingRepeats=ref(false);
-const repository=computed(()=>String(data.value.trees?.items.find(row=>row.main && row.project===project.value)?.github || project.value));
-watch(repository,value=>{
-  if(!props.embedded)setRepository(value);
-},{flush:"sync"});
-watch(project,()=>{
-  budgetRequest.value=undefined;
-},{flush:"sync"});
-watch(()=>allowed("budget"),enabled=>{
-  if(!enabled && budgetRequest.value!==undefined){
-    budgetRequest.value=undefined;
-    message.value=t("预算权限已变化，请重新核对。","Budget access changed. Check permission again.");
-  }
-});
 function navigate(d:Destination) {
   if(d.page==="sessions" && d.request) return locateSession(d.request);
-  if (d.project) project.value=d.project;
+  pendingRoot.value = d.projectRoot;
+  if (!d.projectRoot && d.project) project.value=d.project;
+  if (d.projectRoot && !matchRoot() && data.value.trees) {
+    jump("journal");
+    message.value=t("找不到来源项目，请重新选择。", "Source project unavailable. Select another project.");
+    nextTick(restoreFocus);
+    return;
+  }
   if (d.page === "overview") {
     if (view.value !== "journal" || meterSession.value !== null) jump("journal");
     nextTick(restoreFocus);
     return;
   }
-  if (d.page==="budget" && !allowed("budget")) {
+  if(d.page==="budget" && !allowed("budget")) {
     message.value=t("当前项目没有可核对的执行预算权限。","Budget access is not available for this project.");
     return false;
   }
@@ -169,11 +167,35 @@ function navigate(d:Destination) {
   const key=d.page==="repeat" ? "sessions" : d.page;
   if (key==="trees" || key==="sessions" || key==="pulls") {
     jump(key,d.id);
-    nextTick(()=>{ if(!d.id) detailBack.value?.focus(); });
+    nextTick(()=>{ if(!d.id && d.page!=="repeat") (detailBack.value ?? root.value?.querySelector<HTMLElement>("h1"))?.focus(); });
     if (d.page==="repeat") {findingRepeats.value=true; void reveal("repeat");}
-  } else restoreFocus();
+  } else {
+    jump("journal");
+    nextTick(restoreFocus);
+  }
 }
-defineExpose({ restoreFocus, navigate, locateSession });
+const pendingRoot = ref<number[]>();
+function matchRoot() {
+  const expected = pendingRoot.value;
+  if (!expected || !data.value.trees) return;
+  const match = data.value.trees.registrations?.find(r => r.root?.length === expected.length && r.root.every((n,i)=>n===expected[i]));
+  project.value = match?.key ?? "";
+  missingRegistration.value = !match;
+  if (!match) message.value=t("找不到来源项目，请重新选择。", "Source project unavailable. Select another project.");
+  pendingRoot.value = undefined;
+  return !!match;
+}
+const missingRegistration = ref(false);
+const scopeUnavailable = computed(()=> missingRegistration.value || !!errors.value.trees ||
+  (!!project.value && !registration.value && !projectTree.value));
+const projectPath = computed(()=>scopeUnavailable.value ? "" : registration.value?.path || projectTree.value?.path || "");
+let initialProjects=Promise.resolve();
+async function verifyProject() {
+  if (busy.value.trees) return initialProjects;
+  if (props.active) initialProjects=load("trees");
+  await initialProjects;
+}
+defineExpose({ restoreFocus, navigate, locateSession, project, projectPath, scopeUnavailable, verifyProject, goBack, returnToMain, projectsReady:()=>initialProjects });
 const message = ref("");
 type Tile = "journal" | "decisions" | Source;
 type Panel = { id: Tile; hidden: boolean; wide: boolean };
@@ -256,6 +278,62 @@ function projectLabel(key:string) {
   const reg = data.value.trees?.registrations?.find(r=>r.key===key);
   return reg ? reg.name + " · " + (key.startsWith("local:") ? key.slice(6,14) : key) : key;
 }
+const registration = computed(() => data.value.trees?.registrations?.find(r => r.key === project.value));
+const projectTree = computed(() => data.value.trees?.items.find(row => row.project === project.value && row.main));
+const repository = computed(() => String(projectTree.value?.github || project.value));
+const heading = computed(() =>
+  meterSession.value !== null
+    ? budgetRequest.value !== undefined ? t("执行预算", "Execution budget") : t("AI 用量与费用", "AI usage and costs")
+    : view.value === "journal" ? t("工作区总览","Workspace overview")
+    : view.value === "trees" ? t("管理工作树与缓存","Manage worktrees and cache")
+    : findingRepeats.value ? t("检查重复动作", "Review repeated activity")
+    : displayMessage(labels.value[view.value]));
+const hero = computed(() => meterSession.value === null && view.value === "journal" && !props.embedded);
+const pastTab = ref<"journal" | Source>("journal");
+function goBack() {
+  if (editing.value) { suspendLayout(); return true; }
+  if (meterSession.value !== null) { void closeMeter(); return true; }
+  if (findingRepeats.value) {
+    findingRepeats.value=false;
+    nextTick(()=>{ (root.value?.querySelector<HTMLElement>(".session.expanded .summary") ?? detailBack.value)?.focus(); });
+    return true;
+  }
+  if (view.value === "journal") return false;
+  const previous = pastTab.value;
+  jump(previous);
+  pastTab.value = "journal";
+  nextTick(() => restoreFocus());
+  return true;
+}
+function openRegistration() {
+  window.dispatchEvent(new CustomEvent("deck-go", {detail: "register"}));
+}
+async function returnToMain() {
+  try {
+    await invoke("deck_main", {target:{page:"return"}});
+  } catch {
+    message.value=t("未能返回主窗口，请重试。","Unable to return to the main window. Try again.");
+  }
+}
+watch(repository, value => {
+  if (!props.embedded) setRepository(value);
+}, {flush:"sync"});
+watch(project, () => {
+  missingRegistration.value = false;
+  // An old reply must never populate the newly selected project's PR list.
+  if (busy.value.pulls || data.value.pulls || errors.value.pulls) reset("pulls");
+  meterRow.value = "";
+  meterIds.value = undefined;
+  visibleSessions.value = undefined;
+  if (meterSession.value !== null) meterSession.value = "";
+  budgetRequest.value = undefined;
+}, {flush:"sync"});
+watch(() => allowed("budget"), canRead => {
+  if (!canRead && budgetRequest.value !== undefined) {
+    budgetRequest.value = undefined;
+    message.value=t("预算权限已变化，请重新核对。", "Budget access changed. Check permission again.");
+  }
+});
 const recentProjects = computed(() => [...new Set(
   sources.flatMap(s => data.value[s]?.items ?? [])
     .sort((a,b) => (b.contact || b.time || 0) - (a.contact || a.time || 0))
@@ -278,6 +356,7 @@ const events = computed(() =>
 );
 const visible = computed(() => events.value.slice(0, limit.value));
 const count = (s: Source) => rows(s).length;
+const usageRows=computed(()=>rows("sessions").filter(row=>view.value!=="sessions" || !visibleSessions.value || visibleSessions.value.includes(row.ref)));
 const rows = (s: Source) =>
   data.value[s]?.items.filter(
     (r) => !project.value || project.value === (r.project || r.repo),
@@ -355,7 +434,8 @@ async function load(
   busy.value[s] = true;
   try {
     const result = await invoke<Snapshot>("workspace_read", {
-      source: hub ? "hub" : shared ? "pulls_shared" : s,
+      source: hub ? "hub" : shared && !project.value ? "pulls_shared" : s,
+      ...(s === "pulls" && project.value ? {project:project.value} : {}),
     });
     if (id !== generation[s]) return;
     if (
@@ -382,11 +462,31 @@ async function load(
         for (const event of result.events) if (ids.has(event.ref)) event.project=registration.key;
       }
     }
+    const previous = s === "trees" ? registration.value : undefined;
     data.value[s] = result;
+    if (s === "trees" && !props.embedded) {
+      if (!pendingRoot.value && previous && !result.registrations?.some(r =>
+        r.key===previous.key && r.path===previous.path && String(r.root)===String(previous.root))) {
+        project.value = "";
+        missingRegistration.value = true;
+        focusRef.value = "";
+        jump("journal");
+        message.value=t("原项目已移除或位置变化，请重新选择项目。","The project was removed or moved. Select another project.");
+      }
+      if (pendingRoot.value) matchRoot();
+      else if (registration.value) missingRegistration.value=false;
+      else if (!project.value && !previouslyLoaded && !busy.value.pulls && !data.value.pulls) project.value = result.registrations?.[0]?.key ?? "";
+      previouslyLoaded = true;
+    }
     if (s === "sessions") loadedHub.value = hub;
     last.value[s] = result.fetchedAt;
     now.value = new Date();
   } catch (e) {
+    if (generation[s] === id && s==="trees" && !props.embedded) {
+      delete data.value.trees;
+      reset("pulls");
+      missingRegistration.value = true;
+    }
     if (generation[s] === id)
       errors.value[s] =
         typeof e === "string" && e.length < 150
@@ -400,7 +500,7 @@ async function load(
         !sources.some((k) => busy.value[k]) &&
         !projects.value.includes(project.value)
       )
-        project.value = "";
+        message.value=t("无法核对原项目，请重新选择项目。", "Project unavailable. Select another project.");
       if (
         device.value &&
         !sources.some((k) => busy.value[k]) &&
@@ -410,10 +510,10 @@ async function load(
     }
   }
 }
+let previouslyLoaded = false;
 function refresh() {
-  void load("trees");
+  if (!busy.value.trees) initialProjects=load("trees");
   void load("sessions", loadedHub.value);
-  if (data.value.pulls) void load("pulls");
 }
 function refreshDecisions(source: Source | "hub" | "pulls_shared") {
   if (source === "hub") void load("sessions", true);
@@ -427,19 +527,13 @@ function jump(target: Source | "journal", id = "") {
   meterSession.value = null;
   if (target !== "journal" && !sources.includes(target)) return;
   const returning = view.value !== "journal" && target === "journal";
+  if (target !== view.value) pastTab.value = view.value;
   const fromGrid = document.activeElement?.closest(".ws-grid");
   if (view.value === "journal" && target !== "journal") {
     scroll = root.value?.scrollTop || 0;
     journalOrigin = document.activeElement instanceof HTMLElement &&
       fromGrid ? document.activeElement : null;
   }
-  if (
-    target !== "journal" &&
-    id &&
-    project.value &&
-    !rows(target).some((r) => (r.ref || r.id) === id)
-  )
-    project.value = "";
   focusRef.value = id;
   view.value = target;
   message.value = "";
@@ -486,12 +580,11 @@ function sync() {
       returnTree = "";
     }
     for (const s of sources) if(s!=="trees") reset(s);
-    if (document.hidden) project.value = "";
     device.value = focusRef.value = message.value = "";
     last.value = {};
   } else {
     if (!data.value.sessions || !props.embedded) void load("sessions");
-    if(!data.value.trees) void load("trees");
+    if(!data.value.trees) initialProjects=load("trees");
   }
 }
 watch(hubConfigured, (enabled) => {
@@ -589,12 +682,33 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <main ref="root" class="ws-home">
+  <main ref="root" class="ws-home" :class="{'ws-discovery':!embedded}">
     <div class="ws-width">
+      <template v-if="!embedded">
+        <div class="ws-discovery-bar">
+          <button v-if="view!=='journal'||meterSession!==null" class="ws-link" @click="goBack">
+            <ArrowLeft :size="16" />{{ t("返回上一级","Back") }}
+          </button>
+          <button v-else class="ws-link" @click="returnToMain"><ArrowLeft :size="16" />{{ t("返回主窗口","Back to main window") }}</button>
+          <span><PanelsTopLeft :size="16" />{{ t("工作区窗口","Workspace window") }}</span>
+          <FunctionSearch :active="active" />
+        </div>
+        <nav class="ws-tabs" :aria-label="ui.workspaceNav">
+          <button :aria-pressed="meterSession===null && view==='journal'" @click="jump('journal')">
+            {{ t("工作区总览","Workspace overview") }}
+          </button>
+          <button v-for="s of (['trees','pulls','sessions'] as const)" :key="s"
+            :aria-pressed="meterSession===null && view===s" @click="jump(s)">
+            {{ s === "trees" ? t("工作树与缓存","Worktrees and cache") : displayMessage(labels[s]) }}
+          </button>
+          <button :aria-pressed="meterSession!==null && budgetRequest===undefined" @click="showMeter()">{{ t("AI 用量与费用","AI usage and costs") }}</button>
+          <button v-if="allowed('budget')" :aria-pressed="meterSession!==null && budgetRequest!==undefined" @click="navigate({page:'budget'})">{{ t("执行预算","Execution budget") }}</button>
+        </nav>
+      </template>
       <div class="ws-header">
         <div>
-          <h1>{{ embedded ? (locale === 'en-US' ? 'Home' : '工作台') : ui.workspace }}</h1>
-          <p>
+          <h1 tabindex="-1">{{ embedded ? (locale === 'en-US' ? 'Home' : '工作台') : heading }}</h1>
+          <p v-if="embedded">
             {{
               now.toLocaleDateString(locale, {
                 month: "long",
@@ -605,9 +719,9 @@ onUnmounted(() => {
           </p>
         </div>
         <div class="ws-actions">
-          <FunctionSearch v-if="!embedded" :active="active" />
-          <select :aria-label="ui.scope" v-model="project">
+          <select v-if="projects.length || project || embedded" :aria-label="embedded ? ui.scope : t('工作区项目','Workspace project')" v-model="project" @change="emit('scopeChange')">
             <option value="">{{ ui.allProjects }}</option>
+            <option v-if="project && !projects.includes(project)" :value="project" disabled>{{ project }} · {{ t("待核对","Unverified") }}</option>
             <option v-for="p in projects" :key="p" :value="p">{{ projectLabel(p) }}</option>
           </select>
           <button
@@ -619,11 +733,11 @@ onUnmounted(() => {
             <RefreshCw :size="16" />
           </button>
           <button v-if="!shown.some(p => p.id === 'decisions')" :aria-expanded="showDecisions" @click="showDecisions = !showDecisions">{{ tr('待处理事项') }}</button>
-          <button class="ws-manage" @click="manage()">
+          <button v-if="embedded || view==='sessions' || view==='trees'" class="ws-manage" @click="manage()">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
           <button v-if="draftPending && !editing && view === 'journal' && meterSession === null" @click="editLayout">{{ locale === 'en-US' ? 'Resume layout edits' : '继续编辑布局' }}</button>
-          <div v-if="view === 'journal' && meterSession === null" class="ws-options" @keydown.esc="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
+          <div v-if="view === 'journal' && meterSession === null" class="ws-options" @keydown.esc.stop="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
             <button ref="layoutButton" class="ws-icon" :aria-label="tr('更多操作')" :title="tr('更多操作')" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Ellipsis :size="18" /></button>
             <button v-if="moreOpen" class="ws-option" :disabled="saving" @click="editLayout()">{{ editing ? tr('取消') : tr('自定义布局') }}</button>
           </div>
@@ -646,29 +760,35 @@ onUnmounted(() => {
       <DecisionPanel v-if="showDecisions" class="ws-box ws-preview" :data="data" :failures="errors" :loading="busy"
         :project="project" @refresh="refreshDecisions" @manage="emit('manage')" />
       <HomeActions v-if="embedded" :first="loaded && !events.length && !count('sessions') && !count('trees')" @open="emit('open',$event)" />
-      <nav v-if="!embedded" class="ws-tabs" :aria-label="ui.workspaceNav">
-        <button :aria-pressed="meterSession === null && view === 'journal'" @click="jump('journal')">
-          <History :size="16" />{{ ui.recent }}
-        </button>
-        <button
-          v-for="s of sources"
-          :key="s"
-          :aria-pressed="meterSession === null && view === s"
-          @click="jump(s)"
-        >
-          <component :is="icons[s]" :size="16" />{{ displayMessage(labels[s]) }}
-          <b v-if="data[s]">{{ count(s) }}{{ data[s]?.partial ? "+" : "" }}</b>
-        </button>
-        <button :aria-pressed="meterSession !== null" @click="showMeter()">{{ ui.tokenUsage }}</button>
-      </nav>
+      <section v-if="hero && !editing" class="ws-discovery-start dk-surface">
+        <div class="ws-discovery-lead">
+          <FolderGit2 v-if="registration || projectTree" :size="28"/>
+          <Folder v-else :size="28"/>
+          <div v-if="registration || projectTree">
+            <h3>{{ registration?.name || project }}</h3>
+            <code>{{ registration?.path || projectTree?.path }}</code>
+          </div>
+          <p v-else-if="busy.trees" role="status">{{ t("正在核对本机项目…","Checking local projects…") }}</p>
+          <p v-else-if="errors.trees || data.trees?.partial" role="status">{{ t("本机项目尚未完整核对，请刷新重试。","Could not verify all local projects. Refresh to retry.") }}</p>
+          <p v-else-if="!data.trees?.registrations?.length">{{ t("尚未登记本机项目。你也可以直接查看开放 PR。","No local projects are registered. You can still view open PRs.") }}</p>
+          <p v-else>{{ project || ui.allProjects }}</p>
+        </div>
+        <div class="ws-discovery-actions">
+          <DeckButton kind="primary" @click="jump('trees')">{{ t("管理工作树与缓存","Manage worktrees and cache") }}<ChevronRight :size="16" /></DeckButton>
+          <DeckButton @click="openRegistration"><FolderPlus :size="18"/>{{ t("登记项目","Register project") }}</DeckButton>
+        </div>
+        <RelatedFeatures page="overview" />
+      </section>
       <ProjectOverview v-if="!embedded && project && meterSession===null && view==='journal'" :data="data" :project="project"
         @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
+        <WorkspaceUsage v-if="budgetRequest===undefined" :items="usageRows" :selected="meterRow" :project="projectLabel(project)" />
         <UsageCompare v-if="data.sessions" executions :data="data.sessions as any" :project="project"
           :visible-refs="view==='sessions' ? visibleSessions : undefined" @select="id=>jump('sessions',id)" />
-        <TokenMeter :key="project" :budget-request="budgetRequest" :focus-ids="meterIds" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <TokenMeter :key="project" :repository="project ? repository : undefined" :budget-request="budgetRequest" :focus-ids="meterIds" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <RelatedFeatures :page="budgetRequest!==undefined ? 'budget' : 'usage'" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
@@ -819,14 +939,14 @@ onUnmounted(() => {
       </div>
       <!-- Keep filters and the originating row mounted during a usage drill-down. -->
       <div v-if="view !== 'journal'" v-show="meterSession === null" class="ws-box ws-detail">
-        <div class="ws-row">
+        <div v-if="view!=='pulls' || data.pulls" class="ws-row">
           <button ref="detailBack" class="ws-link" @click="jump('journal')">
             <ArrowLeft :size="15" />{{ ui.backJournal }}
           </button>
           <div class="ws-actions">
             <span class="ws-note">{{ displayMessage(status(view)) }}</span>
             <button
-              v-if="view === 'pulls'"
+              v-if="view === 'pulls' && !project && data.pulls"
               :disabled="busy.pulls"
               @click="load('pulls', false, !data.pulls?.shared)"
             >
@@ -840,6 +960,7 @@ onUnmounted(() => {
               {{ loadedHub ? ui.localOnly : ui.hubSessions }}
             </button>
             <button
+              v-if="view !== 'pulls' || data.pulls"
               class="ws-link"
               :disabled="busy[view]"
               @click="load(view, view === 'sessions' && loadedHub)"
@@ -853,11 +974,22 @@ onUnmounted(() => {
         <p v-if="errors[view]" role="alert" class="ws-error">
           {{ displayMessage(errors[view]) }}
         </p>
-        <p v-if="findingRepeats && view==='sessions'" data-ux="repeat" role="status">
-          {{ locale === "en-US" ? "Open a metered session and review repeated actions by turn. Unmetered sessions have no evidence." : "展开已计量会话，按轮次核对重复动作。没有计量记录时无法判断是否重复。" }}
-        </p>
+        <div v-if="view==='pulls' && !data.pulls" class="ws-discovery-start dk-surface">
+          <div class="ws-discovery-lead">
+            <GitPullRequest :size="28" />
+            <div>
+              <h3>{{ busy.pulls ? t("正在读取 GitHub…","Reading GitHub…") : errors.pulls ? t("未能读取 GitHub","Could not read GitHub") : t("尚未读取 GitHub","GitHub has not been queried") }}</h3>
+              <p>{{ t("需登录本机 GitHub CLI。只读查询","Sign in to GitHub CLI. Read-only query for") }} · {{ project || t("当前账号的仓库和参与的 PR","Repositories and PRs for the current account") }}</p>
+            </div>
+          </div>
+          <div class="ws-discovery-actions">
+            <DeckButton kind="primary" :disabled="busy.pulls" @click="load('pulls')">{{ errors.pulls ? tr('重新读取') : tr('读取 GitHub') }}</DeckButton>
+          </div>
+        </div>
+        <WorkspaceUsage v-if="findingRepeats && view==='sessions'" repeats :items="usageRows" :project="projectLabel(project)" @meter="showMeter" />
         <component
           v-if="data[view]"
+          v-show="!findingRepeats"
           :is="panels[view]"
           :data="data[view] as any"
           :project="project"
@@ -872,16 +1004,52 @@ onUnmounted(() => {
           @open="go('workspace_open_pr', { url: $event })"
           @task="go('workspace_task', { request: $event })"
         />
-        <div v-else-if="!errors[view] && !busy[view]" class="ws-blank">
-          <GitPullRequest :size="26" /><strong>{{ tr('跨仓库查看开放 PR') }}</strong>
-          <p>{{ tr(' 点击「读取 GitHub」，通过本机 GitHub CLI 查询当前账号，只读访问。 ') }}</p>
-        </div>
+        <RelatedFeatures v-if="!embedded && view!=='pulls'" :page="findingRepeats ? 'repeat' : view" />
       </div>
     </div>
   </main>
 </template>
 
 <style scoped>
+.ws-discovery { background:var(--deck-paper,white); padding:0; }
+.ws-discovery .ws-width {max-width:1180px; padding:0 28px 42px; overflow-wrap:anywhere;}
+.ws-discovery-bar, .ws-discovery-bar span, .ws-discovery-actions, .ws-discovery-lead {
+  display:flex; align-items:center; gap:10px;
+}
+.ws-discovery-bar {
+  justify-content:space-between; margin-inline:-28px; padding:6px 22px; background:var(--deck-canvas);
+  min-height:46px; font-size:13px; color:var(--wu-muted); border-bottom:1px solid var(--wu-divider);
+}
+.ws-discovery .ws-tabs {margin:0 -28px 20px; padding:10px 22px; gap:4px;}
+.ws-discovery .ws-tabs button {padding:7px 10px; min-height:34px; font-size:13px; border:0; border-radius:8px; margin:0; color:var(--wu-muted);}
+.ws-discovery .ws-tabs button[aria-pressed=true] {background:var(--deck-selected); color:var(--wu-accent); font-weight:700;}
+.ws-discovery .ws-header {margin-bottom:20px; gap:10px; flex-wrap:wrap;}
+.ws-discovery .ws-header h1 {font-size:22px; line-height:1.35; margin:0;}
+.ws-discovery-start {display:grid; gap:16px; margin:0 0 24px; padding:0; border:0; background:transparent;}
+.ws-discovery .ws-discovery-start :deep(.related-list) {margin:4px 0 0; gap:0; border:0; padding:0; background:none;}
+.ws-discovery .ws-discovery-start :deep(.related-list h3) {margin:0 0 6px; font-size:13px; color:var(--wu-muted);}
+.ws-discovery .ws-discovery-start :deep(.related-list button) {padding:14px 6px; border:0; border-bottom:1px solid var(--wu-divider); border-radius:0; font-size:13px; line-height:1.75; font-weight:700;}
+.ws-discovery .ws-discovery-start :deep(.related-list button:hover) {background:var(--deck-canvas);}
+.ws-discovery .ws-discovery-start :deep(.related-list button svg:last-child) {color:var(--wu-muted);width:15px;height:15px;}
+.ws-discovery .ws-discovery-bar :deep(button) {color:var(--wu-muted); font-weight:400;}
+.ws-discovery .ws-tabs button:not([aria-pressed=true]) {font-weight:400;}
+.ws-discovery-lead > svg {width:28px; height:28px;}
+.ws-discovery-lead {padding:18px; gap:16px; border-radius:10px; background:var(--deck-canvas); color:var(--wu-accent);}
+.ws-discovery-lead p,.ws-discovery-lead code {margin:0; color:var(--wu-muted); font-size:13px;}
+.ws-discovery-lead h3 {color:var(--wu-ink); margin:0 0 4px; font-size:14px;}
+.ws-discovery-actions {flex-wrap:wrap;}
+.ws-discovery .ws-detail {border:0; padding:0; box-shadow:none;}
+.ws-discovery .ws-detail > .ws-row {margin-bottom:16px;}
+.ws-discovery .ws-actions select {min-width:0; max-width:min(210px,60vw);}
+@media(max-width:1060px) {
+  .ws-discovery .ws-width {padding-inline:20px;}
+  .ws-discovery .ws-tabs,.ws-discovery .ws-discovery-bar {margin-inline:-20px; padding-inline:16px;}
+}
+@media(max-width:590px) {
+  .ws-discovery .ws-width {padding-inline:16px;}
+  .ws-discovery .ws-tabs,.ws-discovery .ws-discovery-bar {margin-inline:-16px; padding-inline:12px;}
+  .ws-discovery .ws-actions {justify-content:flex-start;}
+}
 .project-jumps { justify-content:flex-start; margin-top:18px; color:var(--wu-muted); }
 .project-jumps button {overflow-wrap:anywhere; color:var(--wu-accent)}
 @media(max-width:1020px) {

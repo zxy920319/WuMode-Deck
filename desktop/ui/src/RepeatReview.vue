@@ -22,7 +22,7 @@ export type Repeats = {
   turns: number;
   tokens: number | null;
 };
-const props = defineProps<{ review: Repeats; restricted?: boolean; subset?: Set<string> }>();
+const props = defineProps<{ review: Repeats; restricted?: boolean; subset?: Set<string>; evidence?: boolean }>();
 defineEmits<{ focus: [ids: string[]] }>();
 const policy = ref("unknown");
 const labels: Record<string, string> = {
@@ -42,7 +42,7 @@ const visible = computed(() =>
 </script>
 <template>
   <details class="repeat-review" data-ux="repeat">
-    <summary>{{ tr("重复操作核对") }} · {{ visible.length }}</summary>
+    <summary>{{ evidence ? (language()==="en-US" ? "View action evidence" : "查看动作依据") : tr("重复操作核对") }} · {{ visible.length }}</summary>
     <p>
       {{
         tr(
@@ -75,6 +75,7 @@ const visible = computed(() =>
     </label>
     <article v-for="(s, i) in visible" :key="i">
       <strong>{{ tr(labels[s.kind]) }}</strong>
+      <span v-if="evidence"> · {{ s.events.length }} {{ language()==="en-US" ? "events on the same target" : "次 · 同一对象与参数" }}</span>
       <span v-if="s.sameError"> · {{ tr("相同错误码") }}</span>
       <span v-else-if="s.failures > 1"> · {{ tr("错误原因未核实") }}</span>
       <span v-if="s.recovered"> · {{ tr("重试后成功") }}</span>

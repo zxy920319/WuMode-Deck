@@ -93,7 +93,7 @@ const filters: Record<string, (p: Pull) => boolean> = {
   安全相关: (p) => p.security,
 };
 const all = computed(() =>
-  props.data.items.filter((p) => !props.project || p.repo === props.project),
+  props.data.items.filter((p) => !props.project || p.repo.toLowerCase() === props.project.toLowerCase()),
 );
 const repos = computed(() => [...new Set(all.value.map((p) => p.repo))].sort());
 const base = computed(() =>

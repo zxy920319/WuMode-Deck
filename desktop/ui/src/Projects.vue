@@ -3,6 +3,8 @@ import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import DuplicateCheck from "./DuplicateCheck.vue";
+import { useDiscovery } from "./discoveryState";
+const home=useDiscovery();
 const props = defineProps<{
   scan: number | null;
   partial?: boolean;
@@ -17,7 +19,7 @@ const hasRoot = computed(
     ),
 );
 type Revision = { id: number[]; version: number };
-type Project = Revision & { name: string; root: number[]; archived: boolean };
+type Project = Revision & { location?:string; name: string; root: number[]; archived: boolean };
 type Page = {
   files: { path: string; bytes: number; duplicate: boolean }[];
   folders: { name: string; files: number; bytes: number }[];
@@ -51,6 +53,7 @@ const unchanged = computed(
         p.name === name.value,
     ),
 );
+const separate = computed(()=>data.value?.items.find(p=>p.location&&p.id.join()===rev.value?.id.join()&&p.root.join()===root.value?.join())?.location);
 let generation = 0;
 const section = ref<HTMLDetailsElement>();
 const pick = ref<HTMLButtonElement>();
@@ -103,7 +106,7 @@ function select(item?: Project) {
   reset();
 }
 function startTask() {
-  if (!unchanged.value || !root.value || !hasRoot.value) return;
+  if (!unchanged.value || !root.value || (!hasRoot.value && !separate.value)) return;
   window.dispatchEvent(new CustomEvent("deck-go", {detail:{page:"new-task",projectRoot:[...root.value]}}));
 }
 function reset() {
@@ -162,6 +165,10 @@ async function run(kind: string, start = 0, scanAfter = false) {
     const result = await invoke<View>("project_index", { action });
     if (seq !== generation) return;
     data.value = result;
+    if(kind==="save"||kind==="archive"){
+      home.state.items=result.items;
+      home.state.choices=result.choices;
+    }
     offset.value = start;
     if (kind === "save") {
       const saved = result.items.find(
@@ -254,7 +261,11 @@ onBeforeUnmount(() => {
         <button v-if="rev" :disabled="!unchanged" @click="run('archive')">{{ tr(' 归档 ') }}</button>
       </div>
       <p v-if="rev && !unchanged">{{ tr('请先保存登记，或重新选择原项目后查询。') }}</p>
-      <p v-if="rev && !hasRoot" role="alert">{{ tr(' 登记目录已失效，请选择其他目录改绑并保存，或归档项目。 ') }}</p>
+      <div v-if="rev && separate">
+        <p>{{ separate }} · {{ language()==='en-US' ? 'Location only. Bind a saved directory before scanning.' : '仅登记位置。如需扫描，请另行选择常用目录并更新登记。' }}</p>
+        <button type="button" :disabled="!unchanged" @click="startTask">{{ tr('新建本机任务') }}</button>
+      </div>
+      <p v-if="rev && !hasRoot && !separate" role="alert">{{ tr(' 登记目录已失效，请选择其他目录改绑并保存，或归档项目。 ') }}</p>
       <p v-if="rev && unchanged && hasRoot && scan">{{ tr(' 当前快照 #{0}{1}，仅可查询匹配的单项目范围。 ', scan, partial ? tr(' · 部分完成') : "") }}</p>
       <div v-if="rev && unchanged && hasRoot" class="tools">
         <button type="button" @click="startTask">{{ tr('新建本机任务') }}</button>

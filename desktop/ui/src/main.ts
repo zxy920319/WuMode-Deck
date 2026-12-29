@@ -7,6 +7,7 @@ import "./style.css";
 import "./workspace.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import Workspace from "./Workspace.vue";
+import "./discovery.css";
 const stopSync = syncLanguage();
 if (import.meta.hot) import.meta.hot.dispose(stopSync);
 const isWorkspace = getCurrentWindow().label === "worktrees";

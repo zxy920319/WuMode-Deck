@@ -2,6 +2,7 @@
 import { tr, displayMessage } from "./messages";
 import { computed, ref, watch, onMounted } from "vue";
 import VolumeSnapshot from "./VolumeSnapshot.vue";
+import StorageRelated from "./StorageRelated.vue";
 import WorkspaceQueue from "./WorkspaceQueue.vue";
 import Feedback from "./Feedback.vue";
 import { HardDrive, GitBranch, RefreshCw, ChartColumn } from "@lucide/vue";
@@ -37,7 +38,7 @@ type Row = {
 type View = {
   choices: { label: string | null }[];
   rows: Row[];
-  plan: { roots: unknown[]; alerts: boolean; message: string | null };
+  plan: { roots: unknown[]; alerts: boolean; hour?:number; limit?:number; message: string | null };
   result: string | null;
 };
 const data = ref<View>();
@@ -169,7 +170,7 @@ watch(
   <component
     :is="compact ? 'div' : 'main'"
     :class="{ 'patrol-panel': compact }"
-    data-ux="policies"
+    :data-ux="compact ? undefined : 'report'"
   >
     <header v-if="!compact">
       <div>
@@ -180,6 +181,14 @@ watch(
         <RefreshCw aria-hidden="true" />{{ busy ? tr('核对中…') : tr('刷新') }}
       </button>
     </header>
+    <template v-if="!compact">
+      <p v-if="!error&&!busy&&data?.plan&&!stale">
+        {{tr("巡检计划")}} · {{!Array.isArray(data.plan.roots)?tr("未核对"):!data.plan.roots.length?tr("已关闭"):paused?tr("已暂停"):
+        data.plan.hour==null?tr("未核对"):tr("每天 {0}:00 后盘点，工作区每小时空闲时巡检",String(data.plan.hour).padStart(2,"0"))}}
+        · {{tr("空间提醒")}} · {{data.plan.alerts===false?tr("已关闭"):data.plan.alerts&&data.plan.limit?tr("可用量低于 {0} GiB 时提醒",data.plan.limit):tr("未核对")}}
+      </p>
+      <StorageRelated/>
+    </template>
     <div v-if="compact" class="patrol-row">
       <div class="disk-icon"><HardDrive :size="21" aria-hidden="true" /></div>
       <div class="patrol-copy">

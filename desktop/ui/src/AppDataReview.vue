@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
+import RelatedFeatures from "./RelatedFeatures.vue";
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -90,7 +91,7 @@ async function run(clean: boolean) {
 </script>
 
 <template>
-  <section class="app-data" :aria-label="tr('AppData 清理')">
+  <section class="app-data" :aria-label="tr('AppData 清理')" data-ux="appdata">
     <div class="top">
       <strong>{{ tr('AppData 清理') }}</strong>
       <button type="button" class="outline" :disabled="disabled || !!pending" @click="run(false)">
@@ -98,6 +99,7 @@ async function run(clean: boolean) {
       </button>
     </div>
     <p>{{ tr('手动清理开发缓存、已完成的升级包、临时编译产物、历史版本和重复模型，整理盘点库。全程本机核验。') }}</p>
+    <p v-if="!scan && !pending">{{ language()==="en-US" ? "No cleanup started. Settings and credentials are excluded." : "尚未清理。保留用户配置和凭据。" }}</p>
     <p v-if="pending" role="status">{{ displayMessage(pending) }}</p>
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="result" role="status">{{ tr(' 完成 {0} 项 · 核实回收 {1} · 未完成 {2} 项 ', result.done.length, displayMessage(format(result.done.reduce((s, r) => s + r.bytes, 0))), result.failed.length) }}</p>
@@ -163,6 +165,7 @@ async function run(clean: boolean) {
       <summary>{{ tr('查看 {0} 项未处理原因', issues.length) }}</summary>
       <p v-for="item in issues" :key="item.path">{{ item.path }} · {{ displayMessage(item.reason) }}</p>
     </details>
+    <RelatedFeatures page="appdata" />
   </section>
 </template>
 

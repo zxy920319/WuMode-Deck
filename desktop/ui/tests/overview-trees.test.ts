@@ -27,6 +27,16 @@ const props = {
   related: {},
 };
 
+it("keeps unknown and measured space distinct for the primary and linked checkouts", () => {
+  const items = [
+    { ...tree, main:true, inventory:{cache:0,logical:1024**3} },
+    { ...tree, main:false, id:"copy", inventory:{cache:1048576,logical:null} },
+  ];
+  const v=mount(OverviewTrees,{props:{...props,data:{items}}});
+  const labels=v.findAll(".tree-toggle").map(b=>b.text());
+  expect(labels[0]).toMatch(/主工作树.*1\.0 GiB.*可重建缓存 0 B/);
+  expect(labels[1]).toMatch(/开发副本.*逻辑大小 未知.*可重建缓存 1\.0 MiB/);
+});
 it("keeps local changes and occupation visible even when the target contains HEAD", async () => {
   const v = mount(OverviewTrees, { props });
   expect(v.text()).toContain("已分叉 ↑4 ↓3");

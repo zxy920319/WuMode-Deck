@@ -12,6 +12,8 @@ import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
 import DataDestinations from "./DataDestinations.vue";
 import ToolInstances from "./ToolInstances.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
+import { reveal } from "./deckNavigation";
 import { onMounted, computed, nextTick, inject, type Ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, Monitor, ListChecks, Layers, X } from "@lucide/vue";
@@ -93,6 +95,7 @@ const tools = [
       timeout_seconds: 90,
     },
     ready: undefined as boolean | undefined,
+    failed: false,
     checking: false,
     chosen: computed(() => uses.filter(k => saved.value[k]?.preference?.protocol === protocol)),
   });
@@ -102,13 +105,15 @@ const native = new Map(tools.map(tool => [tool.protocol, tool]));
 async function checkTool(tool: LocalTool, force = true) {
   if (tool.checking) return;
   tool.checking = true;
+  tool.failed = false;
   if (force) delete results[probeKey(tool.model)];
   try {
     if(force || !installed.has(tool.protocol)) {
-      installed.set(tool.protocol,invoke<boolean>(tool.protocol + "_available").then(v=>v===true,()=>false));
+      installed.set(tool.protocol,invoke<boolean>(tool.protocol + "_available").then(v=>v===true));
     }
     tool.ready = await installed.get(tool.protocol)!;
   } catch {
+    tool.failed = true;
     tool.ready = false;
   } finally {
     tool.checking = false;
@@ -183,7 +188,7 @@ async function probe(m: Model) {
     await invoke("test_ai_connection",{preference:{...m},purpose:active(m)??null});
     results[key]="ok";
     const tool=native.get(m.protocol);
-    if(tool){tool.ready=true;installed.set(tool.protocol,Promise.resolve(true));}
+    if(tool){tool.failed=false;tool.ready=true;installed.set(tool.protocol,Promise.resolve(true));}
   }catch(e){
     const reason=String(e);
     const tool=native.get(m.protocol);
@@ -260,7 +265,7 @@ function purposeInfo(p: Use) {
   if (!model) return "尚未选择模型";
   const cli = native.get(model.protocol);
   if (cli) {
-    if (cli.ready === undefined) return "正在检查本机命令行…";
+    if (cli.ready === undefined) return cli.checking ? "正在检查本机命令行…" : t("尚未检查，请在本机工具检查中开始检查。","Run a local tool check to verify availability.");
     if (!cli.ready)
       return "命令行检查未通过，请检查安装和登录。不会自动切换模型。";
     const consent =
@@ -401,7 +406,8 @@ function refreshTools(force = true) {
   void read();
   for (const tool of tools) void checkTool(tool,force);
 }
-onMounted(()=>refreshTools(false));
+onMounted(() => void read());
+const checked = computed(() => tools.some(tool => tool.ready !== undefined));
 function name(p: Use) {
   const s = saved.value[p];
   return s?.invalid
@@ -482,7 +488,12 @@ async function choose(p: Use, source: string) {
 }
 </script>
 <template>
-  <div class="wu-lead model-lead">
+  <div class="ai-discovery" data-ux="tools">
+    <h2>{{ t("我的 AI","My AI") }}</h2>
+    <button class="wu-link" @click="reveal('model')">{{ t("默认模型配置","Default model settings") }} →</button>
+  </div>
+  <p>{{ t("选择默认 AI 不会变更已创建任务的工具或权限。","Selecting a default AI keeps existing tasks and permissions unchanged.") }}</p>
+  <div class="wu-lead model-lead" data-ux="model">
     <Bot class="model-icon" :size="48" aria-hidden="true" />
     <div class="wu-grow">
       <h2>{{ tr('默认 AI · {0}', name("default")) }}</h2>
@@ -578,13 +589,13 @@ async function choose(p: Use, source: string) {
     </Feedback>
     </template>
   </div>
-  <h2 class="wu-title ai-heading">{{ tr(' 我的 AI') }}<button class="wu-link" @click="add">{{ tr('添加 AI') }}</button><button
-      class="wu-link"
+  <h2 class="wu-title ai-heading" tabindex="-1" data-ux="check">{{ t("本机工具检查","Check local tools") }}<button class="wu-link" @click="add">{{ tr('添加 AI') }}</button><button
+      class="wu-link" data-check-tools :disabled="tools.some(tool=>tool.checking)"
       @click="
         message = '';
         refreshTools();
       "
-    >{{ tr(' 重新检查 ') }}</button>
+    >{{ checked ? tr(' 重新检查 ') : t("开始检查","Start check") }}</button>
   </h2>
   <h3>{{ t('命令行开发工具','Development CLIs') }}</h3>
   <p>{{ t('沿用各工具的本机登录。安装、保存配置和连接测试均不会授予开发执行权限。','Uses each tool’s local login. Installation, saved preferences and connection tests do not grant permission to execute tasks.') }}</p>
@@ -598,7 +609,7 @@ async function choose(p: Use, source: string) {
         <p v-else>{{ displayMessage(describe(tool.model)) }}{{ language() === 'en-US' ? '. ' : '。' }}{{ purposeList(tool) }}</p>
       </div>
       <span :class="tool.ready ? 'wu-ok' : 'wu-muted'">{{
-        tool.checking ? tr('检查中') : tool.protocol === 'codex'
+        tool.checking ? tr('检查中') : tool.failed ? t("检查失败","Check failed") : tool.ready === undefined ? t("未检查","Not checked") : tool.protocol === 'codex'
           ? tool.ready ? tr('可用') : tr('需检查安装或登录')
           : tool.ready ? tr('已安装') : tr('需检查安装')
       }}</span>
@@ -611,7 +622,8 @@ async function choose(p: Use, source: string) {
           @change="toggleUse($event, tool, 'default')"
         />{{ tr('设为默认') }}
       </label>
-      <button v-if="tool.protocol==='codex' && result(tool.model)==='login'" class="primary" @click="login(tool)">{{tr('去登录')}}</button>
+      <button v-if="tool.failed" class="wu-link" @click="checkTool(tool)">{{tr('重新检测')}}</button>
+      <button v-else-if="tool.protocol==='codex' && result(tool.model)==='login'" class="primary" @click="login(tool)">{{tr('去登录')}}</button>
       <button v-else-if="['missing','installation'].includes(result(tool.model))" class="wu-link" @click="locate(tool)">{{tr('检查安装位置')}}</button>
       <button v-else-if="['unsupported','signing'].includes(result(tool.model))" class="wu-link" @click="checkTool(tool)">{{tr('重新检测')}}</button>
       <button class="wu-link" :aria-label="tr('测试连接')+' · '+tool.name" :disabled="busy || !!probing || tool.checking" @click="probe(tool.model)">{{result(tool.model) && result(tool.model)!=="ok" ? tr("重新测试") : tr("测试连接")}}</button>
@@ -660,6 +672,7 @@ async function choose(p: Use, source: string) {
   </div>
   <h3>{{ t('模型文件','Model files') }}</h3>
   <button class="outline" @click="openLibrary">{{ t('打开本机模型库','Open local model library') }}</button>
+  <RelatedFeatures page="tools" />
   <dialog
     class="wu-dialog"
     :class="{ 'wu-dialog--model': mode === 'model' }"
@@ -705,7 +718,7 @@ async function choose(p: Use, source: string) {
           <div class="wu-grow">
             <b>{{ tr('本机 ' + tool.name) }}</b>
             <p>{{
-              tool.checking ? tr('正在检查…') : !tool.ready ? tr(tool.unavailable)
+              tool.checking ? tr('正在检查…') : tool.ready===undefined ? t("未检查","Not checked") : !tool.ready ? tr(tool.unavailable)
                 : tool.protocol === 'codex' ? tr('已核验安装和登录状态') : tr('已核验安装 · 首次调用时验证账号')
             }}</p>
           </div>
@@ -748,6 +761,8 @@ async function choose(p: Use, source: string) {
 </template>
 
 <style scoped>
+.ai-discovery {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;}
+.ai-discovery h2 {margin:0; font-size:18px;}
 .ai-heading + .wu-panel p[role="status"] { display:block; margin-top:4px; white-space:normal; }
 .ai-heading { display:flex; align-items:center; gap:12px; }
 .ai-heading button:first-of-type { margin-left:auto; }

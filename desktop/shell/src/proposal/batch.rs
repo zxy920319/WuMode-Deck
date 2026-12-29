@@ -240,6 +240,16 @@ pub fn batch_action(
                     && c.approve(&request)
             });
         }
+        "stop_proposal" if proof.is_some() => {
+            return slot.status == "running"
+                && host.job.lock().unwrap().card.as_mut().is_some_and(|c| {
+                    c.preview
+                        .as_ref()
+                        .zip(proof.as_ref())
+                        .is_some_and(|(p, key)| p.accepts(key))
+                        && c.decline(&request)
+                });
+        }
         "stop_proposal" if matches!(slot.status, "running" | "queued") => {
             slot.stop();
             return true;

@@ -90,3 +90,18 @@ it("does not extend the grant after parsing, clears drafts when collapsed", asyn
   }
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("summarizes only confirmed aliases in the current window and clears the summary on revocation", async()=>{
+  const v=await start();
+  expect(v.text()).toContain("会话摘要仅含项目代号");
+  await v.get("textarea").setValue([a,a,a.replace(",101,",",102,")].join("\n"));
+  expect(v.find(".index-summary").exists()).toBe(false);
+  await v.findAll("button")[1].trigger("click");
+  expect(v.get(".index-summary").text()).toContain("项目 11");
+  expect(v.get(".index-summary").text()).toContain("2 条会话");
+  expect(v.get(".index-summary").text()).toContain("最后更新");
+  await v.get("button").trigger("click");
+  expect(v.find(".index-summary").exists()).toBe(false);
+  expect(invoke).not.toHaveBeenCalled();
+  v.unmount();
+});

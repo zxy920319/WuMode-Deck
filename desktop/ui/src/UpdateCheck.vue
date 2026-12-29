@@ -163,7 +163,7 @@ async function compare() {
 }
 </script>
 <template>
-  <section class="wu-flat" aria-labelledby="update-heading">
+  <section class="wu-flat" aria-labelledby="update-heading" data-ux="update">
     <div class="wu-panel">
       <div class="wu-row">
         <Boxes />

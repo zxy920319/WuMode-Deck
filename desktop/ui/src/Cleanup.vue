@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import StorageRelated from "./StorageRelated.vue";
 import Feedback from "./Feedback.vue";
 import CleanupResult,{fileReceipt,type Outcome,type Receipt} from "./CleanupResult.vue";
 const receipt=ref<Receipt>();
@@ -708,6 +709,8 @@ async function act(action: string, id = 0) {
         <Package />{{ inventory.last ? tr('去文件盘点查看工具缓存') : tr('工具缓存') }}
       </button>
     </header>
+    <p>{{tr("暂存可恢复，但不保证释放空间。缓存可重建。永久移除无法撤销，请先预览范围。")}}</p>
+    <StorageRelated/>
     <Feedback v-if="cacheHint && !inventory.last" class="cache-hint" tone="info"
       :title="tr('查看工具缓存需要先完成文件盘点。')" reveal>
       <button :disabled="busy || locked" @click="$emit('inventory')">{{ tr('去文件盘点选择范围') }}</button>
@@ -995,6 +998,8 @@ async function act(action: string, id = 0) {
         </div>
         <button class="primary" :disabled="busy" @click="act('protect')"><ShieldCheck />{{ tr('添加保护') }}</button>
       </header>
+      <p>{{tr("保护让清理跳过目录。扫描排除则让该目录不进入本次索引，可在高级盘点时单独选择。")}}</p>
+      <StorageRelated protection-only/>
       <h2>{{ tr('受保护的目录') }}</h2>
       <p v-if="loaded && !records.rules.some(r=>r.kind==='protect')">{{ tr('还没有添加个人保护目录。添加后，该目录及子目录将从清理候选中排除。') }}</p>
       <div class="line" v-for="r in records.rules.filter(r=>r.kind==='protect')" :key="r.id">

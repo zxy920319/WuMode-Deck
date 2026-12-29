@@ -193,6 +193,12 @@ impl Card {
         self.answer = Some(value);
         true
     }
+    fn decline(&mut self, request: &str) -> bool {
+        !request.is_empty()
+            && self.request == request
+            && matches!(self.phase, Phase::Review | Phase::ChangeReview)
+            && self.stop()
+    }
     fn approve(&mut self, request: &str) -> bool {
         if self.phase != Phase::Review
             || self.cancelled
@@ -903,18 +909,42 @@ fn approve_card(
     true
 }
 #[tauri::command]
-pub fn stop_proposal(state: State<Arc<Desktop>>, window: tauri::WebviewWindow, request: String) {
+pub fn stop_proposal(
+    state: State<Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    request: String,
+    proof: Option<String>,
+) -> bool {
+    if let Some(proof) = proof {
+        return approve_card(&state, &window, &request, &proof, Card::decline);
+    }
     if window.label() != "main" {
-        return;
+        return false;
     }
     let mut j = state.job.lock().unwrap();
-    if j.card.as_ref().is_some_and(|c| c.request == request) {
-        j.stop_proposal()
+    if j.card
+        .as_mut()
+        .is_some_and(|c| c.request == request && c.stop())
+    {
+        j.sequence += 1;
+        return true;
     }
+    false
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decline_is_request_and_review_specific() {
+        let mut card = Card::new();
+        card.request = "one".into();
+        assert!(!card.decline("one"));
+        card.transition(Phase::Review);
+        assert!(!card.decline("other"));
+        assert!(card.decline("one"));
+        assert!(!card.decline("one"));
+        assert!(!card.approve("one"));
+    }
     #[test]
     fn one_disconnect_and_at_most_one_read_only_check() {
         assert_eq!(

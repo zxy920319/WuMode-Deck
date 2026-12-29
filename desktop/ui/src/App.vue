@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
-import WorkspaceOverview from "./WorkspaceOverview.vue";
+import DiscoveryHome from "./DiscoveryHome.vue";
+import DiscoveryPanels from "./DiscoveryPanels.vue";
+import FeatureDirectory from "./FeatureDirectory.vue";
+import logo from "./logo.svg";
+import { Menu, PanelLeft, Monitor, ArrowLeft, MoreHorizontal } from "@lucide/vue";
+import { info, accessible } from "./catalogue";
+import { featureId } from "./deckNavigation";
 import { initialPage } from "./startPage";
 import { FolderGit2, GitBranch, House, MessagesSquare } from "@lucide/vue";
 import { ui } from "./i18n";
@@ -17,6 +23,7 @@ import FolderButton from "./FolderButton.vue";
 
 import { Brush, Package, FileText, ScanLine, PanelsTopLeft } from "@lucide/vue";
 import "./inventory-view.css";
+import StorageCenter from "./StorageCenter.vue";
 import "./inventory-results.css";
 import { Info, ListFilter, X } from "@lucide/vue";
 
@@ -135,24 +142,6 @@ watch(hubConfigured, enabled => {
     development.clear();
   }
 });
-function navigateRail(e: MouseEvent) {
-  const button = (e.target as HTMLElement).closest("button");
-  // Help, inbox, saved answers and tray controls are auxiliary to the current page.
-  if (
-    button?.matches(
-      "[data-home], [data-library], [data-local-projects], [data-files], [data-monitor], [data-cleanup], [data-history], [data-processes], [data-report], [data-tasks], .inv-protection",
-    )
-  ) {
-    // Cleanup resumes its existing list. Other rail destinations start at the heading.
-    clearOrigins();
-    const top = button.matches("[data-cleanup]") ? cleanupTop : 0;
-    previousScroll = top;
-    settings.value = false;
-    nextTick(() => {
-      if (window.scrollY !== top) window.scrollTo(0, top);
-    });
-  }
-}
 import type { Metric } from "./monitor";
 const metric = ref<Metric | "gpu" | "receive" | "send" | "read" | "write">(
   "cpu",
@@ -166,6 +155,7 @@ const saved = ref<InstanceType<typeof SavedAnswer>>();
 import FileReview from "./FileReview.vue";
 import Cleanup from "./Cleanup.vue";
 type Section =
+  | "all" | "storage" | "scan" | "dupes" | "scanHistory" | "policies" | "restore"
   | "home"
   | "library"
   | "files"
@@ -178,12 +168,44 @@ type Section =
   | "report"
   | "processes";
 const section = ref<Section>(initialPage());
-const homeVisited = ref(section.value === "home");
-watch(section, page => { if (page === "home") homeVisited.value = true; });
 import ModelLibrary from "./ModelLibrary.vue";
+import DeviceSummary from "./DeviceSummary.vue";
+const deviceDrawer=ref(false);
+async function inspectDevice(page: "hub" | "device") {
+  deviceDrawer.value=false;
+  await nextTick();
+  await go({page, id:"details"});
+}
 import { useNavigation, reveal, type Destination } from "./deckNavigation";
 import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
 const en = computed(()=>language()==="en-US");
+const railKeys = ["home","all","overview","tasks","tools","usage","monitor","storage"];
+const grouped = ref(false);
+try { grouped.value = localStorage.getItem("wumode.deck.grouped") === "1" } catch { /* optional preference */ }
+function revealShortcut(event: FocusEvent) {
+  const button = event.target;
+  if (button instanceof HTMLElement) button.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+function switchRail(){
+  grouped.value = !grouped.value;
+  mini.value = false;
+  more.value = false;
+  try { localStorage.setItem("wumode.deck.grouped", grouped.value?"1":"0") } catch { /* use this session */ }
+  nextTick(()=> (onBase.value?opener:altOpener).value?.focus());
+}
+async function openProjectIndex(){
+  await go({page:"files"});
+  if (store.archived) await store.reopen(null);
+  pane.value="projects";
+  await nextTick();
+  if (section.value!=="files" || pane.value!=="projects") return;
+  savedPanel.value?.show();
+  projectPanel.value?.showIndex();
+}
+function openGroupedFiles(){
+  if (pane.value === "projects") pane.value = undefined;
+  goFeature("files");
+}
 const newWindow = computed(() => en.value ? "Opens in the workspace window" : "在独立工作区窗口打开");
 const taskCount = computed(() => (store.state.batch?.length || 0) + development.active.length + development.pending.length);
 function current(page: Section | "projects" | "tools" | "device" | "settings") {
@@ -194,71 +216,143 @@ function current(page: Section | "projects" | "tools" | "device" | "settings") {
   const projects = section.value === "files" && pane.value === "projects";
   return page === (projects ? "projects" : section.value) ? "page" : undefined;
 }
+const discoveryPanels=ref<InstanceType<typeof DiscoveryPanels>>();
+const modelLibrary=ref<InstanceType<typeof ModelLibrary>>();
+const processesPanel=ref<InstanceType<typeof Processes>>();
+const finder=ref<InstanceType<typeof FunctionSearch>>();
+const directoryPanel=ref<InstanceType<typeof FeatureDirectory>>();
+const mobile=ref(false),mini=ref(false),more=ref(false);
+const navigation=ref<HTMLElement>(),content=ref<HTMLElement>(),opener=ref<HTMLButtonElement>();
+const overlays=["storage","scan","dupes","scanHistory","policies","restore"];
+const homeVisited=ref(section.value==="home"); watch(section,value=>{if(value==="home")homeVisited.value=true});
+const base=ref<"home"|"all">("home");
+const onBase=computed(()=>!settings.value && (["home","all",...overlays].includes(section.value)));
+const currentPage=ref<string>(section.value);
 const localNotice=ref(false);
-import { accessible, info } from "./catalogue";
-import { featureId } from "./deckNavigation";
-const go=useNavigation(false, navigate, ()=>workspaceError.value=true,d=>{
-  const feature=info(featureId(d.page));
-  if(!feature || accessible(feature,grants.value))return true;
-  localNotice.value=true;
-  return false;
+const online=computed(()=>grants.value.hub&&!offline.value);
+const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
+let currentDestination:Destination={page:section.value as Destination["page"]};
+const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
+ const feature=info(featureId(d.page));
+ if(!feature || accessible(feature,grants.value))return true;
+ localNotice.value=true;
+ return false;
 });
-function homeOpen(page:string,id="",project="") {
-  workspaceError.value=false;
-  // The existing Home "Add a project" action starts registration.
-  void go({page: page === "projects" ? "register" : page,id,project});
+const altOpener=ref<HTMLButtonElement>();
+function hideNav(){
+ if(!mobile.value)return;
+ mobile.value=false;
+ nextTick(()=>(onBase.value?opener:altOpener).value?.focus());
 }
-async function navigate(d:Destination) {
-  const page=d.page;
-  localNotice.value=false;
-  if (["hub","terminal"].includes(page) && !hubConfigured.value) {
-    localNotice.value=true;
-    return;
-  }
-  if(page==="inbox") return panel.value?.open("inbox");
-  if(["tools","quota","settings","device","terminal","hub"].includes(page)){
-    configure(page==="terminal"?3:page==="device"||page==="hub"?2:page==="settings"?0:1);
-    // AccessSettings focuses its selected tab after mounting. Let that finish
-    // before revealing a specific control, without invoking the control.
-    if (page!=="quota" && page!=="terminal") return;
+function toggleMenu(){
+ if(innerWidth>760){mini.value=!mini.value;return}
+ mobile.value=true;
+ nextTick(()=>{
+  const nav=navigation.value;
+  (nav?.querySelector<HTMLElement>("[aria-current=page]") ?? nav?.querySelector("button"))?.focus();
+ });
+}
+function sizeRail(){if(innerWidth>760)mobile.value=false}
+onMounted(()=>window.addEventListener("resize",sizeRail));
+onUnmounted(()=>window.removeEventListener("resize",sizeRail));
+function goFeature(id:string,projectRoot?:number[]){
+ workspaceError.value=false;
+ more.value=false;
+ hideNav();
+ if(id==="requestHistory"){discoveryPanels.value?.open("requestHistory");return}
+ void go({page:id,projectRoot});
+}
+function completed(){goFeature("home");nextTick(()=>content.value?.querySelector<HTMLElement>(".priority")?.focus())}
+async function goBack(){
+ const last=trail.pop();
+ await navigate(last?.dest??{page:base.value},true);
+ await nextTick();
+ if(onBase.value&&content.value)content.value.scrollTop=last?.scroll??0;
+ else window.scrollTo(0,last?.scroll??0);
+ if(last?.origin?.isConnected && last.origin.getClientRects().length)last.origin.focus({preventScroll:true});
+ else if(!document.querySelector("dialog[open]"))skipToContent();
+}
+watch(grants,()=>{
+ const f=info(currentPage.value);
+ if(f&&!accessible(f,grants.value)){void navigate({page:"home"});localNotice.value=true}
+});
+let navigationVersion=0;
+function activeRail(){
+ if(onBase.value)return base.value;
+ if(settings.value && !["check","model","tools","quota"].includes(currentPage.value))return "settings";
+ return (["home","overview","tasks","tools","usage","monitor","storage","settings"])[info(currentPage.value)?.g??6];
+}
+async function navigate(d:Destination,back=false) {
+ workspaceError.value=false;
+ const page=d.page,id=featureId(page),f=info(id);
+ const version=++navigationVersion;
+ hideNav();
+ more.value=false;
+ localNotice.value=false;
+ if(f&&!accessible(f,grants.value)){localNotice.value=true;return}
+ if(page==="device" && d.id!=="details"){
+   deviceDrawer.value=true;
+   return;
+ }
+ deviceDrawer.value=false;
+ if(page==="inbox")return panel.value?.open("inbox");
+ if(page==="projects"||page==="register"||page==="layout"||page==="new-task"){
+   discoveryPanels.value?.open(page==="new-task"?"newTask":page,d.projectRoot);
+   return;
+ }
+ if(!back){
+   if(page==="home"||page==="all")trail.length=0;
+   else if(page!==currentDestination.page || d.project!==currentDestination.project){
+     trail.push({dest:currentDestination,scroll:onBase.value?content.value?.scrollTop||0:window.scrollY,origin:document.activeElement as HTMLElement});
+   }
+ }
+ currentDestination=d;
+ currentPage.value=id;
+ if(page==="home"||page==="all"){
+   base.value=page;settings.value=false;section.value=page;
+   if(!back){
+    directoryPanel.value?.reset();
     await nextTick();
-  } else {
-    settings.value=false;
-    switch(page) {
-      case "new-task": case "tasks": case "ticket-review": case "external-index":
-        await showTasks();
-        if(page==="new-task"){
-          historyPanel.value?.newTask(d.projectRoot);
-          return;
-        }
-        if(d.request) return historyPanel.value?.locate(d.request);
-        break;
-      case "register": case "projects":
-        section.value="files";
-        if (store.archived) void store.reopen(null);
-        pane.value = "projects";
-        await nextTick();
-        if (section.value !== "files" || pane.value !== "projects") return;
-        savedPanel.value?.show();
-        if (page === "register") await projectPanel.value?.registerProject();
-        else projectPanel.value?.showIndex();
-        return;
-      case "scanHistory": section.value="history"; break;
-      case "scan": case "files": section.value="files"; pane.value="disk"; break;
-      case "library": case "workflow": section.value="library"; break;
-      case "monitor": openMonitor(); break;
-      case "resident": openMonitor(); break;
-      case "processes": section.value="processes"; break;
-      case "report": case "policies": section.value="report"; break;
-      case "restore":
-        section.value="cleanup";
-        await nextTick();
-        document.querySelector<HTMLButtonElement>('[data-ux="restore"]')?.click();
-        break;
-      case "home": case "cleanup": case "protection": case "history": section.value=page; break;
-    }
-  }
-  if(!await reveal(page)) skipToContent();
+    if(content.value)content.value.scrollTop=0;
+    content.value?.querySelector("h1")?.focus({preventScroll:true});
+   }
+   return;
+ }
+ if(["tools","quota","settings","device","terminal","hub","check","model","update","waza"].includes(page)){
+   if(overlays.includes(section.value))section.value=base.value;
+   configure(page==="terminal"||page==="update"?3:page==="device"||page==="hub"?2:page==="settings"||page==="waza"?0:1);
+   await nextTick();
+ }else{
+   settings.value=false;
+   if(!back && ["files","history","processes","monitor","cleanup","report","tasks","protection"].includes(page)){
+     clearOrigins();
+     previousScroll=page==="cleanup"?cleanupTop:0;
+     nextTick(()=>{if(window.scrollY!==previousScroll)window.scrollTo(0,previousScroll)});
+   }
+   switch(page){
+     case "tasks":case "ticket-review":case "external-index":
+       await showTasks();
+       if(d.request)return historyPanel.value?.locate(d.request);
+       break;
+     case "files":section.value="files";break;
+     case "library":case "workflow":
+       section.value="library";
+       await nextTick();
+       if(page==="workflow" && version===navigationVersion)modelLibrary.value?.revealWorkflow();
+       break;
+     case "monitor":openMonitor();break;
+     case "docker":case "resident":case "processes":
+       section.value="processes"; processesVisited.value=true;
+       await nextTick();if(version===navigationVersion)processesPanel.value?.select(page);
+       break;
+     case "storage":case "scan":case "dupes":case "scanHistory":case "policies":case "restore":
+       section.value=page;return;
+     case "report":case "cleanup":case "protection":case "history":section.value=page;break;
+   }
+ }
+ await nextTick();
+ if(version!==navigationVersion || page==="settings")return;
+ if(!await reveal(page) && version===navigationVersion)skipToContent();
 }
 const ranking = ref(true);
 const selection = ref<SpaceSelection>();
@@ -608,7 +702,7 @@ watch(section, (next, previous) => {
 watch(
   () => store.state.start_settings,
   (start) => {
-    if (start) configure(2);
+    if (start) goFeature("device");
   },
   { once: true },
 );
@@ -766,6 +860,18 @@ function keys(e: KeyboardEvent) {
   )
     return;
   const plain = !e.altKey && !e.ctrlKey && !e.shiftKey;
+  if(plain && e.key==="Escape" && (mobile.value||more.value)){
+    e.preventDefault();more.value=false;hideNav();return;
+  }
+  if(mobile.value && e.key==="Tab" && navigation.value){
+    const choices=Array.from(navigation.value.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(el=>el.getClientRects().length);
+    if(choices.length){
+      e.preventDefault();
+      const at=choices.indexOf(document.activeElement as HTMLButtonElement);
+      choices[(at+(e.shiftKey?-1:1)+choices.length)%choices.length].focus();
+    }
+    return;
+  }
   const page =
     plain && e.key === "F1"
       ? "help"
@@ -775,20 +881,21 @@ function keys(e: KeyboardEvent) {
           ? "access"
           : null;
   if (page) {
+    hideNav();
     e.preventDefault();
     if (!e.repeat) {
-      if (page === "access") configure();
+      if (page === "access") goFeature("settings");
       else panel.value?.open(page);
     }
     return;
   }
   if (settings.value) {
-    if (plain && !e.repeat && e.key === "Escape") settings.value = false;
+    if (plain && !e.repeat && e.key === "Escape") void goBack();
     return;
   }
-  const filter = document.querySelector<HTMLInputElement>(
+  const filter = !mobile.value && (section.value === "files" || historyView.value) ? document.querySelector<HTMLInputElement>(
     "main input[data-filter]",
-  );
+  ) : null;
   if (
     e.ctrlKey &&
     !e.altKey &&
@@ -817,6 +924,9 @@ function keys(e: KeyboardEvent) {
     details.open = false;
     details.querySelector("summary")?.focus();
     return;
+  }
+  if(e.key==="Escape"&&!e.repeat && trail.length){
+    e.preventDefault();void goBack();return;
   }
   if (!focus?.matches("main td details summary")) return;
   if (e.key === "Enter" && focus instanceof HTMLElement) {
@@ -921,15 +1031,16 @@ onUnmounted(() => {
 </script>
 <template>
   <button class="skip-main" @click="skipToContent">{{ ui.skip }}</button>
-  <aside
-    class="wu-rail" :aria-label="ui.nav"
-    :class="{ configuring: settings }"
-    @click.capture="navigateRail"
-  >
-    <div class="brand"><span>WuMode <span>Deck</span></span></div>
-    <FunctionSearch active />
-    <nav class="rail-pages" :aria-label="ui.nav">
-      <button data-home :aria-current="current('home')" @click="section = 'home'">
+  <div class="discovery-skin" :class="{secondaryView: !onBase,collapsed: mini,configuring: settings}">
+   <div class="desk dk-surface" :class="{mini,mobile}">
+    <div v-if="mobile" class="scrim" @click="hideNav"></div>
+    <nav ref="navigation" :aria-label="ui.nav">
+     <div class="brand"><img :src="logo" alt="WuMode"/><span>WuMode <b>Deck</b></span>
+       <button v-if="mobile" :aria-label="en?'Close navigation':'关闭导航'" @click="hideNav"><X/></button>
+     </div>
+     <template v-if="grouped && !mini">
+    <div class="rail-pages" :aria-label="ui.nav" @focusin="revealShortcut">
+      <button data-home :aria-current="current('home')" @click="goFeature('home')">
         <House />{{ en ? "Home" : "首页" }}
       </button>
       <button class="panel-link" data-inbox :title="ui.inbox + ' (Alt + Home)'"
@@ -939,33 +1050,33 @@ onUnmounted(() => {
 
       <div role="group" aria-labelledby="rail-development">
         <p id="rail-development">{{ en ? "Development" : "开发" }}</p>
-        <button data-local-projects :aria-current="current('projects')" @click="go({page: 'projects'})">
+        <button data-local-projects :aria-current="current('projects')" @click="openProjectIndex()">
           <FolderGit2 />{{ en ? "Projects" : "项目" }}
         </button>
-        <button data-workspace class="workspace-link" :title="newWindow" @click="homeOpen('trees')">
+        <button data-workspace class="workspace-link" :title="newWindow" @click="goFeature('trees')">
           <GitBranch />{{ en ? "Worktrees" : "工作树" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
-        <button data-tasks :aria-current="current('tasks')" @click="section = 'tasks'">
+        <button data-tasks :aria-current="current('tasks')" @click="goFeature('tasks')">
           <ListChecks />{{ en ? "Tasks" : "任务" }}<span v-if="taskCount" class="rail-count">{{ taskCount }}</span>
         </button>
-        <button data-sessions class="workspace-link" :title="newWindow" @click="homeOpen('sessions')">
+        <button data-sessions class="workspace-link" :title="newWindow" @click="goFeature('sessions')">
           <MessagesSquare />{{ en ? "AI sessions" : "AI 会话" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
-        <button data-usage class="workspace-link" :title="newWindow" @click="homeOpen('usage')">
+        <button data-usage class="workspace-link" :title="newWindow" @click="goFeature('usage')">
           <ChartPie />{{ en ? "Usage & cost" : "用量与费用" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
-        <button data-workspace-overview class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('overview')">
+        <button data-workspace-overview class="workspace-link" :title="ui.openWorkspace" @click="goFeature('overview')">
           <PanelsTopLeft />{{ en ? "Workspace" : "工作区总览" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
-        <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
+
       </div>
 
       <div role="group" aria-labelledby="rail-computer">
         <p id="rail-computer">{{ en ? "Computer" : "电脑" }}</p>
-        <button data-monitor :aria-current="current('monitor')" @click="openMonitor()">
+        <button data-monitor :aria-current="current('monitor')" @click="goFeature('monitor')">
           <Activity />{{ en ? "System monitor" : "系统监控" }}
         </button>
-        <button data-processes :aria-current="current('processes')" @click="section = 'processes'">
+        <button data-processes :aria-current="current('processes')" @click="goFeature('processes')">
           <Cpu />{{ ui.processes }}
         </button>
         <button v-if="monitorActive && !monitoring" data-stop-monitor
@@ -973,62 +1084,93 @@ onUnmounted(() => {
           <Square />{{ retryStop ? ui.retryStop : stopStatus || ui.stop }}
         </button>
         <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
-        <button data-files :aria-current="current('files')" @click="openFiles">
+        <button data-files :aria-current="current('files')" @click="openGroupedFiles()">
           <HardDrive />{{ ui.files }}
         </button>
-        <button data-history :aria-current="current('history')" @click="section = 'history'">
+        <button data-history :aria-current="current('history')" @click="goFeature('history')">
           <History />{{ ui.history }}
         </button>
-        <button data-cleanup :aria-current="current('cleanup')" @click="section = 'cleanup'">
+        <button data-cleanup :aria-current="current('cleanup')" @click="goFeature('cleanup')">
           <Brush />{{ ui.cleanup }}
         </button>
-        <button class="inv-protection" :aria-current="current('protection')" @click="section = 'protection'">
+        <button class="inv-protection" :aria-current="current('protection')" @click="goFeature('protection')">
           <ShieldCheck />{{ ui.protection }}
         </button>
-        <button data-report :aria-current="current('report')" @click="section = 'report'">
+        <button data-report :aria-current="current('report')" @click="goFeature('report')">
           <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
         </button>
       </div>
 
       <div role="group" aria-labelledby="rail-ai">
         <p id="rail-ai">{{ en ? "AI environment" : "AI 环境" }}</p>
-        <button data-tools :aria-current="current('tools')" @click="configure(1)">
+        <button data-tools :aria-current="current('tools')" @click="goFeature('tools')">
           <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
         </button>
-        <button data-library :aria-current="current('library')" @click="section = 'library'">
+        <button data-library :aria-current="current('library')" @click="goFeature('library')">
           <BookOpen />{{ en ? "Model library" : "模型库" }}
         </button>
       </div>
-      <small v-if="localNotice" role="alert">{{ en?"Check your Hub connection and permission.":"请核对 Hub 连接和当前权限。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
-    </nav>
-    <SavedAnswer ref="saved" />
-    <button data-device class="device-foot" :aria-current="current('device')" @click="configure(2)">
-      <HardDrive /><span
-        >{{ !hubConfigured && paired === false ? (language() === 'en-US' ? 'Local device' : '本机可用') : ui.computer }}<small v-if="!hubConfigured">
-          {{ restricted ? (language() === 'en-US' ? 'Access restricted' : '授权受限') : paired === false ? (language() === 'en-US' ? 'Local mode' : '独立使用') : ui.pending }}
-        </small><small v-else
-          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ offline ? (language() === 'en-US' ? 'Hub offline' : 'Hub 离线') : store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : (language() === 'en-US' ? 'Hub · check access' : 'Hub · 待核对') }}</small
-        ></span
-      >
-    </button>
-    <div class="rail-tools" role="group" :aria-label="ui.actions">
-      <button data-access :aria-current="current('settings')" @click="configure()">
-        <Settings /><span>{{ ui.settings }}</span>
-      </button>
-      <button :title="ui.keys + ' (F1)'" :aria-label="ui.keys" aria-keyshortcuts="F1" @click="panel?.open('help')">
-        <Keyboard aria-hidden="true" /><span class="rail-long">{{ ui.keys }} · F1</span>
-        <span class="rail-short">{{ ui.compactKeys }}</span>
-      </button>
-      <ProjectStar />
-      <button :title="ui.quitTitle" @click="invoke('quit_desktop')">
-        <Power aria-hidden="true" /><span>{{ ui.quit }}<span class="rail-long">{{ ui.quitSuffix }}</span></span>
-      </button>
     </div>
-  </aside>
-  <main v-if="section==='library'" class="library-page"><ModelLibrary /></main>
-  <WorkspaceOverview v-if="homeVisited" v-show="section === 'home'" embedded
-    :active="section === 'home' && !settings" @open="homeOpen"
-    @manage="homeOpen('workspaces')" />
+    <button data-all :aria-current="current('all')" @click="goFeature('all')"><PanelsTopLeft/><span>{{info('all').title}}</span></button>
+    <button data-device :aria-current="current('device')" @click="go({page:'device',id:'details'})"><Monitor/><span>{{ui.computer}}</span></button>
+    <button data-access :aria-current="current('settings')" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
+     </template>
+     <template v-else>
+     <button v-for="(id,i) in railKeys" :key="id" :title="info(id).title" :aria-label="info(id).title"
+       :data-all="id==='all'||undefined" :data-home="id==='home'||undefined" :data-tasks="id==='tasks'||undefined" :data-monitor="id==='monitor'||undefined"
+       :data-workspace="id==='overview'||undefined" :data-tools="id==='tools'||undefined" :data-usage="id==='usage'||undefined" :data-storage="id==='storage'||undefined"
+       :aria-current="id===activeRail()?'page':undefined"
+       :class="{boundary:i===2||i===6}" @click="goFeature(id)">
+       <component :is="info(id).icon"/><span>{{info(id).title}}</span><span v-if="id==='storage'&&patrolAlert" class="patrol-badge">{{ui.alert}}</span>
+       <ExternalLink v-if="info(id).workspace" class="window-icon" :aria-label="en?'In workspace':'在工作区窗口打开'"/>
+     </button>
+     <button v-if="monitorActive && !monitoring" data-stop-monitor :disabled="!!stopStatus && !retryStop" :aria-label="retryStop ? ui.retryStop : stopStatus || ui.stop" @click="monitor?.stop()">
+       <Square/><span>{{retryStop ? ui.retryStop : stopStatus || ui.stop}}</span>
+     </button>
+     <small v-if="stopStatus && !monitoring" role="alert">{{stopStatus}}</small>
+     <div class="spacer"></div>
+     <button data-access :title="ui.settings" :aria-label="ui.settings" :aria-current="activeRail()==='settings'?'page':undefined" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
+     <div class="sep"></div>
+     <button class="device" data-access :title="en?'This computer':'这台电脑'" :aria-label="en?'This computer':'这台电脑'" @click="goFeature('device')">
+       <Monitor/><span>{{en?'This computer':'这台电脑'}}<small><i :class="{orange:paired&&!online}"></i>{{ online ? (en?'Hub connected':'Hub 已连接') : paired ? (en?'Hub offline':'Hub 已离线') : (en?'Local mode':'独立运行') }}</small></span><ChevronRight class="tail"/>
+     </button>
+     </template>
+    </nav>
+    <main ref="content" class="discovery-main" :inert="mobile" v-show="onBase">
+     <div class="wrap">
+      <div class="top">
+       <div class="inline"><button class="icon" ref="opener" :aria-label="en?'Toggle navigation':'切换导航'" :title="en?'Toggle navigation':'切换导航'" @click="toggleMenu"><PanelLeft class="wide"/><Menu class="narrow"/></button>
+       <h1 tabindex="-1">{{ info(base).title }}</h1></div>
+       <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
+      </div>
+      <FunctionSearch ref="finder" active full @opening="hideNav"/>
+      <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
+      <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" @go="goFeature"/></div>
+     </div>
+    </main>
+    <div class="subnav" v-if="!onBase">
+      <button ref="altOpener" class="icon" @click="toggleMenu" :aria-label="en?'Toggle navigation':'切换导航'"><Menu/></button>
+      <button class="text" @click="goBack"><ArrowLeft/>{{en?'Back':'返回'}}</button>
+      <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
+      <button class="text" @click="finder?.open()"><Search/>{{en?'Search':'搜索'}}<kbd>Ctrl K</kbd></button>
+    </div>
+    <div v-show="more" class="extras">
+      <button data-grouped-nav :aria-pressed="grouped" @click="switchRail"><PanelLeft/>{{ grouped ? (en?'Compact navigation':'精简导航') : (en?'Grouped navigation':'分组导航') }}</button>
+      <button data-inbox @click="more=false;panel?.open('inbox')"><Inbox/>{{ui.inbox}}</button>
+      <button aria-keyshortcuts="F1" :aria-label="ui.keys" @click="more=false;panel?.open('help')"><Keyboard/>{{ui.keys}} · F1</button>
+      <button data-files @click="goFeature('files')"><HardDrive/>{{en?'Advanced inventory':'高级盘点'}}</button>
+      <button data-history @click="goFeature('history')"><History/>{{en?'Detailed scan history':'详细扫描历史'}}</button>
+      <ProjectStar/>
+      <button @click="invoke('quit_desktop')"><Power/>{{ui.quit}}</button>
+    </div>
+    <div v-if="localNotice||workspaceError" class="route-alert" role="alert">{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}<button @click="workspaceError=false;localNotice=false"><X/></button></div>
+    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted"
+      @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
+    <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>
+   </div>
+  </div>
+  <SavedAnswer ref="saved" />
+  <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" /></main>
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"
     :project-label="projectScope"
@@ -1042,11 +1184,11 @@ onUnmounted(() => {
       settings = false;
       showTasks();
     "
-    @close="settings = false"
+    @close="goBack"
     @refresh="store.refresh(); refreshPairing(); checkDevice()"
   />
   <Proposal
-    v-if="store.state.proposal"
+    v-if="store.state.proposal && !(onBase && base==='home' && ['review','change_review'].includes(store.state.proposal.phase))"
     :key="store.state.proposal.request"
     :stale="masked"
     :card="store.state.proposal"
@@ -1058,7 +1200,7 @@ onUnmounted(() => {
     v-show="monitoring"
     ref="monitor"
     :hub="store.state.paused ? 'paused' : monitorLink"
-    @connect="configure(2)"
+    @connect="goFeature('device')"
     v-model:metric="metric"
     v-model:limit="historyLimit"
     :visible="monitoring && !settings"
@@ -1077,7 +1219,7 @@ onUnmounted(() => {
     @protection="leaveCleanup('protection')" @prepare="prepareCleanup" />
   <Cleanup v-if="section === 'protection'" protection-only
     :from-cleanup="!!cleanupOrigin" @changed="cleanupPanel?.rulesChanged()" @back="backToCleanup" />
-  <Processes v-if="processesVisited" v-show="section==='processes'" :size="size" />
+  <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :size="size" />
   <LocalEdits v-if="section === 'edits'" />
   <Report
     v-else-if="section === 'report'"
@@ -1097,10 +1239,11 @@ onUnmounted(() => {
   <TaskHistory
     ref="historyPanel"
     :connected="connected"
-    @settings="configure(2)"
+    @settings="goFeature('device')"
     v-else-if="section === 'tasks'"
     @open="saved?.select($event)"
   />
+  <StorageCenter :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
   <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>
     <button v-if="historyPoint && !historyView" data-back-history @click="backToHistory">
@@ -1171,7 +1314,7 @@ onUnmounted(() => {
         <ShieldCheck aria-hidden="true" />
         <div role="status">{{ displayMessage(startupText) }}</div>
         <button class="inv-link" v-if="masked || !['matched', 'checking'].includes(store.state.startup_check ?? '')"
-          @click="configure(2)">{{ tr('检查连接') }}</button>
+          @click="goFeature('device')">{{ tr('检查连接') }}</button>
       </div>
       <div v-if="patrolAlert" class="reminder-row">
         <HardDrive aria-hidden="true" />
@@ -1639,7 +1782,10 @@ main.inventory-view .inv-tabs{margin-bottom:14px}
 .changes-summary{margin:8px 0 12px}
 .inspection-history{margin-block:10px;padding:8px 14px}
 @media (max-height:680px), (max-width:900px) {
-  .inventory-view:has(.result-summary) {padding: 10px 14px;}
+  .inventory-view .page-empty {min-height: 164px; padding: 14px;}
+  .inventory-view:has(.result-summary) {padding: 8px 14px;}
+  main.inventory-view:has(.result-summary) > header { margin-bottom: 4px; min-height: 36px; }
+  main.inventory-view:has(.result-summary) .inv-tabs { margin-bottom: 5px; }
   .inventory-view .result-summary {gap:4px 8px}
   .inventory-view .changes-summary {margin:3px 0}
   .inventory-view .inventory-results {padding:6px 8px}

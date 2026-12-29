@@ -4,6 +4,7 @@ import Feedback from "./Feedback.vue";
 import AskIcon from "./AskIcon.vue";
 import ProcessExplanation from "./ProcessExplanation.vue";
 import Docker from "./Docker.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 import Resident from "./Resident.vue";
 import { computed, ref, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,6 +91,10 @@ const tabs = {
   resident: "Ollama 驻留模型",
   docker: "Docker 资源",
 };
+function select(page: "processes" | "resident" | "docker") {
+  tab.value = page === "processes" ? "process" : page;
+}
+defineExpose({ select });
 const metrics = { cpu: "CPU", memory: "内存", gpu: "GPU", vram: "显存" };
 type Sort = keyof typeof metrics;
 const sort = ref<Sort>("memory"),
@@ -196,7 +201,12 @@ async function refresh() {
   busy.value = true;
   try {
     const next = await invoke<View | null>("read_processes");
-    if (id !== turn || !next) return;
+    if (id !== turn) return;
+    if (!next) {
+      info.value = view.value ? tr("已取消刷新，保留上次结果。") : tr("已取消读取。");
+      return;
+    }
+    if (!Array.isArray(next.report?.rows)) throw Error();
     asking.value = undefined;
     view.value = next;
     clearTimeout(timer);
@@ -304,11 +314,11 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <main>
+  <main :data-ux="tab === 'process' ? 'processes' : tab">
     <header>
       <div>
-        <h1>{{ tr('本机进程') }}</h1>
-        <span
+        <h1 tabindex="-1">{{ tab === "process" ? tr('本机进程') : tab === "docker" ? tr('Docker 资源') : tr('Ollama 驻留模型') }}</h1>
+        <span v-if="tab === 'process'"
           >{{ tr('{0} · 不读取命令行或会话 {1}', view ? tr('采样于 {0}', displayMessage(stamp)) : tr('仅读取本机数据'), stale ? tr('· 数据可能已变化，操作前会重新核对') : "") }}</span
         >
       </div>
@@ -320,7 +330,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="refresh"
         >
-          <RefreshCw />{{ view ? tr('刷新') : tr('读取进程') }}
+          <RefreshCw />{{ view ? tr('刷新') : language()==="en-US" ? "Read local status" : "读取本机状态" }}
         </button>
       </div>
     </header>
@@ -340,7 +350,7 @@ onBeforeUnmount(() => {
         :reveal="readFailed" :title="busy ? tr('等待本机确认或核对…') : displayMessage(info)" />
       <section v-if="!view && !busy && !readFailed" class="empty page-empty">
         <AppWindow aria-hidden="true" />
-        <h2>{{ tr('尚未读取本机进程') }}</h2>
+        <h2>{{ language()==="en-US" ? "Current status not read" : "尚未读取当前状态" }}</h2>
         <span>{{ tr('读取进程后，可按资源占用排序，查看监听端口与启动来源。停止前将重新核对身份。') }}</span>
       </section>
 
@@ -517,6 +527,7 @@ onBeforeUnmount(() => {
         </footer>
       </section>
     </div>
+    <RelatedFeatures v-if="tab==='process'" page="processes" />
     <ProcessExplanation v-if="asking && view" :generation="view.generation"
       :name="asking.name" :target="target(asking)" @close="asking = undefined" />
     <Resident v-show="tab === 'resident'" :size="size" /><Docker
