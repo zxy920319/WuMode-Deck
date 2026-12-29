@@ -1365,5 +1365,21 @@
   "核对本项目缓存": "Review project caches",
   "原项目已变化，请重新选择。": "The original project changed. Select it again.",
   "返回原项目": "Back to project",
-  "仅核对本批项目缓存，新增项需返回项目重新选择。": "Only this batch of project caches is included. Return to the project to include new items."
+  "仅核对本批项目缓存，新增项需返回项目重新选择。": "Only this batch of project caches is included. Return to the project to include new items.",
+  "新建本机任务": "New local task",
+  "使用所选本机项目并选择存放目录…": "Use selected local project and choose destination…",
+  "改选其他仓库": "Choose a different repository",
+  "将从当前提交创建 codex/task-… 分支和独立目录，不带未提交修改，不推送。可只建树，创建前会核对完整路径。": "Create an isolated codex/task-… branch and folder at the current commit without uncommitted changes or pushes. You can stop after creating the worktree. Confirm the full path before creation.",
+  "核对并创建工作树…": "Review and create worktree…",
+  "工作树登记异常": "Worktree registration issues",
+  "本机执行需单独授权。受托开发预算不适用，费用按所选工具账号计算。取消执行会保留已建工作树。": "Authorize local execution separately. Delegated development budgets do not apply. The selected tool account determines charges. Cancelling leaves the worktree in place.",
+  "检查安装": "Check installation",
+  "检查工具与登录设置": "Check tool and sign-in settings",
+  "核对后运行一次 {0}…": "Review and run {0} once…",
+  "已取消选择，未创建工作树。": "Selection cancelled. No worktree was created.",
+  "需要包含 .git 目录且已有提交的 Git 主仓库，请重新选择。": "Select a primary Git repository with a .git folder and a commit.",
+  "已核验工具文件。请在原工具确认登录状态。": "Tool files verified. Check sign-in in the original tool.",
+  "尚未核实安装，请到工具设置检查。": "Installation not verified. Check tool settings.",
+  "本机项目或目录授权已变化，请重新选择。": "The local project or folder grant changed. Select it again.",
+  "请重新选择目录": "Choose the folder again"
 }

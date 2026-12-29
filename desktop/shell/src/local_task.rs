@@ -2,9 +2,35 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use wumode_core::edits::task::TaskTree;
 
+struct Selection {
+    id: u64,
+    repo: std::path::PathBuf,
+    parent: std::path::PathBuf,
+    root: Option<[u8; 16]>,
+}
+
+fn project_path(dir: &std::path::Path, id: [u8; 16]) -> Result<std::path::PathBuf, String> {
+    let invalid = "本机项目或目录授权已变化，请重新选择。";
+    if !wumode_core::projects::list(dir)
+        .map_err(|_| invalid)?
+        .iter()
+        .any(|p| !p.archived && p.root == id)
+    {
+        return Err(invalid.into());
+    }
+    let mut repo = std::path::PathBuf::new();
+    wumode_core::saved::authorize(dir, id, false, |path| {
+        repo = path.into();
+        true
+    })
+    .map_err(|_| invalid)?;
+    Ok(repo)
+}
+
 #[derive(Default)]
 pub(super) struct Scope {
     generation: AtomicU64,
+    selection: Mutex<Option<Selection>>,
     current: Mutex<Option<(u64, bool, TaskTree)>>,
 }
 impl Scope {
@@ -13,6 +39,9 @@ impl Scope {
     }
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut choice) = self.selection.try_lock() {
+            *choice = None;
+        }
         if let Ok(mut slot) = self.current.try_lock() {
             *slot = None
         }
@@ -49,8 +78,12 @@ pub enum Request {
         id: u64,
     },
     ReviewStale,
+    Choose {
+        root: Option<[u8; 16]>,
+    },
     Begin {
         task: bool,
+        selection: u64,
     },
     Edit {
         id: u64,
@@ -201,23 +234,71 @@ fn evaluate(
                 ended: true,
             })
         }
-        Request::Begin { task } => {
+        Request::Choose { root } => {
             if slot.as_ref().is_some_and(|(key, _, _)| *key == epoch) {
                 return Err("请先结束上一次任务".into());
             }
             *slot = None;
-            let repo = rfd::FileDialog::new()
-                .set_parent(&window)
-                .set_title(crate::language::text("选择可信的 Git 主仓库"))
-                .pick_folder()
-                .ok_or("已取消")?;
+            let mut selected = scope.selection.lock().map_err(|_| "请重新选择目录")?;
+            *selected = None;
+            let repo = if let Some(id) = root {
+                project_path(&d.dir, id)?
+            } else {
+                rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title(crate::language::text("选择可信的 Git 主仓库"))
+                    .pick_folder()
+                    .ok_or("已取消选择，未创建工作树。")?
+            };
+            if !live() || !repo.join(".git").is_dir() {
+                return Err("需要包含 .git 目录且已有提交的 Git 主仓库，请重新选择。".into());
+            }
             let parent = rfd::FileDialog::new()
                 .set_parent(&window)
                 .set_title(crate::language::text(
                     "选择存放目录。仓内仅支持 .wumode/worktrees，专用于委托建树",
                 ))
                 .pick_folder()
-                .ok_or("已取消")?;
+                .ok_or("已取消选择，未创建工作树。")?;
+            if !live() {
+                return Err("授权已结束".into());
+            }
+            let id = scope
+                .generation
+                .compare_exchange(epoch, epoch + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .map_err(|_| "请重新选择目录")?
+                + 1;
+            let message = format!("{}\n→ {}\\task-…", repo.display(), parent.display());
+            *selected = Some(Selection {
+                id,
+                repo,
+                parent,
+                root,
+            });
+            Ok(Reply {
+                id,
+                message,
+                ended: false,
+            })
+        }
+        Request::Begin { task, selection } => {
+            if slot.is_some() || selection != epoch {
+                return Err("请重新选择目录".into());
+            }
+            let Selection {
+                repo, parent, root, ..
+            } = scope
+                .selection
+                .lock()
+                .map_err(|_| "请重新选择目录")?
+                .take()
+                .filter(|s| s.id == epoch)
+                .ok_or("请重新选择目录")?;
+            if let Some(id) = root
+                && project_path(&d.dir, id)? != repo
+            {
+                return Err("请重新选择目录".into());
+            }
             if parent == repo.join(".wumode").join("worktrees")
                 || parent == repo.join(".witchup").join("worktrees")
             {

@@ -194,7 +194,9 @@ function refreshPage() {
   }
   void refresh();
 }
+const localTask = ref<InstanceType<typeof LocalTask>>();
 defineExpose({
+  newTask(projectRoot?:number[]) { localTask.value?.start(projectRoot); },
   showView(index: 0 | 1) { view.value = index; },
   locate(request: string) {
     view.value = 2;
@@ -247,6 +249,7 @@ function locate(id: string) {
           <RefreshCw />{{ loading || (view!==3 && dev.busy) ? tr('核对中…') : tr('刷新') }}
         </button>
       </header>
+      <LocalTask ref="localTask" class="wu-sheet" :answers="tasks.filter((t) => t.text && !t.pending)" />
       <div class="wu-tabs" role="group" :aria-label="tr('任务状态')">
         <button
           v-for="(label, i) in ['需处理', '进行中', '历史记录','委托核对']"
@@ -313,7 +316,6 @@ function locate(id: string) {
       <details class="wu-sheet">
         <summary>{{ tr('更多任务工具') }}</summary>
         <InstallCheck />
-        <LocalTask :answers="tasks.filter((t) => t.text && !t.pending)" />
         <Schedule v-if="!inventory.state.batch?.length" />
       </details>
       <ExternalIndex />

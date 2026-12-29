@@ -630,6 +630,8 @@ const { pathToFileURL } = require("node:url");
             review: { category: "done", epoch: 1, last_at: 1 },
           }))];
           if (op === "development_history") return [];
+          if (op === "local_task" && args.request.kind === "choose")
+            return { id: 5, message:"D:/Demo → D:/Tasks", ended:false };
           if (op === "local_task" && args.request.kind === "begin")
             return { id: 1, message: "D:/Demo/test", ended: false };
           if (op === "end_local_task") return;
@@ -705,10 +707,10 @@ const { pathToFileURL } = require("node:url");
         await p.waitForSelector(remote);
         assert(await active(move ? ".delegated summary" : remote));
       }
-      await click(".wu-sheet:has([data-begin]) > summary");
-      await click("details:not(.wu-sheet):has([data-begin]) > summary");
+      await click("[data-local-task] > summary");
+      await enter("[data-choose]", "[data-local-task] select");
       await enter("[data-begin]", "fieldset:has([data-codex-task]) label:first-of-type select");
-      await enter("[data-end]", "[data-begin]");
+      await enter("[data-end]", "[data-choose]");
       await click(".wu-tabs button:nth-child(3)");
       const prev = ".history footer button:first-child", next = ".history footer button:last-child";
       await enter(next, prev);
