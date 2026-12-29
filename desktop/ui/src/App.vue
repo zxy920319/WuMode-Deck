@@ -56,6 +56,8 @@ import SpaceDetails from "./SpaceDetails.vue";
 import type { SpaceSelection } from "./space";
 import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
+import { provideHub } from "./hubPresence";
+const { configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
 const connected = ref<boolean>();
 const canReceive = ref(false);
 const receiverVerified = ref(false);
@@ -81,10 +83,10 @@ async function checkDevice() {
       open: false,
     });
     if (current !== deviceRead) return;
-    connected.value = !!link?.projects;
+    connected.value = !!link?.projects && !restricted.value;
     receiverVerified.value = link?.receiverCheck === "verified";
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
-    if (connected.value) void development.refresh();
+    if (connected.value && !offline.value) void development.refresh();
     monitorLink.value = !link
       ? "unbound"
       : link.projects
@@ -122,6 +124,12 @@ async function checkDevice() {
   }
   connectionTimer = window.setTimeout(checkDevice, 8000);
 }
+watch(hubConfigured, enabled => {
+  if (!enabled) {
+    connected.value = false;
+    development.clear();
+  }
+});
 function navigateRail(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest("button");
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
@@ -637,10 +645,11 @@ async function workspaceTask(event: Event) {
   await showTasks();
   if (request) historyPanel.value?.locate(request);
 }
-async function showTasks(request?: string) {
+async function showTasks(request?: string, view?: 0 | 1) {
   settings.value = false;
   section.value = "tasks";
   await nextTick();
+  if (view !== undefined) historyPanel.value?.showView(view);
   if (request) {
     const target = Array.from(
       document.querySelectorAll<HTMLElement>("[data-proposal-request]"),
@@ -913,8 +922,10 @@ onUnmounted(() => {
     </button>
     <button data-access class="device-foot" @click="configure(2)">
       <HardDrive /><span
-        >{{ ui.computer }}<small
-          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : ui.offline }}</small
+        >{{ !hubConfigured && paired === false ? (language() === 'en-US' ? 'Local device' : '本机可用') : ui.computer }}<small v-if="!hubConfigured">
+          {{ restricted ? (language() === 'en-US' ? 'Access restricted' : '授权受限') : paired === false ? (language() === 'en-US' ? 'Local mode' : '独立使用') : ui.pending }}
+        </small><small v-else
+          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ offline ? (language() === 'en-US' ? 'Hub offline' : 'Hub 离线') : store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : (language() === 'en-US' ? 'Hub · check access' : 'Hub · 待核对') }}</small
         ></span
       >
     </button>
@@ -945,7 +956,7 @@ onUnmounted(() => {
       showTasks();
     "
     @close="settings = false"
-    @refresh="store.refresh"
+    @refresh="store.refresh(); refreshPairing(); checkDevice()"
   />
   <Proposal
     v-if="store.state.proposal"
