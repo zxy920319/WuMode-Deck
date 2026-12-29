@@ -112,6 +112,13 @@ const assert = require("node:assert/strict");
               const action = args.action;
               if (action.kind === "home") {
                 if (window.unreadable) throw Error("unreadable");
+                if (window.extraRows) return structuredClone({
+                  ...view,
+                  tasks: [...view.tasks, ...[2, 3, 4, 5].map(i => ({
+                    ...task, branch: "branch-" + i, path: "D:/example/task-" + i,
+                    title: "本机记录 " + i + " 很长的项目标题".repeat(12),
+                  }))],
+                });
                 return structuredClone(view);
               }
               if (action.kind === "browse")
@@ -399,6 +406,7 @@ const assert = require("node:assert/strict");
     assert(await projectTask.evaluate(el=>el===document.activeElement), "return to the task inside the project");
     await close();
     assert(await projectRow.evaluate(el=>el===document.activeElement));
+    await p.evaluate(() => { window.extraRows = true; });
     await p.locator("nav [data-tasks]").click();
     const tasks = p.locator('[data-ux="tasks"]');
     const localRow = tasks.locator("[data-local-branch]").filter({hasText:"测试副本2"});
@@ -409,6 +417,25 @@ const assert = require("node:assert/strict");
       return parseFloat(getComputedStyle(title).fontSize) <= 16 &&
         meta.offsetWidth >= title.offsetWidth - 1 && row.scrollWidth <= row.clientWidth + 1;
     }), "compact task title and full-width metadata");
+    const rows = tasks.locator("[data-local-branch]");
+    assert.equal(await rows.count(), 3);
+    await tasks.getByRole("button", { name: "查看全部本机任务" }).click();
+    assert.equal(await rows.count(), 5);
+    assert(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth + 1)));
+    const last = tasks.locator('[data-local-branch="branch-5"]');
+    await last.click();
+    await dialog().getByText("D:/example/task-5").waitFor();
+    await close();
+    assert(await last.evaluate(el => el === document.activeElement));
+    await tasks.getByRole("button", { name: "收起列表" }).click();
+    assert.equal(await rows.count(), 3);
+    await p.evaluate(() => { window.unreadable = true; });
+    await tasks.getByRole("button", { name: "刷新", exact: true }).first().click();
+    await tasks.locator(".local-copies [role=alert]").waitFor();
+    assert.equal(await rows.count(), 0);
+    await p.evaluate(() => { window.unreadable = false; });
+    await tasks.locator(".local-copies [role=alert] button").click();
+    await localRow.waitFor();
     await localRow.press("Enter");
     await dialog().getByText("100%").waitFor();
     await close();
