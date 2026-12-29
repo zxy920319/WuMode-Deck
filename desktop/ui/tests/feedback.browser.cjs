@@ -394,16 +394,16 @@ const { pathToFileURL } = require("node:url");
     ]) {
       await resize(w, h);
       await load("paired");
-      await click("[data-storage]");
+      await click("[data-files]");
       await p.locator(".disk-grid").evaluate(el => el.scrollIntoView({block:"center"}));
       await visible(
         "[data-start-disks]",
         ".disk-grid label:first-child",
         ".disk-grid label:last-child",
       );
-      // The expanded rail scrolls on shorter screens. Keyboard navigation must reveal its footer.
-      await p.locator(".rail-tools .panel-link").focus();
-      await visible(".rail-tools .panel-link");
+      // The grouped rail scrolls on shorter screens. Keyboard navigation must reveal its footer.
+      await p.locator(".rail-pages .panel-link").focus();
+      await visible(".rail-pages .panel-link");
       await p.locator(".rail-tools button:last-child").focus();
       await visible(".rail-tools button:last-child");
       assert(await p.locator(".wu-rail").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
@@ -422,8 +422,6 @@ const { pathToFileURL } = require("node:url");
         ["report", "main:visible > header button:visible"],
         ["tasks", "[data-local-task] > summary"],
       ]) {
-        if (section==="processes") await click("[data-monitor]");
-        if (section==="report") await click("[data-storage]");
         await click("[data-" + section + "]");
         await visible("main:visible h1:visible", target);
         assert.equal(await p.evaluate(() => window.scrollY), 0);
@@ -447,7 +445,7 @@ const { pathToFileURL } = require("node:url");
       await click("dialog[open] .wu-dialog-close");
       await click("[data-discard]");
       await p.locator("dialog[open]").waitFor({state:"hidden"});
-      await click("[data-storage]");
+      await click("[data-files]");
       await click("[data-cleanup]");
       await click("[data-tool-cache]");
       await visible(".cache-hint button");
@@ -462,7 +460,7 @@ const { pathToFileURL } = require("node:url");
       await visible("[data-rules-title]");
       assert(await active("[data-rules-title]"));
       await load();
-      await click("[data-storage]");
+      await click("[data-files]");
       await click("[data-cleanup]");
       await click(".clean-view .inv-tabs button:last-child");
       await p.waitForTimeout(400);
@@ -497,7 +495,7 @@ const { pathToFileURL } = require("node:url");
       await click(f + " button");
       assert.match(await p.locator(f).innerText(), /当前设置/);
       await load("many");
-      await click("[data-storage]");
+      await click("[data-files]");
       await visible(
         ".inventory-feedback",
         ".inventory-feedback button",
@@ -521,7 +519,7 @@ const { pathToFileURL } = require("node:url");
         return base(op,args);
       };
     });
-    await click("[data-storage]");
+    await click("[data-files]");
     await click("[data-exclude-private]:visible");
     assert.equal(await p.evaluate(() => window.calls.some(([op]) => op === "pick_scan")), false);
     assert.match(await p.locator("[data-start-disks]").innerText(),/扫描 C 盘/);
@@ -749,7 +747,7 @@ const { pathToFileURL } = require("node:url");
     }
     await resize(840, 570);
     await load("inventory-review");
-    await click("[data-storage]");
+    await click("[data-files]");
     if (!await p.locator("[data-model-filter]").first().isVisible()) await click("nav[aria-label] button");
     await click("[data-model-filter]");
     await click(".result-tabs button:first-child");

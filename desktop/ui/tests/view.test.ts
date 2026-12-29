@@ -171,11 +171,15 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
     expect(rail.text()).not.toContain("更多本机工具");
     for (const gone of ["backups", "apps", "environment", "observe"])
       expect(rail.find(`[data-${gone}]`).exists()).toBe(false);
-    const ids=["home","workspace","tasks","tools","usage","monitor","storage"];
-    expect(ids.map(id=>rail.get("[data-"+id+"]").text())).toEqual([
-      "工作台","项目与工作区","会话与任务","工具与模型","用量与预算","系统监控","存储与清理"
+    const pages = rail.get(".rail-pages");
+    expect(pages.findAll("p").map(el => el.text())).toEqual(["开发", "电脑", "AI 环境"]);
+    const destinations = pages.findAll("button");
+    expect(destinations.map(el => el.text())).toEqual([
+      "首页", "待处理", "项目", "工作树", "任务", "AI 会话", "用量与费用", "工作区总览",
+      "系统监控", "本机进程", "文件盘点", "扫描历史", "清理与恢复", "保护清单", "巡检与报告",
+      "工具与模型", "模型库",
     ]);
-    expect(rail.get(".storage-links").findAll("button")).toHaveLength(5);
+    expect(destinations.every(el => el.isVisible())).toBe(true);
     expect(rail.get("button[data-access]").text()).toBe("设置");
     expect(rail.find("[data-saved]").exists()).toBe(false);
     expect(rail.text()).not.toContain("上次文本结果");
@@ -227,6 +231,30 @@ it("lists a cross-drive scan once and clears history origin on rail navigation",
     expect(view.find("[data-back-history]").exists()).toBe(false);
     await view.get("[data-files]").trigger("click");
     expect(view.find("[data-back-history]").exists()).toBe(false);
+  } finally { view.unmount(); }
+});
+it("opens the current project list from an archived scan without starting registration", async () => {
+  mock.mockImplementation(async op => {
+    if (op === "snapshot") return init;
+    if (op === "scans") return [{...summary, id:2}, {...summary, id:1}];
+    if (op === "project_index") return {items:[],choices:[],page:null};
+    return [];
+  });
+  const view = mount(App);
+  try {
+    await flushPromises();
+    const store = useInventory();
+    await store.reopen(1);
+    expect(store.archived).toBe(true);
+    expect(view.find("[data-projects]").exists()).toBe(false);
+    await view.get("[data-local-projects]").trigger("click");
+    await flushPromises();
+    expect(store.archived).toBe(false);
+    expect(store.history.map(item => item.id)).toEqual([2,1]);
+    expect(view.get("[data-projects][open]").isVisible()).toBe(true);
+    expect(view.get("[data-local-projects]").attributes("aria-current")).toBe("page");
+    await view.get("[data-files]").trigger("click");
+    expect(view.get("[data-files]").attributes("aria-current")).toBe("page");
   } finally { view.unmount(); }
 });
 it("refreshes after a scan and navigates to local history", async () => {
@@ -2088,10 +2116,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       await v.get("[data-history]").trigger("click");
       await useInventory().refresh();
       await v.get("[data-files]").trigger("click");
-      await v
-        .findAll("aside button")
-        .find((b) => b.text().includes("需处理"))!
-        .trigger("click");
+      await v.get(".rail-pages [data-inbox]").trigger("click");
       await flushPromises();
       const panel = v.get('dialog[aria-labelledby="desk-title"]');
       expect(panel.text()).toContain("需确认 " + (2 - seq));

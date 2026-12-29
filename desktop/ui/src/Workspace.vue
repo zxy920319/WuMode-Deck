@@ -28,7 +28,7 @@ async function route(e?:Event) {
     if (revision!==navigation) return;
     if (target) return go(target);
   } catch { /* Older shells can still show the overview. */ }
-  if(e) await showOverview();
+  if (e) return go({ page: "overview" });
 }
 const overview = ref(new URLSearchParams(location.search).has("overview"));
 const home = ref<InstanceType<typeof WorkspaceOverview>>();

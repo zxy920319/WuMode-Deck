@@ -151,6 +151,11 @@ watch(()=>allowed("budget"),enabled=>{
 function navigate(d:Destination) {
   if(d.page==="sessions" && d.request) return locateSession(d.request);
   if (d.project) project.value=d.project;
+  if (d.page === "overview") {
+    if (view.value !== "journal" || meterSession.value !== null) jump("journal");
+    nextTick(restoreFocus);
+    return;
+  }
   if (d.page==="budget" && !allowed("budget")) {
     message.value=t("当前项目没有可核对的执行预算权限。","Budget access is not available for this project.");
     return false;
