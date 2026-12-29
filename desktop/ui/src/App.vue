@@ -1219,6 +1219,7 @@ onUnmounted(() => {
             @click="store.start(hash, hash && reconcile, excludePrivate)"
           >
             <FolderOpen />{{ tr('选目录并扫描一次 ') }}</button>
+          <button class="outline" @click="diskPanel?.focusScope()">{{ tr('组合扫描 · 选磁盘与目录') }}</button>
           <button
             class="outline"
             @click="
@@ -1228,9 +1229,14 @@ onUnmounted(() => {
           >
             <FileText />{{ tr('导入目录 ') }}</button>
         </div>
+        <p>{{ tr('单次选好即扫，不保存。组合扫描需核对后开始。导入只合并到常用目录。') }}</p>
       </div>
       <img src="./scan-folder.svg" alt="" width="210" height="140" />
     </div>
+    <p v-if="historyView || activePane === 'scope'" class="scope-disclosure">
+      {{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}
+      <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
+    </p>
     <dialog class="inv-dialog scope-info" ref="rules" aria-labelledby="ai-scope-title">
       <h2 id="ai-scope-title">{{ tr('AI 目录发现范围') }}</h2>
       <p>{{ tr(' 只在本次选择的磁盘和文件夹内识别。发现以下工具目录时，仅记录目录存在，不进入私密目录。 ') }}</p>
