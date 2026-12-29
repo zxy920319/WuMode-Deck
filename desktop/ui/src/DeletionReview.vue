@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { displayMessage, language, tr } from "./messages";
 import {
   knownProject,
+  nonBlank,
   reviewKnown,
   type DeletionReview,
   type GrantCheck,
@@ -53,7 +54,7 @@ const scheduleKnown = computed(
 const paths = computed(() =>
   Array.isArray(review.value?.roots) &&
   (!review.value.scheduled || review.value.roots.length > 0) &&
-  review.value.roots.every((p) => typeof p === "string" && p)
+  review.value.roots.every(nonBlank)
     ? review.value.roots
     : undefined,
 );

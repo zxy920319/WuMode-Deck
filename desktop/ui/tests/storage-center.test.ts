@@ -204,6 +204,16 @@ it("separates global deletion from patrol, project grants, unknown and recovery"
     ],
   };
   expect(reviewKnown(plan)).toBe(true);
+  expect(reviewKnown({ ...plan, roots: [" "] })).toBe(false);
+  const item = plan.projects[0];
+  for (const change of [{ keep: -1 }, { types: [" "] }, { keep: 0.5 }]) {
+    const projects = [{ ...item, grant: { ...item.grant, ...change } }];
+    expect(reviewKnown({ ...plan, projects })).toBe(false);
+  }
+  for (const cap of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const budgets = [{ ...item, grant: { ...item.grant, cap, reserve: 0 } }];
+    expect(reviewKnown({ ...plan, budgets })).toBe(false);
+  }
   for (const key of Object.keys(plan))
     expect(reviewKnown({ ...plan, [key]: undefined })).toBe(false);
   invoke
