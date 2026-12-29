@@ -201,6 +201,10 @@ async function navigate(d:Destination) {
   if(page==="inbox") return panel.value?.open("inbox");
   if(["tools","quota","settings","device","terminal","hub"].includes(page)){
     configure(page==="terminal"?3:page==="device"||page==="hub"?2:page==="settings"?0:1);
+    // AccessSettings focuses its selected tab after mounting. Let that finish
+    // before revealing a specific control, without invoking the control.
+    if (page!=="quota" && page!=="terminal") return;
+    await nextTick();
   } else {
     settings.value=false;
     switch(page) {
