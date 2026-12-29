@@ -23,6 +23,21 @@ pub struct Endpoint {
     pub protocol: Protocol,
     pub port: u16,
 }
+/// Only these fixed codes may cross the desktop boundary. Never return response
+/// bodies, prompts, model names, addresses or credentials as diagnostics.
+pub fn failure_code(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    if error.is::<std::io::Error>() {
+        return "port";
+    }
+    match error.to_string().as_str() {
+        "authorization required" | "auth" => "auth",
+        "missing model" | "model" => "model",
+        "timeout" | "port" => "port",
+        "expired" | "expired or changed" | "changed" | "closed" => "changed",
+        _ => "service",
+    }
+}
+
 impl Endpoint {
     fn addr(self) -> Result<SocketAddr> {
         if !matches!(
@@ -424,7 +439,8 @@ impl Conversation {
             let (facts, scope, _) = snapshot(dir, self.run).ok()?;
             (facts == self.facts && scope == self.key.project).then_some(self.key)
         };
-        self.context.ask_reviewed(
+        let mut failure = None;
+        let answer = self.context.ask_reviewed(
             question,
             current,
             // Reject a changed selection or closed panel before sending.
@@ -434,8 +450,13 @@ impl Conversation {
                     .infer(self.provider.endpoint.addr()?, input, || {
                         current().is_some()
                     })
+                    .inspect_err(|err| failure = Some(failure_code(err.as_ref())))
             },
-        )
+        );
+        match failure {
+            Some(code) if answer.as_ref().is_err_and(|e| e.to_string() == "provider unavailable") => Err(code.into()),
+            _ => answer,
+        }
     }
 }
 #[cfg(test)]

@@ -77,6 +77,9 @@ pub(crate) fn request(
         .ok_or("no response")?;
     let mut lines = std::str::from_utf8(&data[..pos])?.lines();
     let status = lines.next().ok_or("no status")?;
+    if status.starts_with("HTTP/1.") && matches!(status.split_whitespace().nth(1), Some("401" | "403")) {
+        return Err("authorization required".into());
+    }
     if !status.starts_with("HTTP/1.") || status.split_whitespace().nth(1) != Some("200") {
         return Err("unavailable".into());
     }
