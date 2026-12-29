@@ -9,6 +9,7 @@ import {
 import { Plus } from "@lucide/vue";
 import type { Page } from "./gallery";
 defineProps<{ page: Page }>();
+const details = ref(false);
 const colors = [
   ["主操作", "wu-accent"],
   ["导航背景", "deck-rail"],
@@ -110,7 +111,12 @@ onUnmounted(() => clearTimeout(timer));
       >目录被占用，未能移除。请关闭占用它的程序后重试。</DeckNotice
     >
     <DeckDialog v-if="dialog" title="示例对话框" @dismiss="dialog = false">
-      按 Esc 或点击关闭，焦点将返回打开按钮。
+      <p>按 Esc 或点击关闭，焦点将返回打开按钮。</p>
+      <Btn @click="details = true">查看详细说明</Btn>
+      <DeckDialog v-if="details" title="详细说明" @dismiss="details = false">
+        <p>按 Esc 回到示例对话框。再次按 Esc 回到交互组件。</p>
+        <template #actions><Btn data-initial @click="details = false">返回</Btn></template>
+      </DeckDialog>
       <template #actions
         ><Btn data-initial @click="dialog = false">关闭</Btn></template
       >
