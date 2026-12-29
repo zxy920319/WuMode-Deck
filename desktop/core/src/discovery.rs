@@ -183,6 +183,40 @@ fn parent_facts(parent: &str, projects: &HashSet<String>, multi: bool) -> Parent
     }
 }
 
+#[path = "inventory_map.rs"]
+mod inventory_map;
+pub use inventory_map::inventory_map;
+
+fn project_markers(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<HashSet<String>> {
+    let mut projects = HashSet::new();
+    let mut markers=tx.prepare("SELECT path FROM entries WHERE run=? AND (path LIKE '%package.json' OR path LIKE '%Cargo.toml' OR path LIKE '%pyproject.toml' OR path LIKE '%go.mod' OR path LIKE '%.gitignore' OR path LIKE '%CMakeLists.txt' OR path LIKE '%pom.xml' OR path LIKE '%.sln') LIMIT 50001")?;
+    let mut rows = markers.query([id])?;
+    while let Some(row) = rows.next()? {
+        let p: String = row.get(0)?;
+        let (base, file) = p.rsplit_once('\\').unwrap_or(("", &p));
+        if !base.split('\\').any(|part| {
+            dependency(&part.to_ascii_lowercase())
+                || matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "windows" | "system32" | "syswow64" | "winsxs" | "target" | ".git" | "dist"
+                )
+        }) && (matches!(
+            file.to_ascii_lowercase().as_str(),
+            "package.json"
+                | "cargo.toml"
+                | "pyproject.toml"
+                | "go.mod"
+                | ".gitignore"
+                | "cmakelists.txt"
+                | "pom.xml"
+        ) || file.ends_with(".sln"))
+        {
+            projects.insert(base.to_owned());
+        }
+    }
+    Ok(projects)
+}
+
 pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
     let ranges = store::ranges(dir, id)?;
     store::browse(dir, id, true, |tx| {
@@ -200,33 +234,8 @@ pub fn catalog(dir: &Path, id: i64) -> Result<Catalog> {
                 ))
             }
         }
-        let mut projects = HashSet::new();
-        let mut markers=tx.prepare("SELECT path FROM entries WHERE run=? AND (path LIKE '%package.json' OR path LIKE '%Cargo.toml' OR path LIKE '%pyproject.toml' OR path LIKE '%go.mod' OR path LIKE '%.gitignore' OR path LIKE '%CMakeLists.txt' OR path LIKE '%pom.xml' OR path LIKE '%.sln') LIMIT 50001")?;
-        let mut rows = markers.query([id])?;
+        let mut projects = project_markers(tx, id)?;
         let mut omitted = 0;
-        while let Some(row) = rows.next()? {
-            let p: String = row.get(0)?;
-            let (base, file) = p.rsplit_once('\\').unwrap_or(("", &p));
-            if !base.split('\\').any(|part| {
-                dependency(&part.to_ascii_lowercase())
-                    || matches!(
-                        part.to_ascii_lowercase().as_str(),
-                        "windows" | "system32" | "syswow64" | "winsxs" | "target" | ".git" | "dist"
-                    )
-            }) && (matches!(
-                file.to_ascii_lowercase().as_str(),
-                "package.json"
-                    | "cargo.toml"
-                    | "pyproject.toml"
-                    | "go.mod"
-                    | ".gitignore"
-                    | "cmakelists.txt"
-                    | "pom.xml"
-            ) || file.ends_with(".sln"))
-            {
-                projects.insert(base.to_owned());
-            }
-        }
         let mut groups = HashMap::<(&str, String), Group>::new();
         let mut m =
             tx.prepare("SELECT parent,name,kind FROM discovery_markers WHERE run=? AND kind NOT LIKE '!%' LIMIT 16001")?;
@@ -503,7 +512,7 @@ fn classification_uses_real_scan_and_ignores_nested_dependencies() -> Result<()>
     assert_eq!(count("folders"), 12);
     assert_eq!(count("mcp"), 1);
     assert_eq!(count("models"), 3);
-    assert_eq!(c.groups.iter().map(|g|g.flows).sum::<u64>(),1);
+    assert_eq!(c.groups.iter().map(|g| g.flows).sum::<u64>(), 1);
     assert_eq!(count("cache"), 2);
     assert_eq!(c.groups.iter().filter(|g| g.kind == "projects").count(), 1);
     let project = c.groups.iter().find(|g| g.kind == "projects").unwrap();

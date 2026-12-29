@@ -1008,6 +1008,7 @@ fn run(d: &Desktop, w: &tauri::WebviewWindow, action: &str) -> Result<Value, Str
         }
         plan::persist(&d.dir, Some(&cfg)).map_err(|_| "保存失败")?;
         j.patrol.config = cfg.clone();
+        j.patrol.restore_unverified = false;
         j.sequence += 1;
     }
     let mut out = json!({"enabled":cfg.recycle});

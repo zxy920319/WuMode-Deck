@@ -56,6 +56,7 @@ mod service;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod startup;
+mod storage;
 mod vault;
 mod waza;
 mod worktree_patrol;
@@ -2363,6 +2364,7 @@ fn main() {
             project_browser::project_browser,
             assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history, project_merge_policy,
             project_link::deck_pairing,
+            project_link::deck_device_summary,
             project_link::disconnect_deck_hub,
             project_link::pair_hub,
             project_link::cancel_pairing,
@@ -2456,6 +2458,10 @@ fn main() {
             service::local_status,
             projects::project_index,
             meter::deck_budget_scopes,
+            storage::pick_inventory_folder,
+            storage::start_inventory_folder,
+            storage::deletion_summary,
+            storage::inventory_map,
             choices::scan_choices,
             choices::discover,
             choices::agent_usage,
