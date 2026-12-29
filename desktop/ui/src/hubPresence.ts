@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { computed, onMounted, onUnmounted, provide, ref } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 
 // Presentation only. The native operation still checks the exact target and
 // current grant. No device ID, project or credential crosses this channel.
@@ -17,6 +17,20 @@ export function provideHub() {
   const restricted = ref(false);
   const configured = computed(() => paired.value === true && !restricted.value);
   provide("hubConfigured", configured);
+  const repository = ref("");
+  const network = ref(navigator.onLine);
+  const scopes = ref<string[]>([]);
+  const normalize=(s:string)=>s.replace(/^https:\/\/github.com\//i,"").replace(/\.git$/i,"").toLowerCase();
+  const grants=computed(()=>({
+    hub: configured.value && network.value,
+    budget: scopes.value.some(key=>!repository.value||normalize(repository.value)===normalize(key)),
+    // The local LoginEntry integration does not grant remote shell access.
+    terminal:false
+  }));
+  provide("deckGrants",grants);
+  provide("deckRepository",repository);
+  function connectivity(){network.value=navigator.onLine;void refresh()}
+  watch(configured,v=>{if(!v)scopes.value=[]});
   let current = 0;
   let timer = 0;
   async function refresh() {
@@ -27,7 +41,12 @@ export function provideHub() {
       const result = await invoke<boolean>("deck_pairing");
       if (id !== current) return;
       if (typeof result === "boolean") paired.value = result;
-    } catch { /* Don't infer disconnection from a failed probe. */ }
+      if (configured.value && network.value) {
+        const keys=await invoke<string[]>("deck_budget_scopes");
+        if(id===current)scopes.value=Array.isArray(keys)?keys:[];
+      } else scopes.value=[];
+
+    } catch { if(id===current) scopes.value=[]; }
     if (id === current) timer = window.setTimeout(refresh, 15000);
   }
   function notice(reason: Notice) {
@@ -42,6 +61,7 @@ export function provideHub() {
     try { notice(JSON.parse(e.newValue)[0]); } catch { void refresh(); }
   }
   onMounted(() => {
+    window.addEventListener("offline",connectivity);window.addEventListener("online",connectivity);
     window.addEventListener(channel, receive);
     window.addEventListener("storage", storage);
     window.addEventListener("focus", refresh);
@@ -51,10 +71,11 @@ export function provideHub() {
   onUnmounted(() => {
     current++;
     clearTimeout(timer);
+    window.removeEventListener("offline",connectivity);window.removeEventListener("online",connectivity);
     window.removeEventListener(channel, receive);
     window.removeEventListener("storage", storage);
     window.removeEventListener("focus", refresh);
     document.removeEventListener("visibilitychange", refresh);
   });
-  return { configured, paired, restricted, refresh };
+  return { grants, configured, paired, restricted, refresh };
 }

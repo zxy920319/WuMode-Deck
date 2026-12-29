@@ -1,12 +1,17 @@
 import { nextTick, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
-export const workspacePages = ["overview","trees","sessions","pulls","usage","budget","repeat","workspaces"] as const;
-export const mainPages = ["home","projects","new-task","tasks","tools","library","workflow","terminal","quota","monitor","processes","resident","files","cleanup","history","report","policies","protection","restore","ticket-review","external-index","device","settings","inbox","hub"] as const;
+export const workspacePages = ["overview","trees","sessions","pulls","usage","budget","repeat","workspaces","cache","appdata","automation"] as const;
+export const mainPages = ["home","all","register","layout","model","check","update","waza","docker","storage","scan","dupes","scanHistory","projects","new-task","tasks","tools","library","workflow","terminal","quota","monitor","processes","resident","files","cleanup","history","report","policies","protection","restore","ticket-review","external-index","device","settings","inbox","hub"] as const;
 export type Page = typeof workspacePages[number] | typeof mainPages[number];
+const destinations:Record<string,Page>={newTask:"new-task",external:"external-index",reviewTicket:"ticket-review"};
+export function featurePage(id:string):Page {return Object.hasOwn(destinations,id)?destinations[id]:id as Page}
+export function featureId(page:string){return Object.keys(destinations).find(k=>destinations[k]===page)??page}
 export type Destination = { page:Page; path?:string; id?:string; project?:string; request?:string; projectRoot?:number[] };
 export function destination(raw:unknown): Destination | undefined {
-  const d = (typeof raw === "string" ? {page:raw} : raw) as Destination;
+  const source = (typeof raw === "string" ? {page:raw} : raw) as Destination;
+  if(typeof source?.page!=="string")return;
+  const d={...source,page:featurePage(source.page)};
   if (!d || ![...workspacePages,...mainPages].some(page=>page===d.page)) return;
   const text = (value:unknown)=>typeof value==="string" && value.length<=512 ? value : undefined;
   const {projectRoot} = d;
@@ -20,7 +25,7 @@ export function useNavigation(workspace:boolean, local:(d:Destination)=>void, fa
     if(workspace===workspacePages.some(p=>p===d.page)) return local(d);
     try {
       if(workspace) await invoke("deck_main",{target:d});
-      else await invoke("worktree_manager",{action:"overview",values:d.page==="overview"?[]:[JSON.stringify(d)]});
+      else await invoke("worktree_manager",{action:"overview",values:d.page==="overview"&&!d.project&&!d.projectRoot&&!d.id?[]:[JSON.stringify(d)]});
     } catch { failed(); }
   }
   const receive = (e:Event)=>void go((e as CustomEvent).detail);
