@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
+import WorkspaceOverview from "./WorkspaceOverview.vue";
+import { initialPage } from "./startPage";
+import { House } from "@lucide/vue";
 import { ui } from "./i18n";
 import Feedback from "./Feedback.vue";
 import ProjectStar from "./ProjectStar.vue";
@@ -57,6 +61,8 @@ import SpaceDetails from "./SpaceDetails.vue";
 import type { SpaceSelection } from "./space";
 import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
+import { provideHub } from "./hubPresence";
+const { configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
 const connected = ref<boolean>();
 const canReceive = ref(false);
 const receiverVerified = ref(false);
@@ -82,10 +88,10 @@ async function checkDevice() {
       open: false,
     });
     if (current !== deviceRead) return;
-    connected.value = !!link?.projects;
+    connected.value = !!link?.projects && !restricted.value;
     receiverVerified.value = link?.receiverCheck === "verified";
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
-    if (connected.value) void development.refresh();
+    if (connected.value && !offline.value) void development.refresh();
     monitorLink.value = !link
       ? "unbound"
       : link.projects
@@ -123,6 +129,12 @@ async function checkDevice() {
   }
   connectionTimer = window.setTimeout(checkDevice, 8000);
 }
+watch(hubConfigured, enabled => {
+  if (!enabled) {
+    connected.value = false;
+    development.clear();
+  }
+});
 function navigateRail(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest("button");
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
@@ -154,6 +166,8 @@ const saved = ref<InstanceType<typeof SavedAnswer>>();
 import FileReview from "./FileReview.vue";
 import Cleanup from "./Cleanup.vue";
 type Section =
+  | "home"
+  | "library"
   | "files"
   | "history"
   | "monitor"
@@ -163,7 +177,62 @@ type Section =
   | "edits"
   | "report"
   | "processes";
-const section = ref<Section>("files");
+const section = ref<Section>(initialPage());
+const homeVisited = ref(section.value === "home");
+watch(section, page => { if (page === "home") homeVisited.value = true; });
+import ModelLibrary from "./ModelLibrary.vue";
+import { useNavigation, reveal, type Destination } from "./deckNavigation";
+import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
+const en = computed(()=>language()==="en-US");
+const storagePage=computed(()=>["files","history","report","cleanup","protection"].includes(section.value));
+const localNotice=ref(false);
+const go=useNavigation(false, navigate, ()=>workspaceError.value=true);
+function homeOpen(page:string,id="",project="") {
+  workspaceError.value=false;
+  void go({page,id,project});
+}
+async function navigate(d:Destination) {
+  const page=d.page;
+  localNotice.value=false;
+  if (["hub","terminal"].includes(page) && !hubConfigured.value) {
+    localNotice.value=true;
+    return;
+  }
+  if(page==="inbox") return panel.value?.open("inbox");
+  if(["tools","quota","settings","device","terminal","hub"].includes(page)){
+    configure(page==="terminal"?3:page==="device"||page==="hub"?2:page==="settings"?0:1);
+  } else {
+    settings.value=false;
+    switch(page) {
+      case "new-task": case "tasks": case "ticket-review": case "external-index":
+        await showTasks();
+        if(page==="new-task"){
+          (historyPanel.value as {newTask?:(root?:number[])=>void})?.newTask?.(d.projectRoot);
+          return;
+        }
+        if(d.request) return historyPanel.value?.locate(d.request);
+        break;
+      case "projects":
+        section.value="files";
+        await scopePanel();
+        (projectPanel.value as {registerProject?:()=>void})?.registerProject?.();
+        return;
+      case "files": section.value="files"; pane.value="disk"; break;
+      case "library": case "workflow": section.value="library"; break;
+      case "monitor": openMonitor(); break;
+      case "resident": openMonitor(); break;
+      case "processes": section.value="processes"; break;
+      case "report": case "policies": section.value="report"; break;
+      case "restore":
+        section.value="cleanup";
+        await nextTick();
+        document.querySelector<HTMLButtonElement>('[data-ux="restore"]')?.click();
+        break;
+      case "home": case "cleanup": case "protection": case "history": section.value=page; break;
+    }
+  }
+  if(!await reveal(page)) skipToContent();
+}
 const ranking = ref(true);
 const selection = ref<SpaceSelection>();
 const modelSettings = ref(false);
@@ -423,7 +492,7 @@ const visibleRanges = computed(() =>
 );
 const rangeDialog = ref<HTMLDialogElement>();
 const cleanupPanel = ref<InstanceType<typeof Cleanup>>();
-const cleanupVisited = ref(false);
+const cleanupVisited = ref(section.value === "cleanup");
 const processesVisited = ref(false);
 let cleanupTop = 0;
 function openScopedCleanup() {
@@ -629,14 +698,6 @@ watch(
   },
 );
 const workspaceError = ref(false);
-async function openWorkspace() {
-  workspaceError.value = false;
-  try {
-    await invoke("worktree_manager", { action: "overview", values: [] });
-  } catch {
-    workspaceError.value = true;
-  }
-}
 const historyPanel = ref<InstanceType<typeof TaskHistory>>();
 async function workspaceTask(event: Event) {
   const request = (event as CustomEvent).detail;
@@ -644,10 +705,11 @@ async function workspaceTask(event: Event) {
   await showTasks();
   if (request) historyPanel.value?.locate(request);
 }
-async function showTasks(request?: string) {
+async function showTasks(request?: string, view?: 0 | 1) {
   settings.value = false;
   section.value = "tasks";
   await nextTick();
+  if (view !== undefined) historyPanel.value?.showView(view);
   if (request) {
     const target = Array.from(
       document.querySelectorAll<HTMLElement>("[data-proposal-request]"),
@@ -788,7 +850,11 @@ function openPatrol() {
   nextTick(()=>document.querySelector<HTMLElement>(".patrol-growth, [data-patrol-title]")?.scrollIntoView?.({block:"start"}));
 }
 function trayScan() {
-  if (!document.querySelector("dialog[open]")) void store.start(false, false);
+  if (!document.querySelector("dialog[open]")) {
+    settings.value = false;
+    section.value = "files";
+    void store.start(false, false);
+  }
 }
 onMounted(() => {
   window.addEventListener("wumode-show-task", workspaceTask);
@@ -827,14 +893,33 @@ onUnmounted(() => {
     @click.capture="navigateRail"
   >
     <div class="brand"><span>WuMode <span>Deck</span></span></div>
-    <p>{{ ui.storage }}</p>
+    <FunctionSearch active />
+    <button data-home :aria-current="!settings && section === 'home' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
+      <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
+    </button>
+    <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('trees')">
+      <PanelsTopLeft />{{ en ? "Projects & spaces" : "项目与工作区" }}<ExternalLink aria-hidden="true" />
+    </button>
     <button
-      data-files
-      :aria-current="!settings && section === 'files' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'files' }"
-      @click="section = 'files'"
+      data-tasks
+      :aria-current="!settings && section === 'tasks' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'tasks' }"
+      @click="section = 'tasks'"
     >
-      <HardDrive />{{ ui.files }}
+      <ListChecks />{{ en ? "Sessions & tasks" : "会话与任务" }}{{ (store.state.batch?.length || 0) + development.active.length + development.pending.length ? " · " + ((store.state.batch?.length || 0) + development.active.length + development.pending.length) : "" }}
+    </button>
+    <button v-show="section==='tasks' && !settings" class="secondary" data-sessions @click="homeOpen('sessions')">
+      <ExternalLink />{{ en ? "View sessions" : "查看会话" }}
+    </button>
+    <button data-tools :class="{selected:settings && settingsTab===1 || section==='library' && !settings}" @click="configure(1)">
+      <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
+    </button>
+    <button class="secondary" v-show="settings && settingsTab===1 || section==='library' && !settings" data-library @click="homeOpen('library')">
+      <BookOpen />{{ en ? "Model library" : "模型库" }}
+    </button>
+    <button data-usage class="workspace-link" @click="homeOpen('usage')">
+      <ChartPie />{{ en ? "Usage & budget" : "用量与预算" }}<ExternalLink aria-hidden="true" />
     </button>
     <button
       data-monitor
@@ -842,7 +927,15 @@ onUnmounted(() => {
       :class="{ selected: !settings && section === 'monitor' }"
       @click="openMonitor()"
     >
-      <Activity />{{ ui.monitor }}
+      <Activity />{{ en ? 'System monitor' : '系统监控' }}
+    </button>
+    <button
+      class="secondary" v-show="monitoring || section==='processes'" data-processes
+      :aria-current="!settings && section === 'processes' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'processes' }"
+      @click="section = 'processes'"
+    >
+      <Cpu />{{ ui.processes }}
     </button>
     <button
       data-stop-monitor
@@ -854,9 +947,19 @@ onUnmounted(() => {
         retryStop ? ui.retryStop : stopStatus || ui.stop
       }}
     </button>
-    <small v-if="stopStatus && !monitoring" role="alert">{{
-      stopStatus
-    }}</small>
+    <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
+    <button data-storage :aria-expanded="storagePage" @click="settings=false; if (!storagePage) section='files'">
+      <HardDrive />{{ en ? "Storage & cleanup" : "存储与清理" }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
+    </button>
+    <div v-show="storagePage" class="storage-links">
+    <button
+      data-files
+      :aria-current="!settings && section === 'files' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'files' }"
+      @click="section = 'files'"
+    >
+      <HardDrive />{{ ui.files }}
+    </button>
     <button
       data-cleanup
       :aria-current="!settings && section === 'cleanup' ? 'page' : undefined"
@@ -881,14 +984,6 @@ onUnmounted(() => {
       <History />{{ ui.history }}
     </button>
     <button
-      data-processes
-      :aria-current="!settings && section === 'processes' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'processes' }"
-      @click="section = 'processes'"
-    >
-      <Cpu />{{ ui.processes }}
-    </button>
-    <button
       data-report
       :aria-current="!settings && section === 'report' ? 'page' : undefined"
       :class="{ selected: !settings && section === 'report' }"
@@ -896,19 +991,9 @@ onUnmounted(() => {
     >
       <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
     </button>
-    <p>{{ ui.tools }}</p>
-    <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="openWorkspace">
-      <PanelsTopLeft />{{ ui.workspace }}<ExternalLink aria-hidden="true" />
-    </button>
+    </div>
     <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
-    <button
-      data-tasks
-      :aria-current="!settings && section === 'tasks' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'tasks' }"
-      @click="section = 'tasks'"
-    >
-      <ListChecks />{{ ui.tasks }}{{ (store.state.batch?.length || 0) + development.active.length + development.pending.length ? " · " + ((store.state.batch?.length || 0) + development.active.length + development.pending.length) : "" }}
-    </button>
+    <small v-if="localNotice" role="alert">{{ en?"Connect a Hub to use this feature.":"接入 Hub 后才能使用此功能。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
     <SavedAnswer ref="saved" />
     <button
       data-access
@@ -920,8 +1005,10 @@ onUnmounted(() => {
     </button>
     <button data-access class="device-foot" @click="configure(2)">
       <HardDrive /><span
-        >{{ ui.computer }}<small
-          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : ui.offline }}</small
+        >{{ !hubConfigured && paired === false ? (language() === 'en-US' ? 'Local device' : '本机可用') : ui.computer }}<small v-if="!hubConfigured">
+          {{ restricted ? (language() === 'en-US' ? 'Access restricted' : '授权受限') : paired === false ? (language() === 'en-US' ? 'Local mode' : '独立使用') : ui.pending }}
+        </small><small v-else
+          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ offline ? (language() === 'en-US' ? 'Hub offline' : 'Hub 离线') : store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : (language() === 'en-US' ? 'Hub · check access' : 'Hub · 待核对') }}</small
         ></span
       >
     </button>
@@ -939,6 +1026,10 @@ onUnmounted(() => {
       </button>
     </div>
   </aside>
+  <main v-if="section==='library'" class="library-page"><ModelLibrary /></main>
+  <WorkspaceOverview v-if="homeVisited" v-show="section === 'home'" embedded
+    :active="section === 'home' && !settings" @open="homeOpen"
+    @manage="homeOpen('workspaces')" />
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"
     :project-label="projectScope"
@@ -953,7 +1044,7 @@ onUnmounted(() => {
       showTasks();
     "
     @close="settings = false"
-    @refresh="store.refresh"
+    @refresh="store.refresh(); refreshPairing(); checkDevice()"
   />
   <Proposal
     v-if="store.state.proposal"
@@ -1136,6 +1227,7 @@ onUnmounted(() => {
             @click="store.start(hash, hash && reconcile, excludePrivate)"
           >
             <FolderOpen />{{ tr('选目录并扫描一次 ') }}</button>
+          <button class="outline" @click="diskPanel?.focusScope()">{{ tr('组合扫描 · 选磁盘与目录') }}</button>
           <button
             class="outline"
             @click="
@@ -1145,9 +1237,14 @@ onUnmounted(() => {
           >
             <FileText />{{ tr('导入目录 ') }}</button>
         </div>
+        <p>{{ tr('单次选好即扫，不保存。组合扫描需核对后开始。导入只合并到常用目录。') }}</p>
       </div>
       <img src="./scan-folder.svg" alt="" width="210" height="140" />
     </div>
+    <p v-if="historyView || activePane === 'scope'" class="scope-disclosure">
+      {{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}
+      <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
+    </p>
     <dialog class="inv-dialog scope-info" ref="rules" aria-labelledby="ai-scope-title">
       <h2 id="ai-scope-title">{{ tr('AI 目录发现范围') }}</h2>
       <p>{{ tr(' 只在本次选择的磁盘和文件夹内识别。发现以下工具目录时，仅记录目录存在，不进入私密目录。 ') }}</p>

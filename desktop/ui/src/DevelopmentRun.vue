@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import { inject, ref, type Ref } from "vue";
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
+function openBudget(request: string) {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: {page: "budget", request} }));
+}
 import { type Run, stage, running, runTool, toolNames } from "./development";
 defineProps<{ run: Run }>();
 </script>
@@ -27,6 +32,9 @@ defineProps<{ run: Run }>();
               ) : displayMessage(run.summary) }}
       </p>
       <p v-if="run.phase === 'review' && !run.blocked">{{ tr(' 在 Hub 原票核对 PR、合并和验收。关票后点击「刷新」。 ') }}</p>
+      <button v-if="hubConfigured && run.request" class="wu-link" type="button" data-open-budget @click="openBudget(run.request)">
+        {{ language() === "en-US" ? "Check budget before continuing" : "继续前核对预算" }}
+      </button>
       <details>
         <summary>{{ tr('查看执行详情{0}', run.changes ? tr('与变更文件') : "") }}</summary>
         <p v-if="run.started">

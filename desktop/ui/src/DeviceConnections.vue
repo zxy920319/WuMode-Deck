@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
@@ -94,6 +94,7 @@ async function pair() {
       });
     }
     disconnected.value = false;
+    notifyHub("verified");
     fingerprint.value = "";
     const result = await picker.value?.refreshPaired(
       address.value,
@@ -144,6 +145,8 @@ const enabled = computed(
 const {
   selection,
   checking,
+  checked,
+  connection,
   authorized,
   title,
   note,
@@ -156,6 +159,12 @@ const {
   enabled,
   computed(() => !!props.offline),
 );
+import { notifyHub } from "./hubPresence";
+watch([access, connection], ([mode, link]) => {
+  if (mode === "revoked" || mode === "expired" || link === "credential_inactive" || link === "mismatch")
+    notifyHub("restricted");
+  else if (mode === "workspace" || mode === "legacy") notifyHub("verified");
+});
 const catalogReady = computed(() => !!(enabled.value && picker.value?.hasProjects && !picker.value.failed));
 const chooseProject = computed(() => !selection.value && catalogReady.value);
 const disconnected = ref(false);
@@ -172,6 +181,7 @@ async function disconnect() {
   try {
     await invoke("disconnect_deck_hub", {device: assistant.value?.device ?? null});
     disconnected.value = true;
+    notifyHub("disconnected");
     confirming.value = expanded.value = false;
     select(null);
     emit("refresh");
@@ -248,6 +258,7 @@ defineExpose({ sync });
         <h2>{{ computer || tr('这台电脑') }}</h2>
         <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ !needsPair && selection && !picker?.accessLost ? displayMessage(title) : displayMessage(state) }}</span>
       </div>
+      <p v-if="checked" class="wu-muted">{{ language() === "en-US" ? "Last checked" : "最近核对" }} · {{ checked }}</p>
       <p v-if="linked">{{ origin }}<template v-if="picker?.hasProjects"> · {{ tr('已找到 {0} 个项目', picker.businessDevice ? Object.keys(picker.names).length : picker.projectCount) }}</template></p>
       <p v-if="picker?.businessDevice && picker.projectCount > Object.keys(picker.names).length" class="wu-muted">
         {{ tr('另有 {0} 条本机记录暂时无法从 Hub 核实，已从可选项目中隐藏。', picker.projectCount - Object.keys(picker.names).length) }}
@@ -259,7 +270,7 @@ defineExpose({ sync });
     </div>
     <button v-if="needsPair" class="primary" :disabled="!enabled || pairing || disconnecting" @click="connectHub">{{ tr('连接 Hub') }}</button>
     <button v-else-if="origin && (selection || picker?.origin)" class="outline" :disabled="opening" @click="manage"><ExternalLink />{{ tr('去 Hub 管理') }}</button>
-    <button v-if="!needsPair" class="wu-link" :disabled="picker?.busy || disconnecting" @click="sync(); emit('refresh')"><RefreshCw />{{ tr('重新检查') }}</button>
+    <button v-if="!needsPair" class="wu-link" :disabled="checking || picker?.busy || disconnecting" @click="sync(); emit('refresh')"><RefreshCw />{{ tr('重新检查') }}</button>
     <button v-if="linked && !confirming" class="wu-link disconnect" @click="confirming = true">{{ tr('断开连接') }}</button>
   </div>
   <div v-if="confirming && linked" class="wu-panel wu-row" role="group">
@@ -329,7 +340,7 @@ defineExpose({ sync });
       <button v-else-if="assistant?.connected && (!assistant.ready || assistant.problem) && !paused" class="primary" @click="emit('ai')">{{tr('配置 AI')}}</button>
       <button v-else-if="paused" class="primary" @click="assistant?.sync('pause')">{{tr('恢复接收')}}</button>
       <button v-else-if="assistant?.missing" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('discover')">{{tr('开启工单审核')}}</button>
-      <button v-else-if="assistant?.unavailable || assistant?.resuming || !assistant?.device && !assistant?.connected" class="wu-link" @click="sync">{{tr('重试连接')}}</button>
+      <span v-else-if="assistant?.unavailable || assistant?.resuming || !assistant?.device && !assistant?.connected" role="status">{{ assistant?.resuming ? tr("正在检查连接") : "" }}</span>
       <button v-else-if="!assistant?.connected" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('open')">{{tr('去 Hub 确认')}}</button>
       <button v-else-if="assistant?.ready" class="wu-link" @click="emit('tasks')">{{tr('查看任务')}}</button>
       <button

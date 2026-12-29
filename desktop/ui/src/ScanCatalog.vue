@@ -19,6 +19,7 @@ const recent = new WeakMap<object, { id: number; pending: Promise<Catalog>; mapp
 </script>
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import ModelLibrary from "./ModelLibrary.vue";
 import Feedback from "./Feedback.vue";
 import RegisteredTrees from "./RegisteredTrees.vue";
 import AskIcon from "./AskIcon.vue";
@@ -548,6 +549,7 @@ async function use(indices: number[], save: boolean) {
         >
       </div>
     </section>
+    <ModelLibrary v-if="tab === 'models' && !store.archived" embedded />
     <h2 v-if="tab === 'cache'" style="margin-top: 24px">{{ tr(' 扫描发现的缓存和依赖位置 ') }}</h2>
     <div class="tools">
       <button

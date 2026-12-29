@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { computed, ref, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 const props = defineProps<{
@@ -89,6 +89,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", hide));
 </script>
 <template>
   <p>{{ tr(' 先对独立模型目录启用内容检测。仅支持根目录下单个 GGUF、Safetensors 或 ONNX 权重。仓库、分片和组件请用原软件管理。 ') }}</p>
+  <p v-if="!choices.length">{{ language() === 'en-US' ? 'No eligible standalone weights on this page. Change pages or scan the weight folder directly.' : '本页没有符合条件的独立权重。请换页或直接扫描权重所在目录。' }}</p>
   <select
     :aria-label="tr('独立权重')"
     v-model="entry"
