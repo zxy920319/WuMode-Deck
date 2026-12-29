@@ -87,7 +87,6 @@ pub enum Response {
     Models { generation: u64, names: Vec<String> },
     Selected { generation: u64, facts: Facts },
     Answer(Assessment),
-    Cancelled,
 }
 #[tauri::command]
 pub fn close_explanation(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow) {
@@ -122,8 +121,6 @@ fn handle(
 ) -> Result<Response, ()> {
     let p = &d.explain;
     let valid = || p.valid(&d, &window, generation);
-    let confirm =
-        |msg: &str| valid() && cleanup::confirm_action(&window, msg, "本机模型") && valid();
     if !valid() {
         return Err(());
     }
@@ -134,13 +131,6 @@ fn handle(
                 .map(Choice::from),
         )),
         Request::Models { purpose, endpoint } => {
-            if !confirm(&format!(
-                "为{}查询 127.0.0.1 端口 {} 的可用模型？不发送统计或问题，不使用登录凭据。",
-                purpose.label(),
-                endpoint.port
-            )) {
-                return Ok(Response::Cancelled);
-            }
             let list = endpoint.models().map_err(|_| ())?;
             let names = list.iter().map(|m| m.name.clone()).collect();
             if !valid() {
@@ -167,15 +157,6 @@ fn handle(
                 }
                 (*menu, models.get(index).ok_or(())?.clone())
             };
-            if !confirm(&format!(
-                "将 {}（本机端口 {}，超时 {} 秒）仅用于{}？不更改其他用途的模型。",
-                model.name,
-                endpoint.port,
-                timeout,
-                purpose.label()
-            )) {
-                return Ok(Response::Cancelled);
-            }
             if !endpoint.models().map_err(|_| ())?.contains(&model) || !valid() {
                 return Err(());
             }
@@ -185,7 +166,7 @@ fn handle(
                 timeout,
             };
             // Serialize publication with close and menu replacement. No
-            // network request or native confirmation runs under this lock.
+            // network request runs under this lock.
             let _guard = p.rotation.lock().map_err(|_| ())?;
             if p.generation.load(Ordering::Acquire) != generation {
                 return Err(());
@@ -224,37 +205,7 @@ fn handle(
                 Some(id) => Arc::new(ctx.once(&d.dir, &id).map_err(|_| ())?),
                 None => ctx,
             };
-            let Facts::Inventory {
-                files,
-                bytes,
-                allocated,
-                excluded,
-                links,
-                offline,
-                errors,
-            } = ctx.facts
-            else {
-                return Err(());
-            };
-            let summary = format!(
-                "文件 {files}，逻辑字节 {bytes}，分配字节 {}，排除 {excluded}，链接 {links}，离线 {offline}，错误 {errors}",
-                allocated.map_or_else(|| "未知".into(), |n| n.to_string())
-            );
-            let mut declined = false;
-            let response = ctx.ask_reviewed(&d.dir, &question, valid, |selected,input,until| {
-                let config = selected;
-                let mut history=String::new();
-                for turn in input.history {
-                    let a=&turn.answer; let answer=format!("{} / {} / {} / {}",a.decision,a.evidence,a.limits,a.next);
-                    history.push_str(&format!("此前问题 {}\n此前回答 {}\n",turn.question,answer));
-                }
-                declined = !confirm(&format!("仅本次发送给本机 {}（端口 {}，剩余 {} 秒）？服务可能向外转发，请核对后决定。\n{}\n{}本次问题 {}",config.model.name,config.endpoint.port,until.saturating_duration_since(std::time::Instant::now()).as_secs(),summary,history,input.question));
-                !declined
-            });
-            if declined {
-                return Ok(Response::Cancelled);
-            }
-            let result = response.map_err(|_| ())?;
+            let result = ctx.ask(&d.dir, &question, valid).map_err(|_| ())?;
             if !valid() {
                 return Err(());
             }
@@ -280,18 +231,6 @@ pub async fn local_analysis_sources(
             return Ok(serde_json::Value::Null);
         };
         let models = if refresh {
-            if !cleanup::confirm_action(
-                &window,
-                &format!(
-                    "为{}查询 127.0.0.1 端口 {} 的可用模型？不发送统计或问题，不使用登录凭据。",
-                    purpose.label(),
-                    config.endpoint.port
-                ),
-                "本机模型",
-            ) || !valid()
-            {
-                return Err(());
-            }
             config.alternatives(purpose).map_err(|_| ())?
         } else {
             Vec::new()
@@ -325,19 +264,8 @@ pub async fn ticket_review(
         let _guard = d.candidates.try_lock().map_err(|_| "请稍后再试")?;
         let rows = if let Some(source) = input {
             vec![
-                ticket::review_selected(
-                    &d.dir,
-                    &source,
-                    choice.as_deref(),
-                    |note| {
-                        valid()
-                            && cleanup::confirm_action(&window, note, "单次本机工单审核")
-                            && valid()
-                    },
-                    valid,
-                )
+                ticket::review_selected(&d.dir, &source, choice.as_deref(), valid)
                 .map_err(|e| match e.to_string().as_str() {
-                    "declined" => "已取消，未发送数据。",
                     "configure local model" => "请先单独设置本机审核模型。",
                     "model unavailable" | "missing model" => {
                         "所选本机模型不可用，请刷新列表后重新选择。"

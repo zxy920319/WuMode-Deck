@@ -46,7 +46,7 @@ async function load(online: boolean) {
 onBeforeUnmount(() => ++turn);
 </script>
 <template>
-  <p>{{ tr(' 仅展示公开目录，不表示适合本机。更新需确认，24 小时内复用缓存，每家最多 80 条。 ') }}</p>
+  <p>{{ tr(' 从 Hugging Face 读取公开目录，每家最多 80 条。缓存保留 24 小时。 ') }}</p>
   <button data-cache class="outline" :disabled="busy" @click="load(false)">{{ tr(' 读取本机缓存 ') }}</button>
   <button
     data-refresh-publishers

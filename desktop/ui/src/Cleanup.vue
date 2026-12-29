@@ -1064,7 +1064,7 @@ async function act(action: string, id = 0) {
             busy || inventory.busy || (!pullUrl.trim() && !hubKey.trim())
           "
           @click="checkRemote"
-        >{{ tr(' 确认联网核对… ') }}</button>
+        >{{ tr(' 联网核对 PR ') }}</button>
       </div>
       <p data-remote-status role="status" v-if="remote">{{ displayMessage(remote) }}</p>
       <h3>{{ tr('工作树暂存与恢复') }}</h3>

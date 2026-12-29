@@ -379,7 +379,7 @@ impl Conversation {
         let grant = store::control(dir)?.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
         let endpoint = tag(&serde_json::to_vec(&provider.endpoint)?);
         let key = Selection {
-            // Loopback can be a proxy. Every turn still needs explicit review.
+            // Loopback may forward traffic. Bind every request to the selected endpoint.
             route: ModelRoute {
                 endpoint,
                 model: tag(&serde_json::to_vec(&provider.model)?),
@@ -417,15 +417,6 @@ impl Conversation {
         self.context.clear()
     }
     pub fn ask(&self, dir: &Path, question: &str, active: impl Fn() -> bool) -> Result<Assessment> {
-        self.ask_reviewed(dir, question, active, |_, _, _| false)
-    }
-    pub fn ask_reviewed(
-        &self,
-        dir: &Path,
-        question: &str,
-        active: impl Fn() -> bool,
-        review: impl FnOnce(&Settings, Input<'_>, Instant) -> bool,
-    ) -> Result<Assessment> {
         let current = || {
             if !active() || settings(dir).ok().flatten().as_ref() != Some(&self.binding) {
                 return None;
@@ -436,7 +427,8 @@ impl Conversation {
         self.context.ask_reviewed(
             question,
             current,
-            |_, input, until| review(&self.provider, input, until),
+            // Reject a changed selection or closed panel before sending.
+            |selection, _, _| selection == self.key && active(),
             |input| {
                 self.provider
                     .infer(self.provider.endpoint.addr()?, input, || {

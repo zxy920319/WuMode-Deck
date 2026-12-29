@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
     @toggle="toggle"
   >
     <summary>{{ tr('本机工单审核') }}</summary>
-    <p>{{ tr(' 请先在“本机审核模型设置”单独选择模型。粘贴含 reviewId、version 和 snapshot.Ticket 的审核任务。仅在你确认后发送允许的工单字段，不认领、不回传。 ') }}</p>
+    <p>{{ tr(' 粘贴含 reviewId、version 和 snapshot.Ticket 的审核任务。开始审核时只发送标题、说明、范围和验收条件。结果保存在本机。 ') }}</p>
     <LocalSource v-if="expanded" :key="reload" purpose="review" v-model="once" :busy="busy" @ready="ready = $event" />
     <textarea
       v-model="input"
@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
       spellcheck="false"
     />
     <div class="tools">
-      <button data-review :disabled="busy || !input.trim() || !ready" @click="run()">{{ tr(' 核对并审核… ') }}</button>
+      <button data-review :disabled="busy || !input.trim() || !ready" @click="run()">{{ tr(' 开始审核 ') }}</button>
       <button data-review-history :disabled="busy" @click="run(true)">{{ tr(' 读取本机历史 ') }}</button>
       <button data-stop-review @click="stop()">{{ tr('清空并停止接收') }}</button>
     </div>

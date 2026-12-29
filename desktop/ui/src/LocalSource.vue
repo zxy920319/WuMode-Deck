@@ -54,7 +54,7 @@ async function load(refresh: boolean) {
       message.value = "没有其他可用的本机模型。";
   } catch {
     if (turn === generation)
-      message.value = "未取得模型列表，请确认授权和本机服务。";
+      message.value = "未取得模型列表，请检查本机服务。";
   } finally {
     if (turn === generation) loading.value = false;
   }
