@@ -1815,6 +1815,7 @@ impl Binding {
         };
         if result.is_err()
             && info["handoff"].is_null()
+            && info["publishHead"].is_null()
             && !pending
             && active()
             && authorize().is_ok()

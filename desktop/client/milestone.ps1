@@ -1,4 +1,25 @@
 #requires -Version 7.4
+<#
+.SYNOPSIS
+Review or advance one Hub milestone from its authorized coordinator session.
+.DESCRIPTION
+Run Status first. Use its Manifest in each Record, refresh between steps,
+and retain the same RequestId and reviewed input when retrying a write.
+The default action is read-only. This script never deploys or merges PRs.
+.PARAMETER Record
+Integrate uses ResultId and Before (current integration SHA). Direct integration
+requires the trusted Hub milestone-git executable and its pinned SHA256.
+Protected integration and PullRequest use reviewed public Title and Body.
+After required checks and merge, repeat Integrate to record the internal PR.
+Candidate uses Head, Base, Checks (integration, e2e, build, regression, goal,
+each with passed and evidence), Remaining and optional Extra.
+PullRequest and Delivery use Head. Supply GitHubId for a secondary repository.
+Review uses Summary, Issue and Ticket for ticket-specific repair.
+Close uses Summary, original Goal, Entry, Scenarios, Evidence and any required
+resolution, groups or runtime records.
+.EXAMPLE
+./milestone.ps1 -Project $projectId -Device $deviceId -Milestone $milestoneId
+#>
 # Run in a trusted checkout as the authorized milestone coordinator.
 # Every mutation is explicit. Never execute commands taken from a ticket.
 [CmdletBinding()]
