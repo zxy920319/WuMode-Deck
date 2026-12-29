@@ -513,6 +513,9 @@ fn run_selection(
 ) -> wumode_core::Result<Value> {
     let state = &d.dir;
     let live = || workspace_live(d, visible);
+    let space = cleanup::cleanup_space::Space::start(
+        rows.iter().filter_map(|row| row["path"].as_str().map(Path::new))
+    );
     let _progress = Scanning;
     let batch_id = BATCH_SEQ
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -637,7 +640,8 @@ fn run_selection(
             }
         }
     }
-    Ok(json!({"removed":removed,"bytes":bytes,"skips":skips,"failures":failures}))
+    Ok(json!({"removed":removed,"bytes":bytes,"skips":skips,"failures":failures,
+        "freeDelta":space.and_then(cleanup::cleanup_space::Space::delta)}))
 }
 fn batch(
     d: &Desktop,
@@ -1796,4 +1800,15 @@ fn batch_refuses_overlaps_and_stale_registrations_but_isolates_missing_paths() {
             .len(),
         1
     );
+}
+
+#[test]
+fn mixed_cleanup_never_counts_an_alias_or_child_twice() {
+    let item = |token:&str,path:&str| json!({"token":token,"path":path,"eligible":true});
+    let panel=json!({"items":[item("root","D:/Studio"),item("alias","d:/STUDIO"),
+        item("child","D:/studio/cache"),item("other","D:/studio-next")]});
+    for tokens in [["root","child"],["child","root"],["root","alias"],["root","root"]] {
+        assert!(selected_rows(&panel,&tokens.map(String::from),false).is_err());
+    }
+    assert_eq!(selected_rows(&panel,&["root".into(),"other".into()],false).unwrap().len(),2);
 }

@@ -5,7 +5,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 // Read the same volume before and after the confirmed operation, even if a
 // selected directory disappears. Never use a logical file size as free space.
-pub(super) struct Space(BTreeMap<Vec<u16>, u64>);
+pub(crate) struct Space(BTreeMap<Vec<u16>, u64>);
 fn volume(path: &Path) -> Option<Vec<u16>> {
     let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut mount = vec![0; 32768];
@@ -32,7 +32,7 @@ fn free(name: &[u16]) -> Option<u64> {
         .then_some(bytes)
 }
 impl Space {
-    pub(super) fn start<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<Self> {
+    pub(crate) fn start<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<Self> {
         let mut volumes = BTreeMap::new();
         for path in paths {
             let key = volume(path)?;
@@ -43,7 +43,7 @@ impl Space {
         }
         (!volumes.is_empty()).then_some(Self(volumes))
     }
-    pub(super) fn delta(self) -> Option<i64> {
+    pub(crate) fn delta(self) -> Option<i64> {
         self.0.into_iter().try_fold(0i64, |sum, (key, before)| {
             sum.checked_add(i64::try_from(i128::from(free(&key)?) - i128::from(before)).ok()?)
         })

@@ -110,6 +110,7 @@ fn due(l: &Settings, g: &Value, rows: &[Value], at: u64) -> Vec<Value> {
             .filter(|v| {
                 v["kind"] == **kind
                     && v["cache"] == true
+                    && v["manualOnly"] != true
                     && v["moved"] == false
                     && v["origin"]["task"].is_string()
                     && matches_repo(g, v)
@@ -128,6 +129,8 @@ fn due(l: &Settings, g: &Value, rows: &[Value], at: u64) -> Vec<Value> {
                 && row["eligible"] == true
                 && row["protected"] != true
                 && row["held"] != true
+                && row["active"] != true
+                && row["pending"] != true
                 && number(&row["facts"]["ageHours"]) >= l.hours
                 && at.saturating_sub(end) >= l.hours * 3600
                 && !keep.contains(&(end, text(&row["origin"]["task"])))
@@ -137,6 +140,59 @@ fn due(l: &Settings, g: &Value, rows: &[Value], at: u64) -> Vec<Value> {
         }
     }
     selected
+}
+
+/// Explain a snapshot using the same read-only eligibility test as patrol.
+/// Do not acknowledge thresholds or acquire any authority to act.
+pub fn review_conditions(
+    state: &Path,
+    data: &Value,
+    roots: &[PathBuf],
+) -> crate::Result<Vec<Value>> {
+    let rows = data["items"].as_array().ok_or("missing snapshot")?;
+    let at = now();
+    list(state)?
+        .into_iter()
+        .map(|g| {
+            let repo = g["repo"].as_str().ok_or("missing repo")?;
+            let grant = if g["policy"].is_null() {
+                None
+            } else {
+                let l: Settings = serde_json::from_value(g["policy"].clone())?;
+                if !l.valid()
+                    || !g["policy"]["automatic"].is_boolean()
+                    || (l.automatic && !g["policy"]["keep"].is_u64())
+                {
+                    return Err("invalid policy".into());
+                }
+                Some(l)
+            };
+            let status = match &grant {
+                Some(l) if l.automatic => {
+                    if !roots.iter().any(|r| path(&g["repo"]).starts_with(norm(r))) {
+                        "outside"
+                    } else if !verified(&g)
+                        || g["partial"] != false
+                        || at.saturating_sub(number(&g["time"])) > 3600
+                    {
+                        "unknown"
+                    } else if !due(l, &g, rows, at).is_empty() {
+                        "ready"
+                    } else if rows.iter().any(|v| {
+                        matches_repo(&g, v)
+                            && (v["protected"] == true || v["held"] == true)
+                            && l.types.iter().any(|k| v["kind"] == *k)
+                    }) {
+                        "protected"
+                    } else {
+                        "waiting"
+                    }
+                }
+                _ => "unapproved",
+            };
+            Ok(json!({"repo":repo,"grant":grant,"status":status}))
+        })
+        .collect()
 }
 
 fn notice(
@@ -285,7 +341,9 @@ fn versions_are_per_task_and_never_grant_external_cleanup() {
     external["origin"] = Value::Null;
     let mut protected = row(1);
     protected["protected"] = json!(true);
-    let rows = [external, protected, row(2), row(3), row(3)];
+    let mut manual = row(4);
+    manual["manualOnly"] = json!(true);
+    let rows = [external, protected, manual, row(2), row(3), row(3)];
     assert!(due(&l, &p, &rows, DAY).is_empty());
     assert_eq!(due(&l, &p, &rows, 4 * DAY), vec![row(2)]);
 }
@@ -406,5 +464,47 @@ fn thresholds_snooze_deduplicate_and_rearm_without_touching_pending_notices() ->
     assert!(notice(&c, &g, &l, &[])?.is_none());
     assert!(notice(&c, &json!({"id":"fixture"}), &l, &[])?.is_none());
     assert!(notice(&c, &g, &l, &[])?.is_some());
+    Ok(())
+}
+
+#[test]
+fn deletion_review_reuses_eligibility_without_executing_or_changing_grants() -> crate::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let state = tmp.path();
+    let repo = state.join("project");
+    fs::create_dir(&repo)?;
+    let conn = db(state)?;
+    let roots = [repo.clone()];
+    let at = now();
+    let group = json!({"id":"fixture","repo":repo,"common":repo,"identity":key(&repo)?,"partial":false,"time":at});
+    save(&conn, "index:group:fixture", &group)?;
+    save(
+        &conn,
+        "index:tree:fixture:0",
+        &json!([{"path":repo,"verified":true}]),
+    )?;
+    let check = |hours: u64, protected: bool| -> crate::Result<Value> {
+        let row = json!({"repo":repo,"kind":RUST,"eligible":true,"cache":true,"moved":false,
+          "origin":{"task":"a","ended":at-2*DAY},"facts":{"ageHours":hours},"protected":protected});
+        let snapshot = json!({"items":[row]});
+        Ok(review_conditions(state, &snapshot, &roots)?[0]["status"].clone())
+    };
+    assert_eq!(check(48, false)?, "unapproved");
+    let policy = json!(Settings {
+        automatic: true,
+        hours: 24,
+        types: vec![RUST.into()],
+        ..Default::default()
+    });
+    save(&conn, "limits:fixture", &policy)?;
+    assert_eq!(check(10, false)?, "waiting");
+    assert_eq!(check(48, true)?, "protected");
+    assert_eq!(check(48, false)?, "ready");
+    assert_eq!(load(&conn, "limits:fixture")?, vec![policy]);
+    assert!(load(&conn, "notice")?.is_empty());
+    assert!(history(state)?.is_empty());
+    assert!(repo.is_dir());
+    save(&conn, "limits:fixture", &json!({"hours":24}))?;
+    assert!(check(48, false).is_err());
     Ok(())
 }

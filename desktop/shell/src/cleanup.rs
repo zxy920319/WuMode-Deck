@@ -1,7 +1,7 @@
 #[path = "batch.rs"]
 pub mod batch;
 #[path = "cleanup_space.rs"]
-mod cleanup_space;
+pub(crate) mod cleanup_space;
 #[path = "checkout_removal.rs"]
 pub mod removal;
 use super::*;

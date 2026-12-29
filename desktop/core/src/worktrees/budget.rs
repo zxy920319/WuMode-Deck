@@ -76,6 +76,11 @@ pub(super) fn pressure(l: &Limits, bytes: u64, repo: &Path) -> bool {
 }
 fn eligible(row: &Value, hours: u64) -> bool {
     row["eligible"] == true
+        && row["manualOnly"] != true
+        && row["protected"] != true
+        && row["held"] != true
+        && row["active"] != true
+        && row["pending"] != true
         && row["moved"] == false
         && row["cache"] == true
         && matches!(row["kind"].as_str(), Some(RUST | GO | PYTHON))
@@ -124,6 +129,55 @@ pub fn summary(state: &Path, panel: &Value) -> crate::Result<Vec<Value>> {
         }
     }
     Ok(groups.into_values().collect())
+}
+
+/// Same limits, pressure and eligibility checks used by hourly patrol.
+/// No notices or markers are written while a user reviews the policy.
+pub fn review_conditions(
+    state: &Path,
+    data: &Value,
+    roots: &[PathBuf],
+) -> crate::Result<Vec<Value>> {
+    let rows = data["items"].as_array().ok_or("missing snapshot")?;
+    summary(state, data)?
+        .into_iter()
+        .filter(|g| g.get("limits").is_some())
+        .map(|g| {
+            let l: Limits = serde_json::from_value(g["limits"].clone())?;
+            if !valid(&l) {
+                return Err("invalid budget".into());
+            }
+            let repo = Path::new(g["repo"].as_str().ok_or("missing repo")?);
+            let status = if !l.automatic {
+                "unapproved"
+            } else if !roots.iter().any(|r| norm(repo).starts_with(norm(r))) {
+                "outside"
+            } else if g["present"] != true
+                || (l.reserve != 0 && g["free"].as_i64().is_none_or(|v| v < 0))
+            {
+                "unknown"
+            } else if g["alert"] != true {
+                "under"
+            } else if rows.iter().any(|v| {
+                eligible(v, l.hours)
+                    && g["id"] == id(v)
+                    && v["path"].as_str().is_some_and(|s| {
+                        let path = norm(Path::new(s));
+                        path.starts_with(norm(repo)) && !roots.iter().any(|r| norm(r).starts_with(&path))
+                    })
+            }) {
+                "ready"
+            } else if rows
+                .iter()
+                .any(|v| g["id"] == id(v) && (v["protected"] == true || v["held"] == true))
+            {
+                "protected"
+            } else {
+                "waiting"
+            };
+            Ok(json!({"repo":g["repo"],"grant":l,"status":status}))
+        })
+        .collect()
 }
 
 pub fn patrol(
@@ -202,4 +256,42 @@ fn patrol_inner(
         }
     }
     Ok(notes)
+}
+
+#[test]
+fn budget_review_distinguishes_protected_manual_and_authorized_without_running_cleanup() -> crate::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = dir.path();
+    let repo = state.join("fixture");
+    std::fs::create_dir(&repo)?;
+    let path = repo.join("cache");
+    std::fs::create_dir(&path)?;
+    let row = json!({"cache":true,"repo":repo,"repoKey":key(&repo)?,"path":path,
+        "eligible":true,"kind":RUST,"moved":false,
+        "facts":{"singleBytes":512,"ageHours":72,"estimate":400}});
+    let project = id(&row);
+    let c = db(state)?;
+    let policy = json!({"id":project,"repo":repo,
+        "limits":{"hours":24,"cap":100,"reserve":0,"automatic":true}});
+    save(&c, &format!("budget{project}"), &policy)?;
+    let roots = [repo.clone()];
+    let review = |row:&Value| -> crate::Result<Value> {
+        Ok(review_conditions(state,&json!({"items":[row]}),&roots)?[0]["status"].clone())
+    };
+    assert_eq!(review(&row)?, "ready");
+    for flag in ["protected", "held", "manualOnly", "active", "pending"] {
+        let mut guarded = row.clone();
+        guarded[flag] = json!(true);
+        assert!(!eligible(&guarded,24));
+        assert_eq!(review(&guarded)?, if matches!(flag,"protected"|"held") {"protected"} else {"waiting"});
+        let totals = summary(state,&json!({"items":[guarded]}))?;
+        assert_eq!(totals[0]["bytes"],512);
+        assert_eq!(totals[0]["trial"],json!([0,0,0]));
+    }
+    let data = json!({"items":[row]});
+    assert_eq!(review_conditions(state,&data,&[])?[0]["status"],"outside");
+    assert_eq!(load(&c,"budget")?,vec![policy]);
+    assert!(load(&c,"notified:")?.is_empty());
+    assert!(path.exists());
+    Ok(())
 }
