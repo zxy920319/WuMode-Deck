@@ -943,6 +943,8 @@ it("warns before resuming existing grants and never applies a global grant", asy
   expect(panel.emitted("refresh")).toHaveLength(1);
   expect(panel.find('[role=switch]').attributes("aria-checked")).toBe("false");
   expect(call).toHaveBeenLastCalledWith("patrol", expect.objectContaining({ action: {kind:"enable"} }));
+});
+
 it("separates AppData selection from twelve worktrees and lists retained branches", async () => {
   const items = Array.from({length:12},(_,i)=>({...item,path:'D:/'+i,token:String(i),eligible:true,pending:false}))
   call.mockResolvedValueOnce({...data,items})
