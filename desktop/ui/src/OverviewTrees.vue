@@ -14,6 +14,7 @@ type Tree = {
   repo?: string;
   path: string;
   project: string;
+  localName?: string;
   github?: string;
   branch?: string;
   head?: string;
@@ -167,7 +168,7 @@ watch(
         <GitBranch class="tree-icon" aria-hidden="true" />
         <span class="tree-text">
           <span class="tree-title"
-            ><strong>{{ t.project }}</strong
+            ><strong>{{ t.localName || t.project }}</strong
             ><span v-if="t.main">{{ tr('主仓库') }}</span></span
           >
           <span v-if="t.branch || t.head" class="tree-branch"

@@ -20,7 +20,10 @@ pub fn query(dir: &Path, hub: bool) -> Result<Value, String> {
         if hub {
             return Err("暂时无法读取远程开发会话，可在设备连接中查看手机开发状态。".into());
         }
-        return Ok(project(&json!({"scope":"local-empty","items":[],"sources":[]}), false));
+        return Ok(project(
+            &json!({"scope":"local-empty","items":[],"sources":[]}),
+            false,
+        ));
     }
     attach_local(dir, &mut source);
     Ok(project(&source, hub))
@@ -135,7 +138,7 @@ fn usage(row: &Value) -> Option<Value> {
     Some(
         json!({"input":input,"output":output,"total":total,"cached":cached,"reasoning":reasoning,
         "groups":groups,"model":model,"partial":u["complete"]!=true,"source":"WI-068",
-        "pulse":u["pulse"],"evidence":u["evidence"],"meter":u["meter"],"start":u["start"],"end":u["end"]}),
+        "pulse":u["pulse"],"evidence":u["evidence"],"meter":u["meter"],"issueTurn":u["issueTurn"].as_u64(),"start":u["start"],"end":u["end"]}),
     )
 }
 
@@ -212,10 +215,18 @@ fn attach_local(dir: &Path, source: &mut Value) {
         } else {
             None
         };
+        // Preserve only the turn locator. The issue text stays in the local meter.
+        let issue_turn = rows.iter().rev().find_map(|r| {
+            let issue = text(r, "issue").trim();
+            if issue.is_empty() || issue == "未归类" {
+                return None;
+            }
+            r["turn"].as_u64()
+        });
         let mut evidence = comparison::evidence(&snapshot);
         let pulse = evidence["pulse"].take();
         r["localUsage"] = json!({"source":"WI-068","authorized":true,"exclusive":true,
-          "execution":r["execution"],"request":r["request"],"meter":id,"pulse":pulse,"evidence":evidence,
+          "execution":r["execution"],"request":r["request"],"meter":id,"issueTurn":issue_turn,"pulse":pulse,"evidence":evidence,
           "start":timestamp(&rows[0],"at"),"end":timestamp(&rows[rows.len()-1],"at"),
           "input":input,"output":output,"cached":cached,"reasoning":reasoning,
           "groups":groups,"model":model,"complete":snapshot["complete"]==true && n==rows.len()});
@@ -679,6 +690,10 @@ mod tests {
         assert_eq!(merged["items"][0]["source"], "Hub · 本机");
         assert_eq!(merged["items"][0]["meterState"], "shared");
         assert_eq!(merged["items"][0]["usage"]["evidence"]["turns"], 3);
+        assert_eq!(
+            merged["items"][0]["usage"]["issueTurn"],
+            report["rows"][0]["turn"]
+        );
         assert!(!merged.to_string().contains("本地问题"));
         let mut other = sample.clone();
         other["items"][0]["request"] = json!(DEVICE);

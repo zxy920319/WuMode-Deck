@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, nextTick, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import DuplicateCheck from "./DuplicateCheck.vue";
 const props = defineProps<{
@@ -29,6 +29,7 @@ type View = {
   items: Project[];
   choices: { label: string | null; id: number[] }[];
   page: Page | null;
+  picked?: number[];
 };
 const data = ref<View>(),
   busy = ref(false),
@@ -51,7 +52,19 @@ const unchanged = computed(
     ),
 );
 let generation = 0;
+const section = ref<HTMLDetailsElement>();
+const pick = ref<HTMLButtonElement>();
+const notice = ref("");
+async function registerProject() {
+  if (!section.value) return;
+  section.value.open = true;
+  if (!data.value) await run("list");
+  else select();
+  await nextTick();
+  (pick.value ?? section.value.querySelector("summary"))?.focus();
+}
 defineExpose({
+  registerProject,
   editing: computed(() => !!rev.value),
   updateChoices(choices: View["choices"]) {
     if (!data.value) return;
@@ -96,7 +109,7 @@ async function run(kind: string, start = 0, scanAfter = false) {
     return;
   const seq = ++generation;
   busy.value = true;
-  error.value = "";
+  error.value = notice.value = "";
   reset();
   const action =
     kind === "save"
@@ -119,14 +132,15 @@ async function run(kind: string, start = 0, scanAfter = false) {
   try {
     if (kind === "add" && data.value) {
       const ids = data.value.choices.map((c) => c.id.join());
-      const choices = await invoke<View["choices"]>("scan_choices", {
-        action: { kind: "add" },
-      });
+      const result = await invoke<View>("project_index", { action: { kind: "pick" } });
       if (seq !== generation || !data.value) return;
-      data.value.choices = choices;
-      emit("added");
-      root.value =
-        choices.find((c) => !ids.includes(c.id.join()))?.id ?? root.value;
+      const chosen = result.choices.find(c => c.id.join() === result.picked?.join());
+      if (!chosen?.label) throw Error();
+      data.value = result;
+      root.value = chosen.id;
+      if (!name.value) name.value = chosen.label.split(/[\\/]/).pop()?.slice(0,100) || "";
+      if (ids.includes(chosen.id.join())) notice.value = "已选中现有目录，不会重复保存。";
+      else emit("added");
       return;
     }
     if (kind === "scan" && root.value) {
@@ -146,6 +160,7 @@ async function run(kind: string, start = 0, scanAfter = false) {
           (!rev.value || p.id.join() === rev.value.id.join()),
       );
       select(saved);
+      if (saved && !scanAfter) notice.value = "已保存为本机项目。未启动扫描或绑定 Hub。";
       if (scanAfter && saved) await scanProject(saved.root);
     } else if (kind !== "search") select();
   } catch (e) {
@@ -173,9 +188,10 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <details data-projects @toggle="toggle">
+  <details ref="section" data-projects @toggle="toggle">
     <summary>{{ tr('本机项目与索引') }}</summary>
-    <p>{{ tr(' 从已保存目录登记项目。归档保留实际文件。查询只读取与此项目匹配的最新快照。 ') }}</p>
+    <p>{{ tr('选择目录并保存为本机项目。无需先扫描，Hub 绑定需另行操作。归档保留实际文件。') }}</p>
+    <p role="status" v-if="notice">{{ displayMessage(notice) }}</p>
     <button :disabled="busy" @click="run('list')">{{ tr('刷新登记') }}</button>
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <fieldset v-if="data" :disabled="busy">
@@ -204,7 +220,7 @@ onBeforeUnmount(() => {
           :placeholder="tr('项目名称')"
           @input="reset"
         />
-        <button @click="run('add')">{{ tr('添加目录') }}</button>
+        <button ref="pick" @click="run('add')">{{ tr('添加目录') }}</button>
         <select v-model="root" @change="reset">
           <option :value="null">{{ tr('选择已保存目录') }}</option>
           <option
@@ -217,7 +233,7 @@ onBeforeUnmount(() => {
           </option>
         </select>
         <button :disabled="!hasRoot || !name.trim()" @click="run('save')">
-          {{ rev ? tr('更新登记') : tr('保存登记') }}
+          {{ rev ? tr('更新登记') : tr('保存登记为本机项目') }}
         </button>
         <button
           :disabled="scanning || !hasRoot || !name.trim()"
