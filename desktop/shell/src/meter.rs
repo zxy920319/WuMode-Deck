@@ -124,7 +124,7 @@ pub(super) fn local(d: &Desktop, q: &Value) -> Result<Value, String> {
         return Err("应用已暂停".into());
     }
     let path = match q["action"].as_str() {
-        Some("import" | "rebuild" | "track_start") if q["selected"] == true => {
+        Some("import" | "rebuild" | "track_start" | "dsh_snapshot") if q["selected"] == true => {
             q["path"].as_str().map(std::path::Path::new)
         }
         Some("analyze") if q["previewConfirmed"] != true => return Err("请先确认脱敏预览".into()),
@@ -168,18 +168,21 @@ pub async fn token_meter(
     let automatic = request["action"] == "track_start" && request["latest"] == true;
     let selection = if !automatic && matches!(
         request["action"].as_str(),
-        Some("import" | "rebuild" | "track_start")
+        Some("import" | "rebuild" | "track_start" | "dsh_snapshot")
     ) {
+        let dsh = request["action"] == "dsh_snapshot";
         let Some(file) = rfd::AsyncFileDialog::new()
             .set_parent(&window)
             .set_title(crate::language::text(
-                if request["action"] == "track_start" {
+                if dsh {
+                    "DSH · session.v4.jsonl.zstd"
+                } else if request["action"] == "track_start" {
                     "持续跟踪所选 Codex 会话 · 关窗后继续，停止或退出后结束"
                 } else {
                     "选择本机 Codex 会话 · 仅提取用量与事件类型"
                 },
             ))
-            .add_filter("Codex JSONL", &["jsonl"])
+            .add_filter(if dsh { "DSH v4" } else { "Codex JSONL" }, &[if dsh { "zstd" } else { "jsonl" }])
             .pick_file()
             .await
         else {

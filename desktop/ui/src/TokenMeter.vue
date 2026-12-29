@@ -50,6 +50,42 @@ type Tracking = {
 type SourceInfo = { version?:string;at?:string;responses:number;cumulative:number;timed:number;models:{model:string;rows:number;known:number;total:number|null}[] };
 type Capability = {tool:string;version?:string;status:string;checked:number};
 const capabilities=ref<Capability[]>([]);
+type DshSnapshot = Pick<SourceInfo,"models"|"responses"> & {
+  known:number; unattributed:number; atMs:number|null;
+  totals:{input:number|null;output:number|null;total:number|null};
+};
+const dsh = ref<DshSnapshot>();
+const readingDsh = ref(false);
+const dshFailed = ref(false);
+let selection = 0;
+function dismissDsh(){
+  selection++;
+  dsh.value = undefined;
+  dshFailed.value = false;
+  readingDsh.value = false;
+}
+async function inspectDsh(){
+  if (readingDsh.value) return;
+  dismissDsh();
+  const ticket = selection;
+  readingDsh.value = true;
+  try {
+    const row = await request<DshSnapshot | null>("dsh_snapshot");
+    if (ticket === selection && row) dsh.value = row;
+  } catch {
+    if (ticket === selection) dshFailed.value = true;
+  } finally {
+    if (ticket === selection) readingDsh.value = false;
+  }
+}
+function hiddenDsh(){
+  if (document.hidden) dismissDsh();
+}
+document.addEventListener("visibilitychange",hiddenDsh);
+onBeforeUnmount(()=>{
+  dismissDsh();
+  document.removeEventListener("visibilitychange",hiddenDsh);
+});
 const inspecting=ref(false);
 async function inspectSources(){
   capabilities.value=[]; inspecting.value=true;
@@ -390,6 +426,7 @@ async function load(action: string, params: object = {}) {
 watch(
   () => props.session,
   (s) => {
+    dismissDsh();
     if (busy.value === "analyze") void cancel();
     void load("read", s ? { session: s } : {});
   },
@@ -450,13 +487,25 @@ const analyze = () => {
         <button v-else :disabled="!!busy" @click="stopTracking">{{ tr(' 停止跟踪 ') }}</button>
       </div>
     </div>
-    <details class="tm-sources">
+    <details class="tm-sources" @toggle="!($event.target as HTMLDetailsElement).open && dismissDsh()">
       <summary>{{tr('计量来源与限制')}}</summary>
       <button v-if="!tracking?.active" :disabled="!!busy" @click="load('track_start')">{{tr('手动选择其他会话跟踪')}}</button>
       <p>{{tr('本机命令只用于核对安装。活动、心跳和时长不提供 Token，也不授予暂停权限。请到工具实例核对受管执行。')}}</p>
       <button type="button" :disabled="inspecting" @click="inspectSources">{{tr('核对本机工具')}}</button>
       <p v-for="s in capabilities" :key="s.tool">{{s.tool}} · {{s.version || tr('版本未知')}} · {{tr(s.status)}} · {{new Date(s.checked*1000).toLocaleString(language())}}</p>
-      <p>{{tr('已验证的适配器为 Codex JSONL。仅回放过缓存另列的口径，其他工具的原生字段和更新时机未核实。')}}</p>
+      <p>{{tr('Codex 支持跟踪。DSH 仅读取所选 v4 文件的已记录响应，关闭此栏即清除快照。')}}</p>
+      <button type="button" data-dsh-select :disabled="readingDsh || !!busy" @click="inspectDsh">
+        {{ tr('选择 DSH 用量快照') }}
+      </button>
+      <button v-if="dsh || readingDsh" type="button" data-dsh-dismiss @click="dismissDsh">{{ tr('清除快照') }}</button>
+      <p v-if="dshFailed" role="alert">{{ tr('请重新选择完整的本机 session.v4.jsonl.zstd 文件。') }}</p>
+      <section v-if="dsh" data-dsh-summary aria-live="polite">
+        <b>DSH · session.v4 · {{ dsh.atMs ? new Date(dsh.atMs).toLocaleString(language()) : tr('未知') }}</b>
+        <p>{{tr('已计量 {0} / {1} 个响应 · 无法归属 {2}', dsh.known,dsh.responses,dsh.unattributed)}}</p>
+        <p v-for="m in dsh.models" :key="m.model">{{m.model}} · {{m.known}} / {{m.rows}} · {{fmt(m.total)}} Token</p>
+        <p>{{tr('输入 {0} · 输出 {1} · 合计 {2} Token',fmt(dsh.totals.input),fmt(dsh.totals.output),fmt(dsh.totals.total))}}</p>
+        <p>{{tr('缓存与父子关系未知。仅限本机，不与 Codex 合并，不代表实时状态或控制权限。')}}</p>
+      </section>
       <template v-if="data?.sourceInfo">
         <b>Codex {{data.sourceInfo.version || tr('版本未知')}} · token_count · {{live ? tr('跟踪中') : tr('已保存快照')}}</b>
         <p>{{tr('仅所选文件。新增原生事件后更新，输入已含缓存读取。缓存写入、父子包含关系和控制能力未核实。')}}</p>
