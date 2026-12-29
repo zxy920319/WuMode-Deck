@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage } from "./messages";
 import { ui, locale } from "./i18n";
-import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
+import { inject, computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Ellipsis,
@@ -17,7 +18,9 @@ import {
   CalendarDays,
   Inbox,
 } from "@lucide/vue";
+import HomeActions from "./HomeActions.vue";
 import OverviewPulls from "./OverviewPulls.vue";
+import ProjectOverview from "./ProjectOverview.vue";
 import OverviewSessions from "./OverviewSessions.vue";
 import TokenMeter from "./TokenMeter.vue";
 import OverviewTrees from "./OverviewTrees.vue";
@@ -32,8 +35,9 @@ import {
   type Period,
 } from "./workspaceJournal";
 import "./workspaceOverview.css";
-const props = defineProps<{ active: boolean }>();
-const emit = defineEmits<{ manage: [path?: string] }>();
+const hubConfigured = inject("hubConfigured", ref(true));
+const props = defineProps<{ active: boolean; embedded?: boolean }>();
+const emit = defineEmits<{ manage: [path?: string]; open:[page:string, id?:string, project?:string] }>();
 const panels = {
   sessions: OverviewSessions,
   pulls: OverviewPulls,
@@ -58,10 +62,13 @@ let meterOrigin: HTMLElement | null = null;
 let journalOrigin: HTMLElement | null = null;
 let meterScroll = 0;
 function showMeter(id = "", row = "") {
+  suspendLayout();
+  if (props.embedded) return emit("open", "usage", id, project.value);
   if (meterSession.value === null) {
     meterScroll = root.value?.scrollTop ?? 0;
     meterOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
+  budgetRequest.value=undefined;
   meterRow.value = row;
   meterSession.value = id;
   nextTick(() => {
@@ -100,7 +107,24 @@ function restoreFocus() {
   if (view.value === "trees" && returnTree) focusRef.value = returnTree;
   returnTree = "";
 }
-defineExpose({ restoreFocus });
+import { type Destination, reveal } from "./deckNavigation";
+const budgetRequest=ref<string>();
+function navigate(d:Destination) {
+  if (d.project) project.value=d.project;
+  if (d.page==="usage" || d.page==="budget") {
+    showMeter(d.id);
+    budgetRequest.value=d.page==="budget" ? d.request || d.id || "" : undefined;
+    void reveal(d.page);
+    return;
+  }
+  const key=d.page==="repeat" ? "sessions" : d.page;
+  if (key==="trees" || key==="sessions" || key==="pulls") {
+    jump(key,d.id);
+    nextTick(()=>{ if(!d.id) detailBack.value?.focus(); });
+    if (d.page==="repeat") void reveal("repeat");
+  } else restoreFocus();
+}
+defineExpose({ restoreFocus, navigate });
 const message = ref("");
 type Tile = "journal" | "decisions" | Source;
 type Panel = { id: Tile; hidden: boolean; wide: boolean };
@@ -109,9 +133,30 @@ const defaults = (): Panel[] => (["journal", "decisions", ...sources] as Tile[])
   .map(id => ({ id, hidden: false, wide: false }));
 const layout = ref<Layout>({ revision: 0, panels: defaults() });
 const editing = ref(false);
+const draftPending = ref(false);
+function editLayout() {
+  moreOpen.value = false;
+  if (editing.value) { suspendLayout(); return; }
+  if (!draftPending.value) draft.value = layout.value.panels.map(p => ({...p}));
+  editing.value = true;
+  nextTick(() => root.value?.querySelector<HTMLInputElement>("[data-tile]")?.focus());
+}
+function suspendLayout() {
+  if (!editing.value || saving.value) return;
+  draftPending.value = JSON.stringify(draft.value) !== JSON.stringify(layout.value.panels);
+  editing.value = false;
+  nextTick(() => layoutButton.value?.focus());
+}
+function escapeLayout(event: KeyboardEvent) {
+  if (event.key === "Escape" && props.active && editing.value && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
+    event.preventDefault();
+    suspendLayout();
+  }
+}
 const moreOpen = ref(false);
 const layoutButton = ref<HTMLButtonElement>();
 function closeLayout() {
+  draftPending.value = false;
   editing.value = false;
   nextTick(() => layoutButton.value?.focus());
 }
@@ -150,14 +195,23 @@ const mask = computed(() => maskFor(project.value, device.value));
 const projects = computed(() =>
   [
     ...new Set(
-      sources.flatMap((s) =>
+      [...(data.value.trees?.registrations ?? []).map(r=>r.key), ...sources.flatMap((s) =>
         [...(data.value[s]?.items || []), ...(data.value[s]?.events || [])]
           .map((row) => row.project || ("repo" in row && row.repo))
           .filter(Boolean),
-      ),
+      )],
     ),
   ].sort(),
 );
+function projectLabel(key:string) {
+  const reg = data.value.trees?.registrations?.find(r=>r.key===key);
+  return reg ? reg.name + " · " + (key.startsWith("local:") ? key.slice(6,14) : key) : key;
+}
+const recentProjects = computed(() => [...new Set(
+  sources.flatMap(s => data.value[s]?.items ?? [])
+    .sort((a,b) => (b.contact || b.time || 0) - (a.contact || a.time || 0))
+    .map(r => r.project || r.repo).filter(Boolean)
+)].slice(0, 5));
 const devices = computed(() => [
   ...new Set(
     sources.flatMap(
@@ -200,7 +254,9 @@ const highlights = (s: Source) =>
   rows(s)
     .slice()
     .sort((a, b) =>
-      s === "pulls"
+      s === "sessions" && (a.state === "running") !== (b.state === "running")
+        ? Number(b.state === "running") - Number(a.state === "running")
+        : s === "pulls"
         ? Number(a.bot) - Number(b.bot) ||
           Number(b.requested) - Number(a.requested)
         : (b.contact || b.time || 0) - (a.contact || a.time || 0),
@@ -243,7 +299,7 @@ async function load(
   hub = false,
   shared = s === "pulls" && !!data.value.pulls?.shared,
 ) {
-  if (!props.active || busy.value[s] || document.hidden) return;
+  if ((hub && !hubConfigured.value) || !props.active || busy.value[s] || document.hidden) return;
   if(s!=="trees") reset(s);
   else {generation[s]++;delete errors.value[s];}
   const id = generation[s];
@@ -259,6 +315,24 @@ async function load(
       !Array.isArray(result.events)
     )
       throw new Error();
+    if (s==="trees") {
+      // A folder label is not a project identity. Keep local-only repositories
+      // separated even when two unrelated folders share a basename.
+      for (const registration of result.registrations ?? []) {
+        if (!registration.tree || !registration.key.startsWith("local:")) continue;
+        const tree = result.items.find(t=>t.id===registration.tree);
+        if (!tree) continue;
+        const ids = new Set<string>();
+        for (const row of result.items) {
+          if (row.id===tree.id || (tree.repoId && tree.repoId===row.repoId)) {
+            row.localName = registration.name;
+            row.project = registration.key;
+            ids.add(row.id);
+          }
+        }
+        for (const event of result.events) if (ids.has(event.ref)) event.project=registration.key;
+      }
+    }
     data.value[s] = result;
     if (s === "sessions") loadedHub.value = hub;
     last.value[s] = result.fetchedAt;
@@ -298,6 +372,8 @@ function refreshDecisions(source: Source | "hub" | "pulls_shared") {
   else void load(source);
 }
 function jump(target: Source | "journal", id = "") {
+  suspendLayout();
+  if (props.embedded && target !== "journal") return emit("open", target, id, project.value);
   meterSession.value = null;
   if (target !== "journal" && !sources.includes(target)) return;
   const returning = view.value !== "journal" && target === "journal";
@@ -352,19 +428,28 @@ async function go(command: string, args: Record<string, string>) {
 }
 function sync() {
   if (!props.active || document.hidden) {
+    suspendLayout();
+    if (props.embedded && !props.active && !document.hidden) return;
     meterSession.value = null;
     if (document.hidden) {
       manageOrigin = null;
       returnTree = "";
     }
     for (const s of sources) if(s!=="trees") reset(s);
-    project.value = device.value = focusRef.value = message.value = "";
+    if (document.hidden) project.value = "";
+    device.value = focusRef.value = message.value = "";
     last.value = {};
   } else {
-    void load("sessions");
+    if (!data.value.sessions || !props.embedded) void load("sessions");
     if(!data.value.trees) void load("trees");
   }
 }
+watch(hubConfigured, (enabled) => {
+  if (!enabled) {
+    reset("sessions");
+    void load("sessions");
+  }
+});
 watch(() => props.active, sync);
 watch([project, device, period], () => {
   limit.value = 8;
@@ -434,6 +519,7 @@ function watchRows() {
 }
 watch([visible, view, meterSession, hasFeed, editing, layout, () => props.active], watchRows, { flush: "post" });
 onMounted(() => {
+  window.addEventListener("keydown", escapeLayout);
   void loadLayout();
   sync();
   clock = window.setInterval(() => {
@@ -443,6 +529,7 @@ onMounted(() => {
   window.addEventListener("focus", watchRows);
 });
 onUnmounted(() => {
+  window.removeEventListener("keydown", escapeLayout);
   observer?.disconnect();
   window.clearTimeout(timer);
   window.clearInterval(clock);
@@ -456,7 +543,7 @@ onUnmounted(() => {
     <div class="ws-width">
       <div class="ws-header">
         <div>
-          <h1>{{ ui.workspace }}</h1>
+          <h1>{{ embedded ? (locale === 'en-US' ? 'Home' : '工作台') : ui.workspace }}</h1>
           <p>
             {{
               now.toLocaleDateString(locale, {
@@ -468,9 +555,10 @@ onUnmounted(() => {
           </p>
         </div>
         <div class="ws-actions">
+          <FunctionSearch v-if="!embedded" :active="active" />
           <select :aria-label="ui.scope" v-model="project">
             <option value="">{{ ui.allProjects }}</option>
-            <option v-for="p in projects" :key="p">{{ p }}</option>
+            <option v-for="p in projects" :key="p" :value="p">{{ projectLabel(p) }}</option>
           </select>
           <button
             class="ws-icon"
@@ -484,9 +572,10 @@ onUnmounted(() => {
           <button class="ws-manage" @click="manage()">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
-          <div class="ws-options" @keydown.esc="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
+          <button v-if="draftPending && !editing && view === 'journal' && meterSession === null" @click="editLayout">{{ locale === 'en-US' ? 'Resume layout edits' : '继续编辑布局' }}</button>
+          <div v-if="view === 'journal' && meterSession === null" class="ws-options" @keydown.esc="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
             <button ref="layoutButton" class="ws-icon" :aria-label="tr('更多操作')" :title="tr('更多操作')" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Ellipsis :size="18" /></button>
-            <button v-if="moreOpen" class="ws-option" :disabled="saving" @click="moreOpen = false; draft = layout.panels.map(p => ({ ...p })); editing = !editing; layoutButton?.focus()">{{ editing ? tr('取消') : tr('自定义布局') }}</button>
+            <button v-if="moreOpen" class="ws-option" :disabled="saving" @click="editLayout()">{{ editing ? tr('取消') : tr('自定义布局') }}</button>
           </div>
         </div>
       </div>
@@ -506,7 +595,8 @@ onUnmounted(() => {
       </form>
       <DecisionPanel v-if="showDecisions" class="ws-box ws-preview" :data="data" :failures="errors" :loading="busy"
         :project="project" @refresh="refreshDecisions" @manage="emit('manage')" />
-      <nav class="ws-tabs" :aria-label="ui.workspaceNav">
+      <HomeActions v-if="embedded" :first="loaded && !events.length && !count('sessions') && !count('trees')" @open="emit('open',$event)" />
+      <nav v-if="!embedded" class="ws-tabs" :aria-label="ui.workspaceNav">
         <button :aria-pressed="meterSession === null && view === 'journal'" @click="jump('journal')">
           <History :size="16" />{{ ui.recent }}
         </button>
@@ -521,10 +611,12 @@ onUnmounted(() => {
         </button>
         <button :aria-pressed="meterSession !== null" @click="showMeter()">{{ ui.tokenUsage }}</button>
       </nav>
+      <ProjectOverview v-if="project && meterSession===null && view==='journal'" :data="data" :project="project"
+        @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
-        <TokenMeter :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <TokenMeter :budget-request="budgetRequest" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
@@ -572,7 +664,7 @@ onUnmounted(() => {
               :data-entry="i"
               :title="row.title"
               @click="
-                row.prUrl
+                row.prUrl && !embedded
                   ? go('workspace_open_pr', { url: row.prUrl })
                   : jump(row.source, row.ref)
               "
@@ -586,7 +678,7 @@ onUnmounted(() => {
                 ><strong>{{ row.title }}</strong>
                 <span>{{
                   [
-                    row.project,
+                    projectLabel(row.project),
                     row.actor === "未知" ? tr("操作人未知") : row.actor,
                     row.detail,
                     row.origins.length > 1
@@ -633,17 +725,17 @@ onUnmounted(() => {
               :key="r.ref || r.id"
               @click="jump(s, r.ref || r.id)"
             >
-              <span>{{ preview(s, r) }}</span><ArrowUpRight :size="14" />
+              <span>{{ preview(s, r) }}{{ s === 'sessions' && r.state === 'running' ? (locale === 'en-US' ? ' · Running' : ' · 运行中') : '' }}</span><ArrowUpRight :size="14" />
             </button>
             <p v-if="data[s] && !count(s)" class="ws-note">
               {{ s === "trees" ? tr('还没有可见的工作树，可到空间管理核对盘点范围。') : s === 'sessions' ? tr('暂无本机会话') : tr('当前范围没有记录') }}
             </p>
-            <p v-if="s === 'sessions' && count(s)" class="ws-note">{{ tr(' Token 计量覆盖 {0} / {1} 个会话 ', displayMessage(coverage), count(s)) }}</p>
+            <p v-if="!embedded && s === 'sessions' && count(s)" class="ws-note">{{ tr(' Token 计量覆盖 {0} / {1} 个会话 ', displayMessage(coverage), count(s)) }}</p>
             <p v-if="s === 'sessions' && loadedHub && hubNotice" class="ws-note">
               {{ displayMessage(hubNotice) }}
             </p>
             <button
-              v-if="s === 'sessions' && !loadedHub && count(s)"
+              v-if="hubConfigured && s === 'sessions' && !loadedHub && count(s)"
               class="ws-link"
               :disabled="busy[s]"
               @click="load('sessions', true)"
@@ -669,6 +761,10 @@ onUnmounted(() => {
           </div>
         </template>
       </div>
+      <div v-if="embedded && projects.length" class="ws-actions project-jumps">
+        <b>{{ locale === "en-US" ? "Recent projects" : "最近项目" }}</b>
+        <button v-for="name in recentProjects" :key="name" @click="emit('open','trees','',name)">{{ name }} <ArrowUpRight :size="14" /></button>
+      </div>
       <!-- Keep filters and the originating row mounted during a usage drill-down. -->
       <div v-if="view !== 'journal'" v-show="meterSession === null" class="ws-box ws-detail">
         <div class="ws-row">
@@ -685,7 +781,7 @@ onUnmounted(() => {
               {{ data.pulls?.shared ? ui.defaultOnly : ui.sharedRepos }}
             </button>
             <button
-              v-if="view === 'sessions'"
+              v-if="hubConfigured && view === 'sessions'"
               :disabled="busy.sessions"
               @click="load('sessions', !loadedHub)"
             >
@@ -730,6 +826,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.project-jumps { justify-content:flex-start; margin-top:18px; color:var(--wu-muted); }
+.project-jumps button {overflow-wrap:anywhere; color:var(--wu-accent)}
+@media(max-width:1020px) {
+  .ws-grid {grid-template-columns: minmax(0, 1fr);}
+  .ws-header {align-items:flex-start;flex-wrap:wrap}
+}
+
 .ws-options { position: relative; }
 .ws-options .ws-option { position: absolute; top: calc(100% + 6px); right: 0; z-index: 8; white-space: nowrap; padding: 10px 16px; background: Canvas; color: CanvasText; box-shadow: 0 4px 16px #0002; }
 </style>

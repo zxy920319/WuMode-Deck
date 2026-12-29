@@ -1,4 +1,6 @@
 <script setup lang="ts">
+defineProps<{searchActive?:boolean}>();
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
@@ -317,9 +319,28 @@ const breakdown = computed(() =>
     };
   }),
 );
+const cacheScope = ref<{ id:string; repo:string; tokens:Set<string> }>();
+const cacheBack = ref<HTMLButtonElement>();
+async function projectCaches(project: Project) {
+  const paths = new Set(project.trees.filter(t=>t.verified).map(t=>t.path.toLowerCase()));
+  const tokens = new Set(data.value.items.filter(r=>r.cache && paths.has(r.repo.toLowerCase())).map(r=>r.token));
+  changeTab("可以清理");
+  checked.value = [];
+  cacheScope.value = { id:project.id, repo:project.repo, tokens };
+  await nextTick();
+  cacheBack.value?.focus();
+}
+async function returnProject() {
+  const id = cacheScope.value?.id;
+  changeTab("项目与资源");
+  await nextTick();
+  if (id && data.value.projects?.some(p=>p.id===id)) await insights.value?.selectProject(id);
+  else notice.value = "原项目已变化，请重新选择。";
+}
 const eligible = computed(() =>
   data.value.items.filter(
     (r) =>
+      (!cacheScope.value || cacheScope.value.tokens.has(r.token)) &&
       r.eligible &&
       !r.pending &&
       !r.protected &&
@@ -390,6 +411,8 @@ const checked = ref<string[]>([]);
 const chosen = computed(() =>
   eligible.value.filter((r) => checked.value.includes(r.token)),
 );
+const selectedBranches = computed(() => chosen.value.filter(r => !r.kind && !r.cache && !r.artifact));
+const keptBranches = computed(() => confirmation.value?.items.filter(r => !r.kind) ?? []);
 const sum = (rows: Item[]) =>
   rows.some((r) => !hasKnownSize(r))
     ? "大小待核对"
@@ -424,6 +447,8 @@ function checkRows(rows: Item[], on: boolean) {
 }
 function changeTab(name: string) {
   if (tab.value === name) return;
+  if (cacheScope.value) checked.value = [];
+  cacheScope.value = undefined;
   tab.value = name;
   selected.value = [];
   activeToken.value = "";
@@ -968,6 +993,7 @@ onMounted(() => {
         </p>
       </div>
       <div class="head-actions">
+        <FunctionSearch :active="searchActive" />
         <button type="button" class="outline" :disabled="!!busy || !!progress" @click="emit('overview')">{{ ui.overview }}</button>
         <span v-if="busy && busy !== 'scan'" role="status" class="busy-chip">
           {{ busy === "ask" ? ui.preparingAI : ui.processing }}
@@ -1093,7 +1119,7 @@ onMounted(() => {
     <fieldset class="panel-body" :disabled="!!busy && busy !== 'scan'">
       <ProjectInsights ref="insights" v-if="tab === '项目与资源'"
         :projects="data.projects ?? []" :scheduled="data.scheduled && !data.paused"
-        :format="format" @run="run" @history="openHistory" @processes="run('project_processes')" />
+        :format="format" @cleanup="projectCaches" @run="run" @history="openHistory" @processes="run('project_processes')" />
       <!-- 需要你确认：原因队列 + 单条决定区 -->
       <template v-else-if="tab === '需要你确认'">
         <details v-if="pending.length" class="model-picker">
@@ -1464,19 +1490,23 @@ onMounted(() => {
 
       <!-- 可以清理 -->
       <template v-else-if="tab === '可以清理'">
-        <details v-if="stale.length" class="cache-budget">
+        <p v-if="cacheScope" class="section-hint">
+          <button type="button" ref="cacheBack" @click="returnProject">{{ tr('返回原项目') }}</button>
+          {{ cacheScope.repo }} · {{ tr('仅核对本批项目缓存，新增项需返回项目重新选择。') }}
+        </p>
+        <details v-if="!cacheScope && stale.length" class="cache-budget">
           <summary>{{ tr('失效登记预览 · {0} 条', stale.length) }}</summary>
           <p>{{ tr('原检出目录缺失，可能已迁移。下列登记不参与文件删除，不修剪分支。') }}</p>
           <p v-for="r in stale" :key="r.token">{{ r.repo }} · {{ r.branch }} → {{ r.path }}</p>
         </details>
-        <details v-if="helpers.length" class="cache-budget">
+        <details v-if="!cacheScope && helpers.length" class="cache-budget">
           <summary>{{ tr('未登记辅助目录 · {0} 个', helpers.length) }}</summary>
           <p>{{ tr('没有 Git 检出登记。只单列能核实的缓存或临时副本，不整目录删除。') }}</p>
           <p v-for="path in helpers" :key="path">{{ path }}</p>
         </details>
         <AppDataReview :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
         <StorageReview v-if="data.storage" :report="data.storage" :format="format" />
-        <details v-if="budget" class="cache-budget">
+        <details v-if="!cacheScope && budget" class="cache-budget">
           <summary>{{ tr('缓存预算与试算') }}<span v-if="alerts">{{ tr(' · {0} 个项目触发提醒', displayMessage(alerts)) }}</span></summary>
           <form @submit.prevent="saveBudget">
             <select :aria-label="tr('预算项目')" :value="budget.id"
@@ -1521,7 +1551,7 @@ onMounted(() => {
               @change="
                 checkRows(localRows, ($event.target as HTMLInputElement).checked)
               "
-            />{{ tr('全选') }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
+            />{{ tr('全选工作区 {0} 项', localRows.length) }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
           >
           <strong>{{ tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
           <button
@@ -1535,6 +1565,12 @@ onMounted(() => {
             "
           >{{ tr(' 核对清理范围 ') }}</button>
         </div>
+        <p v-if="selectedBranches.length" class="section-hint" data-branch-preview>
+          {{ tr('本次保留本地分支 · {0}', selectedBranches.map(r => r.branch || tr('分支未核实')).join('、')) }}
+        </p>
+        <p v-if="eligible.length" class="section-hint">
+          {{ tr('工作区单独计数，不含 AppData。手动永久删除工作树保留分支，只有已授权的自动回收可能移除符合条件的本地分支。') }}
+        </p>
         <p v-if="eligible.length" class="section-hint">{{ tr(' 历史产物仅删除清单中的文件，保留目录。目录变化或被占用时只跳过该项。手动清理不会开启自动清理。 ') }}</p>
         <template v-for="b in breakdown" :key="b.label">
           <div v-if="b.count" class="category">
@@ -1569,6 +1605,7 @@ onMounted(() => {
                 <strong
                   >{{ r.cache ? r.branch : short(r.path) }}<small>{{ r.path }}</small
                   ><small>{{ r.kind || r.external ? displayMessage(r.reason) : tr('{0} → {1} · 已确认合并满 24 小时', r.branch, r.target) }}</small><small v-if="r.cache">{{ displayMessage(cacheInfo(r)) }}</small>
+                  <small>{{ r.cache ? tr('只删缓存，保留源码') : r.artifact ? tr('永久删除清单文件') : tr('永久删除目录，保留分支') }}</small>
                   <small v-if="r.artifact">{{ tr('仅手动清理 · {0}', r.releaseFiles?.join("、")) }}</small>
                   <small v-if="r.origin">{{ tr('关联任务 {0} · {1} 已结束', r.origin.task.slice(0, 8), fmtTime(r.origin.ended)) }}</small></strong
                 >
@@ -1856,6 +1893,11 @@ onMounted(() => {
             <strong>{{ tr('确认前请看') }}</strong>
             <span>{{ displayMessage(confirmation.warning) }}</span>
           </div>
+          <section v-if="keptBranches.length" data-branch-impact>
+            <b>{{ tr('保留的本地分支') }}</b>
+            <p v-for="r in keptBranches" :key="r.path">{{ r.branch || tr('分支未核实') }} · {{ r.path }}</p>
+          </section>
+          <b>{{ tr('所选目录与文件') }}</b>
           <ul class="confirm-list">
             <li
               v-for="(item, i) in confirmation.items"
@@ -1967,7 +2009,7 @@ onMounted(() => {
               @click="commitConfirmation"
             >
               {{
-                confirmBusy ? ui.processing : displayMessage(confirmation.confirmLabel)
+                confirmBusy ? ui.processing : confirmation.action === 'clean' && keptBranches.length ? tr('永久清理所选目录，保留分支') : displayMessage(confirmation.confirmLabel)
               }}
             </button>
             <button v-else type="button" class="primary" :disabled="confirmBusy"

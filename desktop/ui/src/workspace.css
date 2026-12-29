@@ -10,6 +10,7 @@ aside.wu-rail {
 .wu-rail ~ main {
   margin-left: 210px;
 }
+.wu-rail .storage-links button,
 .wu-rail > button,
 .rail-tools button {
   display: flex;
@@ -24,6 +25,12 @@ aside.wu-rail {
   font-weight: 500;
   cursor: pointer;
 }
+.wu-rail .storage-links button, .wu-rail > button.secondary {
+  padding: 5px 6px 5px 20px; font-size: 13px; min-height: 31px; gap: 8px;
+}
+.wu-rail .storage-links button svg,.wu-rail .secondary svg {width:15px; height:15px}
+.wu-rail button svg {flex-shrink:0}
+.library-page {overflow:auto}
 .wu-rail .brand {
   margin-bottom: 10px;
 }

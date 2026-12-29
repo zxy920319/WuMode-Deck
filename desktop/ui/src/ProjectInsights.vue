@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionBudget from "./ExecutionBudget.vue";
 import RegisteredTrees from "./RegisteredTrees.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
@@ -80,6 +81,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   run: [action: string, values: string[]];
   history: [];
+  cleanup: [project: Project];
   processes: [];
 }>();
 const selected = ref("");
@@ -207,10 +209,12 @@ const types = computed(() => [
     </div>
     <p v-if="!current">{{ tr(' 扫描常用目录后，可以跨盘查看同一项目的工作树、资源与增长。 ') }}</p>
     <template v-else>
+      <ExecutionBudget :key="current.id" :repository="current.repo" />
       <small
         >{{ tr('盘点于 {0} {1} {2}', displayMessage(when(current.time)), clock - current.time > 3600 ? tr(' · 已过期') : "", current.partial ? tr(' · 部分数据不可用') : "") }}</small
       >
       <template v-if="current.common">
+        <button class="outline" type="button" @click="emit('cleanup',current)">{{ tr('核对本项目缓存') }}</button>
         <div class="totals">
           <div>{{ tr(' 缓存独占') }}<b>{{ size(current.bytes) }}</b>
           </div>

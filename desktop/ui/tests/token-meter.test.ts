@@ -411,3 +411,12 @@ it("checks candidates only on request without importing a source",async()=>{
  expect(asked().at(-1)).toEqual({action:"sources"});
  v.unmount();
 });
+
+it("opens only the authorized labelled turn and focuses its disclosure", async () => {
+  api(q=>q.action==="read"?report:[]);
+  const w=mount(TokenMeter,{attachTo:document.body,props:{session,issueTurn:2}});
+  await flushPromises();
+  expect(w.get('.tm-toggle[aria-expanded="true"]').element).toBe(document.activeElement);
+  expect(w.get('.tm-toggle').text()).toContain("测试范围");
+  w.unmount();
+});

@@ -879,7 +879,7 @@ async function act(action: string, id = 0) {
       </div>
       <p v-if="!preview.rows.length">{{ tr(' 没有可核验的候选。请开启内容检测并检查规则。 ') }}</p>
       <p v-else-if="!filtered.length">{{ tr(' 这个时间范围内没有符合条件的项目。可以更换时间范围。 ') }}</p>
-      <p v-else>{{ tr('最多显示 200 项。清单不自动勾选。') }}</p>
+      <p v-else>{{ tr('最多显示 200 项。清单不自动勾选。') }} {{ tr('隔离可恢复，暂不释放空间。永久清除无法撤销。') }}</p>
       <label v-for="row in filtered" :key="row.entry"
         ><input
           type="checkbox"

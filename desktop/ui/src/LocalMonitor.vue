@@ -2,7 +2,7 @@
 import { tr, displayMessage, language } from "./messages";
 import { ui } from "./i18n";
 import Feedback from "./Feedback.vue";
-import { nextTick, ref, onMounted, onUnmounted, computed, watch } from "vue";
+import { inject, nextTick, ref, onMounted, onUnmounted, computed, watch } from "vue";
 import type { Scan } from "./inventory";
 import type { Proposal } from "./Proposal.vue";
 import { taskMessage } from "./taskStatus";
@@ -12,6 +12,7 @@ import LocalModels from "./LocalModels.vue";
 import CpuExplanation from "./CpuExplanation.vue";
 import ServiceList, { type ServiceSnapshot } from "./ServiceList.vue";
 import SystemOverview from "./SystemOverview.vue";
+const hubConfigured = inject("hubConfigured", ref(true));
 const props = defineProps<{
   hub?: string;
   visible?: boolean;
@@ -532,7 +533,7 @@ const time = (n: number) =>
         :host="hasMonitor"
         :gpu="performanceCounters"
       />
-      <p v-if="!hasMonitor" class="meta">
+      <p v-if="hubConfigured && !hasMonitor" class="meta">
         {{ displayMessage(hubText) }}
         <button
           v-if="!hub || hub === 'unbound' || hub === 'unconfirmed'"
@@ -773,7 +774,7 @@ const time = (n: number) =>
           </div>
           <p>{{ tr(' 点击「开始监控」即可查看本机。使用云端模型时，这里只显示你电脑上的开销。 ') }}</p>
         </template>
-        <p v-if="!enabled" class="meta">
+        <p v-if="hubConfigured && !enabled" class="meta">
           {{ displayMessage(hubText) }}
           <button
             v-if="!hub || hub === 'unbound' || hub === 'unconfirmed'"
