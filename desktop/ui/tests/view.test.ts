@@ -171,17 +171,11 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
     expect(rail.text()).not.toContain("更多本机工具");
     for (const gone of ["backups", "apps", "environment", "observe"])
       expect(rail.find(`[data-${gone}]`).exists()).toBe(false);
-    const labels = Array.from(rail.element.querySelectorAll(":scope > button"))
-      .map((button) => button.textContent?.replace(/\s+/g, " ").trim());
-    const cleanup = labels.indexOf("清理与恢复");
-    expect(labels.slice(cleanup + 1, cleanup + 6)).toEqual([
-      "保护清单",
-      "扫描历史",
-      "本机进程",
-      "巡检与报告",
-      "工作区总览",
+    const ids=["home","workspace","tasks","tools","usage","monitor","storage"];
+    expect(ids.map(id=>rail.get("[data-"+id+"]").text())).toEqual([
+      "工作台","项目与工作区","会话与任务","工具与模型","用量与预算","系统监控","存储与清理"
     ]);
-    expect(rail.get("button[data-tasks]").text()).toContain("任务中心");
+    expect(rail.get(".storage-links").findAll("button")).toHaveLength(5);
     expect(rail.get("button[data-access]").text()).toBe("设置");
     expect(rail.find("[data-saved]").exists()).toBe(false);
     expect(rail.text()).not.toContain("上次文本结果");

@@ -66,6 +66,7 @@ function showMeter(id = "", row = "") {
     meterScroll = root.value?.scrollTop ?? 0;
     meterOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
+  budgetRequest.value=undefined;
   meterRow.value = row;
   meterSession.value = id;
   nextTick(() => {
@@ -104,7 +105,24 @@ function restoreFocus() {
   if (view.value === "trees" && returnTree) focusRef.value = returnTree;
   returnTree = "";
 }
-defineExpose({ restoreFocus });
+import { type Destination, reveal } from "./deckNavigation";
+const budgetRequest=ref<string>();
+function navigate(d:Destination) {
+  if (d.project) project.value=d.project;
+  if (d.page==="usage" || d.page==="budget") {
+    showMeter(d.id);
+    budgetRequest.value=d.page==="budget" ? d.request || d.id || "" : undefined;
+    void reveal(d.page);
+    return;
+  }
+  const key=d.page==="repeat" ? "sessions" : d.page;
+  if (key==="trees" || key==="sessions" || key==="pulls") {
+    jump(key,d.id);
+    nextTick(()=>{ if(!d.id) detailBack.value?.focus(); });
+    if (d.page==="repeat") void reveal("repeat");
+  } else restoreFocus();
+}
+defineExpose({ restoreFocus, navigate });
 const message = ref("");
 type Tile = "journal" | "decisions" | Source;
 type Panel = { id: Tile; hidden: boolean; wide: boolean };
@@ -570,7 +588,7 @@ onUnmounted(() => {
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
-        <TokenMeter :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <TokenMeter :budget-request="budgetRequest" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
