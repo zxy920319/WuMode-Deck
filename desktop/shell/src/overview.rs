@@ -43,13 +43,45 @@ fn visible(w: &tauri::WebviewWindow) -> bool {
     product_enabled() && w.label() == "worktrees" && w.is_visible().unwrap_or(false)
 }
 
+fn home_visible(w: &tauri::WebviewWindow) -> bool {
+    visible(w) || (product_enabled() && require_main(w).is_ok())
+}
+
+// The landing page only needs a compact journal. Leave detailed session
+// records, paths, prompts, and usage attribution in the workspace window.
+fn home_summary(mut data: Value) -> Value {
+    if let Some(obj) = data.as_object_mut() {
+        obj.retain(|key, _| matches!(key.as_str(),
+            "scope" | "events" | "fetchedAt" | "items" | "partial" | "decisions" |
+            "decisionsUnavailable" | "markersUnavailable" | "hub" | "notice" | "login" | "shared"));
+    }
+    if let Some(rows) = data["items"].as_array_mut() {
+        for row in rows {
+            if let Some(fields) = row.as_object_mut() {
+                fields.retain(|k, _| matches!(k.as_str(),
+                    "id" | "ref" | "project" | "repo" | "branch" | "agent" | "state" |
+                    "time" | "contact" | "key" | "title" | "number" | "requested" | "bot"));
+            }
+        }
+    }
+    data
+}
+
+#[test]
+fn home_omits_raw_task_and_file_details() {
+    let v = home_summary(serde_json::json!({"scope":"local","private":"hidden","items":[
+        {"ref":"abc","path":"private","usage":{"meter":"private"},"state":"running"}
+    ]}));
+    assert_eq!(v, serde_json::json!({"scope":"local","items":[{"ref":"abc","state":"running"}]}));
+}
+
 #[tauri::command]
 pub fn workspace_layout(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
     update: Option<sources::layout::Update>,
 ) -> Result<Value, String> {
-    if !visible(&window) || !active(&state) {
+    if !home_visible(&window) || !active(&state) {
         return Err("工作区窗口不可用".into());
     }
     sources::layout::access(&state.dir, update).map_err(|e| e.to_string())
@@ -61,15 +93,15 @@ pub async fn workspace_read(
     window: tauri::WebviewWindow,
     source: String,
 ) -> Result<Value, String> {
-    if !visible(&window) {
+    if !home_visible(&window) {
         return Err("工作区窗口不可用".into());
     }
     let d = state.inner().clone();
     let data = tauri::async_runtime::spawn_blocking(move || read(&d, &source))
         .await
         .map_err(|_| "查询中断")??;
-    visible(&window)
-        .then_some(data)
+    home_visible(&window)
+        .then(|| if window.label() == "main" { home_summary(data) } else { data })
         .ok_or_else(|| "窗口已关闭".into())
 }
 
@@ -80,12 +112,12 @@ pub async fn workspace_viewed(
     mask: u8,
     tokens: Vec<String>,
 ) -> Result<(), ()> {
-    if !visible(&window) || !window.is_focused().unwrap_or(false) {
+    if !home_visible(&window) || !window.is_focused().unwrap_or(false) {
         return Err(());
     }
     let d = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if !active(&d) || !visible(&window) || !window.is_focused().unwrap_or(false) {
+        if !active(&d) || !home_visible(&window) || !window.is_focused().unwrap_or(false) {
             return Err(());
         }
         sources::viewed(&d.dir, mask, &tokens).map_err(|_| ())
@@ -143,6 +175,49 @@ pub(super) fn open_verified(url: &str) -> Result<(), ()> {
         return Err(());
     }
     Ok(())
+}
+
+// Only the latest navigation is consumed, even if a window is still starting.
+// Never put project or session identifiers in the URL or in persistent storage.
+static DESTINATION: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+pub(super) fn set_destination(value: Option<&String>) -> Result<(), String> {
+    let target = match value {
+        Some(text) if text.len() <= 8192 => {
+            let item: serde_json::Value = serde_json::from_str(text).map_err(|_| "无效入口")?;
+            if !matches!(item["page"].as_str(), Some("trees"|"sessions"|"pulls"|"usage"|"budget"|"repeat"|"workspaces"|"overview")) {
+                return Err("无效入口".into());
+            }
+            Some(item)
+        },
+        Some(_) => return Err("无效入口".into()),
+        None => None,
+    };
+    *DESTINATION.lock().map_err(|_| "无法切换工作区")? = target;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_destination(window: tauri::WebviewWindow) -> Result<Option<serde_json::Value>, ()> {
+    if !visible(&window) { return Err(()); }
+    Ok(DESTINATION.lock().map_err(|_| ())?.take())
+}
+
+#[tauri::command]
+pub fn deck_main(window: tauri::WebviewWindow, target: serde_json::Value) -> Result<(), ()> {
+    if !visible(&window) || !matches!(target["page"].as_str(),
+        Some("home"|"projects"|"new-task"|"tasks"|"tools"|"library"|"workflow"|"terminal"|"quota"|
+             "monitor"|"processes"|"resident"|"files"|"cleanup"|"history"|"report"|"policies"|
+             "protection"|"restore"|"ticket-review"|"external-index"|"device"|"settings"|"inbox"|"hub")) {
+        return Err(());
+    }
+    let payload = serde_json::to_string(&target).map_err(|_| ())?;
+    if payload.len() > 8192 { return Err(()); }
+    let app = window.app_handle();
+    let main = app.get_webview_window("main").ok_or(())?;
+    show(app);
+    main.eval(format!(
+        "window.dispatchEvent(new CustomEvent('deck-go',{{detail:{payload}}}))"
+    )).map_err(|_| ())
 }
 
 #[tauri::command]

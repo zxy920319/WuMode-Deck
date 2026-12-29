@@ -8,6 +8,8 @@ type Feed = {
   entries: { id: string; pipeline_tag: string; createdAt: string }[];
   unavailable: boolean;
 };
+const confirmRefresh = ref(false);
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
 const feeds = ref<Feed[]>([]),
   busy = ref(false),
   info = ref(""),
@@ -51,9 +53,14 @@ onBeforeUnmount(() => ++turn);
   <button
     data-refresh-publishers
     class="outline"
-    :disabled="busy"
-    @click="load(true)"
+    :disabled="busy || confirmRefresh"
+    @click="confirmRefresh = true"
   >{{ tr(' 更新公开目录 ') }}</button>
+  <div v-if="confirmRefresh" role="group" data-publisher-confirm>
+    <p>{{ t('允许访问 Hugging Face 更新公开发布者目录？不会上传本机文件、工作流或搜索词。', 'Contact Hugging Face to update the public catalog? Local files, workflows and searches stay here.') }}</p>
+    <button class="primary" @click="confirmRefresh = false; load(true)">{{ t('确认联网更新', 'Update online') }}</button>
+    <button class="outline" @click="confirmRefresh = false">{{ tr('取消') }}</button>
+  </div>
   <p v-if="busy || info" role="status">{{ busy ? tr('正在核对…') : displayMessage(info) }}</p>
   <p v-for="feed in feeds" :key="feed.publisher">
     {{ tr('{0} · {1} 条 · {2} {3}', feed.publisher, feed.entries.length, feed.at ? new Date(feed.at * 1000).toLocaleString(language()) : tr('无缓存'), feed.unavailable ? tr('上次更新未成功') : "") }}
