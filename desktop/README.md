@@ -2,6 +2,15 @@
 
 ## Read-only inventory and monitoring
 
+Refresh the public publisher catalog or query a local model list directly.
+Choose the local service and model for each purpose. Selecting review or
+asking a question sends the displayed scope to that model. A loopback service
+may forward requests. Ticket reviews contain the ticket fields shown in the
+panel. Inventory questions include aggregate counts and up to three prior
+exchanges. Closing the panel or changing the saved model invalidates the
+current context.
+
+
 The model filter includes weights, incomplete downloads, disabled files and possible cache blobs. The list and the directory breakdown share the same category selection. Precision is a hint from a filename. The preview has no authorized runtime model feed. Service health, residency and inference each display 未知 until a permitted source can report them. A listening port, a busy GPU and a matching filename cannot establish any of these states.
 
 The Windows copy tests use disposable folders on two different volumes. If the checkout is under a protected directory such as .wumode, set WUMODE_TEST_SECOND_VOLUME to an existing local scratch directory outside that tree on the second volume. Only the test fixtures use this variable. The production grant checks still apply to both paths.
@@ -358,13 +367,13 @@ The profile example reports independent scans and a baseline followed by reconci
 
 ### Checking a GitHub pull request
 
-Paste a URL of the form https://github.com/owner/repository/pull/123 and confirm the native prompt. The debug host uses the installed GitHub CLI at its fixed installation path, checked against a build-time digest, with a restricted environment. An update to the CLI requires a new build. No credentials enter the WebView. This command queries only the selected GitHub pull request and, for a merged pull request, the corresponding branch and comparison. It rechecks the branch and pull before reporting inclusion. Changes, missing access or timeouts leave the result unconfirmed. The comparison with the previous local head is informational and does not establish repository ownership or grant removal authority.
+Paste a URL of the form https://github.com/owner/repository/pull/123 and select the online PR check. The debug host uses the installed GitHub CLI at its fixed installation path, checked against a build-time digest, with a restricted environment. An update to the CLI requires a new build. No credentials enter the WebView. This command queries only the selected GitHub pull request and, for a merged pull request, the corresponding branch and comparison. It rechecks the branch and pull before reporting inclusion. Changes, missing access or timeouts leave the result unconfirmed. The comparison with the previous local head is informational and does not establish repository ownership or grant removal authority.
 
 ### Checking a current Hub delivery
 
 In a development build, set the build-time values `WUMODE_EVIDENCE_PROJECT` and `WUMODE_EVIDENCE_DEVICE` to the authorized project and device UUIDs. Set `WUMODE_EVIDENCE_CLIENT_SHA256` to the reviewed lowercase SHA-256 of the installed native Client. Keep all three out of source control. The read-only check uses the current native Agent session and the pinned Client in the user's local bin directory. It cannot pair a device, authorize a delegated run or create a missing session.
 
-Enter a ticket key alone to discover a single current PR. A second native prompt shows the resolved URL before any GitHub request. For multiple PRs, enter the ticket key alongside the specific PR link. Confirm the project, ticket and PR in the native dialog. The host resolves the ticket ID through the project overview and compares the unique current Hub delivery with the execution snapshot and GitHub response. A matching merge must be included in the target. The host re-reads Hub after the remote check. Missing or changed evidence cannot authorize cleanup. Leaving the ticket field blank selects the local receipt comparison. Neither action writes an observation, completes a ticket or publishes a branch.
+Enter a ticket key alone to discover a single current PR. The host reads the ticket and checks the matching PR in one action. For multiple PRs, enter the ticket key alongside the specific PR link. The host resolves the ticket ID through the project overview and compares the unique current Hub delivery with the execution snapshot and GitHub response. A matching merge must be included in the target. The host re-reads Hub after the remote check. Missing or changed evidence cannot authorize cleanup. Leaving the ticket field blank selects the local receipt comparison. Neither action writes an observation, completes a ticket or publishes a branch.
 
 ### Delegated checkout reservations
 

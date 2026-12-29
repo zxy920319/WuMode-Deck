@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
 <template>
   <details data-explain @toggle="toggle">
     <summary>{{ review ? tr('本机审核模型设置') : tr('解释这次盘点') }}</summary>
-    <p v-if="review">{{ tr(' 单独选择工单审核用的本机模型。查询列表不会发送工单。每次审核前仍需确认，不能沿用盘点解释的授权。 ') }}</p>
+    <p v-if="review">{{ tr(' 选择工单审核用的本机模型。刷新列表不会发送工单。 ') }}</p>
     <p v-else>{{ tr(' 仅连接本机回环服务，不借用登录凭据。只发送汇总数字、问题和最近三轮问答。不会发送文件名或文件原文。GPU 状态未知，不据此判断能否推理。 ') }}</p>
     <p v-if="chosen">{{ tr(' 当前{0}模型 · {1} · 127.0.0.1 端口 {2} · {3} 秒 ', review ? tr('审核') : tr('解释'), chosen.name, chosen.endpoint.port, chosen.timeout) }}</p>
     <template v-if="!sample">
@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
       <button class="outline" data-clear-answer @click="clear">{{ tr(' 清空并结束 ') }}</button>
     </template>
     <p v-if="busy || error" role="status">
-      {{ busy ? tr('等待确认或本机服务响应…') : displayMessage(error) }}
+      {{ busy ? tr('等待本机服务响应…') : displayMessage(error) }}
     </p>
   </details>
 </template>
