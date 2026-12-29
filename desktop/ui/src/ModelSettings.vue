@@ -1782,22 +1782,6 @@ async function sync(action: "read" | "save" | "clear") {
     transform: rotate(360deg);
   }
 }
-@media (max-width: 560px) {
-  .model-settings.is-embedded .model-scroll {
-    padding: 14px 18px;
-  }
-  .model-actions {
-    padding-inline: 18px;
-  }
-  .model-settings .ms-danger {
-    flex-basis: 100%;
-    margin-inline-start: 0;
-    justify-content: flex-start;
-  }
-  .model-managed {
-    padding: 14px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .model-settings *,
   .model-settings *::before,

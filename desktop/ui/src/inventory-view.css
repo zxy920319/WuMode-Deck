@@ -206,16 +206,6 @@
     gap: 12px;
   }
 }
-@media (max-width: 650px) {
-  .inventory-view .inv-hero img {
-    width: 80px;
-    height: 80px;
-    align-self: flex-start;
-  }
-  .inventory-view {
-    padding: 20px 14px;
-  }
-}
 .inventory-view .result-head {
   flex-wrap: wrap;
   font-size: 15px;

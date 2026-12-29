@@ -4,7 +4,9 @@
 
 ## Platform
 
-web
+Windows desktop (Tauri and WebView2)
+
+Deck is desktop-only. Do not design, implement or test phone layouts. Check the actual Windows window limits and WebView zoom described in [DESIGN.md](DESIGN.md).
 
 ## Users
 

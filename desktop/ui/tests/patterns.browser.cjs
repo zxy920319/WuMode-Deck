@@ -60,7 +60,6 @@ const assert = require("node:assert/strict");
       [1140, 760],
       [840, 570],
       [672, 456],
-      [390, 760],
     ]) {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({
@@ -208,7 +207,7 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator(".project").count(), 4);
     assert.deepEqual(failures, []);
     console.log(
-      "PASS 10 pages at 4 sizes, keyboard, offline and interactive journeys",
+      "PASS 10 pages at 3 desktop sizes, keyboard, offline and interactive journeys",
     );
   } finally {
     await b.close();

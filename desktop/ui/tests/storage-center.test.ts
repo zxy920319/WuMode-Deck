@@ -70,6 +70,37 @@ it("registration alone cannot supply an index and opening or cancelling the pick
   ]);
   w.unmount();
 });
+it("ignores a folder picker that returns after leaving and reopening the scan drawer", async () => {
+  const w = await open("scan");
+  let reply!: (row: unknown) => void;
+  invoke.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+  await w.get("[data-pick]").trigger("click");
+  await w.setProps({ page:"home" });
+  await flushPromises();
+  await w.setProps({ page:"scan" });
+  await flushPromises();
+  reply({ receipt: 42, label: "D:\\Earlier" });
+  await flushPromises();
+  expect(w.find("[data-picked]").exists()).toBe(false);
+  expect(w.get("[data-start-folder]").attributes("disabled")).toBeDefined();
+  expect(invoke.mock.calls.some(([op]) => op === "start_inventory_folder")).toBe(false);
+  w.unmount();
+});
+
+it("clears the previous saved choice and opt-in when starting a different visit", async () => {
+  const w = await open("scan");
+  await w.get("[data-choice]").trigger("click");
+  await w.findAll('input[type="radio"]')[1].setValue();
+  await w.setProps({page:"storage"});
+  await flushPromises();
+  await w.setProps({page:"scan"});
+  await flushPromises();
+  expect(w.find("[data-picked]").exists()).toBe(false);
+  expect(w.get("[data-start-folder]").attributes("disabled")).toBeDefined();
+  expect((w.findAll('input[type="radio"]')[0].element as HTMLInputElement).checked).toBe(true);
+  w.unmount();
+});
+
 it("sends a native receipt only after an explicit scan and only saves on opt-in", async () => {
   const w = await open("scan");
   await w.get("[data-pick]").trigger("click");

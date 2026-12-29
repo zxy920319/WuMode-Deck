@@ -205,33 +205,36 @@ async function change() {
 }
 async function pick() {
   if (pending.value) return;
+  const serial = version;
   pending.value = true;
   message.value = "";
   try {
     const row = await invoke<Choice | null>("pick_inventory_folder");
-    if (row) picked.value = row;
+    if (serial === version && row) picked.value = row;
   } catch {
-    message.value = tr("目录不可用或受保护，请重新选择。");
+    if (serial === version) message.value = tr("目录不可用或受保护，请重新选择。");
   } finally {
     pending.value = false;
     await nextTick();
+    if (serial !== version || props.page !== "scan") return;
     body.value
       ?.querySelector<HTMLElement>("[data-picked],[data-pick]")
       ?.focus();
   }
 }
 async function start() {
-  if (locked.value || !picked.value) return;
+  const choice = picked.value;
+  if (locked.value || !choice) return;
   pending.value = true;
   message.value = "";
   try {
     const entry = await invoke<Selected | null>("start_inventory_folder", {
-      choice: picked.value.id ?? null,
-      receipt: picked.value.receipt ?? null,
+      choice: choice.id ?? null,
+      receipt: choice.receipt ?? null,
       remember: remember.value,
     });
     if (!entry) return;
-    if (entry.label !== picked.value.label || entry.id <= 0) throw Error();
+    if (entry.label !== choice.label || entry.id <= 0) throw Error();
     progress.value = entry;
     picked.value = undefined;
     await store.refresh();
@@ -277,6 +280,7 @@ watch(
   () => props.page,
   async (page, prev) => {
     const serial = ++version;
+    if (prev === "scan" && !scanned.value && !progress.value) resetSelection();
     await nextTick();
     if (serial !== version || !dialog.value) return;
     if (!visible.value) {

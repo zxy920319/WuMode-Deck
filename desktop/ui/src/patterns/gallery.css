@@ -651,7 +651,7 @@ body {
   .gallery nav {
     display: none;
   }
-  .mobile nav {
+  .navOpen nav {
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
@@ -688,58 +688,5 @@ body {
   }
   .gallery main {
     scrollbar-gutter: auto;
-  }
-}
-@media (max-width: 600px) {
-  .overview {
-    display: block;
-  }
-  .activity,
-  .when,
-  .crumb,
-  .meter {
-    display: none;
-  }
-  .page-title {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
-  }
-  .sheet .dk-choice button {
-    padding-inline: 10px;
-  }
-  .gallery {
-    --pad: 16px;
-  }
-  .steps {
-    gap: 9px;
-  }
-  .steps li {
-    gap: 4px;
-  }
-  .steps li + li:before {
-    display: none;
-  }
-  .project {
-    padding: 12px;
-  }
-  .branch {
-    border: none;
-    padding: 0;
-  }
-  .gallery .dk-dialog > .dk-actions {
-    padding: 14px;
-  }
-  .resource {
-    gap: 8px;
-  }
-}
-@media (max-width: 380px) {
-  .project-symbol {
-    display: none;
-  }
-  .sheet .dk-choice button {
-    font-size: 12px;
-    padding-inline: 6px;
   }
 }
