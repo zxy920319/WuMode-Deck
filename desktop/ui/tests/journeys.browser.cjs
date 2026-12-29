@@ -24,8 +24,8 @@ const assert=require("node:assert/strict");
     window.calls=[];
     window.__TAURI_INTERNALS__={metadata:{currentWindow:{label},currentWebview:{label}},invoke:async(op,args={})=>{
      window.calls.push([op,args]);
-     if(op==="project_index" && args.action.kind==="list")return {items:[],choices:[],page:null};
      if(op==="deck_pairing")return false;
+     if(op==="project_index")return {items:[],tasks:[],choices:[]};
      if(op==="snapshot")return {sequence:1,busy:false,ready:true,paused:false,failure:false,progress:null};
      if(op==="workspace_read")return {scope:"isolated",fetchedAt:Date.now()/1000,items:[],events:[],decisions:[]};
      if(op==="workspace_layout")return {revision:0,panels:["journal","decisions","sessions","trees","pulls"].map(id=>({id,hidden:false,wide:false}))};
@@ -34,34 +34,18 @@ const assert=require("node:assert/strict");
      if(op==="cleanup_records")return {rules:[],holds:[],operations:[]};
      if(op==="model_settings_read")return {revision:1,preference:null,invalid:false};
      if(["scans","scan_choices","ai_catalog","results","recent_tasks","development_history"].includes(op))return [];
-     if(op==="deck_destination")return window.destination??null;
-     if(["worktree_manager","assistant_connection","set_deck_language","deck_main"].includes(op))return null;
+     if(["deck_destination","worktree_manager","assistant_connection","set_deck_language","deck_main"].includes(op))return null;
      throw Error("Unavailable: "+op);
     }};
    },{lang,label:p===ws?"worktrees":"main"});
   }
   await main.goto("https://fixture.invalid/");
-  await main.waitForSelector("[data-quick=new-task]");
+  await main.waitForSelector("[data-start=newTask]");
   const ready=await main.evaluate(()=>Math.round(performance.now()));
-  assert.equal(await main.locator("[data-quick]").count(),5);
-  for(const id of ["home","inbox","local-projects","workspace","tasks","sessions","usage","workspace-overview","monitor","processes","files","history","cleanup","report","tools","library","device"])
+  assert.equal(await main.locator("[data-start]").count(),3);
+  for(const id of ["home","workspace","tasks","tools","usage","monitor","storage"])
    assert(await main.locator("[data-"+id+"]").first().isVisible(),id);
-  const rail=main.locator(".rail-pages");
-  const checkRail=async()=>{
-    assert(await rail.evaluate(el=>{
-      const buttons=[...el.querySelectorAll("button")];
-      return el.scrollWidth<=el.clientWidth+1 && buttons.every((b,i)=>
-        b.clientWidth>=el.clientWidth-1 && (!i||b.offsetTop>=buttons[i-1].offsetTop+buttons[i-1].offsetHeight));
-    }),lang+" rail must stack without horizontal scrolling at "+width);
-  };
-  await checkRail();
-  assert(await rail.locator("[data-processes]").evaluate(b=>
-    b.getBoundingClientRect().bottom<=b.closest("nav").getBoundingClientRect().bottom+1));
   if(process.env.DECK_CAPTURE)await main.screenshot({path:join(process.env.DECK_CAPTURE,lang+width+".png")});
-  if(height>=760){
-    const overflow=await rail.evaluate(el=>el.scrollHeight-el.clientHeight);
-    assert(overflow<=1,lang+" rail overflows by "+overflow+"px at "+width);
-  }
   assert.equal(await main.locator("body").evaluate(b=>b.scrollWidth>innerWidth),false);
   await main.locator("[data-home]").focus();
   await main.keyboard.press("Control+k");
@@ -74,17 +58,9 @@ const assert=require("node:assert/strict");
    await input.fill(lang==="zh-CN"?zh:en);
    await main.waitForSelector("[data-result="+key+"][aria-selected=true]");
   }
-  const labels=await rail.locator("button").allTextContents();
-  const targets=["home","inbox","projects","trees","tasks","sessions","usage","overview","monitor","processes","scan","scanHistory","cleanup","protection","report","tools","library"];
-  assert.equal(labels.length,targets.length);
-  for(const [i,label] of labels.entries()){
-    await input.fill(label.trim());
-    const match=await main.locator("[data-result][aria-selected=true]").evaluateAll(rows=>rows[0]?.dataset.result);
-    if(match!==targets[i])errors.push([label,match,targets[i]]);
-  }
   await input.fill("");
   await input.press("ArrowDown");
-  await main.waitForSelector("#feature-1[aria-selected=true]");
+  await main.waitForSelector("#result-scan[aria-selected=true]");
   await input.press("Escape");
   assert(await main.locator("[data-home]:focus").count());
   assert.deepEqual(await sensitive(),before);
@@ -95,18 +71,18 @@ const assert=require("node:assert/strict");
   assert.equal(await main.evaluate(()=>window.calls.some(([op])=>op==="agy_usage")),false);
   await main.keyboard.press("Escape");
   await main.waitForSelector(".wu-settings",{state:"hidden"});
-  await main.locator("[data-quick=new-task]").click();
-  await main.waitForSelector("[data-local-task][open] [data-choose]");
-  await main.locator("[data-home]").click();
-  await main.locator("[data-quick=projects]").click();
-  await main.waitForSelector("[data-projects][open]");
-  await main.locator("[data-home]").click();
-  await main.locator("[data-quick=files]").click();
-  await main.waitForSelector(".disk-scan");
+  await main.locator("[data-start=newTask]").click();
+  await main.waitForSelector(".dk-dialog[open] .dk-field");
+  await main.keyboard.press("Escape");
+  await main.locator("[data-discovery-home] .more .inline button").first().click();
+  await main.waitForSelector(".dk-dialog[open]");
+  await main.keyboard.press("Escape");
+  await main.locator("[data-start=scan]").click();
+  await main.waitForSelector("[data-storage-center][open][data-page=scan]");
   await main.keyboard.press("Control+k");
   await input.fill("restore files");
   await input.press("Enter");
-  await main.waitForSelector('[data-ux="restore"][aria-pressed=true]');
+  await main.waitForSelector("[data-storage-center][open][data-page=restore]");
   await main.keyboard.press("Control+k");
   await input.fill("GGUF");
   await input.press("Enter");
@@ -118,79 +94,20 @@ const assert=require("node:assert/strict");
   await main.keyboard.press("Escape");
   await main.locator("[data-workspace]").click();
   const route=await main.evaluate(()=>window.calls.filter(([op,a])=>op==="worktree_manager"&&a.action==="overview").at(-1)?.[1]);
-  assert.equal(JSON.parse(route.values[0]).page,"trees");
+  assert.deepEqual(route.values,[]);
   await ws.goto("https://fixture.invalid/?overview");
   await ws.waitForSelector(".ws-tabs");
-  await ws.evaluate(detail=>window.dispatchEvent(new CustomEvent("deck-go",{detail})), JSON.parse(route.values[0]));
+  await ws.evaluate(detail=>window.dispatchEvent(new CustomEvent("deck-go",{detail})), {page:"trees"});
   await ws.waitForSelector(".ws-detail");
-  // Reuse the workspace window. The overview command has an empty payload.
-  for(const [key,target,selector] of [
-    ["sessions","sessions",".ws-tabs button:nth-child(2)[aria-pressed=true]"],
-    ["usage","usage",".token-meter"],
-    ["workspace-overview","overview",".ws-tabs button:first-child[aria-pressed=true]"],
-  ]){
-    const count=await main.evaluate(()=>window.calls.length);
-    await rail.locator("[data-"+key+"]").click();
-    const values=await main.evaluate(i=>window.calls.slice(i).find(([op,a])=>op==="worktree_manager"&&a.action==="overview")?.[1].values,count);
-    assert.deepEqual(values.length,target==="overview"?0:1);
-    if(values.length)assert.equal(JSON.parse(values[0]).page,target);
-    await ws.evaluate(values=>{
-      window.destination=values.length?JSON.parse(values[0]):null;
-      window.dispatchEvent(new Event("wumode-overview"));
-    },values);
-    await ws.waitForSelector(selector);
-  }
   await ws.keyboard.press("Control+k");
   await ws.locator(".feature-search input").fill("restore files");
   await ws.keyboard.press("Enter");
   await ws.waitForFunction(()=>window.calls.some(([op,a])=>op==="deck_main"&&a.target.page==="restore"));
-  assert.deepEqual(await sensitive(),[]);
-  const open=async(key,selector)=>{
-    const button=main.locator(".wu-rail "+key).first();
-    await button.focus();
-    await button.press("Enter");
-    await main.waitForSelector(selector);
-    assert.equal(await main.locator(".wu-rail [aria-current=page]").count(),1,key);
-    assert.equal(await button.getAttribute("aria-current"),"page",key);
-  };
-  const draft=main.locator("[data-projects] input").first();
-  await open("[data-local-projects]","[data-projects][open] summary:focus");
-  await draft.fill("Keep this draft");
-  await open("[data-home]","[data-quick=new-task]");
-  await open("[data-local-projects]","[data-projects][open] summary:focus");
-  assert.equal(await draft.inputValue(),"Keep this draft");
-  for(const [key,selector] of [
-    ["[data-tasks]","[data-local-task]"],
-    ["[data-processes]","[data-read-processes]"],
-    ["[data-files]",".disk-scan"],
-    ["[data-history]",".inventory-view:not(.clean-view) h1:visible"],
-    ["[data-cleanup]",".clean-view [data-ux=restore]:visible"],
-    [".inv-protection","[data-rules-title]"],
-    ["[data-report]","[data-patrol-title]:visible"],
-    ["[data-tools]",".settings-tabs button:nth-child(2)[aria-pressed=true]"],
-    ["[data-library]",".library-page .library"],
-    ["[data-device]",".settings-tabs button:nth-child(3)[aria-pressed=true]"],
-    ["[data-access]",".settings-tabs button:first-child[aria-pressed=true]"],
-  ])await open(key,selector);
-  await main.locator(".settings-tabs button:nth-child(2)").click();
-  await rail.locator("[data-tools][aria-current=page]").waitFor();
-  await rail.locator("[data-inbox]").click();
-  await main.waitForSelector("dialog[open][aria-labelledby=desk-title]");
-  await main.keyboard.press("Escape");
-  await open("[data-home]","[data-quick=new-task]");
-  assert.deepEqual(await main.evaluate(()=>window.calls.filter(([op,a])=>op==="project_index"&&a.action.kind!=="list")),[]);
   for(const p of [main,ws]){
    await p.evaluate(()=>document.documentElement.style.zoom="125%");
-   if(p===main){
-     await checkRail();
-     await open("[data-library]",".library-page .library");
-     assert(await rail.locator("[data-library]").evaluate(b=>
-       b.getBoundingClientRect().bottom<=b.closest("nav").getBoundingClientRect().bottom+1));
-     if(process.env.DECK_CAPTURE && width===840)await main.screenshot({path:join(process.env.DECK_CAPTURE,lang+"-zoom-library.png")});
-   }
    await p.keyboard.press("Control+k");
    await p.waitForSelector(".feature-search input:focus");
-   assert(await p.locator("dialog[open]").evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+   assert(await p.locator(".finder[open]").evaluate(d=>d.scrollWidth<=d.clientWidth+1));
    await p.keyboard.press("Escape");
   }
   assert.deepEqual(await sensitive(),[]);

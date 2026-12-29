@@ -227,7 +227,7 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <p role="status" v-if="busy || info">{{ busy ? tr('正在核对…') : displayMessage(info) }}</p>
-    <p v-if="links.some(row => !row.matches.length)">{{ t('请按下列节点核对工作流中的权重名称，再扫描包含该权重的目录。', 'Check the weight name at each missing node, then scan the folder containing that weight.') }}</p>
+    <p v-if="links.some(row => !row.matches.length)" role="status">{{ t('缺少模型的节点','Nodes with missing models') }} · {{ links.filter(row=>!row.matches.length).length }}。{{ t('请按下列节点核对工作流中的权重名称，再扫描包含该权重的目录。', 'Check the weight name at each missing node, then scan the folder containing that weight.') }}</p>
     <ul v-if="links.length">
       <li v-for="(row, i) in links" :key="i">{{ tr(' 第 {0} 份 · 图 {1} · 节点 {2} · {3} {4} · 下游 {5}', row.document, row.graph, row.node, row.matches.length > 1 ? tr('同名多路径，待确认') : row.matches.length ? tr('文件名候选') : tr('缺少模型'), row.matches.join("、"), row.downstream.join("、") || tr('无')) }}
       </li>

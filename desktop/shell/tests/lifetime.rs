@@ -51,3 +51,24 @@ fn tray_exit_leaves_independent_tool_responsive() {
     wait_for(|| tool.try_wait().unwrap().is_some());
     assert!(tool.wait().unwrap().success());
 }
+
+#[test]
+fn deck_home_survives_tray_exit() {
+    let tmp = tempfile::Builder::new()
+        .prefix("deck-home-")
+        .rand_bytes(24)
+        .tempdir()
+        .unwrap();
+    for step in ["--deck-save-home", "--deck-check-home"] {
+        let mut desktop = Command::new(env!("CARGO_BIN_EXE_WuMode"))
+            .arg(step)
+            .current_dir(tmp.path())
+            .env("WUMODE_TEST_HOME", tmp.path().file_name().unwrap())
+            .env("WEBVIEW2_USER_DATA_FOLDER", tmp.path().join("webview"))
+            .spawn()
+            .unwrap();
+        wait_for(|| desktop.try_wait().unwrap().is_some());
+        assert!(tmp.path().join("webview").is_dir(), "profile for {step}");
+        assert_eq!(desktop.wait().unwrap().code(), Some(0), "{step}");
+    }
+}

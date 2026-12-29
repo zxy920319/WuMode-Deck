@@ -88,7 +88,7 @@ fn layout(dir: &Path) -> Option<(&Path, &Path)> {
     }
     let target = profile.parent()?;
     let root = target.parent()?;
-    (matches!(name(dir), "build" | "incremental")
+    (matches!(name(dir), "build" | "incremental" | "deps")
         && matches!(name(profile), "debug" | "release")
         && name(target) == "target"
         && cargo(root)
@@ -246,7 +246,73 @@ struct Plan {
     retained: usize,
     idle_units: usize,
     busy_units: usize,
+    partial_build: bool,
 }
+// Only rustc outputs named by a matching dependency file. Leave that
+// file, executables, scripts, nested folders and unrelated assets intact.
+fn compiler_outputs(dir: &Path, paths: &[PathBuf]) -> Vec<usize> {
+    let mut emitted = std::collections::BTreeSet::new();
+    for dep in paths
+        .iter()
+        .filter(|p| p.parent() == Some(dir) && p.extension().is_some_and(|x| x == "d"))
+    {
+        let Some(stem) = dep.file_stem().and_then(|x| x.to_str()) else {
+            continue;
+        };
+        let Some((krate, hash)) = stem.rsplit_once('-') else {
+            continue;
+        };
+        if !slug(krate) || hash.len() != 16 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Ok(file) = crate::scan::open(dep, false) else {
+            continue;
+        };
+        let mut text = String::new();
+        if std::io::Read::read_to_string(&mut std::io::Read::take(file, 2_097_152), &mut text)
+            .is_err()
+        {
+            continue;
+        }
+        for line in text.lines() {
+            let Some((target, sources)) = line.split_once(": ") else {
+                continue;
+            };
+            if !sources
+                .split_whitespace()
+                .any(|source| source.ends_with(".rs"))
+            {
+                continue;
+            }
+            let target = target.replace("\\ ", " ");
+            let target = Path::new(&target);
+            // A stale .d file copied from another build cannot authorize a same-named local output.
+            if target
+                .parent()
+                .is_none_or(|parent| !parent.as_os_str().is_empty() && parent != dir)
+            {
+                continue;
+            }
+            let Some(file) = target.file_name().and_then(|f| f.to_str()) else {
+                continue;
+            };
+            let Some((base, ext)) = file.rsplit_once('.') else {
+                continue;
+            };
+            if matches!(ext, "rlib" | "rmeta" | "pdb" | "lib" | "o" | "exp")
+                && (base == stem || base.strip_prefix("lib") == Some(stem))
+            {
+                emitted.insert(file.to_owned());
+            }
+        }
+    }
+    paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p.parent() == Some(dir) && emitted.contains(name(p))).then_some(i))
+        .collect()
+}
+
 fn plan(dir: &Path, live: &impl Fn() -> bool, mut space: Option<&mut storage::Index>) -> R<Plan> {
     let (project, profile) = layout(dir).ok_or("缺少 Cargo 标记")?;
     let mut inv = inspect_tree(dir, live, true)?;
@@ -274,7 +340,12 @@ fn plan(dir: &Path, live: &impl Fn() -> bool, mut space: Option<&mut storage::In
     }
     // A changed or unsupported lockfile invalidates the entire selection.
     // The local inventory is still useful for per-project capacity trends.
-    let candidates = dependencies::candidates(dir, &inv, &mut seal).unwrap_or_default();
+    let deps = family(dir) == RUST && name(dir) == "deps";
+    let candidates = if deps {
+        compiler_outputs(dir, &inv.files)
+    } else {
+        dependencies::candidates(dir, &inv, &mut seal).unwrap_or_default()
+    };
     let label = if family(dir) == RUST && ordinary(&project.join("tauri.conf.json")) {
         "Tauri 构建缓存"
     } else if incremental {
@@ -310,7 +381,7 @@ fn plan(dir: &Path, live: &impl Fn() -> bool, mut space: Option<&mut storage::In
         }
         measured.push((id, allocated, info.EndOfFile as u64, unique));
         let rel = p.strip_prefix(dir).map_err(|_| "越界")?;
-        if family(dir) == RUST && rel.components().count() >= 3 {
+        if family(dir) == RUST && !deps && rel.components().count() >= 3 {
             let mut unit = rel;
             while unit.components().count() > 2 {
                 unit = unit.parent().unwrap()
@@ -331,27 +402,73 @@ fn plan(dir: &Path, live: &impl Fn() -> bool, mut space: Option<&mut storage::In
         for i in candidates {
             let (id, allocation, len, unique) = measured[i];
             if unique {
+                if deps {
+                    let available = file(&inv.files[i], true).is_ok_and(|handle| {
+                        handle
+                            .metadata()
+                            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_READONLY == 0)
+                    });
+                    seal.update((i as u64).to_le_bytes());
+                    seal.update([available as u8]);
+                    if !available {
+                        busy_units += 1;
+                        continue;
+                    }
+                    idle_units += 1;
+                }
                 selected.push((i, id));
                 estimate += allocation;
                 logical += len;
             }
         }
     }
-    for (unit, files) in units {
-        if files
-            .iter()
-            .any(|(i, rel)| !measured[*i].3 && !(incremental && name(rel) == "metadata.rmeta"))
-        {
-            continue;
-        }
+    let mut partial_build = false;
+    for (unit, mut files) in units {
         let entries = files.iter().map(|(_, rel)| *rel).collect::<Vec<_>>();
-        let valid = if incremental {
-            session(unit, &entries)
-        } else {
-            build(unit, &entries)
-        };
-        if !valid {
-            continue;
+        let has_shared = files
+            .iter()
+            .any(|(i, rel)| !measured[*i].3 && !(incremental && name(rel) == "metadata.rmeta"));
+        if incremental {
+            if has_shared || !session(unit, &entries) {
+                continue;
+            }
+        } else if has_shared
+            || !build(unit, &entries)
+            || entries
+                .iter()
+                .any(|p| matches!(p.extension().and_then(|s| s.to_str()), Some("exe" | "dll")))
+        {
+            // Validate the fingerprint and dep-info together. A mixed unit
+            // never grants deletion of the containing folder or its evidence.
+            let output = |p: &Path| {
+                p.parent() == Some(Path::new("out"))
+                    && matches!(
+                        p.extension().and_then(|s| s.to_str()),
+                        Some("rlib" | "rmeta" | "pdb" | "obj" | "lib" | "o" | "exp")
+                    )
+            };
+            let evidence = entries
+                .iter()
+                .copied()
+                .filter(|p| {
+                    output(p)
+                        || p.parent() == Some(Path::new("fingerprint"))
+                        || (p.parent() == Some(Path::new("out"))
+                            && p.extension().is_some_and(|ext| ext == "d"))
+                })
+                .collect::<Vec<_>>();
+            if !build(unit, &evidence) {
+                continue;
+            }
+            files.retain(|(i, p)| measured[*i].3 && output(p));
+            if files.is_empty() {
+                continue;
+            }
+            partial_build = true;
+            seal.update(b"manual-compiler-subset-v1");
+            for (i, _) in &files {
+                seal.update((*i as u64).to_le_bytes());
+            }
         }
         // A running compiler or test may hold just one unit in this profile.
         // Probe with the same sharing mode used at deletion, without unlinking.
@@ -396,6 +513,7 @@ fn plan(dir: &Path, live: &impl Fn() -> bool, mut space: Option<&mut storage::In
         retained,
         idle_units,
         busy_units,
+        partial_build,
     })
 }
 
@@ -556,6 +674,8 @@ pub(super) fn preview(
     let kind = family(dir);
     let label = if kind != RUST {
         kind
+    } else if name(dir) == "deps" {
+        "Rust 依赖编译缓存"
     } else if name(dir) == "incremental" {
         "Rust 增量缓存"
     } else {
@@ -575,13 +695,15 @@ pub(super) fn preview(
     let age = p.inv.latest.elapsed().unwrap_or_default().as_secs() / 3600;
     let recent = age < 24;
 
-    let manual_rust = kind == RUST && recent;
+    let manual_rust = kind == RUST && (recent || name(dir) == "deps" || p.partial_build);
     let allowed = why.is_none() && (!recent || manual_rust) && !p.selected.is_empty();
     let reason = why.unwrap_or_else(|| {
         if recent && !manual_rust {
             "最近 24 小时有写入，已保留"
         } else if p.selected.is_empty() {
             "没有符合规则的独占文件"
+        } else if name(dir) == "deps" || p.partial_build {
+            "仅手动清理有编译记录的独占文件，保留程序和其他内容"
         } else if manual_rust {
             "最近 24 小时有写入，仅可手动清理闲置单元。下次构建会重新生成"
         } else if kind == NODE {
@@ -663,7 +785,8 @@ fn remove_once(
     let repo = real(Path::new(row["repo"].as_str().ok_or("项目失效")?))?;
     let (root, profile) = layout(&dir).ok_or("缓存结构已变化")?;
     let kind = family(&dir);
-    if row["kind"] != kind
+    if (name(&dir) == "deps" && !manual_task())
+        || row["kind"] != kind
         || (kind != RUST && super::kind(&dir, &repo) != Some(kind))
         || !root.starts_with(&repo)
         || row["cache"] != true
@@ -747,6 +870,7 @@ fn remove_once(
         }
     }
     if planned.selected.is_empty()
+        || (planned.partial_build && !manual_task())
         || (planned.inv.latest.elapsed().unwrap_or_default() < Duration::from_secs(DAY)
             && !(kind == RUST && manual_task()))
     {
@@ -892,6 +1016,50 @@ pub(super) fn forget(state: &Path, row: &Value, token: &str) -> crate::Result<()
         save(&tx, &format!("workspace{i}"), &group)?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+#[test]
+fn deps_only_selects_proven_exclusive_outputs() -> crate::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let dir = root.join("target/debug/deps");
+    fs::create_dir_all(dir.join("nested"))?;
+    for marker in ["Cargo.toml", "Cargo.lock", "target/.rustc_info.json"] {
+        fs::write(root.join(marker), b"test")?;
+    }
+    let stem = "widget-0123456789abcdef";
+    let output = dir.join(format!("lib{stem}.rlib"));
+    fs::write(&output, vec![1u8; 8192])?;
+    fs::write(
+        dir.join(format!("{stem}.d")),
+        format!(
+            "lib{stem}.rlib: src/lib.rs\nlib{stem}.rmeta: src/lib.rs\n{stem}.exe: src/main.rs\n"
+        ),
+    )?;
+    let shared = dir.join(format!("lib{stem}.rmeta"));
+    fs::write(&shared, b"metadata")?;
+    fs::hard_link(&shared, root.join("keep"))?;
+    for name in [
+        format!("{stem}.exe"),
+        format!("lib{stem}.pdb"),
+        format!("nested/lib{stem}.rlib"),
+        "work.ps1".into(),
+    ] {
+        fs::write(dir.join(name), b"keep")?;
+    }
+    let p = plan(&dir, &|| true, None)?;
+    assert_eq!(p.selected.len(), 1);
+    assert_eq!(p.inv.files[p.selected[0].0], output);
+    assert_eq!(p.logical, 8192);
+    assert_eq!(p.shared, 1);
+    fs::write(
+        dir.join(format!("{stem}.d")),
+        format!("other/lib{stem}.rlib: src/lib.rs\nlib{stem}.rlib: file.rs.bak\n"),
+    )?;
+    assert!(plan(&dir, &|| true, None)?.selected.is_empty());
+    fs::write(dir.join(format!("{stem}.d")), b"no matching output")?;
+    assert!(plan(&dir, &|| true, None)?.selected.is_empty());
     Ok(())
 }
 

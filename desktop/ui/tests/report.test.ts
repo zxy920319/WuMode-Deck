@@ -104,7 +104,7 @@ it("keeps recycling disabled until patrol is active", async () => {
     },
   });
   await flushPromises();
-  const recycle = v.get('[aria-label="Workspace 自动删除"]');
+  const recycle = v.get('[aria-label="工作区自动清理"]');
   expect(recycle.attributes("disabled")).toBeDefined();
   expect(recycle.attributes("aria-checked")).toBe("false");
   const control = v.get("[role=switch]");
@@ -259,11 +259,11 @@ it("keeps a single recycling switch and a deletion history even after patrol sto
     },
   });
   await flushPromises();
-  const toggle = v.get('[aria-label="Workspace 自动删除"]');
+  const toggle = v.get('[aria-label="工作区自动清理"]');
   expect(v.findAll('[role="switch"]')).toHaveLength(2);
   expect(v.text()).not.toMatch(/预览|立即巡检|选择仓库/);
   expect(v.text()).toContain("所有常用目录");
-  call.mockResolvedValueOnce({enabled:false,tokens:[]}).mockResolvedValueOnce({ enabled: true });
+  call.mockResolvedValueOnce({ enabled: true });
   await toggle.trigger("click");
   await flushPromises();
   expect(toggle.attributes("aria-checked")).toBe("true");
@@ -318,7 +318,7 @@ it("keeps a single recycling switch and a deletion history even after patrol sto
   expect(v.text()).toContain("远端分支始终保留");
   expect(
     call.mock.calls.map((c) => (c[1] as { action: string }).action),
-  ).toEqual(["read", "read", "enable", "disable", "window", "read"]);
+  ).toEqual(["read", "enable", "disable", "window", "read"]);
   manager.unmount();
   v.unmount();
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, ref, onBeforeUnmount } from "vue";
 import { estimateWork } from "./estimate";
 import { restoreFocus } from "./focus";
@@ -54,6 +54,9 @@ async function choose(useProject: boolean) {
       (duration.value ?? beginButton.value)?.focus();
     }
   }
+}
+function createCopy() {
+  window.dispatchEvent(new CustomEvent("deck-go",{detail:{page:"new-task",projectRoot:projectRoot.value?.slice()}}));
 }
 function settings() {
   window.dispatchEvent(new CustomEvent("deck-go",{detail:"tools"}));
@@ -251,6 +254,7 @@ async function run(
 <template>
   <details ref="panel" data-local-task @toggle="!($event.target as HTMLDetailsElement).open && end()">
     <summary>{{ tr('新建本机任务') }}</summary>
+    <button v-if="id===undefined && !selection" type="button" :disabled="busy" @click="createCopy">{{ language()==="en-US" ? "Create a separate working copy" : "创建独立工作副本" }}</button>
     <p>{{ tr(' 从可信仓库的当前提交创建独立分支。可手动编辑，或另行授权 Codex、 DeepSeek Harness、Antigravity、Grok 或 CodeBuddy 在新工作树中执行一次任务。 ') }}</p>
     <fieldset :disabled="busy">
       <template v-if="id === undefined">

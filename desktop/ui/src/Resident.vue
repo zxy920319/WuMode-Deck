@@ -81,7 +81,12 @@ async function run(index?: number) {
       clearTimeout(timer);
       if (before) stale.value = true;
       const next = await invoke<View | null>("read_models");
-      if (!next || id !== turn) return;
+      if (id !== turn) return;
+      if (!next) {
+        info.value = before ? tr("已取消刷新，保留上次结果。") : tr("已取消读取。");
+        return;
+      }
+      if (!Array.isArray(next[1])) throw Error();
       stale.value = failed.value = false;
       checkedAt.value = Date.now();
       target.value = "";
@@ -109,7 +114,7 @@ async function run(index?: number) {
     if (turn === id)
       info.value =
         index === undefined
-          ? "本机服务未响应或返回无效数据，其他功能仍可用。"
+          ? t("本机服务未响应或返回无效数据。请确认 Ollama 已运行后重试。","No valid response from Ollama. Check that the local service is running and retry.")
           : outcomes.unconfirmed;
   } finally {
     busy.value = false;
@@ -128,6 +133,7 @@ onBeforeUnmount(() => {
 <template>
   <section :data-ux="monitor ? 'resident' : undefined">
     <h2>{{ tr('本机 Ollama') }}</h2>
+    <p v-if="!monitor && !busy && !view && !info">{{ t("尚未读取当前状态。快照只列出已加载的模型及占用，不会启动 Ollama。","Current status not read. A snapshot lists loaded models and their memory without starting Ollama.") }}</p>
     <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
     <dl class="signals">
       <div><dt>{{ tr('服务健康') }}</dt><dd>{{ failed ? t('查询失败，请检查服务并重试','Query failed. Check service and retry.') : stale && view ? tr('已过期') : view ? t('查询时可达','Reachable at last check') : tr('未连接模型服务') }}</dd></div>
@@ -136,7 +142,7 @@ onBeforeUnmount(() => {
       <div><dt>{{ t('上次成功刷新','Last successful refresh') }}</dt><dd>{{ checkedAt ? new Date(checkedAt).toLocaleTimeString(language()) : '—' }}</dd></div>
     </dl>
     <div class="model-actions">
-      <button ref="queryButton" data-resident class="outline" :disabled="busy" @click="run()">{{ view ? tr('重新查询') : tr('查询驻留模型') }}</button>
+      <button ref="queryButton" data-resident :class="view || monitor ? 'outline' : 'primary'" :disabled="busy" @click="run()">{{ view ? tr('重新查询') : monitor ? tr('查询驻留模型') : t("读取本机状态","Read local status") }}</button>
       <button v-if="view" :disabled="busy" class="outline" @click="clear(); names=undefined; returnToQuery()">{{ tr('清空模型列表') }}</button>
     </div>
     <p v-if="names && (!view || stale)" data-model-summary>{{ tr('上次查询 {0}',new Date(names.at_ms).toLocaleTimeString()) }} · {{ names.names.join('、') || tr('无驻留模型') }} · {{ tr('重新查询可查看内存和卸载选项。') }}</p>

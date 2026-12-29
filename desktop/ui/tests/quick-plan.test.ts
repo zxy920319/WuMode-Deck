@@ -435,6 +435,54 @@ it("renders an English preview without executing cleanup", async () => {
   } finally { setLanguage("zh-CN"); }
 });
 
+it.each([42, 43])("rechecks expired build selections before native confirmation (%i bytes)", async bytes => {
+  vi.useFakeTimers();
+  const v = mount(Quick, { props });
+  try {
+    await v.get('[data-want="files"]').setValue(false);
+    await v.get('[data-want="artifacts"]').setValue(true);
+    const batch = { revision: 1, outputs: [], trees: [], partial: false };
+    const target = { path: "worktree/target/debug", bytes: 42, selectable: true };
+    mock.mockResolvedValueOnce({ ...batch, targets: [target] });
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    await v.get("[data-target='0']").setValue(true);
+    expect(v.get("[data-quick-run]").text()).toContain("永久删除构建目录");
+    await vi.advanceTimersByTimeAsync(270001);
+    mock.mockResolvedValueOnce({ ...batch, revision: 2, partial: true, notes: ["project_limit"], targets: [{ ...target, bytes }] });
+    if (bytes === 42) mock.mockResolvedValueOnce(null);
+    await v.get("[data-quick-run]").trigger("click");
+    await flushPromises();
+    const calls = mock.mock.calls.filter(([name]) => name === "quick_local_trees");
+    expect(calls.length).toBe(bytes === 42 ? 1 : 0);
+    if (bytes === 42) expect(calls[0][1]).toMatchObject({revision: 2, targets: [0], indices: []});
+  } finally { v.unmount(); vi.useRealTimers(); }
+});
+
+it("keeps only the explicitly chosen scope for a worktree and its build folder", async () => {
+  const v = mount(Quick, { props });
+  try {
+    await v.get('[data-want="files"]').setValue(false);
+    await v.get('[data-want="artifacts"]').setValue(true);
+    await v.get('[data-want="trees"]').setValue(true);
+    mock.mockResolvedValueOnce({
+      revision: 4, outputs: [], partial: false,
+      targets: [{ path: "\\\\?\\D:\\work\\target\\debug", bytes: 42, selectable: true }],
+      trees: [{ path: "D:/Work", bytes: 50, locked: false, branch: "work" }],
+    });
+    await v.get("[data-quick-preview]").trigger("click");
+    await flushPromises();
+    await v.get("[data-target='0']").setValue(true);
+    await v.get("[data-item='w:D:/Work']").setValue(true);
+    expect(v.text()).not.toContain("选择范围重复");
+    expect((v.get("[data-target='0']").element as HTMLInputElement).checked).toBe(false);
+    await v.get("[data-target='0']").setValue(true);
+    expect((v.get("[data-item='w:D:/Work']").element as HTMLInputElement).checked).toBe(false);
+    expect(v.get("[data-quick-run]").text()).toContain("永久删除构建目录");
+    expect(v.get("[data-quick-run]").attributes("disabled")).toBeUndefined();
+  } finally { v.unmount(); }
+});
+
 it("keeps eligible folders by path after expiration without running cleanup", async () => {
   vi.useFakeTimers();
   const v = mount(Quick, { props });

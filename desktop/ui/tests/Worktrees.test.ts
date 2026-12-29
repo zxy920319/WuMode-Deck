@@ -128,7 +128,7 @@ it("opens independent management while patrol stays disabled", async () => {
     props: { compact: true, enabled: false, size: String },
   });
   expect(
-    w.get('[aria-label="Workspace 自动删除"]').attributes("disabled"),
+    w.get('[aria-label="工作区自动清理"]').attributes("disabled"),
   ).toBeDefined();
   await w.get(".tree-link").trigger("click");
   expect(call).toHaveBeenCalledWith("worktree_manager", {
@@ -499,14 +499,10 @@ it("does not include existing cleanup in the default enable action", async () =>
     props: { compact: true, enabled: true, size: String },
   });
   await flushPromises();
-  await w.get('[aria-label="Workspace 自动删除"]').trigger("click");
+  call.mockResolvedValueOnce({enabled:true});
+  await w.get('[aria-label="工作区自动清理"]').trigger("click");
   await flushPromises();
-  expect(
-    (w.get(".enable-preview input").element as HTMLInputElement).checked,
-  ).toBe(false);
-  call.mockResolvedValueOnce({ enabled: true });
-  await w.get(".enable-preview button:last-child").trigger("click");
-  await flushPromises();
+  expect(w.find(".enable-preview").exists()).toBe(false);
   expect(call).toHaveBeenLastCalledWith("worktree_patrol", {
     action: "enable",
   });
@@ -737,10 +733,35 @@ it("keeps estimates separate from measured free-space changes", async () => {
   w.unmount();
 });
 
+it("clears cache estimates on project changes and never shows another project for an unknown path", async () => {
+  const first = { id:"a",repo:"D:/first",present:true,bytes:1024,trial:[1024,1024,512],limits:{cap:4096,reserve:0,hours:72,automatic:false} };
+  const second = { ...first,id:"b",repo:"D:/second",bytes:2048,trial:[2048,2048,512] };
+  call.mockResolvedValueOnce({...data,items:[],budgets:[first,second]});
+  const {w}=await screen();
+  try {
+    const calls=call.mock.calls.length;
+    await w.vm.revealFeature("cache","D:\\second");
+    const container=w.get('[data-ux="cache"]');
+    expect(container.text()).toContain("预算剩余 2.0 KiB");
+    await w.get("[data-cache-trial]").trigger("click");
+    expect(container.text()).toContain("72 小时 · 2.0 KiB");
+    await container.get("select").setValue("a");
+    expect(container.text()).toContain("预算剩余 3.0 KiB");
+    expect(container.text()).not.toContain("72 小时 · 2.0 KiB");
+    await w.vm.revealFeature("cache","D:/unverified");
+    expect(container.find("form").exists()).toBe(false);
+    expect(container.text()).toContain("该路径没有已核对的项目缓存");
+    expect(call).toHaveBeenCalledTimes(calls);
+  } finally {w.unmount();}
+});
 it("shows local trials and saves a report-only project budget by default", async () => {
   const b = { id: "repo", repo: "D:/repo", present: true, bytes: 8192, free: 12345, trial: [8192, 4096, 0] };
   call.mockResolvedValueOnce({ ...data, items: [], budgets: [b] });
   const { w } = await screen();
+  expect(w.text()).not.toContain("72 小时 · 4.0 KiB");
+  const calls = call.mock.calls.length;
+  await w.get("[data-cache-trial]").trigger("click");
+  expect(call).toHaveBeenCalledTimes(calls);
   expect(w.text()).toContain("72 小时 · 4.0 KiB");
   expect(w.get(".cache-budget input[type=checkbox]").element).toHaveProperty("checked", false);
   call.mockResolvedValueOnce({ ...data, items: [], budgets: [b] });
@@ -979,4 +1000,55 @@ it("restricts cache review to verified trees in the chosen project and returns t
   await click("返回原项目");
   expect((w.get('[aria-label="查看项目"]').element as HTMLSelectElement).value).toBe("two");
   expect(call.mock.calls.map(([,args]:any)=>args.action)).toEqual(["read"]);
+});
+const scopedProject = {id:"deck",repo:"D:/Deck",time:111,common:"D:/Deck/.git",trees:[],types:{},versions:0,bytes:1024,estimate:512,sharedTotal:0};
+const candidates = [
+  {...item,token:"parent",path:"D:/Deck",repo:"D:/Deck",pending:false,eligible:true},
+  {...item,token:"cache",path:"d:/deck/target/debug/deps",repo:"D:/Deck",pending:false,eligible:true,kind:"Rust 构建缓存",cache:true},
+  {...item,token:"modules",path:"D:/Deck/node_modules",repo:"D:/Deck",pending:false,eligible:true,kind:"npm 依赖",cache:true},
+  {...item,token:"nested",path:"D:/Deck/other/target",repo:"D:/Deck/other",pending:false,eligible:true},
+  {...item,token:"other",path:"D:/Deck-old/target",repo:"D:/Deck-old",pending:false,eligible:true},
+];
+it("hands management off to project cleanup without scanning or changing policy",async()=>{
+  call.mockResolvedValueOnce({...data,items:candidates,projects:[scopedProject]});
+  const w=mount(Worktrees,{props:{management:true}});
+  await flushPromises();
+  expect(w.text()).toContain("可清理编译缓存1.0 KiB");
+  await w.findAll("button").find(b=>b.text().includes("清理这个项目"))!.trigger("click");
+  expect(call).toHaveBeenLastCalledWith("worktree_manager",{action:"show_cleanup",values:["deck"]});
+  expect(w.find(".cleanbar").exists()).toBe(false);
+  expect(call.mock.calls.some(([,arg])=>(arg as any)?.action==="scan")).toBe(false);
+});
+it("restricts a handoff, replaces overlapping choices, and keeps selections on cancellation",async()=>{
+  call.mockResolvedValueOnce({...data,items:candidates,projects:[scopedProject]}).mockResolvedValueOnce(null);
+  const w=mount(Worktrees,{props:{center:true,scope:"deck",active:true}});
+  await flushPromises();
+  expect(w.findAll(".candidate")).toHaveLength(3);
+  await w.get('input[value="parent"]').setValue(true);
+  await w.get('input[value="cache"]').setValue(true);
+  expect((w.get('input[value="parent"]').element as HTMLInputElement).checked).toBe(false);
+  await w.get('input[value="modules"]').setValue(true);
+  await w.get("[data-caches-only]").trigger("click");
+  await w.get(".cleanbar .primary").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("worktree_manager",{action:"cleanup_selection",values:["cache"]});
+  expect(w.text()).toContain("已取消");
+  expect(w.emitted("finished")).toBeUndefined();
+  expect((w.get('input[value="cache"]').element as HTMLInputElement).checked).toBe(true);
+  await w.setProps({scope:"missing"});
+  expect(w.findAll(".candidate")).toHaveLength(0);
+});
+it("shows measured free space on completion and reuses the saved inventory",async()=>{
+  call.mockResolvedValueOnce({...data,items:[candidates[1]],projects:[scopedProject]})
+    .mockResolvedValueOnce({removed:1,bytes:3000,skips:[],failures:[],freeDelta:512})
+    .mockResolvedValueOnce({...data,items:[],projects:[scopedProject]});
+  const w=mount(Worktrees,{props:{center:true,active:true}});
+  await flushPromises();
+  await w.get("[data-caches-only]").trigger("click");
+  await w.get(".cleanbar .primary").trigger("click");
+  await flushPromises();
+  expect(w.text()).toContain("+512 B");
+  expect(w.emitted("finished")).toHaveLength(1);
+  expect(call.mock.calls.map(([,arg])=>(arg as any)?.action)).toEqual(["cleanup_list","cleanup_selection","cleanup_list"]);
+  expect(w.find(".candidate").exists()).toBe(false);
 });

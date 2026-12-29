@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import {useDevelopment} from "./development";
 const development=useDevelopment();
 import { useTaskCounts } from "./taskCounts";
@@ -8,7 +8,7 @@ import BindingStatus from "./BindingStatus.vue";
 import DecisionPanel from "./DecisionPanel.vue";
 
 import WorkspaceQueue from "./WorkspaceQueue.vue";
-import { ref, computed } from "vue";
+import { inject,ref, computed,watch,type Ref } from "vue";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
 const dialog = ref<HTMLDialogElement>();
@@ -23,6 +23,21 @@ const emit = defineEmits<{ tasks: [request?: string, view?: 0 | 1] }>();
 const showing = ref(false);
 const now = useTaskClock(500, showing);
 const { hubConfigured, current, label: sourceLabel, last } = useTaskCounts(now);
+import {entries,unreadable} from "./discoveryRequests";
+const grants=inject<Ref<{hub:boolean}>|undefined>("deckGrants",undefined);
+const online=computed(()=>hubConfigured.value&&(grants?.value.hub??true));
+const queueStatus=computed(()=>{
+  const en=language()==="en-US";
+  if(!hubConfigured.value)return en?"Hub not connected":"未连接 Hub";
+  if(!online.value)return en?"Hub offline. Local tasks are still available.":"Hub 已离线，本机任务仍可使用。";
+  if(inventory.stale||unreadable(inventory.state))return en?"Remote requests unavailable":"远端请求暂不可读";
+  const count=entries(inventory.state).length;
+  return count?(en?"Pending requests · ":"待处理请求 · ")+count:(en?"No pending requests":"当前没有待处理请求");
+});
+watch(online,enabled=>{
+  if(!enabled)development.clear();
+  else if(showing.value&&page.value==="inbox"){void inventory.refresh(true);void development.refresh(true)}
+},{immediate:true});
 const summary = computed(() => {
   const byRequest = current.value;
   if (!byRequest) return null;
@@ -45,20 +60,25 @@ const summary = computed(() => {
   };
 });
 let origin: HTMLElement | null = null;
+let topBeforePanel = 0;
 function open(next: Page) {
   if (!dialog.value || dialog.value.open) return;
+  topBeforePanel = window.scrollY;
   origin =
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
   page.value = next;
-  if(next==="inbox" && hubConfigured.value) void development.refresh(false, true);
+  if(next==="inbox" && online.value) void development.refresh(false, true);
   showing.value = true;
   dialog.value.showModal();
 }
 function restore() {
   showing.value = false;
-  if (origin?.isConnected) origin.focus();
+  if (origin?.isConnected) {
+    origin.focus({preventScroll:true});
+    if (topBeforePanel !== window.scrollY) window.scrollTo(0, topBeforePanel);
+  }
   origin = null;
 }
 function tasks(request?: string, view?: 0 | 1) {
@@ -66,12 +86,17 @@ function tasks(request?: string, view?: 0 | 1) {
   dialog.value?.close();
   emit("tasks", request, view);
 }
+function home() {
+  origin=null;
+  dialog.value?.close();
+  window.dispatchEvent(new CustomEvent("deck-go",{detail:"home"}));
+}
 defineExpose({ open });
 </script>
 <template>
   <dialog ref="dialog" aria-labelledby="desk-title" @close="restore">
     <header>
-      <h2 id="desk-title">{{ displayMessage(titles[page]) }}</h2>
+      <h2 id="desk-title">{{ page==="inbox" ? (language()==="en-US" ? "Needs your attention" : "需要你处理") : displayMessage(titles[page]) }}</h2>
       <button class="outline" autofocus @click="dialog?.close()">{{ tr('关闭') }}</button>
     </header>
     <DecisionPanel v-if="showing && page === 'inbox'" @close="dialog?.close()" />
@@ -96,13 +121,15 @@ defineExpose({ open });
       </dl>
     </template>
     <template v-else>
+      <button class="wu-link" @click="home">{{ language()==="en-US" ? "Back to Home" : "返回工作台" }}</button>
+      <p data-queue-status role="status">{{queueStatus}}</p>
       <WorkspaceQueue v-if="showing" />
       <div class="task-counts">
         <button v-for="i in [0,1] as const" :key="i" class="wu-link" @click="tasks(undefined,i)">
           {{ i ? tr('进行中') : tr('需处理') }} · {{ sourceLabel(i === 0) }}
         </button>
         <span v-if="last">{{ last }}</span>
-        <button v-if="hubConfigured && development.error" class="wu-link" :disabled="development.busy" @click="development.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
+        <button v-if="online && development.error" class="wu-link" :disabled="development.busy" @click="development.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
       </div>
       <p v-if="inventory.state.failure || !summary" role="status">{{ tr(' 当前状态待核对 · {0}', inventory.state.failure ? tr('读取失败，请重试') : inventory.lastSnapshotAt ? tr('记录已过期或不一致') : tr('正在读取本机记录')) }}
       </p>
@@ -117,6 +144,7 @@ defineExpose({ open });
         <p>{{ tr(' 文件盘点 · {0} · {1}', inventory.state.busy ? tr('处理中') : tr('空闲'), inventory.state.paused ? tr('已暂停') : tr('未暂停')) }}
         </p>
       </template>
+      <p v-if="summary&&!summary.entries.length&&!inventory.state.failure" data-local-empty>{{language()==='en-US'?'No local items need attention':'当前没有需要处理的本机任务'}}</p>
       <template v-if="summary && !inventory.state.failure">
         <button
           class="outline"
@@ -129,7 +157,7 @@ defineExpose({ open });
         </button>
       </template>
       <button
-        v-if="!summary || inventory.state.failure"
+        v-if="!summary || inventory.state.failure || (online&&inventory.state.schedule_error)"
         class="outline"
         @click="inventory.refresh(true)"
       >{{ tr(' 重新读取本机记录 ') }}</button>

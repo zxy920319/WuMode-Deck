@@ -24,12 +24,12 @@ it("switches the open settings and workspace without remounting", async () => {
     await select.setValue("en-US");
     expect(settings.get("h1").text()).toBe("Settings");
     expect(settings.get('[aria-pressed="true"]').text()).toBe("General");
-    expect(workspace.get("nav").text()).toContain("Recent changes");
+    expect(workspace.get("nav").text()).toContain("Workspace overview");
     expect(document.documentElement.lang).toBe("en-US");
     expect(localStorage.getItem(languageKey)).toBe("en-US");
     expect(settings.get("#deck-language").element).toBe(select.element);
     await select.setValue("zh-CN");
-    expect(workspace.get("nav").text()).toContain("最近变化");
+    expect(workspace.get("nav").text()).toContain("工作区总览");
   } finally {
     settings.unmount();
     workspace.unmount();

@@ -7,6 +7,15 @@ function openBudget(request: string) {
 }
 import { type Run, stage, running, runTool, toolNames } from "./development";
 defineProps<{ run: Run }>();
+const nextStep: Record<string, string> = {
+  internal_pr: "按保护规则通过内部 PR 串行集成",
+  queue: "等待上一个成果完成集成",
+  integrate: "负责人核对任务分支后集成",
+  waiting: "等待其余成果或整改",
+  validate: "负责人验证 E2E 和原目标，每仓汇总一份 PR",
+  parent: "负责人合验后交给外层里程碑",
+  goal: "负责人按原目标复验，失败退回原票",
+};
 function original(request:string) {
   window.dispatchEvent(new CustomEvent("deck-go",{detail:{page:"sessions",request}}));
 }
@@ -24,7 +33,7 @@ function original(request:string) {
       </p>
       <p
         v-if="
-          run.summary &&
+          run.summary && !run.milestoneStatus &&
           !running(run) &&
           !(run.phase === 'done' && run.dispatchPhase === 'failed')
         "
@@ -34,7 +43,10 @@ function original(request:string) {
                 tr("执行结果 · "),
               ) : displayMessage(run.summary) }}
       </p>
-      <p v-if="run.phase === 'review' && !run.blocked">{{ tr(' 在 Hub 原票核对 PR、合并和验收。关票后点击「刷新」。 ') }}</p>
+      <p v-if="run.milestoneCount && run.phase !== 'done' && run.milestoneStep">
+        {{ tr('里程碑已交接 {0}', run.milestoneCount) }} · {{ tr(nextStep[run.milestoneStep] ?? '等待核对') }}
+      </p>
+      <p v-if="run.phase === 'review' && !run.blocked && !run.milestoneStatus">{{ tr(' 在 Hub 原票核对 PR、合并和验收。关票后点击「刷新」。 ') }}</p>
       <p v-if="run.receiptRecovered">{{ tr('已自行补齐回执，无需续跑。') }}</p>
       <p v-if="['pending','unknown'].includes(run.phase)">{{ tr('结果待核对，请勿重复启动。') }}</p>
       <p v-if="run.lastAnswer">{{ tr('最近回答 {0}',new Date(run.lastAnswer*1000).toLocaleString(language())) }}</p>

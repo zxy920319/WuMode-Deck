@@ -96,6 +96,7 @@ pub(crate) mod expectations;
 pub(crate) mod handoff;
 pub(crate) mod history;
 mod instances;
+mod milestone;
 mod project_merge;
 pub(crate) mod recap;
 mod transfer;
@@ -326,7 +327,11 @@ impl Binding {
     pub fn bind(repo: PathBuf, origin: &str) -> std::result::Result<Self, &'static str> {
         Self::bind_project(repo, origin, None)
     }
-    pub fn bind_project(repo: PathBuf, origin: &str, project: Option<&str>) -> std::result::Result<Self, &'static str> {
+    pub fn bind_project(
+        repo: PathBuf,
+        origin: &str,
+        project: Option<&str>,
+    ) -> std::result::Result<Self, &'static str> {
         let thread = id().map_err(|_| "client")?;
         crate::scan::local_directory(&repo).map_err(|_| "repository")?;
         if !repo.join(".git").is_dir() {
@@ -340,7 +345,9 @@ impl Binding {
         let mut result = None;
         let mut incomplete = false;
         for v in access(&thread, origin).map_err(|_| "client")? {
-            if project.is_some_and(|p| v["project_id"] != p) { continue; }
+            if project.is_some_and(|p| v["project_id"] != p) {
+                continue;
+            }
             let mut b = Self {
                 project: field(&v, "project_id").map_err(|_| "client")?.into(),
                 device: field(&v, "device_id").map_err(|_| "client")?.into(),
@@ -483,14 +490,7 @@ impl Offer {
             || c["ready"] != true
             || c["repository"]["canonical_url"] != b.remote
             || c["repository"]["integration_branch"] != b.target
-            || !c["inherited_target"].is_null()
-            || t["target_branch"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty() && s != b.target)
-            || !c["dependencies"].as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|d| d["state"] == "done" && d["completion_id"].is_string())
-            })
+            || !milestone::allowed(c, &b.target)
         {
             return Err("ticket changed".into());
         }
@@ -1068,6 +1068,54 @@ impl Binding {
             authorize()?;
             fail = "无法读取最新工单，请检查 Hub 连接。";
             let current = context()?;
+            fail = "无法核实里程碑目标、基线或集成分支，已保留现场，请在 Hub 核对后重试。";
+            let scope = milestone::Scope::load(self, &current, &query)?;
+            if resuming && info["milestone"] != json!(scope) {
+                return Err("milestone changed".into());
+            }
+            info["milestone"] = json!(scope);
+            let target = scope
+                .as_ref()
+                .map_or(self.target.as_str(), |s| s.branch.as_str());
+            info["target"] = json!(target);
+            let delivery_prompt = if let Some(ms) = &scope {
+                fail = "里程碑成果状态未核实。请核对交接记录，勿重新派发。";
+                let view = ms.result(&o.ticket, &query)?;
+                if !view["current"].is_null() {
+                    if info["handoff"].is_object() {
+                        ms.reconcile(&view, &info["handoff"])?;
+                    } else if view["current"]["snapshot_id"] != o.snapshot {
+                        return Err("snapshot changed".into());
+                    }
+                    info["milestoneStatus"] = view["status"].clone();
+                    info["summary"] = json!("本票已交接，由里程碑负责人集中合验。无需重新执行。");
+                    info["publishHead"] = view["current"]["result_commit"].clone();
+                    info["execution"] = view["current"]["execution_id"].clone();
+                    execution = Some(field(&view["current"], "execution_id")?.to_owned());
+                    stage.set("已交接，等待里程碑合验");
+                    pending = true;
+                    return Ok(());
+                }
+                fail = "里程碑需要已授权的分支交付和成果交接权限，未启动逐票交付。";
+                if !o.delivery
+                    || !self.allow_delivery
+                    || o.transfer.is_some()
+                    || query("status", Value::Null)?["context"]["project_scopes"]["execution:complete"]
+                        != true
+                {
+                    return Err("milestone authorization".into());
+                }
+                let caps = query("capabilities", json!({}))?;
+                if !matches!(
+                    caps["context"]["operations"]["board.milestone_result"]["status"].as_str(),
+                    Some("available" | "conditional")
+                ) {
+                    return Err("milestone unavailable".into());
+                }
+                milestone::INSTRUCTIONS
+            } else {
+                delivery::INSTRUCTIONS
+            };
             fail = "工单版本、依赖或执行归属已变化，请刷新后核对。";
             let mut session = None;
             let mut input;
@@ -1102,7 +1150,7 @@ impl Binding {
                     None if session.is_none() && info["rubricPassed"] == true => {
                         let mut first = o.prompt(self, &current["context"])?;
                         if info["delivery"] == true {
-                            first.push_str(delivery::INSTRUCTIONS);
+                            first.push_str(delivery_prompt);
                         }
                         if info["clarifications"].is_array() {
                             first.push_str(&format!("\n已确认的决定：{}", info["clarifications"]));
@@ -1145,10 +1193,15 @@ impl Binding {
                         return Err("delivery scope".into());
                     }
                     info["delivery"] = json!(true);
-                    input.push_str(delivery::INSTRUCTIONS);
+                    input.push_str(delivery_prompt);
                 }
                 fail = "无法读取项目目标分支，请检查远程地址并同步远程分支，无需切换当前分支。";
-                let base = self.base()?;
+                let base = if let Some(ms) = &scope {
+                    fail = "本机里程碑集成分支尚未同步或权限不足，请核对远端提交后再派发。";
+                    ms.base(self, &active)?
+                } else {
+                    self.base()?
+                };
                 if let Some(transfer) = &o.transfer {
                     fail = "两台电脑的 Git 基线不一致，原任务尚未移交。请核对目标分支。";
                     transfer.prepare(&base, &mut info, &mut input)?;
@@ -1184,7 +1237,7 @@ impl Binding {
                     tree = TaskTree::mobile(
                         dir,
                         &self.repo,
-                        (&base, &self.target),
+                        (&base, target),
                         &branch,
                         || {
                             if !active() {
@@ -1241,6 +1294,14 @@ impl Binding {
                     rusqlite::params![history::seal(request, &info)?, request],
                 )?;
                 let mut start = json!({"workspace_report":{"dispatch":o.request,"mode":"isolated","repository":self.remote,"target_branch":self.target,"branch":branch,"base_commit":base,"github_id":self.github,"checkout":tree.path(),"dirty":false}});
+                if let Some(ms) = &scope {
+                    if milestone::Scope::load(self, &claimed, &query)?.as_ref() != Some(ms)
+                        || ms.base(self, &active)? != base
+                    {
+                        return Err("baseline changed".into());
+                    }
+                    ms.workspace(&mut start["workspace_report"]);
+                }
                 if let Some(transfer) = &o.transfer {
                     transfer.bind(&mut start);
                 }
@@ -1258,6 +1319,9 @@ impl Binding {
             }
             let e = field(&started, "execution_id")?;
             o.check(self, &started, Some(e))?;
+            if milestone::Scope::load(self, &started, &query)? != scope {
+                return Err("baseline changed".into());
+            }
             execution = Some(e.to_owned());
             info["execution"] = json!(e);
             db.execute(
@@ -1271,7 +1335,9 @@ impl Binding {
                 authorize()?;
                 let now = context()?;
                 o.check(self, &now, Some(e))?;
-                if now["row_version"] != started["row_version"] {
+                if now["row_version"] != started["row_version"]
+                    || now["context"]["milestone"] != started["context"]["milestone"]
+                {
                     return Err("changed".into());
                 }
                 emit("running", Some(e))
@@ -1319,11 +1385,30 @@ impl Binding {
                 Ok(())
             };
             let publish = |info: &mut Value| -> Result<()> {
-                stage.set("核对交付与 PR");
+                stage.set(if scope.is_some() {
+                    "核对里程碑交接"
+                } else {
+                    "核对交付与 PR"
+                });
                 emit("publishing", Some(e))?;
                 tree.check(&active)?;
                 let mut saved = info.clone();
-                saved["openForReview"] = json!(project_merge::enabled(dir, self, info)?);
+                if let Some(ms) = &scope {
+                    let latest = context()?;
+                    o.check(self, &latest, Some(e))?;
+                    if latest["row_version"] != started["row_version"]
+                        || milestone::Scope::load(self, &latest, &query)?.as_ref() != Some(ms)
+                    {
+                        return Err("milestone changed".into());
+                    }
+                    if info["handoff"].is_object() {
+                        info["milestoneStatus"] = milestone::submit(ms, &info["handoff"], &query)?;
+                        info["summary"] = json!("已交接里程碑，等待集中集成及合验。");
+                        return Ok(());
+                    }
+                } else {
+                    saved["openForReview"] = json!(project_merge::enabled(dir, self, info)?);
+                }
                 let packet = delivery::draft(
                     self,
                     &tree,
@@ -1340,6 +1425,23 @@ impl Binding {
                     },
                     &active,
                 )?;
+                if let Some(ms) = &scope {
+                    if !active() {
+                        return Err("withdrawn".into());
+                    }
+                    authorize()?;
+                    info["handoff"] = json!({"kind":"milestone_result","ticket_id":o.ticket,"execution_id":e,"request_id":id()?,
+                       "row_version":started["row_version"],"snapshot_id":o.snapshot,"summary":packet["summary"],
+                       "task":packet["task"],"evidence":packet["evidence"]});
+                    db.execute(
+                        "UPDATE mobile_runs SET result=? WHERE request=?",
+                        rusqlite::params![history::seal(request, info)?, request],
+                    )?;
+                    info["milestoneStatus"] = milestone::submit(ms, &info["handoff"], &query)?;
+                    info["summary"] = json!("已交接里程碑，等待集中集成及合验。");
+                    stage.set("已交接，等待里程碑合验");
+                    return Ok(());
+                }
                 let url = field(&packet, "url")?;
                 info["summary"] = if packet["conditional"] == true {
                     stage.set("待审核和检查，通过后按项目策略合并");
@@ -1367,7 +1469,11 @@ impl Binding {
                 verify()?;
                 publish(&mut info)?;
                 pending = true;
-                return report(field(&info, "summary")?);
+                return if scope.is_some() {
+                    Ok(())
+                } else {
+                    report(field(&info, "summary")?)
+                };
             }
             // Save a pending measurement before launch. A dropped response is
             // never a zero debit. A pause keeps the original execution/session.
@@ -1417,7 +1523,7 @@ impl Binding {
                         rubric.push_str(&extra);
                         input = o.prompt(self, &started["context"])?;
                         if info["delivery"] == true {
-                            input.push_str(delivery::INSTRUCTIONS)
+                            input.push_str(delivery_prompt)
                         }
                         input.push_str(&extra);
                     }
@@ -1667,14 +1773,20 @@ impl Binding {
                     return park(&mut info, phase, data);
                 }
                 if label == "待审核" && info["delivery"] == true {
-                    fail = "开发已保存，交付未确认。请核对验收证据、新分支及 GitHub 草稿，勿重复派发。";
+                    fail = if scope.is_some() {
+                        "里程碑交接未确认，已保留工作树，请核对单测、分支及 Hub 回执。"
+                    } else {
+                        "开发已保存，交付未确认。请核对验收证据、新分支及 GitHub 草稿，勿重复派发。"
+                    };
                     publish(&mut info)?;
                 }
 
                 if label != "继续开发" {
                     pending = true;
                     fail = "结果已保存，回传待核对";
-                    report(field(&info, "summary")?)?;
+                    if info["milestoneStatus"].is_null() {
+                        report(field(&info, "summary")?)?;
+                    }
                     return Ok(());
                 }
                 session = Some(native);
@@ -1702,6 +1814,8 @@ impl Binding {
             "failed"
         };
         if result.is_err()
+            && info["handoff"].is_null()
+            && info["publishHead"].is_null()
             && !pending
             && active()
             && authorize().is_ok()
@@ -1761,7 +1875,7 @@ impl Binding {
             changes
         );
         receipt["result"] = json!({"summary":info["packet"]["summary"].as_str().or(info["summary"].as_str()).unwrap_or(""),
-           "changes":changes.chars().take(900).collect::<String>(),"commit":info["packet"]["head"],"pr":info["packet"]["url"],"stage":stage.get()});
+           "changes":changes.chars().take(900).collect::<String>(),"commit":if info["milestoneStatus"].is_string(){&info["publishHead"]}else{&info["packet"]["head"]},"pr":info["packet"]["url"],"stage":stage.get()});
         if matches!(phase, "paused" | "retryable")
             && execution.is_some()
             && info["publishHead"].is_null()

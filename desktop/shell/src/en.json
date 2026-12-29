@@ -1,4 +1,5 @@
 {
+  "保存为常用目录并开始本次只读扫描。不会登记项目。": "Save this folder and start a read-only scan. No project will be registered.",
   "该目录已受保护或排除。必须先移除原规则，不能直接改为允许。": "This directory is protected or excluded. Remove that rule before allowing it.",
   "保护范围内，跳过清理。": "Protected by a directory rule. Skipped during cleanup.",
   "排除范围内，跳过清理。": "Excluded by a directory rule. Skipped during cleanup.",
@@ -1137,5 +1138,13 @@
   "预览后工作树文件身份或内容已变化，请重新扫描": "Worktree file identity or content changed after preview; please rescan",
   "预览已变化，请复扫": "Preview changed, please rescan",
   "预览已变化，请重新选择": "Preview has changed; please reselect",
-  "额外目录重叠或已失效，请重新选择": "Extra directories overlap or are invalid; reselect"
+  "额外目录重叠或已失效，请重新选择": "Extra directories overlap or are invalid; reselect",
+  "检查本机 Codex 的安装和登录状态？仅运行帮助与登录状态命令，不发送任务。": "Check local Codex installation and login? Only help and login status commands will run. No task will be sent.",
+  "仅保存项目名称和位置？不扫描、不改动原文件。": "Save only the project name and location? This will not scan or change your files.",
+  "选择仓库外的独立存放目录": "Choose a separate folder outside the repository",
+  "仅为这一次任务核验本机 Codex 登录？此时不执行任务。": "Verify local Codex login just for this task? The task will not start yet.",
+  "仅创建独立工作副本并保存任务？不会启动工具、提交或推送。": "Create a separate working copy and save the task? This will not start a tool, commit or push.",
+  "Codex · 开始时将另行确认": "Codex · Confirmation required at start",
+  "手动编辑": "Manual editing",
+  "开始前再次核验本机 Codex 登录状态？仍需单独确认执行范围。": "Recheck local Codex login before starting? You will need to confirm the scope separately."
 }

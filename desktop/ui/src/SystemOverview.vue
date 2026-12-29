@@ -36,7 +36,10 @@ const props = defineProps<{
   visible?: boolean;
   host: boolean;
   gpu: boolean;
+  retrying?: boolean;
 }>();
+const emit = defineEmits<{ retry: [] }>();
+const localText = (zh:string,en:string) => language()==="en-US" ? en : zh;
 const history = shallowRef<Timeline>(),
   now = ref(Date.now()),
   error = ref(false);
@@ -101,17 +104,19 @@ const pc = computed<Point | null>(() => {
       p &&
       p.at_ms <= r.at_ms &&
       age(p.at_ms) < 15000 &&
-      p.dedicated_bytes != null
+      p.dedicated_bytes != null && p.dedicated_bytes >= 0 &&
+      (p.dedicated_total == null || p.dedicated_bytes <= p.dedicated_total)
         ? gib(p.dedicated_bytes)
         : null,
-    cpu: r.cpu_percent,
+    cpu: r.cpu_percent!=null && r.cpu_percent>=0 && r.cpu_percent<=100 ? r.cpu_percent : null,
     memory: used(r.total_bytes, r.available_bytes),
     disk:
       v && v.at_ms <= r.at_ms && age(v.at_ms) < 60000
         ? used(v.total, v.free)
         : null,
     gpu:
-      p && p.at_ms <= r.at_ms && age(p.at_ms) < 15000
+      p && p.at_ms <= r.at_ms && age(p.at_ms) < 15000 &&
+      p.busiest_gpu_percent!=null && p.busiest_gpu_percent>=0 && p.busiest_gpu_percent<=100
         ? (p.busiest_gpu_percent ?? null)
         : null,
   };
@@ -173,6 +178,7 @@ function uptime(sec?: number | null) {
       : Math.floor(sec / 60) + " 分钟";
 }
 const capacity = computed(() => props.latest?.performance?.dedicated_total);
+const missing = computed(()=>props.stale || localKeys.value.some(key=>pc.value?.[key]==null));
 function usage(k: Metric) {
   if (props.stale || !pc.value) return null;
   if (k === "vram")
@@ -191,8 +197,19 @@ function value(k: Metric) {
 function detail(k: Metric) {
   if (props.stale || !pc.value) return "等待更新";
   const v = pc.value[k];
-  if (v == null)
-    return k === "gpu" || k === "vram" ? "暂未获取读数" : "等待采样";
+  if (v == null) {
+    if (k==="vram" || k==="gpu") {
+      const sample=props.latest?.performance;
+      if (sample && age(sample.at_ms)>=15000) return localText("不可用 · 计数器已过期","Unavailable · Expired counter");
+      if (sample && sample.at_ms>pc.value.at) return localText("不可用 · 时间不一致","Unavailable · Timestamp mismatch");
+      return k==="vram"
+        ? localText("不可用 · 未取得专用显存读数","Unavailable · No dedicated VRAM reading")
+        : localText("不可用 · 未取得显卡引擎读数","Unavailable · No GPU engine reading");
+    }
+    return k==="memory"
+      ? localText("不可用 · 缺少有效内存容量","Unavailable · No valid memory capacity")
+      : localText("不可用 · 未取得 CPU 读数","Unavailable · No CPU reading");
+  }
   if (k === "memory" && props.latest?.total_bytes)
     return (
       gib((props.latest.total_bytes * v) / 100).toFixed(1) +
@@ -415,7 +432,7 @@ function step(dir: number) {
         ><small>{{ stale ? tr('采样已过期') : tr('更新于 {0}', clock(latest.at_ms)) }}</small>
       </div>
       <div class="meters">
-        <div v-for="k in localKeys" :key="k" class="meter">
+        <div v-for="k in localKeys" :key="k" class="meter" :data-meter="k">
         <button
           :aria-pressed="metric === k"
           @click="metric = k"
@@ -429,6 +446,9 @@ function step(dir: number) {
         <slot v-if="k==='cpu'" name="cpu" />
         </div>
       </div>
+      <button v-if="missing" type="button" class="wu-link" data-retry-reading :disabled="retrying" @click="emit('retry')">
+        {{ retrying ? localText("正在核对读数…","Checking readings…") : localText("重新读取本机数据","Retry local readings") }}
+      </button>
       <div v-if="host" class="server">
         <div class="line">
           <strong><Server :size="18" />{{ tr('Hub 服务器') }}</strong>
@@ -496,7 +516,7 @@ function step(dir: number) {
         :aria-label="tr('{0} 历史读数，左右方向键查看数值', displayMessage(labels[metric]))"
         @keydown.left.prevent="step(-1)"
         @keydown.right.prevent="step(1)"
-        @keydown.esc="cursor = undefined"
+        @keydown.esc="if (cursor !== undefined) { $event.preventDefault(); cursor = undefined }"
         @blur="cursor = undefined"
         @pointermove="move"
         @pointerleave="cursor = undefined"

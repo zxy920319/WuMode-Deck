@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+import { mount, flushPromises } from "@vue/test-utils";
+import { invoke } from "@tauri-apps/api/core";
+import { nextTick } from "vue";
+import { useInventory } from "../src/inventory";
+import { preferences } from "../src/discoveryState";
+import DiscoveryHome from "../src/DiscoveryHome.vue";
+import DiscoveryObservers from "../src/DiscoveryObservers.vue";
+import Queue from "../src/DiscoveryQueue.vue";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const call = vi.mocked(invoke);
+const pref = "wumode.deck.home.layout";
+beforeEach(() => {
+  call.mockReset();
+  setActivePinia(createPinia());
+  localStorage.removeItem(pref);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  localStorage.removeItem(pref);
+});
+it("migrates a prior default tab without overwriting other settings or treating corrupt data as a preference", () => {
+  localStorage.setItem(pref, JSON.stringify({ tab: 1, compact: true }));
+  expect(preferences()).toEqual({ first: 1, compact: true });
+  localStorage.setItem(pref, "bad");
+  expect(preferences()).toEqual({ first: 0, compact: false });
+  localStorage.setItem(pref, JSON.stringify({ first: 9, compact: "yes" }));
+  expect(preferences()).toEqual({ first: 0, compact: false });
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw Error();
+  });
+  expect(preferences()).toEqual({ first: 0, compact: false });
+});
+it("requires a real local read before selecting the empty scene", async () => {
+  call
+    .mockRejectedValueOnce(Error())
+    .mockResolvedValueOnce({ items: [], choices: [], tasks: [] });
+  const home = mount(DiscoveryHome, { props: { online: false } });
+  await flushPromises();
+  expect(home.find(".starter").exists()).toBe(false);
+  await home.get("[role=alert] button").trigger("click");
+  await flushPromises();
+  expect(home.findAll(".start-row")).toHaveLength(3);
+  expect(call.mock.calls.map(([op]) => op)).toEqual([
+    "project_index",
+    "project_index",
+  ]);
+  home.unmount();
+});
+it("offers only a read-only route for an observed local session", async () => {
+  call.mockResolvedValueOnce({
+    items: [
+      {
+        ref: "readonly-1",
+        agent: "External",
+        state: "running",
+        title: "external session",
+      },
+    ],
+  });
+  const navigate = vi.fn();
+  window.addEventListener("deck-go", navigate);
+  const rows = mount(DiscoveryObservers, { props: { empty: true } });
+  await flushPromises();
+  expect(rows.text()).toContain("只读");
+  expect(rows.findAll("button")).toHaveLength(1);
+  await rows.get("button").trigger("click");
+  expect(navigate.mock.calls[0][0].detail).toEqual({
+    page: "sessions",
+    id: "readonly-1",
+  });
+  expect(call.mock.calls).toEqual([["workspace_read", { source: "sessions" }]]);
+  window.removeEventListener("deck-go", navigate);
+  rows.unmount();
+});
+it("invalidates the active approval on expiry, stale binding or a changed proof, with no background decision", async () => {
+  vi.useFakeTimers();
+  const inv = useInventory();
+  inv.state.sequence = 1;
+  inv.state.proposal = {
+    phase: "review",
+    project: "project",
+    ticket: "W-1",
+    request: "one",
+    revision: 2,
+    codex: true,
+    native: true,
+    text_task: true,
+    execution: "run",
+    prompt: "check me",
+    preview: {
+      proof: "one",
+      expires: Math.floor(Date.now() / 1000) + 2,
+      device: "test",
+      epoch: "2",
+      version: "pinned",
+    },
+  };
+  const q = mount(Queue, {
+    props: { online: true },
+    global: {
+      stubs: {
+        DeckDialog: {
+          template: "<aside><slot/><slot name='actions'/></aside>",
+        },
+      },
+    },
+  });
+  await q.get(".priority").trigger("click");
+  expect(q.find("aside").exists()).toBe(true);
+  await q.setProps({ stale: true });
+  expect(q.find("aside").exists()).toBe(false);
+  expect(q.text()).not.toContain("check me");
+  await q.setProps({ stale: false });
+  await q.get(".priority").trigger("click");
+  inv.state.proposal!.preview!.proof = "new";
+  await nextTick();
+  expect(q.find("aside").exists()).toBe(false);
+  await q.get(".priority").trigger("click");
+  await vi.advanceTimersByTimeAsync(3000);
+  await nextTick();
+  expect(q.find("aside").exists()).toBe(false);
+  expect(q.get(".priority").attributes("disabled")).toBeDefined();
+  expect(call).not.toHaveBeenCalled();
+  q.unmount();
+});

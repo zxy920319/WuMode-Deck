@@ -65,10 +65,11 @@ pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value
         if info["unsent"].is_object() {
             phase = "pending".into()
         }
-        if let Some(b) = bindings.and_then(|all| all.iter().copied().find(|b| {
-            info["project"] == b.project || (info["project"].is_null() && all.len() == 1)
-        }))
-            && !active
+        if let Some(b) = bindings.and_then(|all| {
+            all.iter().copied().find(|b| {
+                info["project"] == b.project || (info["project"].is_null() && all.len() == 1)
+            })
+        }) && !active
             && !info["unsent"].is_object()
             && info.is_object()
             && remaining > 0
@@ -87,6 +88,30 @@ pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value
                 info["project"] = json!(b.project);
                 info["key"] = v["ticket_key"].clone();
                 info["title"] = v["context"]["ticket"]["title"].clone();
+                if let Ok(scope) =
+                    serde_json::from_value::<milestone::Scope>(info["milestone"].clone())
+                {
+                    info["milestoneStep"] = Value::Null;
+                    info["milestoneCount"] = Value::Null;
+                    info["milestoneStatus"] = json!("unverified");
+                    if v["context"]["milestone"]["ticket_id"] == scope.id
+                        && let Ok(p) = milestone::progress(&scope, &ticket, &|op, data| {
+                            b.query(&thread, op, data)
+                        })
+                    {
+                        if p["execution"] == info["execution"]
+                            && p["commit"] == info["publishHead"]
+                            && p["commit"].is_string()
+                        {
+                            info["milestoneStatus"] = p["status"].clone();
+                            info["milestoneStep"] = p["step"].clone();
+                            info["milestoneCount"] =
+                                json!(format!("{}/{}", p["implemented"], p["total"]));
+                        } else if p["status"] == "repair" {
+                            info["milestoneStatus"] = json!("repair");
+                        }
+                    }
+                }
                 if v["state"] == "done" {
                     info["dispatch_phase"] = json!(phase);
                     phase = "done".into()
@@ -102,6 +127,7 @@ pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value
         // Never send the full model transcript, launch details or credentials to the UI.
         out.push(json!({
             "contextBinding":info["context_binding"],"contextEffective":info["context_effective"],"contextReads":info["context_reads"],
+            "milestoneStatus":info["milestoneStatus"],"milestoneStep":info["milestoneStep"],"milestoneCount":info["milestoneCount"],
             "dispatchPhase":info["dispatch_phase"], "ticket":ticket, "request":request, "execution":execution, "phase":phase,
             "turn":turn, "title":info["title"], "key":info["key"], "project":info["project"],
             "summary":info["summary"], "blocked":info["blocked"], "branch":info["branch"],

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
-import { computed, ref } from "vue";
+import { tr, displayMessage, language } from "./messages";
+import RelatedFeatures from "./RelatedFeatures.vue";
+import { computed, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
 type Row = {
@@ -26,10 +27,11 @@ type Temp = { path: string; status: string; bytes: number | null; delta: number 
 type Preview = { temp?: Temp[]; profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
 type Outcome = { done: { bytes: number }[]; failed: Issue[] };
 defineProps<{ disabled: boolean; format: (bytes: number) => string }>();
-const emit = defineEmits<{ refreshed: [] }>();
+const emit = defineEmits<{ refreshed: []; lock: [value:boolean] }>();
 const scan = ref<Preview>();
 const result = ref<Outcome>();
 const pending = ref("");
+watch(pending, value => emit("lock",!!value));
 const error = ref("");
 const selected = ref<string[]>([]);
 const rows = computed(() => scan.value?.rows ?? []);
@@ -65,11 +67,11 @@ async function run(clean: boolean) {
   error.value = "";
   try {
     if (!clean) {
-      selected.value = [];
+      const next = await invoke<Preview>("worktree_manager", { action: "appdata_scan", values: [] });
+      selected.value = selected.value.filter(token=>next.rows.some(r=>r.token===token));
       edit.value = undefined;
       result.value = undefined;
-      scan.value = undefined;
-      scan.value = await invoke<Preview>("worktree_manager", { action: "appdata_scan", values: [] });
+      scan.value = next;
       return;
     }
     const response = await invoke<Outcome | null>("worktree_manager", {
@@ -90,7 +92,7 @@ async function run(clean: boolean) {
 </script>
 
 <template>
-  <section class="app-data" :aria-label="tr('AppData 清理')">
+  <section class="app-data" :aria-label="tr('AppData 清理')" data-ux="appdata">
     <div class="top">
       <strong>{{ tr('AppData 清理') }}</strong>
       <button type="button" class="outline" :disabled="disabled || !!pending" @click="run(false)">
@@ -98,6 +100,7 @@ async function run(clean: boolean) {
       </button>
     </div>
     <p>{{ tr('手动清理开发缓存、已完成的升级包、临时编译产物、历史版本和重复模型，整理盘点库。全程本机核验。') }}</p>
+    <p v-if="!scan && !pending">{{ language()==="en-US" ? "No cleanup started. Settings and credentials are excluded." : "尚未清理。保留用户配置和凭据。" }}</p>
     <p v-if="pending" role="status">{{ displayMessage(pending) }}</p>
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
     <p v-if="result" role="status">{{ tr(' 完成 {0} 项 · 核实回收 {1} · 未完成 {2} 项 ', result.done.length, displayMessage(format(result.done.reduce((s, r) => s + r.bytes, 0))), result.failed.length) }}</p>
@@ -163,6 +166,7 @@ async function run(clean: boolean) {
       <summary>{{ tr('查看 {0} 项未处理原因', issues.length) }}</summary>
       <p v-for="item in issues" :key="item.path">{{ item.path }} · {{ displayMessage(item.reason) }}</p>
     </details>
+    <RelatedFeatures page="appdata" />
   </section>
 </template>
 

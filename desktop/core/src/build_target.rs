@@ -6,6 +6,7 @@ use std::os::windows::fs::MetadataExt;
 pub struct BuildTarget {
     pub path: String,
     pub bytes: u64,
+    pub allocated: Option<u64>,
     pub partial: bool,
     pub selectable: bool,
     pub reason: Option<&'static str>,
@@ -17,6 +18,7 @@ struct Walk<'a> {
     live: &'a dyn Fn() -> bool,
     hash: Sha256,
     bytes: u64,
+    allocated: Option<u64>,
     partial: bool,
     reason: Option<&'static str>,
     handles: Option<Vec<(File, bool)>>,
@@ -33,6 +35,7 @@ impl<'a> Walk<'a> {
             live,
             hash: Sha256::new(),
             bytes: 0,
+            allocated: Some(0),
             partial: false,
             reason: None,
             handles: execute.then(Vec::new),
@@ -83,6 +86,16 @@ impl<'a> Walk<'a> {
             }
         } else {
             self.bytes = self.bytes.saturating_add(m.len());
+            if self.handles.is_none() {
+                self.allocated = self.allocated.and_then(|total| {
+                    let info = crate::scan::standard(&open(path, false).ok()?).ok()?;
+                    match info.NumberOfLinks {
+                        1 => total.checked_add(info.AllocationSize.try_into().ok()?),
+                        0 => None,
+                        _ => Some(total),
+                    }
+                });
+            }
         }
         if let Some(handles) = &mut self.handles {
             // Only hard-linked outputs may need concurrent handles to the same file.
@@ -149,6 +162,7 @@ impl BuildTarget {
             }
             walk.hash = Sha256::new();
             walk.bytes = 0;
+            walk.allocated = Some(0);
             walk.partial = false;
             walk.reason = None;
             let failed = walk.visit(&path, fs::symlink_metadata(&path)?, 0).is_err();
@@ -176,6 +190,7 @@ impl BuildTarget {
             rows.push(Self {
                 path: path.to_str().ok_or("encoding")?.into(),
                 bytes: walk.bytes,
+                allocated: if partial { None } else { walk.allocated },
                 partial,
                 selectable: reason.is_none(),
                 reason,
@@ -186,6 +201,7 @@ impl BuildTarget {
             rows.push(Self {
                 path: format!("{} · 顶层文件", target.display()),
                 bytes: files,
+                allocated: None,
                 partial: false,
                 selectable: false,
                 reason: Some("顶层文件不能按目录删除"),
@@ -273,6 +289,11 @@ fn target_fixture() -> Result<()> {
     let preview = || BuildTarget::preview(tmp.path(), state.path(), &|| true);
     let row = preview()?.remove(0);
     assert_eq!(row.bytes, 90_000_420);
+    assert!(row.allocated.is_some());
+    fs::hard_link(debug.join("big.rlib"), tmp.path().join("outside-lib"))?;
+    let shared = preview()?.remove(0);
+    assert_eq!(shared.bytes, row.bytes);
+    assert!(shared.allocated.unwrap() < 1_000_000);
     fs::write(debug.join("new"), b"xyz")?;
     assert!(row.remove(state.path(), &|| true).is_err());
     assert!(debug.join("new").exists());

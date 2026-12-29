@@ -1,6 +1,6 @@
 <script setup lang="ts">
-defineProps<{searchActive?:boolean}>();
 import FunctionSearch from "./FunctionSearch.vue";
+import RelatedFeatures from "./RelatedFeatures.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
@@ -8,10 +8,12 @@ import StorageReview, { type StorageReport } from "./StorageReview.vue";
 import ProjectInsights, { type Project } from "./ProjectInsights.vue";
 import Feedback from "./Feedback.vue";
 import StatusToast from "./StatusToast.vue";
-import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
+import { computed, nextTick, ref, onMounted, onUnmounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, FolderOpen, ShieldCheck, RefreshCw } from "@lucide/vue";
-const emit = defineEmits<{ overview: [] }>();
+import { distinctPaths, containsPath, intersects, normalizedPath } from "./cleanupPaths";
+const props = defineProps<{searchActive?:boolean;projectPath?:string;scopeUnavailable?:boolean; center?: boolean; management?: boolean; scope?: string; active?: boolean }>();
+const emit = defineEmits<{ overview: []; lock: [value:boolean]; finished: [] }>();
 type Item = {
   external?: boolean;
   cache?: boolean;
@@ -100,6 +102,7 @@ type Panel = {
   paused?: boolean;
   next?: number;
   outcome?: {
+    freeDelta?: number | null;
     removed: number;
     bytes: number;
     failures?: { path: string; reason: string }[];
@@ -110,6 +113,7 @@ type Panel = {
     roots: number;
     repos: number;
     skipped: number;
+    freeDelta?: number | null;
     removed: number;
     execute: boolean;
   };
@@ -202,7 +206,7 @@ async function refreshModels() {
   }
 }
 const data = ref<Panel>({ rules: [], items: [], notes: [], history: [] });
-const tab = ref("可以清理"),
+const tab = ref(props.management ? "项目与资源" : "可以清理"),
   path = ref(""),
   busy = ref(""),
   error = ref(""),
@@ -240,7 +244,13 @@ const pendingGroups = computed(() => {
 const activeItem = computed(
   () => pending.value.find((r) => r.token === activeToken.value) || pending.value[0] || null,
 );
-const tabLabels = computed(() => ({
+const tabLabels = computed(() => props.management ? ({
+  项目与资源: ui.value.resources,
+  需要你确认: ui.value.needsDecision,
+  受保护: ui.value.protectedTab,
+  可以清理: cacheScope.value ? tr("核对本项目缓存") : tr("自动清理与预算"),
+  回收记录: ui.value.reclaimed,
+}) : ({
   需要你确认: ui.value.needsDecision,
   可以清理: ui.value.eligible,
   项目与资源: ui.value.resources,
@@ -259,14 +269,7 @@ const query = ref(""),
   notice = ref("");
 const fmtTime = (t: number) => new Date(t * 1000).toLocaleString(locale.value);
 const short = (s: string) => s.split(/[\\/]/).filter(Boolean).at(-1) || s;
-const format = (n: number) =>
-  n < 1024
-    ? n + " B"
-    : n < 1048576
-      ? (n / 1024).toFixed(1) + " KiB"
-      : n < 1073741824
-        ? (n / 1048576).toFixed(1) + " MiB"
-        : (n / 1073741824).toFixed(1) + " GiB";
+import { cleanupSize as format } from "./cleanupPaths";
 function sizeFor(r: Item) {
   if (r.size) return (r.size.partial ? "至少 " : "") + format(r.size.bytes);
   if (r.facts) return format(r.facts.bytes);
@@ -298,25 +301,24 @@ const folders = computed(() =>
       !data.value.rules.some((r) => r.path.toLowerCase() === f.toLowerCase()),
   ),
 );
-const categories = ["Git 工作树", "临时项目副本", "开发缓存", "外部检出", "历史安装包与发布产物"];
+const compilerKinds = new Set(["Rust 构建缓存","Go 构建缓存","Python 字节码"]);
+function compilerCache(r: Item) {
+  return r.cache && !r.external && !r.artifact && compilerKinds.has(r.kind ?? "");
+}
+function categoryFor(r: Item) {
+  if (r.external) return "外部检出";
+  if (r.artifact) return "历史安装包与发布产物";
+  if (!r.kind) return "Git 工作树";
+  if (r.kind === "临时项目副本") return r.kind;
+  if (props.center && r.kind === "npm 依赖") return "项目依赖 · 需要重新下载";
+  if (props.center && compilerCache(r)) return "编译缓存";
+  return "开发缓存";
+}
+const categories = ["编译缓存","开发缓存","项目依赖 · 需要重新下载","Git 工作树","临时项目副本","外部检出","历史安装包与发布产物"];
 const breakdown = computed(() =>
-  categories.map((label, i) => {
-    const rows = eligible.value.filter(
-      (r) =>
-        r.eligible &&
-        !r.protected &&
-        (i === 0
-          ? !r.kind && !r.external
-          : i === 4 ? r.artifact : i === 3 ? r.external : i === 1
-            ? r.kind === "临时项目副本"
-            : !r.artifact && r.kind && r.kind !== "临时项目副本"),
-    );
-    return {
-      label,
-      rows,
-      count: rows.length,
-      size: format(rows.reduce((n, r) => n + rowBytes(r), 0)),
-    };
+  categories.map(label => {
+    const rows = eligible.value.filter(r => categoryFor(r) === label);
+    return { label, rows, count: rows.length, size: sum(rows) };
   }),
 );
 const cacheScope = ref<{ id:string; repo:string; tokens:Set<string> }>();
@@ -337,6 +339,16 @@ async function returnProject() {
   if (id && data.value.projects?.some(p=>p.id===id)) await insights.value?.selectProject(id);
   else notice.value = "原项目已变化，请重新选择。";
 }
+const scopeId = ref(props.scope ?? "");
+const project = computed(() => data.value.projects?.find(p => p.id === scopeId.value));
+function inProject(p: Project, r: Item) {
+  // A nested repository may have its own project. Never infer ownership
+  // from a common parent folder, even when the path prefix matches.
+  const owner = normalizedPath(r.repo);
+  if (!owner) return false;
+  return (p.id !== "unknown" && normalizedPath(p.repo) === owner) ||
+    p.trees.some(t => (t.verified || p.id === "unknown") && normalizedPath(t.path) === owner);
+}
 const eligible = computed(() =>
   data.value.items.filter(
     (r) =>
@@ -346,10 +358,12 @@ const eligible = computed(() =>
       !r.protected &&
       !r.active &&
       !r.held &&
-      !r.registration,
+      !r.registration &&
+      (!scopeId.value || (project.value && inProject(project.value,r))),
   ),
 );
 const localRows = computed(() => eligible.value.filter(r => !r.external));
+const caches = computed(() => localRows.value.filter(compilerCache));
 const stale = computed(() => data.value.items.filter(r => r.registration && r.reason === "失效登记"));
 const helpers = computed(() => (data.value.projects ?? []).flatMap(g =>
   g.trees.filter(t => t.state === "未登记辅助目录").map(t => t.path)));
@@ -378,10 +392,18 @@ function volumeResults(rows: RecordRow[]) {
 }
 const gib = 1024 ** 3;
 const budgetId = ref("");
-const budget = computed(() => data.value.budgets?.find((b) => b.id === budgetId.value) || data.value.budgets?.[0]);
+const samePath = (a:string,b:string) => !!a && !!b && a.replaceAll("/", "\\").toLowerCase()===b.replaceAll("/", "\\").toLowerCase();
+const targetProject = computed(()=> data.value.projects?.find(p=>samePath(p.repo,props.projectPath||"") || p.trees?.some(t=>samePath(t.path,props.projectPath||""))));
+const relevant = (repo:string) => !props.scopeUnavailable && (!props.projectPath || samePath(repo,props.projectPath)||samePath(repo,targetProject.value?.repo||""));
+const scopeBudgets = computed(()=>data.value.budgets?.filter(b=>relevant(b.repo))??[]);
+const budget = computed(() => error.value ? undefined : scopeBudgets.value.find((b) => b.id === budgetId.value) || scopeBudgets.value[0]);
 const alerts = computed(() => data.value.budgets?.filter((b) => b.alert).length ?? 0);
 const cap = ref(10), reserve = ref(0), hours = ref(72), automatic = ref(false);
+const trialShown = ref(false);
+const policyOpen = ref(false);
+const requestedCache = ref("");
 function chooseBudget(b?: Budget) {
+  trialShown.value = false;
   budgetId.value = b?.id ?? "";
   cap.value = b?.limits ? b.limits.cap / gib : 10;
   reserve.value = (b?.limits?.reserve ?? 0) / gib;
@@ -398,7 +420,7 @@ function saveBudget() {
 const estimate = computed(() =>
   eligible.value.some((r) => !hasKnownSize(r))
     ? "大小未知"
-    : format(eligible.value.reduce((n, r) => n + rowBytes(r), 0)),
+    : format(distinctPaths(eligible.value).reduce((n, r) => n + rowBytes(r), 0)),
 );
 const interrupted = computed(() => data.value.history.filter(r => r.pending));
 const success = computed(() =>
@@ -409,14 +431,19 @@ const recent = computed(() =>
 );
 const checked = ref<string[]>([]);
 const chosen = computed(() =>
-  eligible.value.filter((r) => checked.value.includes(r.token)),
+  distinctPaths(eligible.value.filter((r) => checked.value.includes(r.token))),
 );
 const selectedBranches = computed(() => chosen.value.filter(r => !r.kind && !r.cache && !r.artifact));
 const keptBranches = computed(() => confirmation.value?.items.filter(r => !r.kind) ?? []);
 const sum = (rows: Item[]) =>
   rows.some((r) => !hasKnownSize(r))
     ? "大小待核对"
-    : format(rows.reduce((n, r) => n + rowBytes(r), 0));
+    : format(distinctPaths(rows).reduce((n, r) => n + rowBytes(r), 0));
+const projectSummary = computed(() => (data.value.projects ?? []).map(p => {
+  const relevant = caches.value.filter(r => inProject(p,r));
+  return { ...p, estimate:distinctPaths(relevant)
+    .reduce((n,r)=>n+rowBytes(r),0) };
+}));
 const total = (rows: RecordRow[]) =>
   format(rows.reduce((n, r) => n + r.bytes, 0));
 const batches = computed(() => {
@@ -439,11 +466,13 @@ const batches = computed(() => {
   }));
 });
 function checkRows(rows: Item[], on: boolean) {
-  const ids = new Set(checked.value);
-  for (const r of rows)
-    if (on) ids.add(r.token);
-    else ids.delete(r.token);
-  checked.value = [...ids];
+  const ids = new Set(rows.map(r => r.token));
+  const rest = chosen.value.filter(r => !ids.has(r.token) &&
+    (!on || !rows.some(next => intersects(next.path,r.path))));
+  checked.value = distinctPaths(on ? [...rest,...rows] : rest).map(r=>r.token);
+}
+function covers(row:Item) {
+  return chosen.value.some(parent=>containsPath(parent.path,row.path));
 }
 function changeTab(name: string) {
   if (tab.value === name) return;
@@ -457,7 +486,7 @@ function changeTab(name: string) {
   }
 }
 const mode = computed(() =>
-  data.value.enabled
+  error.value || data.value.enabled==null ? tr("未知") : data.value.enabled
     ? data.value.paused
       ? "已暂停"
       : "已开启"
@@ -607,14 +636,14 @@ function showPending() {
 }
 async function stopBatch() {
   const batch = progress.value?.batch;
-  if (!batch || !confirmBusy.value) return;
+  if (!batch || (!confirmBusy.value && busy.value !== "cleanup_selection")) return;
   const accepted = await invoke<boolean>("worktree_manager", {
     action: "stop_batch", values: [batch],
   }).catch(() => false);
   if (accepted && progress.value?.batch === batch) progress.value.stopping = true;
 }
 async function tick() {
-  if (polling) return;
+  if (polling || (props.center && (!props.active || busy.value !== "cleanup_selection"))) return;
   const committing = confirmBusy.value;
   polling = true;
   try {
@@ -669,7 +698,7 @@ function applyPanelResult(action: string, values: string[], result: Panel) {
   if (action === "budget") notice.value = "已保存项目缓存预算。";
   if (action === "budget_remove") notice.value = "已撤销此项目的预算和清理授权。";
   if (action === "read" && pendingRequested && !confirmation.value) showPending();
-  else if (first) {
+  else if (first && !props.center && !props.management) {
     if (eligible.value.some((r) => r.cache)) tab.value = "可以清理";
     else if (pending.value.length) {
       tab.value = "需要你确认";
@@ -694,6 +723,8 @@ function applyPanelResult(action: string, values: string[], result: Panel) {
         o.skips.length +
         " 个" + (o.failures?.length ? "，失败 " + o.failures.length + " 个，请核对回收记录" : "") + "。";
   }
+  if (result.outcome?.freeDelta != null)
+    notice.value += tr("磁盘可用空间变化 {0}", (result.outcome.freeDelta < 0 ? "−" : "+") + format(Math.abs(result.outcome.freeDelta)));
   if (action === "remove")
     notice.value = "已永久删除所选目录；分支和远端仓库仍然保留。";
   if (action === "outputs")
@@ -861,7 +892,49 @@ async function commitConfirmation() {
     }
   }
 }
+async function openManager(){
+  try { await invoke("worktree_manager",{action:"window",values:[]}); }
+  catch(e) { error.value=String(e); }
+}
+async function openCenter(id = "") {
+  try {
+    await invoke("worktree_manager", { action: "show_cleanup", values: id ? [id] : [] });
+  } catch (e) { error.value = String(e); }
+}
+async function toggleAutomatic() {
+  if(busy.value) return;
+  busy.value = "automatic";
+  error.value = "";
+  try {
+    if (!data.value.enabled && (!data.value.scheduled || data.value.paused)) {
+      await invoke("worktree_manager",{action:"show_patrol",values:[]});
+      return;
+    }
+    const next = await invoke<{enabled:boolean}>("worktree_patrol", {action: data.value.enabled ? "disable" : "enable"});
+    data.value.enabled = next.enabled;
+  } catch(e) { error.value = String(e); }
+  finally { busy.value = ""; }
+}
 async function run(action: string, values: string[] = [], answerKey = "") {
+  if (props.center && action === "clean") {
+    if (busy.value || !values.length) return;
+    busy.value = "cleanup_selection";
+    error.value = notice.value = "";
+    try {
+      const outcome = await invoke<Panel["outcome"] | null>("worktree_manager", {action:"cleanup_selection", values});
+      if (!outcome) { noticeTone.value="info"; notice.value="已取消，未删除任何文件。"; return; }
+      emit("finished");
+      const fresh = await invoke<Panel>("worktree_manager", {action:"cleanup_list",values:[]})
+        .catch(() => { error.value=tr("清单更新失败，请重新读取。"); return { ...data.value,items:[] }; });
+      applyPanelResult("clean",values,{...fresh,outcome});
+    } catch (e) {
+      error.value=String(e);
+      // A late error may follow partial success. Don't reuse earlier previews.
+      emit("finished");
+    } finally { progress.value=null; busy.value=""; }
+    return;
+  }
+  if (props.center && action === "read") action = "cleanup_list";
   if (
     action === "remove" ||
     action === "outputs" ||
@@ -901,6 +974,7 @@ async function run(action: string, values: string[] = [], answerKey = "") {
     else {
       const result = await call<Panel | null>();
       if (revision !== scanRevision) return;
+      if(action==="read" && (!result || !Array.isArray(result.items)|| !Array.isArray(result.history))) throw Error(tr("授权清单可能不完整，请刷新"));
       if (!result) {
         noticeTone.value = "info";
         keepNotice.value = false;
@@ -967,12 +1041,15 @@ async function revealPending() {
   await run("read");
   if (pendingRequested) showPending();
 }
-const grants = computed(() => [
-  ...(data.value.projects ?? []).flatMap(p => p.policy?.automatic ? [{
+const missingScope = computed(()=>props.scopeUnavailable || (!!props.projectPath && !targetProject.value && !scopeBudgets.value.length));
+const incompletePolicy = computed(()=>!data.value.projects || !data.value.budgets || data.value.projects.some(p=>
+  relevant(p.repo) && !!p.policy?.automatic && (!Array.isArray(p.policy.types) || !p.policy.hours || p.policy.keep==null)));
+const grants = computed(() => error.value || missingScope.value || busy.value==="read" ? [] : [
+  ...(data.value.projects ?? []).flatMap(p => relevant(p.repo) && p.policy?.automatic && Array.isArray(p.policy.types) ? [{
     id: p.id, repo: p.repo, project: true,
     rule: tr('项目收尾 · 完工且闲置 {0} 小时 · 每种保留 {1} 个任务版本 · {2}', p.policy.hours, p.policy.keep, p.policy.types.map(t => displayMessage(t)).join(" / ")),
   }] : []),
-  ...(data.value.budgets ?? []).flatMap(b => b.limits?.automatic ? [{
+  ...scopeBudgets.value.flatMap(b => b.limits?.automatic ? [{
     id: b.id, repo: b.repo, project: false,
     rule: tr('缓存预算 · 闲置 {0} 小时 · {1}', b.limits.hours, [
       b.limits.cap && tr('缓存超过 {0}', format(b.limits.cap)),
@@ -980,12 +1057,13 @@ const grants = computed(() => [
     ].filter(Boolean).join(tr(' 或 '))),
   }] : []),
 ]);
-const dependency = computed(() => error.value || data.value.scheduled == null
+const dependency = computed(() => error.value || busy.value==="read" || data.value.scheduled == null
   ? tr('巡检状态未知，请刷新')
   : !data.value.scheduled ? tr('常用目录巡检已关闭，当前不执行')
+    : data.value.paused==null ? tr("巡检状态未知，请刷新")
     : data.value.paused ? tr('巡检已暂停，当前不执行') : tr('等待空闲巡检并复核条件'));
 function latest(repo: string) {
-  const row = data.value.history.filter(r => r.repo === repo).sort((a,b) => b.time - a.time)[0];
+  const row = data.value.history.filter(r => samePath(r.repo,repo)).sort((a,b) => b.time - a.time)[0];
   if (!row) return tr('暂无项目回收记录');
   const result = row.pending ? tr('待确认') : row.failed ? tr('失败') : row.skipped ? tr('已跳过') : tr('已回收');
   return tr('项目最近记录 · {0} · {1} · {2}', fmtTime(row.time), row.manual ? tr('手动') : tr('来源待核对'), result);
@@ -996,7 +1074,7 @@ async function inspectGrant(id: string, project: boolean) {
   if (project) await insights.value?.selectProject(id);
   else chooseBudget(data.value.budgets?.find(b => b.id === id));
   await nextTick();
-  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees .cache-budget");
+  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees [data-ux=cache]");
   if (panel) {
     panel.open = true;
     panel.querySelector("summary")?.focus();
@@ -1010,14 +1088,64 @@ const heading = ref<HTMLHeadingElement>();
 function focusPage() {
   heading.value?.focus();
 }
-defineExpose({ focusPage, reveal, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
+async function revealFeature(page: "cache"|"appdata"|"automation", path="") {
+  await initialRead;
+  if (busy.value || confirmation.value || progress.value) return;
+  if (page !== "automation") {
+    changeTab("可以清理");
+    if (cacheScope.value) {
+      checked.value = [];
+      cacheScope.value = undefined;
+    }
+  }
+  requestedCache.value = "";
+  trialShown.value=false;
+  if (page === "cache") {
+    const normalize = (s:string) => s.replaceAll("/", "\\").toLowerCase();
+    const found = path && (scopeBudgets.value.find(b=>normalize(b.repo)===normalize(path)) || (targetProject.value && scopeBudgets.value[0]));
+    if (found) chooseBudget(found);
+    else if (path) requestedCache.value = path;
+    trialShown.value=false;
+  }
+  await nextTick();
+  const el=document.querySelector<HTMLElement>(".trees [data-ux="+(page==="automation" ? "policies" : page)+"]");
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement) el.open = true;
+  const focus=el.querySelector<HTMLElement>("summary,h2") || el;
+  if (!focus.matches("summary")) focus.tabIndex=-1;
+  focus.focus({preventScroll:true});
+  el.scrollIntoView?.({block:"start"});
+}
+defineExpose({ revealFeature, currentScope: () => scopeId.value, selectScope(id:string) { if (!busy.value || busy.value === "cleanup_list") scopeId.value=id; }, focusPage, reveal, revealPending, canLeave: () => !busy.value && !confirmation.value && !progress.value });
+watch(() => props.scope, id => { scopeId.value=id??""; });
+watch(scopeId, () => { checked.value=[]; });
+watch(() => props.active, active => { if (props.center && active) void run("read"); });
+function refreshAfterCleanup() {
+  if (!busy.value && !confirmation.value) void run("read");
+}
+onUnmounted(() => window.removeEventListener("wumode-workspace-changed",refreshAfterCleanup));
+watch(busy, value => { if (props.center) emit("lock",!!value); });
 onMounted(() => {
+  if (props.management) window.addEventListener("wumode-workspace-changed",refreshAfterCleanup);
   initialRead = run("read");
   timer = setInterval(tick, 1200);
 });
 </script>
 <template>
-  <main class="trees">
+  <component :is="center ? 'section' : 'main'" class="trees" :class="{embedded:center,management}">
+    <div v-if="center" class="scope-row">
+      <label>{{ tr('项目范围') }}
+        <select v-model="scopeId" :disabled="!!busy">
+          <option value="">{{ tr('全部项目') }}</option>
+          <option v-if="scopeId && !project" :value="scopeId">{{ tr('项目已变化') }}</option>
+          <option v-for="p in data.projects" :key="p.id" :value="p.id">{{ p.repo }}</option>
+        </select>
+      </label>
+      <span>{{ data.summary ? tr('最近扫描 {0}', fmtTime(data.summary.time)) : tr('尚无工作区清单') }}</span>
+      <button :disabled="!!busy" @click="run('read')">{{ tr('刷新清单') }}</button>
+      <button :disabled="!!busy" @click="openManager">{{ tr('管理工作区') }} ↗</button>
+    </div>
+    <template v-else>
     <header class="page-head">
       <div class="head-copy">
         <h1 ref="heading" tabindex="-1">{{ ui.manageTitle }}</h1>
@@ -1061,13 +1189,13 @@ onMounted(() => {
         <strong class="overview-main">{{ pending.length ? tr('{0} 项需要你确认', pending.length) : tr('现在没有待确认项') }}</strong>
         <span class="overview-note">{{ pending.length ? tr('先看原因，再决定保留还是删除。') : tr('有新变化时，会自动出现在这里。') }}</span>
       </button>
-      <button type="button" class="overview-card" @click="changeTab('可以清理')">
-        <span class="overview-label">{{ tr('可以清理 · {0} 项', eligible.length) }}</span>
+      <button type="button" class="overview-card" @click="management ? openCenter() : changeTab('可以清理')">
+        <span class="overview-label">{{ management ? tr('工作区可清理 · {0} 项',distinctPaths(eligible).length) : tr('可以清理 · {0} 项',distinctPaths(eligible).length) }}</span>
         <strong class="overview-main">{{ displayMessage(estimate) }}</strong>
-        <span class="overview-note">{{ eligible.length ? tr('预计可释放 · 只处理你勾选的目录。') : tr('当前没有符合清理规则的目录。') }}</span>
+        <span class="overview-note">{{ eligible.length ? tr('预计可释放 · 去清理与恢复 →') : tr('去清理与恢复') + ' →' }}</span>
       </button>
       <div class="overview-card mode-card">
-        <span class="overview-label">{{ tr('自动清理') }}</span>
+        <span class="overview-label">{{ management ? tr('工作区自动清理') : tr('自动清理') }}</span>
         <strong class="overview-main">{{ displayMessage(mode) }}</strong>
         <span class="overview-note">
           <template v-if="data.enabled && !data.paused">
@@ -1075,11 +1203,14 @@ onMounted(() => {
           </template>
           <template v-else-if="data.paused">{{ tr('恢复巡检后，才会自动清理。') }}</template>
           <template v-else
-            >{{ tr('手动清理只处理你在「可以清理」里勾选的目录。') }}</template
+            >{{ management ? tr('空闲时按规则永久删除已合并的工作树、本地分支、临时副本和缓存。') : tr('手动清理只处理你在「可以清理」里勾选的目录。') }}</template
           >
         </span>
+        <button v-if="management" type="button" class="overview-link" :disabled="!!busy" @click="toggleAutomatic">
+          {{ data.enabled ? tr('关闭自动清理') : (!data.scheduled || data.paused) ? tr('去设置自动巡检') : tr('开启自动清理') }}
+        </button>
         <button
-          v-if="data.enabled"
+          v-else-if="data.enabled"
           type="button"
           class="overview-link"
           @click="openHistory"
@@ -1087,36 +1218,44 @@ onMounted(() => {
       </div>
     </section>
 
-    <details class="policy-list" data-ux="policies">
-      <summary>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
+    <details class="policy-list" data-ux="policies" @toggle="policyOpen=($event.currentTarget as HTMLDetailsElement).open">
+      <summary v-if="error || missingScope || incompletePolicy || busy==='read'">{{ language()==="en-US" ? "Automation · permissions unverified" : "自动化状态 · 授权尚未核对" }}</summary>
+      <summary v-else>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
         <strong v-if="grants.length"> · {{ dependency }}</strong>
       </summary>
       <p>{{ tr('全局删除和项目规则分别授权，都依赖常用目录巡检。手动清理不会启用规则。') }}</p>
+      <p v-if="projectPath" data-automation-scope><bdi>{{projectPath}}</bdi></p>
+      <p data-patrol-state>{{language()==="en-US"?"Folder inspection":"常用目录巡检"}} · {{dependency}}</p>
+      <p v-if="missingScope" role="status">{{language()==="en-US"?"Project scope unknown. Return to overview to select a project.":"项目范围未知，请返回总览重新选择项目。"}}</p>
+      <p v-else-if="projectPath && !error && !grants.length">{{latest(targetProject?.repo||projectPath)}}</p>
       <button @click="managePatrol">{{ tr('管理巡检与全局删除') }} ↗</button>
       <button @click="openHistory">{{ tr('核对项目授权与最近回收') }}</button>
-      <p v-if="error || !data.projects || !data.budgets" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
+      <button v-if="error || incompletePolicy" data-retry-policies :disabled="!!busy" @click="run('read')">{{tr("刷新列表")}}</button>
+      <p v-if="error || incompletePolicy" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
       <article v-for="grant in grants" :key="grant.project + grant.id">
         <b>{{ grant.repo }}</b> · {{ tr('已授权') }} · {{ dependency }}
         <p>{{ grant.rule }}</p>
         <span>{{ latest(grant.repo) }}</span>
         <button :disabled="!!busy" @click="inspectGrant(grant.id, grant.project)">{{ tr('核对或撤销授权') }}</button>
       </article>
+      <RelatedFeatures v-if="policyOpen" page="automation"/>
     </details>
     <div v-if="data.enabled && recent.length" class="submetrics">
       <span v-for="m in monthly" :key="m.label">
         {{ tr('{0} · {1} 个 · {2}', displayMessage(m.label), m.count, m.size) }}
       </span>
     </div>
-    <div v-if="data.enabled" class="page-note">
+    <div v-if="!management && data.enabled" class="page-note">
       {{ eligible.length ? tr('还有 {0} 个目录可以清理 · {1}', eligible.length, displayMessage(estimate)) : data.summary ? tr('当前没有符合自动清理条件的目录。') : tr('等待首次扫描') }}
     </div>
     <div v-if="progress && !progress.cleaning" class="page-note">{{ tr(' 下方显示上次扫描结果，完成后会自动更新。 ') }}</div>
+    </template>
     <div v-if="progress || busy === 'scan'" role="status" class="scan-box">
       <progress :value="progress?.done" :max="progress?.total || 1"></progress>
       <span>{{ progress ? progress.cleaning ? tr('正在清理 {0} / {1} · {2}', (progress.done + 1), progress.total, progress.folder) : tr('正在检查 {0} · 已检查 {1} / {2} 个目录 · {3} 个仓库', progress.folder, progress.done, progress.total, progress.repos) : tr('正在核对常用目录…') }}</span>
     </div>
 
-    <nav class="tabs" :aria-label="ui.workspaceViews">
+    <nav v-if="!center" class="tabs" :aria-label="ui.workspaceViews">
       <div class="tablist">
         <button
           v-for="(label, name) in tabLabels"
@@ -1127,7 +1266,7 @@ onMounted(() => {
           @click="changeTab(name)"
         >
           {{ displayMessage(label) }}
-          <span v-if="name !== '回收记录'" class="tab-count">{{
+          <span v-if="name !== '回收记录' && (!management || name !== '可以清理')" class="tab-count">{{
             counts[name]
           }}</span>
         </button>
@@ -1155,6 +1294,10 @@ onMounted(() => {
       <span>{{ ui.folderHint }}</span>
     </div>
 
+    <p v-if="center && data.paused" role="status">{{ tr('巡检已暂停。恢复巡检后可执行清理。') }}</p>
+    <p v-if="center && busy === 'cleanup_list'" role="status">{{ tr('正在读取已保存的清单…') }}</p>
+    <p v-if="center && progress?.cleaning && progress.stage">{{ displayMessage(progress.stage) }}</p>
+    <button v-if="center && progress?.cleaning" :disabled="progress.stopping" @click="stopBatch">{{ tr('停止后续清理') }}</button>
     <Feedback v-if="error" :title="displayMessage(error)" tone="error" urgent reveal class="error-banner">
       <button type="button" :disabled="!!busy" @click="run('read')">{{ tr(' 刷新列表 ') }}</button>
     </Feedback>
@@ -1174,8 +1317,8 @@ onMounted(() => {
 
     <fieldset class="panel-body" :disabled="!!busy && busy !== 'scan'">
       <ProjectInsights ref="insights" v-if="tab === '项目与资源'"
-        :projects="data.projects ?? []" :scheduled="data.scheduled && !data.paused"
-        :format="format" @cleanup="projectCaches" @run="run" @history="openHistory" @processes="run('project_processes')" />
+        :projects="projectSummary" :scheduled="data.scheduled && !data.paused"
+        :format="format" @run="run" @cleanup="openCenter" @review-cache="projectCaches" @history="openHistory" @processes="run('project_processes')" />
       <!-- 需要你确认：原因队列 + 单条决定区 -->
       <template v-else-if="tab === '需要你确认'">
         <details v-if="pending.length" class="model-picker">
@@ -1546,6 +1689,8 @@ onMounted(() => {
 
       <!-- 可以清理 -->
       <template v-else-if="tab === '可以清理'">
+        <template v-if="!center">
+        <p v-if="management && !cacheScope" class="policy-note">{{ tr('工作树按空闲巡检设置清理。项目完工回收和缓存预算独立生效。已开启完工回收 {0} 个，自动预算 {1} 个。', data.projects?.filter(p => p.policy?.automatic).length ?? 0, data.budgets?.filter(b => b.limits?.automatic).length ?? 0) }}</p>
         <p v-if="cacheScope" class="section-hint">
           <button type="button" ref="cacheBack" @click="returnProject">{{ tr('返回原项目') }}</button>
           {{ cacheScope.repo }} · {{ tr('仅核对本批项目缓存，新增项需返回项目重新选择。') }}
@@ -1560,20 +1705,26 @@ onMounted(() => {
           <p>{{ tr('没有 Git 检出登记。只单列能核实的缓存或临时副本，不整目录删除。') }}</p>
           <p v-for="path in helpers" :key="path">{{ path }}</p>
         </details>
-        <AppDataReview :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
+        <AppDataReview v-if="!cacheScope" :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
         <StorageReview v-if="data.storage" :report="data.storage" :format="format" />
-        <details v-if="!cacheScope && budget" class="cache-budget">
+        <details v-if="!cacheScope && budget" class="cache-budget" data-ux="cache">
           <summary>{{ tr('缓存预算与试算') }}<span v-if="alerts">{{ tr(' · {0} 个项目触发提醒', displayMessage(alerts)) }}</span></summary>
-          <form @submit.prevent="saveBudget">
+          <div v-if="requestedCache" role="status">
+            {{ language()==="en-US" ? "No verified cache for this path." : "该路径没有已核对的项目缓存。" }} {{ requestedCache }}
+            <button type="button" class="outline" @click="requestedCache=''">{{ language()==="en-US" ? "Select another project" : "选择其他项目" }}</button>
+          </div>
+          <form v-else @submit.prevent="saveBudget">
             <select :aria-label="tr('预算项目')" :value="budget.id"
               @change="chooseBudget(data.budgets?.find(b => b.id === ($event.target as HTMLSelectElement).value))">
-              <option v-for="b in data.budgets" :key="b.id" :value="b.id">
+              <option v-for="b in scopeBudgets" :key="b.id" :value="b.id">
                 {{ b.alert ? tr('已超限 · ') : "" }}{{ b.repo }}{{ b.limits?.automatic ? tr(' · 已授权') : "" }}
               </option>
             </select>
             <template v-if="budget.present">
               <p>{{ tr('缓存独占 {0} · 磁盘可用 {1}', displayMessage(format(budget.bytes)), budget.free == null ? tr('未知') : displayMessage(format(budget.free))) }}</p>
-              <p>{{ tr('预计可回收 ') }}<span v-for="(label, i) in ['24 小时', '72 小时', '7 天']" :key="label">
+              <p v-if="budget.limits?.cap">{{ language()==="en-US" ? "Cache budget" : "缓存预算" }} {{ format(budget.limits.cap) }} · {{ language()==="en-US" ? "Remaining" : "预算剩余" }} {{ format(Math.max(0,budget.limits.cap-budget.bytes)) }}</p>
+              <button type="button" data-cache-trial class="outline" @click="trialShown=true">{{ language()==="en-US" ? "Estimate cache savings" : "试算缓存预算" }}</button>
+              <p v-if="trialShown" role="status">{{ tr('预计可回收 ') }}<span v-for="(label, i) in ['24 小时', '72 小时', '7 天']" :key="label">
                 {{ displayMessage(label) }} · <b>{{ displayMessage(format(budget.trial[i])) }}</b>
               </span></p>
               <div>
@@ -1592,24 +1743,30 @@ onMounted(() => {
               <button v-if="budget.limits" type="button" :disabled="!!busy" @click="run('budget_remove', [budget.id])">{{ tr('撤销预算和授权') }}</button>
             </div>
           </form>
+          <RelatedFeatures page="cache" />
         </details>
-        <p v-if="eligible.some((r) => r.cache)" class="section-hint">{{ tr(' 手动清理 Rust 闲置单元无需等满 24 小时。清理后首次构建可能更慢。 ') }}</p>
+        <p v-else-if="!cacheScope" data-ux="cache" tabindex="-1">{{ language()==="en-US" ? "No cache budget data yet. Check the inventory scope first." : "暂无缓存预算数据，请先核对盘点范围。" }}</p>
+        </template>
+        <template v-if="!management || cacheScope">
+        <p v-if="center && eligible.length" class="section-hint">{{ tr('只选编译缓存会保留源码、依赖包和工作树。勾选整个工作树会删除该本地副本。') }}</p>
+        <p v-if="!center && eligible.some((r) => r.cache)" class="section-hint">{{ tr(' 手动清理 Rust 闲置单元无需等满 24 小时。清理后首次构建可能更慢。 ') }}</p>
         <div v-if="eligible.length" class="line cleanbar">
           <label
             ><input
               type="checkbox"
               :aria-label="tr('全选可清理目录')"
               :disabled="!localRows.length"
-              :checked="localRows.length > 0 && localRows.every(r => checked.includes(r.token))"
+              :checked="localRows.length > 0 && localRows.every(covers)"
               :indeterminate="
-                localRows.some(r => checked.includes(r.token)) && !localRows.every(r => checked.includes(r.token))
+                localRows.some(r => checked.includes(r.token)) && !localRows.every(covers)
               "
               @change="
                 checkRows(localRows, ($event.target as HTMLInputElement).checked)
               "
             />{{ tr('全选工作区 {0} 项', localRows.length) }}{{ localRows.length !== eligible.length ? tr('（不含外部检出）') : "" }}</label
           >
-          <strong>{{ tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
+          <button v-if="center && caches.length" data-caches-only @click="checked=distinctPaths(caches).map(r=>r.token)">{{ tr('只选编译缓存') }}</button>
+          <strong>{{ center && !chosen.length ? tr('工作区可清理 {0}', sum(eligible)) : tr('已选 {0} 项 · {1}', chosen.length, sum(chosen)) }}</strong>
           <button
             class="primary"
             :disabled="!chosen.length || !!progress?.cleaning || data.paused || (!!busy && busy !== 'scan')"
@@ -1633,10 +1790,10 @@ onMounted(() => {
             <input
               type="checkbox"
               :aria-label="tr('选择全部{0}', displayMessage(b.label))"
-              :checked="b.rows.every((r) => checked.includes(r.token))"
+              :checked="b.rows.every(r=>checked.includes(r.token))"
               :indeterminate="
                 b.rows.some((r) => checked.includes(r.token)) &&
-                !b.rows.every((r) => checked.includes(r.token))
+                !b.rows.every(r=>checked.includes(r.token))
               "
               @change="
                 checkRows(b.rows, ($event.target as HTMLInputElement).checked)
@@ -1653,7 +1810,8 @@ onMounted(() => {
                 class="line candidate"
               >
                 <input
-                  v-model="checked"
+                  :checked="checked.includes(r.token)"
+                  @change="checkRows([r], ($event.target as HTMLInputElement).checked)"
                   type="checkbox"
                   :value="r.token"
                   :aria-label="r.path"
@@ -1667,12 +1825,13 @@ onMounted(() => {
                 >
                 <b>{{ sum([r]) }}</b>
                 <button type="button" @click="run('open', [r.token])">{{ tr(' 打开文件夹') }}</button
-                ><button type="button" @click="run('protect', [r.path])">{{ tr(' 保护此目录 ') }}</button>
+                ><button v-if="!center" type="button" @click="run('protect', [r.path])">{{ tr(' 保护此目录 ') }}</button>
               </article>
             </details>
           </div>
         </template>
-        <div class="empty-state small-empty" v-if="!eligible.length">
+        <p v-if="center && !eligible.length && !busy && !error" class="policy-note">{{ scopeId ? tr("这个项目暂无符合条件的清理项。") : tr("暂无可处理项。可在工作区管理重新扫描常用目录。") }}</p>
+        <div class="empty-state small-empty" v-if="!center && !eligible.length">
           <b>{{ data.summary ? tr('现在没有符合清理规则的目录。') : tr('请先扫描常用目录。') }}</b>
           <p v-if="data.summary">{{ tr(' 可以在「查看全部目录」里核对每个目录保留的原因。 ') }}</p>
           <button
@@ -1684,10 +1843,11 @@ onMounted(() => {
           </button>
         </div>
         <button
-          v-if="pending.length"
+          v-if="!center && pending.length"
           class="review-link"
           @click="changeTab('需要你确认')"
         >{{ tr(' 还有 {0} 个目录需要你确认，自动清理不会动它们 → ', pending.length) }}</button>
+      </template>
       </template>
 
       <!-- 受保护：规则与常用目录 -->
@@ -2076,7 +2236,7 @@ onMounted(() => {
         </footer>
       </div>
     </dialog>
-  </main>
+  </component>
 </template>
 
 <style scoped>
@@ -3940,4 +4100,30 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
     transition: none;
   }
 }
+.trees.embedded{height:auto;overflow:visible;padding:0 0 24px;background:transparent;min-width:0;border:0;box-shadow:none}
+.trees.embedded .scope-row label{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;margin:0}
+.trees.embedded .section-hint{margin:12px 0;line-height:1.55}
+.trees.embedded .cleanbar{top:8px;margin:12px 0 18px}
+.trees.embedded .cleanbar [data-caches-only]{margin:0;color:#5938ae;background:#fff;border:1px solid #d5c9ee}
+.trees.embedded .cleanbar strong{margin-inline-start:auto}
+.trees.embedded .cleanbar .primary{margin-inline-start:0}
+.trees.embedded input[type=checkbox]{color-scheme:light;accent-color:#6648bb}
+.trees.embedded .scope-row button{color:#5938ae;padding:6px;min-height:36px}
+.trees.embedded .category{margin-block:10px}
+.trees.embedded .panel-body{min-inline-size:0}
+.trees.embedded .scope-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid var(--line);font-size:13px;color:#564a6a}
+.scope-row label{flex:1 1 270px;min-width:0;display:flex;align-items:center;gap:12px;white-space:nowrap}
+.scope-row select{min-width:0;width:100%;max-width:460px;text-overflow:ellipsis;padding:7px;border-radius:6px;border:1px solid #d5cfe3}
+.trees.management{background:#faf9fd}
+.trees.management .overview{display:flex;flex-wrap:wrap;gap:0;box-shadow:none;background:white;border-block:1px solid var(--line);border-radius:0;margin:6px 0 18px}
+.trees.management .overview-card{flex:1 1 190px;background:transparent;box-shadow:none;border:0;border-radius:0;padding:16px;min-height:0}
+.trees.management .overview-card + .overview-card{border-left:1px solid var(--line)}
+.trees.management .overview-main{font-size:19px;line-height:1.45}
+.trees.management button.overview-card:hover{background:#f4f0fe}
+.trees.management .head-actions{flex-wrap:wrap}
+.trees.management .policy-note,.trees.embedded .policy-note{color:#554b68;font-size:14px;line-height:1.65;padding:16px 0}
+.trees.management .overview-note{color:#554b68}
+.trees.management .overview-link{padding:6px 0}
+.trees.embedded .cleanbar{position:static;flex-wrap:wrap}
+.trees.embedded .candidate strong{overflow-wrap:anywhere;min-width:0}
 </style>

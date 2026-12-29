@@ -13,7 +13,7 @@ const mock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: (...args: unknown[]) =>
-    args[0] === "deck_budget_scopes" ? Promise.resolve([]) : args[0] === "deck_pairing" ? Promise.resolve(true) : args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
+    args[0] === "deck_budget_scopes" ? Promise.resolve([]) : args[0]==="project_index" && (args[1] as any)?.action?.kind==="home" ? Promise.resolve({items:[],tasks:[],choices:[]}) : args[0] === "deck_pairing" ? Promise.resolve(true) : args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
 }));
 const init = {
   ready: true,
@@ -138,11 +138,11 @@ it("keeps the metric, range and file filter through a round trip, with one activ
     mock.mockRejectedValueOnce(new Error("offline"));
     await view.get("[data-stop-monitor]").trigger("click");
     await flushPromises();
-    expect(view.get("aside [role=alert]").text()).toContain("停止未确认");
+    expect(view.get(".desk > nav [role=alert]").text()).toContain("停止未确认");
     expect(view.find("figure").exists()).toBe(false);
     await view.get("[data-stop-monitor]").trigger("click");
     await flushPromises();
-    expect(view.find("aside [role=alert]").exists()).toBe(false);
+    expect(view.find(".desk > nav [role=alert]").exists()).toBe(false);
     expect(
       mock.mock.calls.filter(([cmd]) => cmd === "stop_local"),
     ).toHaveLength(2);
@@ -163,14 +163,20 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
   const view = mount(App);
   try {
     await flushPromises();
-    const rail = view.get("aside.wu-rail");
+    const rail = view.get(".desk > nav");
     expect(rail.find("[data-editor]").exists()).toBe(false);
     expect(rail.text()).not.toContain("文本编辑");
-    expect(rail.get("button[data-report]").text()).toContain("巡检与报告");
+    expect(view.get('.catalog-list [data-id="report"]').text()).toContain("巡检与报告");
     expect(rail.find("details").exists()).toBe(false);
     expect(rail.text()).not.toContain("更多本机工具");
     for (const gone of ["backups", "apps", "environment", "observe"])
       expect(rail.find(`[data-${gone}]`).exists()).toBe(false);
+    const ids=["home","all","workspace","tasks","tools","usage","monitor","storage"];
+    expect(ids.map(id=>rail.get("[data-"+id+"]").text())).toEqual([
+      "工作台","全部功能","项目与工作区","会话与任务","工具与模型","AI 用量与费用","系统监控","存储与清理"
+    ]);
+    expect(view.get(".directory").findAll("section")).toHaveLength(7);
+    await view.get("[data-grouped-nav]").trigger("click");
     const pages = rail.get(".rail-pages");
     expect(pages.findAll("p").map(el => el.text())).toEqual(["开发", "电脑", "AI 环境"]);
     const destinations = pages.findAll("button");
@@ -180,6 +186,7 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
       "工具与模型", "模型库",
     ]);
     expect(destinations.every(el => el.isVisible())).toBe(true);
+    await view.get("[data-grouped-nav]").trigger("click");
     expect(rail.get("button[data-access]").text()).toBe("设置");
     expect(rail.find("[data-saved]").exists()).toBe(false);
     expect(rail.text()).not.toContain("上次文本结果");
@@ -196,17 +203,17 @@ it("keeps the active sidebar destination and translates the workspace error in p
   const view = mount(App);
   try {
     await flushPromises();
-    const rail = view.get("aside.wu-rail");
+    const rail = view.get(".desk > nav");
     const active = rail.get('[aria-current="page"]').element;
     await rail.get("[data-workspace]").trigger("click");
     await flushPromises();
-    expect(rail.text()).toContain("工作区打开失败");
+    expect(view.get(".route-alert").text()).toContain("工作区打开失败");
     setLanguage("en-US");
     await flushPromises();
     expect(rail.get('[aria-current="page"]').element).toBe(active);
-    expect(rail.text()).toContain("Failed to open workspace");
+    expect(view.get(".route-alert").text()).toContain("Failed to open workspace");
     expect(rail.text()).not.toMatch(/\p{Script=Han}/u);
-    expect(rail.get('[aria-keyshortcuts="F1"]').attributes("aria-label")).toBe("Shortcuts");
+    expect(view.get('[aria-keyshortcuts="F1"]').attributes("aria-label")).toBe("Shortcuts");
   } finally {
     view.unmount();
     setLanguage("zh-CN");
@@ -247,6 +254,7 @@ it("opens the current project list from an archived scan without starting regist
     await store.reopen(1);
     expect(store.archived).toBe(true);
     expect(view.find("[data-projects]").exists()).toBe(false);
+    await view.get("[data-grouped-nav]").trigger("click");
     await view.get("[data-local-projects]").trigger("click");
     await flushPromises();
     expect(store.archived).toBe(false);
@@ -255,6 +263,7 @@ it("opens the current project list from an archived scan without starting regist
     expect(view.get("[data-local-projects]").attributes("aria-current")).toBe("page");
     await view.get("[data-files]").trigger("click");
     expect(view.get("[data-files]").attributes("aria-current")).toBe("page");
+    await view.get("[data-grouped-nav]").trigger("click");
   } finally { view.unmount(); }
 });
 it("refreshes after a scan and navigates to local history", async () => {
@@ -1011,7 +1020,7 @@ it("filters receipts locally and decrypts only an explicitly opened result", asy
     cursor: task.cursor,
   });
   expect(view.get("pre").text()).toBe("<img>\nlocal");
-  expect(view.find("img").exists()).toBe(false);
+  expect(view.findAll("img").every(img=>img.attributes("alt")==="WuMode" && img.element.closest(".brand"))).toBe(true);
   mock.mockRejectedValueOnce(new Error("private"));
   await view.get("[data-open-answer]").trigger("click");
   await flushPromises();
@@ -1063,7 +1072,7 @@ it("requires local setup before asking for dispatch, without sending the plan", 
       schedule: { ...schedule, paired_locally: true },
     })
     .mockResolvedValueOnce([]);
-  await v.get("main section button").trigger("click");
+  await v.get("main[data-ux=tasks] section button").trigger("click");
   await flushPromises();
   expect(mock).toHaveBeenCalledWith("pair_local", { request: "bound" });
   mock
@@ -1094,7 +1103,7 @@ it("starts cleanup with no selection and submits only the remaining entry", asyn
   );
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
@@ -1133,7 +1142,7 @@ it("keeps cleanup during rail navigation and releases it on unmount", async () =
     .mockResolvedValue(undefined);
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
@@ -1276,7 +1285,7 @@ it("keeps interrupted moves visible until an explicit restore", async () => {
   );
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   expect(v.text()).toContain("隔离中断");
   expect(v.text()).toContain("恢复中断");
@@ -1306,7 +1315,7 @@ it("updates the 30 day boundary without initiating cleanup", async () => {
   const v = mount(App);
   try {
     await flushPromises();
-    await v.get("[data-cleanup]").trigger("click");
+    await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
     await flushPromises();
     expect((v.get("[data-due]").element as HTMLInputElement).checked).toBe(
       false,
@@ -1352,7 +1361,7 @@ it("keeps expiry manual and permits explicit deletion of recent and low risk row
   );
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   expect(v.findAll("[data-purge]")).toHaveLength(2);
   expect(v.text()).toContain("清除结果待核对");
@@ -1453,7 +1462,7 @@ it("only estimates finished work on demand without invoking cleanup", async () =
   );
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   expect(mock.mock.calls.some(([op]) => op === "completed_estimate")).toBe(
     false,
@@ -1485,7 +1494,7 @@ it("requests a separate native dependency preview and handles conflicts", async 
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   await v.get("[data-dep-tool]").setValue("pnpm");
   await v.get("[data-dep-stage]").trigger("click");
@@ -1519,7 +1528,7 @@ it("keeps local ancestry distinct from remote delivery and reports measured allo
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   await v.get("[data-tree-delivery]").trigger("click");
   await flushPromises();
@@ -1558,7 +1567,7 @@ it("only queries an explicit pull and clears evidence on changes", async () => {
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   const url = "https://github.com/example/sample/pull/2";
   await v.get("[data-pr-link]").setValue(url);
@@ -1638,7 +1647,7 @@ it("requires a ticket for checkout parking and recovers offline without sending 
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   expect(v.get("[data-tree-hold]").attributes("disabled")).toBeDefined();
   await v.get("[data-hub-key]").setValue("test-2");
@@ -1763,13 +1772,15 @@ it("keeps keyboard navigation scoped to the current panel and restores focus", a
       );
       await flushPromises();
     };
+    await v.get("[data-files]").trigger("click");
+    await flushPromises();
     await send("f", { ctrlKey: true });
     const input = v.get("[data-filter]");
     expect(document.activeElement).toBe(input.element);
     await input.setValue("demo");
     for (const [key, mods, title] of [
       ["F1", {}, "键盘快捷键"],
-      ["Home", { altKey: true }, "需处理"],
+      ["Home", { altKey: true }, "需要你处理"],
     ] as const) {
       await send(key, mods);
       expect(dialog.open).toBe(true);
@@ -1879,7 +1890,7 @@ it("distinguishes an unavailable drive from a missing item and clears stale prob
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -1924,7 +1935,7 @@ it("looks up an operation without triggering another move", async () => {
   );
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   await v.get("[data-operation]").trigger("click");
   await flushPromises();
@@ -2053,7 +2064,7 @@ it("explains checkout protection without invoking any action", async () => {
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   for (const reason of [
     "这是主仓库",
@@ -2116,7 +2127,10 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       await v.get("[data-history]").trigger("click");
       await useInventory().refresh();
       await v.get("[data-files]").trigger("click");
-      await v.get(".rail-pages [data-inbox]").trigger("click");
+      await v
+        .findAll(".extras button")
+        .find((b) => b.text().includes("需处理"))!
+        .trigger("click");
       await flushPromises();
       const panel = v.get('dialog[aria-labelledby="desk-title"]');
       expect(panel.text()).toContain("需确认 " + (2 - seq));
@@ -2128,7 +2142,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       expect(panel.find("progress").exists()).toBe(false);
       expect(panel.text()).not.toContain("核对磁盘容量");
       dialog.close();
-      await v.get("[data-report]").trigger("click");
+      await v.get('.catalog-list button[data-id="report"]').trigger("click");
       await flushPromises();
       const report = v.getComponent(Report);
       await report
@@ -2159,7 +2173,7 @@ it("keeps the dependency plan read-only and separates unknown from included", as
   });
   const v = mount(App);
   await flushPromises();
-  await v.get("[data-cleanup]").trigger("click");
+  await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
   for (const [value, text] of [
     [null, "本地提交关系未知"],
@@ -2219,14 +2233,14 @@ it("filters both cleanup modes at three days without carrying a selection across
  mock.mockImplementation(async(name)=>({snapshot:init,scans:[summary],results:[row],cleanup_records:{rules:[],holds:[]},cleanup_pick:{number:4,rows}})[name as string]);
  const v=mount(App);
  await flushPromises();
- await v.get("[data-cleanup]").trigger("click");await flushPromises()
+ await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");await flushPromises()
  await v.get("[data-preview]").trigger("click");await flushPromises()
  const range=v.get('select[aria-label="时间范围"]');
  expect(v.findAll("[data-cleanup-entry]")).toHaveLength(1);
  await range.setValue("3");
  expect(v.findAll("[data-cleanup-entry]")).toHaveLength(2);
  await v.get("[data-cleanup-entry]").setValue(true);
- await v.findAll('nav[aria-label="清理时间依据"] button')[1].trigger("click");
+ await v.get("[data-clean-recent]").trigger("click");
  expect(v.text()).toContain("已选 0 项");
  await range.setValue("3");
  expect(v.findAll("[data-cleanup-entry]")).toHaveLength(1);
@@ -2289,15 +2303,15 @@ it("selects the merged inventory, clears search after a scan and preserves indiv
  expect(store.last?.id).toBe(-2)
 })
 
-it("keeps history in the rail and folds earlier and unsuccessful scans by drive", async () => {
+it("keeps detailed history accessible and folds earlier and unsuccessful scans by drive", async () => {
   const scans = ["D", "C", "D", "C"].map((letter,i)=>({...summary,id:4-i,ranges:[letter+":\\"],available:true,status:i===3?"offline":"complete"}));
   mock.mockResolvedValueOnce(init).mockResolvedValueOnce(scans).mockResolvedValueOnce([row]);
   const view=mount(App);
   await flushPromises();
   expect(view.findAll("[data-history]")).toHaveLength(1);
-  expect(view.find("main").text()).not.toContain("扫描历史");
+  expect(view.get(".extras [data-history]").text()).toContain("详细扫描历史");
   expect(view.get(".scan-change").text()).toContain("暂无对比");
-  await view.get("aside [data-history]").trigger("click");
+  await view.get("[data-history]").trigger("click");
   expect(view.findAll(".history-list article>div .history-line")).toHaveLength(2);
   expect(view.findAll(".history-list details:not([open])")).toHaveLength(2);
   expect(view.get(".history-list").text()).toContain("未完成的扫描");
@@ -2502,9 +2516,9 @@ it("restores recent files, selections and scroll without a second inventory requ
   try {
     await flushPromises();
     expect(mock.mock.calls.filter(([name])=>name==="quick_inventory")).toHaveLength(0);
-    await v.get("[data-cleanup]").trigger("click");
+    await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
     await flushPromises();
-    await v.findAll(".clean-view .inv-tabs button")[1].trigger("click");
+    await v.get("[data-clean-recent]").trigger("click");
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     const item = v.get(".clean-view [data-item]");
@@ -2513,7 +2527,7 @@ it("restores recent files, selections and scroll without a second inventory requ
     await v.get("[data-files]").trigger("click");
     await flushPromises();
     y.mockReturnValue(0);
-    await v.get("[data-cleanup]").trigger("click");
+    await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
     await vi.advanceTimersByTimeAsync(400);
     await flushPromises();
     expect(scroll).toHaveBeenLastCalledWith(0,317);
@@ -2542,7 +2556,7 @@ it("shares Docker snapshots across inventory and processes in both directions",a
     await tab.trigger("click");
     await v.get("[data-docker]").trigger("click");
     await flushPromises();
-    await v.get("[data-processes]").trigger("click");
+    await v.get('.catalog-list button[data-id="processes"]').trigger("click");
     await v.findAll(".tabs button").find(b=>b.text()==="Docker 资源")!.trigger("click");
     const panel=v.get(".tabs").element.closest("main")!;
     expect(panel.textContent).toContain("shared-1");
@@ -2552,9 +2566,32 @@ it("shares Docker snapshots across inventory and processes in both directions",a
     await v.get("[data-files]").trigger("click");
     expect(tab.attributes("aria-pressed")).toBe("true");
     expect(v.get(".inventory-view").text()).toContain("shared-2");
-    await v.get("[data-processes]").trigger("click");
+    await v.get('.catalog-list button[data-id="processes"]').trigger("click");
     expect(panel.textContent).toContain("shared-2");
     expect(reads).toBe(2);
     expect(mock.mock.calls.some(([op])=>op==="close_docker")).toBe(false);
   }finally{v.unmount();}
+});
+
+it("opens a workspace project directly in Cleanup without starting the default inventory timer",async()=>{
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+  const scroll=vi.spyOn(window,"scrollTo").mockImplementation(()=>{});
+  mock.mockImplementation(async (op,args:any)=>{
+    if (op==="snapshot") return init;
+    if (op==="scans") return [summary];
+    if (op==="results") return [row];
+    if (op==="cleanup_records") return {rules:[],holds:[]};
+    if (op==="worktree_manager" && args?.action==="cleanup_list")
+      return {rules:[],history:[],notes:[],items:[],projects:[{id:"p",repo:"D:/Project",trees:[]}]};
+  });
+  const w=mount(App);
+  try {
+    await flushPromises();
+    window.dispatchEvent(new CustomEvent("wumode-cleanup",{detail:"p"}));
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(500);
+    expect((w.get(".scope-row select").element as HTMLSelectElement).value).toBe("p");
+    expect(w.get("[data-clean-projects]").attributes("aria-pressed")).toBe("true");
+    expect(mock.mock.calls.some(([op,args]:any)=>op==="quick_inventory"||args?.action==="scan")).toBe(false);
+  } finally { w.unmount();scroll.mockRestore();vi.useRealTimers(); }
 });

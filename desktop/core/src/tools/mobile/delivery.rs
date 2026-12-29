@@ -44,7 +44,7 @@ fn evidence(ticket: &Value, a: &Value) -> Result<Value> {
     Ok(a["evidence"].clone())
 }
 
-fn adapter(
+pub(super) fn adapter(
     image: &str,
     args: &[&str],
     cwd: &Path,
@@ -110,7 +110,31 @@ fn draft_with(
     let mut save = save;
     let a: Value = serde_json::from_str(field(info, "answer")?)?;
     let ticket = &ctx["context"]["ticket"];
-    let evidence = evidence(ticket, &a)?;
+    let milestone = !ctx["context"]["milestone"].is_null();
+    let mut criteria = ticket.clone();
+    if milestone {
+        let scope: super::milestone::Scope = serde_json::from_value(info["milestone"].clone())?;
+        if scope.id != ctx["context"]["milestone"]["ticket_id"]
+            || info["target"] != scope.branch
+            || ctx["context"]["inherited_target"]
+                .as_str()
+                .or(ticket["target_branch"].as_str())
+                != Some(scope.branch.as_str())
+            || a["unit_tests"]["status"] != "passed"
+        {
+            return Err("milestone verification".into());
+        }
+        for k in ["command", "evidence"] {
+            let item = field(&a["unit_tests"], k)?;
+            if item.trim().is_empty() || item.len() > 3000 || sensitive(item) {
+                return Err("unit test evidence".into());
+            }
+        }
+        criteria["definition"]["goal"] = Value::Null;
+    } else if !info["milestone"].is_null() {
+        return Err("scope changed".into());
+    }
+    let evidence = evidence(&criteria, &a)?;
     let branch = field(ticket, "work_branch")?;
     let repo = b
         .remote
@@ -122,7 +146,7 @@ fn draft_with(
         || !branch.starts_with("codex/")
         || branch == b.target
         || info["branch"] != branch
-        || ticket["target_branch"] != b.target
+        || (!milestone && ticket["target_branch"] != b.target)
         || git(root, &["remote", "get-url", "origin"])? != b.remote
     {
         return Err("scope".into());
@@ -218,6 +242,29 @@ fn draft_with(
         save(&head)?;
         head
     };
+    if milestone {
+        // On recovery verify that the persisted commit still represents exactly
+        // this checkout and the paths covered by its tests.
+        let base = field(info, "mergeBase")?;
+        if git(root, &["rev-list", "--parents", "-n", "1", &head])? != format!("{head} {base}")
+            || git(
+                root,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "diff",
+                    "--no-renames",
+                    "--name-only",
+                    base,
+                    &head,
+                ],
+            )?
+            .lines()
+            .ne(files.iter().map(String::as_str))
+        {
+            return Err("milestone contribution changed".into());
+        }
+    }
     // Push from a clean bare repository. Never inherit remote rewrites, hooks or helpers from the task.
     let bare = tmp.path().join("publish.git");
     git(tmp.path(), &["init", "--bare", "publish.git"])?;
@@ -275,6 +322,12 @@ fn draft_with(
                 return Err("unconfirmed remote".into());
             }
         }
+    }
+    if milestone {
+        return Ok(
+            json!({"head":head,"summary":info["summary"],"evidence":evidence,
+        "task":{"result_commit":head,"changed_paths":files,"unit_tests":{"status":"passed","command":a["unit_tests"]["command"],"evidence":a["unit_tests"]["evidence"]}}}),
+        );
     }
     let find = || -> Result<Option<Value>> {
         let owner = repo.split('/').next().ok_or("repository")?;
@@ -542,7 +595,8 @@ impl Binding {
         let current = call("context", selector.clone())?;
         if current["state"] != "done" {
             o.check(self, &current, Some(e))?;
-            if current["row_version"] != info["version"]
+            if !current["context"]["milestone"].is_null()
+                || current["row_version"] != info["version"]
                 || current["context"]["ticket"]["work_branch"] != pr.source
             {
                 return Err("changed".into());
@@ -834,5 +888,109 @@ fn draft_and_merge_receipt_in_disposable_checkout() -> Result<()> {
     };
     assert!(b.close_merged(&o, &e, &info, pr("merged"), query)?);
     assert!(b.close_merged(&o, &e, &info, pr("merged"), query)?);
+    Ok(())
+}
+
+#[test]
+fn milestone_branch_has_one_commit_no_individual_pr_and_requires_unit_tests() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let repo = tmp.path().join("repo");
+    let state = tmp.path().join("state");
+    std::fs::create_dir(&repo)?;
+    std::fs::create_dir(&state)?;
+    git(&repo, &["init", "-b", "main"])?;
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    )?;
+    let base = git(&repo, &["rev-parse", "HEAD"])?;
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base])?;
+    let remote = "https://github.com/example/disposable.git";
+    git(&repo, &["remote", "add", "origin", remote])?;
+    let b = Binding {
+        repo,
+        remote: remote.into(),
+        device: id()?,
+        grant: id()?,
+        github: 1,
+        target: "main".into(),
+        project: id()?,
+        allow_delivery: true,
+        authorization: None,
+    };
+    let o = Offer {
+        context_binding: None,
+        material: None,
+        transfer: None,
+        ticket: id()?,
+        snapshot: id()?,
+        request: id()?,
+        version: 1,
+        sequence: 0,
+        token_budget: None,
+        permit_project_merge: false,
+        delivery: true,
+        reply: None,
+        agent: "codex".into(),
+    };
+    let e = id()?;
+    let branch = "codex/test";
+    let tree = TaskTree::mobile(&state, &b.repo, (&base, "main"), branch, || Ok(()), || true)?;
+    std::fs::write(tree.path().join("first.txt"), "first\n")?;
+    let mut ctx = json!({"execution_id":e,"ticket_key":"TEST-001","row_version":3,"state":"in_progress","assigned_to_caller":true,"ticket_id":o.ticket,"snapshot_id":o.snapshot,"device_id":b.device,"context":{"leaf":true,"ready":true,"dependencies":[],"repository":{"canonical_url":remote,"integration_branch":"main"},"ticket":{"project_id":b.project,"id":o.ticket,"title":"fixture","type":"code","target_branch":"main","work_branch":branch,"definition":{"acceptance":[{"id":"AC-1"}]}}}});
+    let m = id()?;
+    ctx["context"]["milestone"] = json!({"ticket_id":m});
+    ctx["context"]["inherited_target"] = json!("milestone/demo");
+    ctx["context"]["ticket"]["target_branch"] = Value::Null;
+    ctx["context"]["ticket"]["definition"]["goal"] = json!("collective");
+    let mut answer = json!({"passed":true,"state":"done","files":["first.txt"],"evidence":{"AC-1":"verified first"},"unit_tests":{"status":"failed","command":"cargo test","evidence":"one test"}});
+    let mut info = json!({"answer":answer.to_string(),"branch":branch,"mergeBase":base,"target":"milestone/demo","milestone":{"id":m,"branch":"milestone/demo","revision":2,"version":1,"target":"main","rules":"fixture","protection":"pr"}});
+    assert!(
+        draft_with(
+            &b,
+            &tree,
+            &ctx,
+            &info,
+            |_| panic!("commit"),
+            &|| true,
+            |_, _, _, _| panic!("no publish")
+        )
+        .is_err()
+    );
+    answer["unit_tests"]["status"] = json!("passed");
+    info["answer"] = json!(answer.to_string());
+    let pushed = std::cell::Cell::new(0);
+    let packet = draft_with(
+        &b,
+        &tree,
+        &ctx,
+        &info,
+        |_| Ok(()),
+        &|| true,
+        |image, args, _, _| {
+            if image == GIT {
+                pushed.set(pushed.get() + 1);
+                return Ok(vec![]);
+            }
+            assert_eq!(args.last(), Some(&"repos/example/disposable"));
+            Ok(br#"{"id":1}"#.to_vec())
+        },
+    )?;
+    assert_eq!(pushed.get(), 1);
+    assert_eq!(packet["task"]["changed_paths"], json!(["first.txt"]));
+    assert_eq!(
+        packet["task"]["result_commit"],
+        git(tree.path(), &["rev-parse", "HEAD"])?
+    );
+    assert!(packet["pr"].is_null());
     Ok(())
 }

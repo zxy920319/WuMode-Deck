@@ -11,6 +11,9 @@ export type Run = {
   project?: string;
   phase: string;
   dispatchPhase?: string;
+  milestoneStatus?: string;
+  milestoneStep?: string;
+  milestoneCount?: string;
   turn: number;
   started?: number;
   lastAnswer?: number;
@@ -34,6 +37,15 @@ export const runTool = (run: Run) => run.agent?.toLowerCase() || "codex";
 export const running = (r: Run) => ["reserved", "running"].includes(r.phase);
 export const attention = (r: Run) => !running(r) && r.phase !== "done";
 export function stage(r: Run) {
+  if (r.milestoneStatus && !running(r) && !["done","pending","stopped","failed"].includes(r.phase)) {
+    switch (r.milestoneStatus) {
+      case "pending_integration": return "成果已交接 · 待集成";
+      case "integrated": return "已集成 · 待里程碑合验";
+      case "repair": return "合验退回 · 请核对原票";
+      case "completed": return "已交接 · 待同步最终状态";
+      default: return "里程碑状态待核对 · 请勿重复派发";
+    }
+  }
   switch (r.phase) {
     case "reserved":
       return "已领取 · 准备工作区";

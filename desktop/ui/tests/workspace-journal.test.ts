@@ -70,7 +70,7 @@ it("requires explicit remote reads and rejects late responses after hiding", asy
   expect(call).toHaveBeenCalledTimes(3);
   await v
     .findAll("button")
-    .find((b) => b.text().includes("读取 GitHub"))!
+    .find((b) => b.text() === "读取 GitHub")!
     .trigger("click");
   expect(call).toHaveBeenCalledWith("workspace_read", { source: "pulls" });
   await v.setProps({ active: false });

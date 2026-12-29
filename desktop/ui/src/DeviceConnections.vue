@@ -57,7 +57,7 @@ async function stopPairing() {
 }
 onBeforeUnmount(() => void stopPairing());
 async function pair() {
-  if (pairing.value) return;
+  if (pairing.value || props.offline) return;
   notice.value = "";
   fingerprint.value = "";
   pairing.value = true;
@@ -126,6 +126,7 @@ async function pair() {
   }
 }
 function connectHub() {
+  if (props.offline) return;
   notice.value = "";
   paired.value = "";
   loaded.value = false;
@@ -251,6 +252,9 @@ defineExpose({ sync });
 </script>
 <template>
   <h2 class="wu-title">{{ tr('设备连接') }}</h2>
+  <p v-if="needsPair || offline" role="status">{{ language()==="en-US"
+    ? "Projects, folder scans and local tasks work independently. Reconnect before reviewing remote requests."
+    : "本机项目、文件夹扫描和本机任务可以独立使用。连接 Hub 后才能核对远端请求。" }}</p>
   <div class="wu-lead workspace-lead">
     <DeviceArt :ok="authorized || chooseProject" :paused="checking || paused" />
     <div class="wu-grow">
@@ -324,7 +328,7 @@ defineExpose({ sync });
     </template>
   </ProjectBrowser>
   <div v-show="!needsPair" class="task-settings">
-  <h2 class="wu-title">{{ tr('在这台电脑上处理 Hub 任务') }}</h2>
+  <h2 class="wu-title" data-ux="hub" tabindex="-1">{{ language()==="en-US" ? "Hub connection and dispatch" : "Hub 连接配置与调度" }}</h2>
   <div class="wu-panel workspace-rows">
     <div class="wu-row">
       <Terminal aria-hidden="true" />
@@ -358,7 +362,7 @@ defineExpose({ sync });
     id="local-execution"
     tabindex="-1"
     ref="local"
-    @keydown.esc="expanded && closeLocal"
+    @keydown.esc="expanded && closeLocal($event)"
   >
     <AssistantLink
       v-if="props.check && !disconnected"
@@ -392,7 +396,7 @@ defineExpose({ sync });
           type="url"
           required
           autofocus
-          :disabled="pairing || !!paired"
+          :disabled="offline || pairing || !!paired"
           placeholder="https://hub.example.com:9443"
         />
       </label>
@@ -438,7 +442,7 @@ defineExpose({ sync });
         >
           {{ tr("选择项目") }}
         </button>
-        <button v-else-if="!pairing" type="submit" class="primary" :disabled="!address.trim()">
+          <button v-else-if="!pairing" type="submit" class="primary" :disabled="offline || !address.trim()">
           {{ paired ? tr("刷新列表") : tr("连接 Hub") }}
         </button>
       </div>
