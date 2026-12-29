@@ -87,11 +87,13 @@ const title = (c: Proposal) =>
     .filter(Boolean)
     .join(" · ");
 const change = (c: Proposal) => c.phase === "change_review";
+const present = (value: unknown) =>
+  typeof value === "string" && value.trim().length > 0;
 const valid = (c: Proposal, at: number) =>
   !!(
-    c.request &&
-    typeof c.preview?.proof === "string" &&
-    c.preview.proof.length > 0 &&
+    present(c.request) &&
+    c.preview &&
+    present(c.preview.proof) &&
     Number.isSafeInteger(c.preview.expires) &&
     c.preview.expires * 1000 > at
   );
@@ -102,18 +104,18 @@ function known(row: Row) {
     typeof c.codex !== "boolean" ||
     (c.codex && (c.agy || c.dsh_api)) ||
     (c.agy && c.dsh_api) ||
-    !c.ticket ||
-    !c.project ||
-    !c.preview?.device ||
-    !c.preview.version ||
-    !c.preview.epoch
+    !present(c.ticket) ||
+    !present(c.project) ||
+    !present(c.preview?.device) ||
+    !present(c.preview?.version) ||
+    !present(c.preview?.epoch)
   )
     return false;
   if (change(c))
     return !row.batch && c.codex && !c.native && !c.text_task && !c.prompt;
   if (!c.native && (c.agy || c.dsh_api)) return false;
   if (c.text_task || c.prompt)
-    return !!(c.native && c.text_task && c.execution && c.prompt?.trim());
+    return !!(c.native && c.text_task && present(c.execution) && present(c.prompt));
   return true;
 }
 function headline(c: Proposal) {

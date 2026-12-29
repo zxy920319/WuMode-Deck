@@ -221,3 +221,20 @@ it("uses the most recently updated branch even when the index is unordered", asy
   expect(tasks.map(t => t.branch)).toEqual(["old", "fresh", "middle"]);
   home.unmount();
 });
+
+it("blocks blank authority and scope fields without sending a decision", async () => {
+  const { inv, q } = mountReview(120);
+  const preview = inv.state.proposal!.preview!;
+  preview.device = "   ";
+  await nextTick();
+  await q.get(".priority").trigger("click");
+  const approve = q.findAll("aside button").find(b => b.text() === "仅允许本次")!;
+  expect(approve.attributes("disabled")).toBeDefined();
+  expect(q.text()).toContain("范围或结果去向未核实");
+  preview.proof = " ";
+  await nextTick();
+  expect(q.find("aside").exists()).toBe(false);
+  expect(q.get(".priority").attributes("disabled")).toBeDefined();
+  expect(call).not.toHaveBeenCalled();
+  q.unmount();
+});
