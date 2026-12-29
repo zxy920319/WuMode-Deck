@@ -41,6 +41,8 @@ fn isolated_scope_review() -> Result<()> {
     };
     let native = id()?;
     let o = Offer {
+        context_binding: None,
+        material: None,
         transfer: None,
         request: id()?,
         ticket: id()?,
