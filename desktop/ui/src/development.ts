@@ -13,6 +13,9 @@ export type Run = {
   dispatchPhase?: string;
   turn: number;
   started?: number;
+  lastAnswer?: number;
+  sequence?: number;
+  receiptRecovered?: boolean;
   summary?: string;
   branch?: string;
   changes?: string;

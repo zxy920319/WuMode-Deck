@@ -171,3 +171,14 @@ it("revalidates only the exact waiting target and never opens deferred, observed
   }
   w.unmount();
 });
+
+it("never offers a run control for an unbound local observation",async()=>{
+  const item={...create(0),state:"unknown",source:"外部观察",observation:"b".repeat(64),session:undefined,project:"",action:"查看授权计量，不控制原工具"};
+  const v=mount(OverviewSessions,{props:{...props,focusRef:item.ref,data:{items:[item]}}});
+  expect(v.get(".summary").text()).toContain("外部观察");
+  expect(v.find(".handoff").exists()).toBe(false);
+  await v.findAll("button").find(b=>b.text()==="查看逐轮用量")!.trigger("click");
+  expect(v.emitted("meter")).toEqual([[item.observation,item.ref]]);
+  expect(v.emitted("task")).toBeUndefined();
+  v.unmount();
+});

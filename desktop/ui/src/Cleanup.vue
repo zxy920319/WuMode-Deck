@@ -833,7 +833,8 @@ async function act(action: string, id = 0) {
       <Docker
         v-if="detail === 'cache' || detail === 'images'"
         :key="detail"
-        :initial-days="recent ? 30 : days"
+        :initial-days="recent || !days ? 30 : days"
+        :source="recent ? tr('清理 · 最近 {0} 天，缓存需单独选择闲置时间', days || tr('全部')) : days ? tr('清理 · 长期未用 {0} 天', days) : tr('清理 · 全部时间')"
         :focus-kind="detail"
       />
     </details>

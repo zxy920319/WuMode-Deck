@@ -22,6 +22,7 @@ impl Session {
         }
         let mut item = serde_json::to_value(guard.as_ref()?.rows.get(index)?).ok()?;
         item.as_object_mut()?.remove("id");
+        item.as_object_mut()?.remove("references");
         Some(serde_json::json!({"Docker":item}))
     }
     pub(super) fn clear(&self) {
@@ -91,7 +92,7 @@ pub async fn quick_docker(
         {
             return Err(());
         }
-        let mut prompt = format!("永久删除所选 {} 个本机 Docker 镜像，无法恢复。不会删除卷或容器。",images.len());
+        let mut prompt = format!("永久删除所选 {} 个本机 Docker 镜像，无法恢复。不会删除卷或容器。\n不会进入隔离区。",images.len());
         if let Some(n) = days {
             prompt.push_str(&format!("\n清除超过 {n} 天未使用的可回收构建缓存。"));
         }

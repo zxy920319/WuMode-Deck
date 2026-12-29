@@ -237,6 +237,7 @@ fn locks_survive_restart_and_require_confirmation() -> Result<()> {
         state: "exited".into(),
         eligible: true,
         protected: false,
+        references: None,
         stamp: None,
     };
     let mut snap = Inventory {
@@ -257,5 +258,39 @@ fn locks_survive_restart_and_require_confirmation() -> Result<()> {
     snap.load_protection(dir.path())?;
     assert!(snap.rows[0].protected);
     assert!(snap.prune(dir.path(), 0, || true, |_| panic!()).is_err());
+    Ok(())
+}
+
+#[test]
+fn image_references_rechecked_after_confirmation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let used = Cell::new(false);
+    let query = |args: &[&str]| -> Result<String> {
+        Ok(match args {
+            ["info", ..] => "engine-123".into(),
+            ["image", "ls", ..] => format!("sha256:{}\timage:v1\t1 GB\t-\n", "a".repeat(64)),
+            ["ps", "-aq", ..] if used.get() => "123456789abc\n".into(),
+            ["ps", ..] | ["volume", "ls", ..] => String::new(),
+            ["system", "df", ..] => "Images\t1\t1GB\t1GB\n".into(),
+            _ => panic!("destructive command attempted"),
+        })
+    };
+    let view = inspect(&query)?;
+    assert!(view.quick_image(0));
+    assert_eq!(view.perform(&query, dir.path(), Some(0), 30, &|| true, |message| {
+        assert!(message.contains("不会进入隔离区"));
+        false
+    })?.status, "cancelled");
+    assert!(view.perform(&query, dir.path(), Some(0), 30, &|| true, |_| {
+        used.set(true);
+        true
+    }).is_err());
+    let latest = inspect(&query)?;
+    assert!(!latest.quick_image(0));
+    assert_eq!(latest.rows[0].references.as_deref().unwrap(), ["123456789abc"]);
+    assert!(!inspect(&|args| match args {
+        ["ps","-aq",..] => Err("offline".into()),
+        _ => query(args),
+    })?.quick_image(0));
     Ok(())
 }

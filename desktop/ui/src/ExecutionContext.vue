@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { ref, watch, onBeforeUnmount } from "vue";
+import { inject, type Ref, ref, watch, onBeforeUnmount } from "vue";
 import { tr, language } from "./messages";
 import { animate, pointer, type Receipt } from "./handoff";
 import type { Review } from "./delegationReview";
 import { restoreFocus } from "./focus";
 
+const hubConfigured = inject<Ref<boolean>>("hubConfigured",ref(true));
 const props = defineProps<{
   cursor: number[];
   phase: string;
@@ -197,6 +198,7 @@ watch(
     if (open.value) void load();
   },
 );
+watch(hubConfigured, reset);
 onBeforeUnmount(reset);
 </script>
 <template>
@@ -273,11 +275,11 @@ onBeforeUnmount(reset);
             tr("合入提交 {0}", view.local.delivery.merged)
           }}</span>
         </p>
-        <p>
+        <p v-if="hubConfigured">
           <template v-if="!['offline', 'unknown'].includes(view.remote.status)">Hub · </template>
           {{ tr(hub[view.remote.status] || "无法验证预览，远端时效未知。") }}
         </p>
-        <p v-if="view.remote.state">
+        <p v-if="hubConfigured && view.remote.state">
           {{
             tr(
               "版本 {0} · {1} · 缺失 {2} · 冲突 {3} · 省略 {4}",
@@ -290,7 +292,7 @@ onBeforeUnmount(reset);
           }}
         </p>
         <button
-          v-if="['pending', 'observed'].includes(view.local.state)"
+          v-if="hubConfigured && ['pending', 'observed'].includes(view.local.state)"
           class="wu-link"
           ref="checkHub"
           @click="load(true, true)"

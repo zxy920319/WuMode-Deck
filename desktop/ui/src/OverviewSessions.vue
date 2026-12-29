@@ -6,7 +6,7 @@ import RunExpectations from "./RunExpectations.vue";
 import ProjectRecap from "./ProjectRecap.vue";
 import UsageCompare from "./UsageCompare.vue";
 import { tr, displayMessage, language } from "./messages";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { inject, type Ref, computed, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Coins, GitBranch, GitPullRequest } from "@lucide/vue";
 
 type Usage = {
@@ -49,6 +49,7 @@ type Row = {
   session?: string;
   projectId?: string;
   request?: string;
+  observation?: string;
   turn?: number;
   key?: string;
   branch?: string;
@@ -80,6 +81,7 @@ const emit = defineEmits<{
   refreshHandoff: [];
   board: [project: string, ticket: string];
 }>();
+const hubConfigured = inject<Ref<boolean>>("hubConfigured",ref(true));
 const agent = ref(""),
   state = ref(""),
   device = ref(""),
@@ -118,6 +120,7 @@ function waiting(r: Row) {
   const match = props.data.decisions?.find(d => !d.preview &&
     d.targets.some(t => t.ref === r.ref && (!t.request || t.request === r.request)));
   if (r.pendingReceipt) return { reason: "" };
+  if (!hubConfigured.value) return { reason: "仅本机授权记录" };
   if (code(r) === "expired" || (match?.expiry && match.expiry <= now.value))
     return { reason: "等待已过期，请回原工具核实。" };
   if (!match) return { reason: "仅观察到等待，尚无明确的处理人或可用动作。请回原工具核实。" };
@@ -139,7 +142,7 @@ async function resolveWait(r: Row) {
   } finally { opening.value = false; }
 }
 const handoffs = (r: Row) => (props.data?.decisions || []).filter(d =>
-  !!r.request && !!d.preview && d.targets[0]?.request === r.request &&
+  hubConfigured.value && !r.pendingReceipt && !!r.request && !!d.preview && d.targets[0]?.request === r.request &&
   d.expiry > now.value && d.later <= now.value && code(r) === "running");
 const rows = computed(() =>
   (props.data?.items ?? []).filter(
@@ -305,7 +308,8 @@ function linked(r: Row, source: "pulls" | "trees") {
               >{{ r.agent }}{{ r.child ? tr(' · 子会话') : "" }}
               <template v-if="r.key">· {{ r.key }}</template></b
             >
-            <small>{{ r.project }} · {{ displayMessage(when(r.contact)) }}</small>
+            <small>{{ displayMessage(r.source) }} · {{ r.project || tr('未关联项目') }} · {{ displayMessage(when(r.contact)) }}</small>
+            <small v-if="r.observation || r.source==='本机执行'">{{ displayMessage(r.action) }} · {{ r.observation?.slice(0,8) || r.branch }}</small>
             <small v-if="r.reason" :class="{attention:r.priority===0 && reason(r)===tr(r.reason)}">{{ reason(r) }} · {{ displayMessage(r.action) }}</small>
             <small v-if="r.usage?.pulse?.progress">{{ tr('最近修改 {0}',when(r.usage.pulse.progress/1000)) }}</small>
             <small v-if="r.usage?.pulse?.last">{{ tr('计量截至 {0}',when(r.usage.pulse.last/1000)) }}</small>
@@ -317,7 +321,7 @@ function linked(r: Row, source: "pulls" | "trees") {
         </button>
         <div v-if="selected === r.ref" class="detail">
           <p>
-            {{ r.source }}{{ tr(' · 设备 ') }}{{ r.device.slice(0, 8)
+            {{ displayMessage(r.source) }}{{ tr(' · 设备 ') }}{{ r.device.slice(0, 8)
             }}<template v-if="r.turn">{{ tr(' · 第 {0} 轮', r.turn) }}</template>
           </p>
           <p>
@@ -352,9 +356,9 @@ function linked(r: Row, source: "pulls" | "trees") {
           <p v-else>
             {{ r.tickets?.length ? tr('关联工单 {0}', (r.ticketLabels || r.tickets).join("、")) : tr('暂无已核实的工单关联') }}
           </p>
-          <ProjectRecap v-if="r.projectId" :project-id="r.projectId" :trees="related?.trees?.items || []" @open="emit('open',$event)" @board="(p,t)=>emit('board',p,t)" />
+          <ProjectRecap v-if="hubConfigured && r.projectId" :project-id="r.projectId" :trees="related?.trees?.items || []" @open="emit('open',$event)" @board="(p,t)=>emit('board',p,t)" />
           <p v-if="r.branch">{{ tr('分支 {0}', r.branch) }}</p>
-          <RunExpectations v-if="r.request && r.execution && r.tickets.length===1" :run="r"/>
+          <RunExpectations v-if="hubConfigured && r.request && r.execution && r.tickets.length===1" :run="r"/>
           <div v-if="r.usage" class="measure">
             <b
               >{{ tr('本机用量 · {0}{1}', r.usage.model || tr('模型未知'), r.usage.partial ? tr(' · 部分计量') : "") }}</b
@@ -369,6 +373,10 @@ function linked(r: Row, source: "pulls" | "trees") {
               <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ r.usage.issueTurn ? tr('查看问题与轮次') : tr('查看逐轮用量') }}</button>
             </p>
           </div>
+          <p v-else-if="r.observation">
+            <button type="button" @click="emit('meter',r.observation,r.ref)">{{ tr('查看逐轮用量') }}</button>
+          </p>
+          <p v-else-if="r.source==='本机执行'">{{ tr('仅核对已记录的本机操作。没有独立计量，不能从这里重新执行。') }}</p>
           <p v-else-if="r.meterState === 'shared'">{{ tr('多个执行共用同一会话，无法拆分用量。请在 Token 用量中查看整份记录。') }}</p>
           <p v-else-if="r.meterState === 'unknown'">{{ tr('已选择记录，但没有可靠用量。') }}</p>
           <p v-else-if="r.meterState === 'missing'">{{ tr('本机尚无这条会话的授权统计。可在 Token 用量中选择记录。') }}</p>
@@ -396,6 +404,10 @@ function linked(r: Row, source: "pulls" | "trees") {
             >
               <GitBranch :size="14" />{{ tr('查看工作树 ') }}</button>
           </div>
+          <p v-if="r.observation || r.source==='本机执行'">
+            {{ tr('可复制以下引用到原工具核对。') }}
+            <input readonly :aria-label="tr('会话交接引用')" :value="r.branch || r.observation" @focus="($event.target as HTMLInputElement).select()" />
+          </p>
           <details v-if="r.session && !r.request">
             <summary>{{ tr('手动交接') }}</summary>
             <p>{{ tr(' 请在 Hub 核对原会话，暂不能直接接续。可选择以下引用交给已授权的执行者。 ') }}</p>

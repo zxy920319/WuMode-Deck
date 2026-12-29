@@ -799,6 +799,7 @@ impl Binding {
                 && info["unsent"].is_object()
                 && send(info["unsent"].clone()).is_ok_and(|r| r["ok"] == true)
             {
+                info["recoveredSequence"] = info["unsent"]["sequence"].clone();
                 info["unsent"] = Value::Null;
                 db.execute(
                     "UPDATE mobile_runs SET result=? WHERE request=? AND result=?",

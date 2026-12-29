@@ -107,9 +107,28 @@ function restoreFocus() {
   if (view.value === "trees" && returnTree) focusRef.value = returnTree;
   returnTree = "";
 }
+async function locateSession(request:string) {
+  if (!request || document.hidden || !props.active) return;
+  reset("sessions");
+  jump("sessions");
+  const reading=load("sessions");
+  const revision=generation.sessions;
+  await reading;
+  if (revision!==generation.sessions || document.hidden || !props.active || view.value!=="sessions") return;
+  const matches=data.value.sessions?.items.filter(row=>row.request===request) ?? [];
+  if (matches.length!==1) {
+    message.value="未核实唯一的原执行，请检查授权或刷新记录。";
+    return;
+  }
+  project.value=device.value="";
+  focusRef.value=matches[0].ref;
+  await nextTick();
+  root.value?.querySelector<HTMLElement>(".session.expanded .summary")?.focus();
+}
 import { type Destination, reveal } from "./deckNavigation";
 const budgetRequest=ref<string>();
 function navigate(d:Destination) {
+  if(d.page==="sessions" && d.request) return locateSession(d.request);
   if (d.project) project.value=d.project;
   if (d.page==="usage" || d.page==="budget") {
     showMeter(d.id);
@@ -124,7 +143,7 @@ function navigate(d:Destination) {
     if (d.page==="repeat") void reveal("repeat");
   } else restoreFocus();
 }
-defineExpose({ restoreFocus, navigate });
+defineExpose({ restoreFocus, navigate, locateSession });
 const message = ref("");
 type Tile = "journal" | "decisions" | Source;
 type Panel = { id: Tile; hidden: boolean; wide: boolean };
