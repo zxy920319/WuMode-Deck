@@ -67,7 +67,7 @@ const aliases={
      window.calls.push([op,args]);
      if(op==="deck_pairing")return hub;
      if(op==="deck_device_summary")return hub?{workspace:"Studio",device:"Laptop",agent:"codex",workspace_access:true,pending:true}:null;
-     if(op==="deck_budget_scopes")return hub?["studio/deck"]:[];
+     if(op==="deck_budget_scopes")return hub&&!window.noBudget?["studio/deck"]:[];
      if(op==="project_index")return {items:local?projects:[],choices:local?[]:["sky-notes","image-studio","knowledge"].map((x,i)=>({label:"D:\\Projects\\"+x,id:Array(16).fill(i+1)})),tasks:local?tasks:[]};
      if(op==="token_meter"&&args.request.action==="list")return [];
      if(op==="snapshot")return {sequence:1,batch:hub?batch:[],busy:false,ready:true,paused:false,failure:false,progress:null};
@@ -233,6 +233,16 @@ const aliases={
      }
      await filters.first().press("Space");
      assert.deepEqual(await ids(),original);
+     await ctx.setOffline(true);
+     await budget.waitFor({state:"detached"});
+     await p.evaluate(()=>{window.noBudget=true});
+     await ctx.setOffline(false);
+     await p.locator('.catalog-list [data-id="hub"]').waitFor();
+     assert.deepEqual(await ids(),original.filter(id=>id!=="budget"));
+     await open(p);await fill(p,"执行预算");
+     assert.equal(await p.locator('.finder [data-id="budget"]').count(),0);
+     await key(p,"Escape");
+     console.log("Partial access: 41 entries, no budget in directory or search");
      console.log("All seven filters, keyboard, Hub + budget navigation, revocation focus and reconnection OK");
     }
     if(scene==="首次使用"){
