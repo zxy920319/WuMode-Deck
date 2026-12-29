@@ -21,7 +21,7 @@ pub(super) const CLIENT_PINS: (&str, &str) = match (
     ),
 ) {
     (None, None) => (
-        "b9cddb19e9b4a0f000fb7d30aa32a312200b5833336779b044fe897edd82f297",
+        "f9f59a1c8b8599d49422fc369256de0ccb0a8cadf042a6dfbab12dc81a1f10f8",
         "fa4c4af4f5f1a672a1d683231a13642d510593b0c9dfbca2afab0d72297a8fb0",
     ),
     (Some(cli), Some(skill)) if valid_digest(cli) && valid_digest(skill) => (cli, skill),
