@@ -80,7 +80,7 @@ it("allows archiving a disconnected project, rebinding and scanning after save",
     .mocked(invoke)
     .mockReset()
     .mockResolvedValueOnce({ items: [project], choices: [] })
-    .mockResolvedValueOnce(choices)
+    .mockResolvedValueOnce({items:[project],choices,picked:[2]})
     .mockResolvedValueOnce({
       items: [{ ...project, root: [2], version: 2 }],
       choices,
@@ -143,3 +143,25 @@ it.each([true, false])(
     v.unmount();
   },
 );
+
+it("registers without an inventory and explains duplicate selections",async()=>{
+  const base={items:[],choices:[{id:[2],label:"D:/Studio"}]};
+  const call=vi.mocked(invoke).mockReset().mockResolvedValueOnce(base)
+    .mockRejectedValueOnce("已取消选择，未登记项目。").mockResolvedValueOnce({...base,picked:[2]})
+    .mockResolvedValueOnce({...base,items:[{id:[5],name:"Studio",root:[2],version:1}]});
+  const v=mount(Projects,{props:{scan:null}});
+  await v.vm.registerProject();
+  const click=async (label:string)=>{
+    await v.findAll("button").find(b=>b.text().includes(label))!.trigger("click");
+    await flushPromises();
+  };
+  await click("添加目录");
+  expect(v.text()).toContain("已取消选择");
+  await click("添加目录");
+  expect(v.text()).toContain("不会重复保存");
+  await click("保存登记为本机项目");
+  expect(call.mock.calls.map(([op,a]:any)=>[op,a.action.kind])).toEqual(
+    ["list","pick","pick","save"].map(kind=>["project_index",kind]));
+  expect(call.mock.calls.at(-1)?.[1]).toMatchObject({action:{name:"Studio",root:[2]}});
+  v.unmount();
+});

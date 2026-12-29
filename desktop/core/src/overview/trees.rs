@@ -509,6 +509,7 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
     let mut roots = vec![];
     let mut grants = vec![];
     let mut repos = BTreeMap::new();
+    let mut saved_paths = BTreeMap::new();
     for choice in saved::list(dir).map_err(|_| "常用目录暂不可读")? {
         let mut p = PathBuf::new();
         let Ok(grant) = saved::authorize(dir, choice.id, false, |path| {
@@ -522,6 +523,7 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
             continue;
         }
         roots.push(normal(&p));
+        saved_paths.insert(choice.id, normal(&p));
         grants.push((choice.id, grant));
         if p.join(".git").is_dir() {
             repos.insert(normal(&p), p);
@@ -592,8 +594,26 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
     }
     view.events
         .sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
+    // Resolve only exact, still-authorized checkouts. Never infer a Hub link from a folder name.
+    let mut registrations = Vec::new();
+    if name.is_none() {
+        match crate::projects::list(dir) {
+            Ok(book) => {
+                for project in book.into_iter().filter(|p| !p.archived) {
+                    let Some(path) = saved_paths.get(&project.root) else { continue; };
+                    let tree = view.items.iter().find(|row| row["error"].is_null()
+                        && normal(Path::new(text(&row["path"]))) == *path);
+                    let repo = tree.and_then(|t| t["github"].as_str());
+                    let key = repo.map(str::to_owned).unwrap_or_else(|| format!("local:{}",digest(&format!("{:?}",project.id))));
+                    registrations.push(json!({"key":key, "name":project.name, "root":project.root,
+                        "path":display(path), "tree":tree.map(|t| &t["id"])}));
+                }
+            }
+            Err(_) => view.partial = true,
+        }
+    }
     Ok(
-        json!({"scope":"本机","partial":view.partial,"items":view.items,"events":view.events,"outside":view.outside}),
+        json!({"scope":"本机","partial":view.partial,"registrations":registrations,"items":view.items,"events":view.events,"outside":view.outside}),
     )
 }
 
