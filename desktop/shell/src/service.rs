@@ -235,7 +235,14 @@ fn workspace_protocol_rechecks_authorization_and_restarts() -> wumode_core::Resu
         let q = serde_json::json!({"action":"token_meter","epoch":epoch,"request":{"action":action,"request":"11111111-1111-1111-1111-111111111111","confirm":true}});
         assert_eq!(local_frame(&d, q.to_string().as_bytes()).code, "denied");
     }
-    assert!(request("workspace_sessions", epoch)["workspace"].is_null());
+    // No pairing is needed for an empty local view. A remote query still
+    // needs live Hub access and must never reuse the local response.
+    let sessions = request("workspace_sessions", epoch);
+    assert_eq!(sessions["code"], "ok");
+    assert_eq!(sessions["workspace"]["scope"], "local-empty");
+    assert_eq!(sessions["workspace"]["hub"], false);
+    assert_eq!(sessions["workspace"]["items"], serde_json::json!([]));
+    assert!(request("workspace_hub", epoch)["workspace"].is_null());
     d.job.lock().unwrap().paused = true;
     assert!(update(epoch, "decision_restore").workspace.is_none());
     assert!(request("workspace_trees", epoch)["workspace"].is_null());
