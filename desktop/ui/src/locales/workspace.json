@@ -1334,5 +1334,12 @@
   "决定来源未核对": "Decision sources unavailable",
   "仅重试未核对来源": "Retry unavailable sources only",
   "已核对 {0} · {1}": "Checked {0} · {1}",
-  "显示全部待处理": "Show all pending decisions"
+  "显示全部待处理": "Show all pending decisions",
+  "等待已过期，请回原工具核实。": "This wait expired. Check the original tool.",
+  "仅观察到等待，尚无明确的处理人或可用动作。请回原工具核实。": "Waiting detected without a confirmed owner or action. Check the original tool.",
+  "已暂缓，可在待办中恢复。": "Deferred. Restore this item in the inbox.",
+  "回原执行处理": "Respond in the original run",
+  "到原看板处理": "Respond on the original board",
+  "查看逐轮用量": "View usage by turn",
+  "原问题或轮次已变化，请核对最新记录。": "The issue or turn changed. Check the latest record."
 }

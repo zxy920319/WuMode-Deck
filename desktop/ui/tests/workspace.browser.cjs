@@ -54,7 +54,7 @@ const assert = require("node:assert/strict");
             head,
             branch,
             usage: {
-              meter: "a".repeat(64), start: time-60, end: time,
+              meter: "a".repeat(64), issueTurn:1, start: time-60, end: time,
               total: 120,
               input: 100,
               cached: 80,
@@ -227,7 +227,7 @@ const assert = require("node:assert/strict");
     assert.ok(await p.evaluate(()=>window.ops.some(([op,q])=>op==="token_meter" && q.request.session==="a".repeat(64))));
     await p.getByText("回归验证",{exact:false}).first().waitFor();
     await check();
-    assert(await focused(".ws-detail > .ws-link"));
+    assert(await focused('.tm-toggle[aria-expanded="true"]'));
     await shot("meter");
     const setLanguage = (locale) => p.evaluate(value => {
       localStorage.setItem("wumode.deck.language", value);
