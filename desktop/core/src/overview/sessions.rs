@@ -20,12 +20,13 @@ pub fn query(dir: &Path, hub: bool) -> Result<Value, String> {
         if hub {
             return Err("暂时无法读取远程开发会话，可在设备连接中查看手机开发状态。".into());
         }
-        return Ok(project(
-            &json!({"scope":"local-empty","items":[],"sources":[]}),
-            false,
-        ));
+        source = json!({"scope":"local-empty","items":[],"sources":[]});
     }
     attach_local(dir, &mut source);
+    match standalone(dir, &source) {
+        Ok(rows) => source["standalone"] = json!(rows),
+        Err(_) => source["standaloneUnavailable"] = json!(true),
+    }
     Ok(project(&source, hub))
 }
 
@@ -107,6 +108,9 @@ fn usage(row: &Value) -> Option<Value> {
     {
         return None;
     }
+    checked_usage(u)
+}
+fn checked_usage(u: &Value) -> Option<Value> {
     let input = u["input"].as_u64()?;
     let output = u["output"].as_u64()?;
     let total = input
@@ -178,59 +182,148 @@ fn attach_local(dir: &Path, source: &mut Value) {
             r["meterState"] = json!("missing");
             continue;
         };
-        let rows = list(&snapshot, "rows");
-        let mut categories = BTreeMap::new();
-        let mut models = BTreeSet::new();
-        let mut input = 0u64;
-        let mut output = 0u64;
-        let mut cached = Some(0u64);
-        let mut reasoning = Some(0u64);
-        let mut n = 0;
-        for row in rows {
-            let (Some(i), Some(o)) = (row["input"].as_u64(), row["output"].as_u64()) else {
-                continue;
-            };
-            if row["total"] != i + o {
-                continue;
-            }
-            n += 1;
-            input = input.saturating_add(i);
-            output = output.saturating_add(o);
-            cached = cached.and_then(|v| v.checked_add(row["cached"].as_u64()?));
-            reasoning = reasoning.and_then(|v| v.checked_add(row["reasoning"].as_u64()?));
-            models.insert(text(row, "model"));
-            let value = categories.entry(text(row, "category")).or_insert(0u64);
-            *value = value.saturating_add(i + o);
-        }
-        if n == 0 {
+        let Some(mut summary) = measured(&id, &snapshot) else {
             r["meterState"] = json!("unknown");
             continue;
-        }
-        let groups: Vec<_> = categories
-            .iter()
-            .map(|(c, t)| json!({"category":c,"tokens":t}))
-            .collect();
-        let model = if models.len() == 1 {
-            models.first().copied()
-        } else {
-            None
         };
-        // Preserve only the turn locator. The issue text stays in the local meter.
-        let issue_turn = rows.iter().rev().find_map(|r| {
-            let issue = text(r, "issue").trim();
-            if issue.is_empty() || issue == "未归类" {
-                return None;
-            }
-            r["turn"].as_u64()
-        });
-        let mut evidence = comparison::evidence(&snapshot);
-        let pulse = evidence["pulse"].take();
-        r["localUsage"] = json!({"source":"WI-068","authorized":true,"exclusive":true,
-          "execution":r["execution"],"request":r["request"],"meter":id,"issueTurn":issue_turn,"pulse":pulse,"evidence":evidence,
+        summary["authorized"] = json!(true);
+        summary["exclusive"] = json!(true);
+        summary["execution"] = r["execution"].clone();
+        summary["request"] = r["request"].clone();
+        r["localUsage"] = summary;
+    }
+}
+
+fn measured(id: &str, snapshot: &Value) -> Option<Value> {
+    let rows = list(snapshot, "rows");
+    let mut categories = BTreeMap::new();
+    let mut models = BTreeSet::new();
+    let mut input = 0u64;
+    let mut output = 0u64;
+    let mut cached = Some(0u64);
+    let mut reasoning = Some(0u64);
+    let mut n = 0;
+    for row in rows {
+        let (Some(i), Some(o)) = (row["input"].as_u64(), row["output"].as_u64()) else {
+            continue;
+        };
+        if row["total"] != i + o {
+            continue;
+        }
+        n += 1;
+        input = input.saturating_add(i);
+        output = output.saturating_add(o);
+        cached = cached.and_then(|v| v.checked_add(row["cached"].as_u64()?));
+        reasoning = reasoning.and_then(|v| v.checked_add(row["reasoning"].as_u64()?));
+        models.insert(text(row, "model"));
+        let value = categories.entry(text(row, "category")).or_insert(0u64);
+        *value = value.saturating_add(i + o);
+    }
+    if n == 0 {
+        return None;
+    }
+    let groups: Vec<_> = categories
+        .iter()
+        .map(|(c, t)| json!({"category":c,"tokens":t}))
+        .collect();
+    let model = if models.len() == 1 {
+        models.first().copied()
+    } else {
+        None
+    };
+    // Preserve only the turn locator. The issue text stays in the local meter.
+    let issue_turn = rows.iter().rev().find_map(|r| {
+        let issue = text(r, "issue").trim();
+        if issue.is_empty() || issue == "未归类" {
+            return None;
+        }
+        r["turn"].as_u64()
+    });
+    let mut evidence = comparison::evidence(snapshot);
+    let pulse = evidence["pulse"].take();
+    Some(
+        json!({"source":"WI-068","meter":id,"issueTurn":issue_turn,"pulse":pulse,"evidence":evidence,
           "start":timestamp(&rows[0],"at"),"end":timestamp(&rows[rows.len()-1],"at"),
           "input":input,"output":output,"cached":cached,"reasoning":reasoning,
-          "groups":groups,"model":model,"complete":snapshot["complete"]==true && n==rows.len()});
+          "groups":groups,"model":model,"complete":snapshot["complete"]==true && n==rows.len()}),
+    )
+}
+
+// Only read previously authorized local summaries. No transcript discovery,
+// provider calls, live-control inference or association by project name.
+fn standalone(dir: &Path, input: &Value) -> crate::Result<Vec<Value>> {
+    let path = crate::names::db_path(dir);
+    if !path.try_exists()? {
+        return Ok(vec![]);
     }
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut extra = vec![];
+    if db.table_exists(None, "meter_sessions")? {
+        let bound = list(input, "items")
+            .iter()
+            .filter_map(|r| r["meterKey"].as_str())
+            .collect::<BTreeSet<_>>();
+        let mut stmt =
+            db.prepare("SELECT session FROM meter_sessions ORDER BY revision DESC LIMIT 100")?;
+        for key in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let key = key?;
+            if bound.contains(key.as_str()) {
+                continue;
+            }
+            let Some(snapshot) = crate::meter::for_session(dir, &key) else {
+                continue;
+            };
+            let at = list(&snapshot, "rows")
+                .last()
+                .map_or(0, |r| timestamp(r, "at"));
+            let report = measured(&key, &snapshot).and_then(|u| checked_usage(&u));
+            extra.push(json!({"ref":format!("observed/{key}"),"source":"外部观察","device":"本机",
+                "agent":"codex","project":"","time":at,"contact":at,"state":"unknown","title":"只读观察",
+                "action":"查看授权计量，不控制原工具","tickets":[],"usage":report, "observation":key}));
+        }
+    }
+    if db.table_exists(None, "local_tree_log")? {
+        // Never decrypt a prompt, output, backup or working directory for a list.
+        let mut stmt = db.prepare(
+            "SELECT task,action,at,verified FROM local_tree_log
+            WHERE id IN (SELECT MAX(id) FROM local_tree_log GROUP BY task)
+            ORDER BY id DESC LIMIT 100",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (task, action, at, verified) = row?;
+            if !task
+                .strip_prefix("codex/task-")
+                .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                continue;
+            }
+            let agent = action
+                .split('_')
+                .next()
+                .filter(|s| matches!(*s, "codex" | "dsh" | "codebuddy" | "agy" | "grok"))
+                .unwrap_or("Git");
+            let title = if !verified || action.ends_with("_start") {
+                "结果待核对"
+            } else if action == "prepare" {
+                "已创建工作树"
+            } else {
+                "已记录本机操作"
+            };
+            extra.push(json!({"ref":format!("tree/{task}"),"source":"本机执行","device":"本机",
+                "agent":agent,"project":"","time":at,"contact":at,"state":if verified {"idle"} else {"unknown"},
+                "title":title,"action":"按分支核对本机工作树","branch":task,"tickets":[]}));
+        }
+    }
+    Ok(extra)
 }
 
 fn hub_state(item: &Value) -> (&'static str, &'static str) {
@@ -477,8 +570,13 @@ fn project(input: &Value, hub: bool) -> Value {
         row["quota"] = local["quota"].clone();
     }
     let mut items = rows.into_values().collect::<Vec<_>>();
+    items.extend(list(input, "standalone").iter().cloned());
     let now = OffsetDateTime::now_utc().unix_timestamp();
     for row in &mut items {
+        if row["source"] == "外部观察" || row["source"] == "本机执行" {
+            row["priority"] = json!(2);
+            continue;
+        }
         let (reason, priority) = crate::meter::pulse::reason(row, now);
         row["reason"] = json!(reason);
         row["priority"] = json!(priority);
@@ -529,8 +627,10 @@ fn project(input: &Value, hub: bool) -> Value {
             );
         }
     }
-    let notice = if !hub {
-        "仅本机受托记录，尚未核对 Hub"
+    let notice = if input["standaloneUnavailable"] == true {
+        "部分本机记录不可读，请刷新核对。"
+    } else if !hub {
+        "仅本机授权记录"
     } else if sources.is_empty() && partial {
         "暂无可核验的 Hub 读取连接，仅显示本机记录"
     } else if partial {
@@ -679,8 +779,14 @@ mod tests {
         let report = run(
             json!({"action":"correct","session":original["session"],"version":original["version"],"id":original["rows"][0]["id"],"category":"修复","issue":"本地问题"}),
         )?;
+        let local = query(d.path(), false).unwrap();
+        assert_eq!(local["items"][0]["source"], "外部观察");
+        assert_eq!(local["items"][0]["usage"]["total"], 360);
+        assert!(local["items"][0]["request"].is_null());
+        assert!(!local.to_string().contains("本地问题"));
         let mut sample = source();
         sample["items"][0]["meterKey"] = report["session"].clone();
+        assert!(standalone(d.path(), &sample)?.is_empty());
         let snapshot = |mut s: Value, hub: bool| {
             attach_local(d.path(), &mut s);
             project(&s, hub)

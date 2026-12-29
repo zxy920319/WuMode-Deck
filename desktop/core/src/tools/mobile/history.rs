@@ -105,7 +105,9 @@ pub(crate) fn history(dir: &Path, bindings: Option<&[&Binding]>) -> Result<Value
             "turn":turn, "title":info["title"], "key":info["key"], "project":info["project"],
             "summary":info["summary"], "blocked":info["blocked"], "branch":info["branch"],
             "changes":info["changes"], "checkout":info["checkout"], "started":info["started"],
-            "agent":info["agent"]
+            "agent":info["agent"], "lastAnswer":info["last_answer"], "sequence":info["sequence"],
+            "receiptRecovered":info["sequence"].is_u64() && info["recoveredSequence"]==info["sequence"]
+                && !info["unsent"].is_object()
         }));
     }
     Ok(Value::Array(out))
