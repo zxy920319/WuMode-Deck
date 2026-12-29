@@ -379,6 +379,13 @@ const assert = require("node:assert/strict");
     await dialog().locator("input[type=checkbox]").check();
     await close();
     await act("最近项目");
+    await act("自定义布局");
+    await dialog().locator("input[type=checkbox]").uncheck();
+    assert.equal(await home().locator('.tabs [aria-pressed=true]').innerText(), "最近项目");
+    assert.equal(await home().evaluate(el=>el.classList.contains("dense")), false);
+    await dialog().locator("input[type=checkbox]").check();
+    await close();
+    assert.equal(await home().locator('.tabs [aria-pressed=true]').innerText(), "最近项目");
     assert.deepEqual(
       await p.evaluate(() =>
         JSON.parse(localStorage.getItem("wumode.deck.home.layout")),
