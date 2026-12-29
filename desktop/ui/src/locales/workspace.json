@@ -1400,5 +1400,15 @@
   "部分本机记录不可读，请刷新核对。": "Some local records are unavailable. Refresh to check.",
   "未关联项目": "Unlinked project",
   "仅核对已记录的本机操作。没有独立计量，不能从这里重新执行。": "Local operations only. No separate usage or re-run action is available.",
-  "可复制以下引用到原工具核对。": "Copy this reference to verify in the original tool."
+  "可复制以下引用到原工具核对。": "Copy this reference to verify in the original tool.",
+  "仅对照两份完整会话记录，未核实项目或执行范围，无法计算执行差异。": "Whole-session observations only. Project or run scope is unverified, so no difference is calculated.",
+  "缺少可核实的轮次，无法定位或分摊单次费用。": "No verified turn to open. Cost cannot be assigned to an individual action.",
+  "同一会话被多个执行共用，无法拆分，已排除。": "Shared sessions are excluded because usage cannot be split between runs.",
+  "至少需要两项。可放宽会话日期或工具筛选，切换到全部项目，或授权另一份本机记录。": "Choose at least two records. Broaden the date or tool filters, switch to all projects, or authorize another local record.",
+  "扩大对比范围，保留原列表筛选": "Widen comparison without changing the list filters",
+  "输入 {0} 已含缓存读取 {1}，加输出 {2} 共 {3} Token。": "Input {0} includes {1} cached tokens. With {2} output tokens, the total is {3}.",
+  "非缓存输入加输出为 {0}，用于观察未复用的用量。缓存另列的来源需先统一口径。没有可核实的价格，无法确定账单。": "Uncached input plus output is {0}, showing usage without reuse. Normalize sources reporting cache separately. A verified price is required to determine charges.",
+  "响应缓存读取 {0} / 输入 {1}。用量不能分摊到单次操作。": "Response cache reads {0} / input {1}. Usage cannot be assigned to one operation.",
+  "本轮{0} {1} · 同模型基线 {2} · 增量 {3}": "Turn {0} {1} · Same-model baseline {2} · Change {3}",
+  "缺少同模型可比轮次，无法核对增量。": "No comparable same-model turns to verify a change."
 }
