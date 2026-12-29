@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { mount } from "@vue/test-utils";
+import { invoke } from "@tauri-apps/api/core";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi } from "vitest";
 import OverviewSessions from "../src/OverviewSessions.vue";
 
@@ -8,6 +10,7 @@ it("links a measured session to the selected local record only", async () => {
   const item = {...create(1),usage:{meter:"b".repeat(64),start:timestamp-10,end:timestamp,groups:[{category:"修复",tokens:120}],input:100,output:20,total:120,cached:80,reasoning:5,model:"gpt-5",partial:false}};
   const w = mount(OverviewSessions,{props:{...props,focusRef:item.ref,data:{scope:"local",items:[item]}}});
   expect(w.text()).toContain("修复 120");
+  expect(w.text()).toContain("查看逐轮用量");
   await w.get(".measure button").trigger("click");
   expect(w.emitted("meter")).toEqual([[item.usage.meter,item.ref]]);
   w.unmount();
@@ -144,4 +147,27 @@ describe("Recent sessions", () => {
       vi.useRealTimers();
     }
   });
+});
+
+it("revalidates only the exact waiting target and never opens deferred, observed or pending items",async()=>{
+  const item = {...create(1), request:"request"};
+  const decision = {source:"hub",token:"one",targets:[{ref:item.ref,request:item.request,id:"exact"}],later:0,expiry:Date.now()/1000+120};
+  const data = {items:[item],decisions:[decision]};
+  const w = mount(OverviewSessions,{props:{...props,focusRef:item.ref,data}});
+  vi.mocked(invoke).mockRejectedValueOnce(Error());
+  await w.get(".wait-action button").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("decision_open",{source:"hub",token:"one",target:"exact"});
+  expect(w.emitted("refreshHandoff")).toHaveLength(1);
+  for(const [sample,message] of [
+    [{...data,decisions:[{...decision,later:decision.expiry}]},"已暂缓"],
+    [{...data,decisions:[]},"仅观察到等待"],
+    [{...data,items:[{...item,pendingReceipt:true}]},"回执待核对"],
+    [{...data,items:[{...item,expiry:1}]},"等待已过期"],
+  ] as const){
+    await w.setProps({data:sample});
+    expect(w.find(".wait-action button").exists()).toBe(false);
+    expect(w.text()).toContain(message);
+  }
+  w.unmount();
 });

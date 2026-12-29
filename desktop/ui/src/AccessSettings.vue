@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import StartPage from "./StartPage.vue";
 import WazaSettings from "./WazaSettings.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale, setLanguage, saveFailed } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
-import { computed, onMounted, onUnmounted, nextTick, ref } from "vue";
+import { inject, type Ref, computed, onMounted, onUnmounted, nextTick, ref } from "vue";
 const props = defineProps<{
   startTab?: number;
   models?: boolean;
@@ -20,6 +21,17 @@ import AiPage from "./AiPage.vue";
 const tabs = computed(() => [ui.value.general, ui.value.models, ui.value.devices, ui.value.advanced]);
 const tab = ref(props.startTab ?? (props.models ? 1 : 2));
 const tabsEl = ref<HTMLElement>();
+const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
+const terminal = ref<HTMLDetailsElement>();
+async function openTerminal() {
+  if (!hubConfigured.value) return;
+  select(3);
+  await nextTick();
+  if (!terminal.value) return;
+  terminal.value.open = true;
+  terminal.value.querySelector("summary")?.focus();
+  terminal.value.scrollIntoView?.({ block: "nearest" });
+}
 function select(index: number) {
   tab.value = index;
   nextTick(() => {
@@ -230,7 +242,7 @@ onUnmounted(() => {
           <Plus aria-hidden="true" />{{ ui.addAI }}
         </button>
         <button
-          v-if="tab === 2"
+          v-if="tab === 2 && !status"
           class="outline"
           @click="
             update();
@@ -264,6 +276,7 @@ onUnmounted(() => {
           </div>
         </div>
         <h2 class="wu-title">{{ ui.startup }}</h2>
+        <StartPage />
         <LoginEntry v-if="tab === 0" mode="general" />
         <WazaSettings v-if="tab === 0" />
         <h2 class="wu-title">{{ ui.background }}</h2>
@@ -349,6 +362,10 @@ onUnmounted(() => {
           @refresh="emit('refresh')"
         />
         <Feedback v-if="message" :tone="messageTone" :title="displayMessage(message)" reveal />
+        <button v-if="hubConfigured" type="button" class="wu-link" data-terminal-link @click="openTerminal">
+          {{ tr('在终端打开 Hub 工单') }} →
+        </button>
+        <p v-else class="wu-muted">{{ language() === 'en-US' ? 'Optional · Connect to Hub to set up ticket links in your terminal.' : '可选功能 · 连接 Hub 后可设置在终端打开工单。' }}</p>
         <Feedback v-if="!status" :tone="unavailable ? 'warning' : 'info'"
           :title="unavailable ? tr('暂时无法核对授权，仍可从托盘停止。') : tr('正在读取本机授权…')" />
       </section>
@@ -358,8 +375,8 @@ onUnmounted(() => {
           :version="status?.version"
           :receiver="status?.receiver_check"
         />
-        <details v-if="tab === 3">
-          <summary>{{ tr('终端链接排查') }}</summary>
+        <details v-if="tab === 3 && hubConfigured" ref="terminal" data-ux="terminal">
+          <summary>{{ tr('在终端打开 Hub 工单') }}</summary>
           <LoginEntry mode="advanced" />
         </details>
         <h2 class="wu-title">{{ tr('项目范围') }}</h2>

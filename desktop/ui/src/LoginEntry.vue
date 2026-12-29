@@ -175,6 +175,8 @@ async function uri(register = false) {
         <p v-if="busy || protocol" role="status">
           {{ busy ? tr('正在检查链接…') : displayMessage(outcomes[protocol]) }}
         </p>
+        <p v-if="protocol === 'conflict'">{{ locale === 'en-US' ? 'Check the registered client in Windows default apps before retrying. You can also copy the command from Hub.' : '请到 Windows 默认应用核对链接对应的客户端后重新检查，也可在 Hub 复制命令。' }}</p>
+        <p v-else-if="!protocol && !error && !busy">{{ locale === 'en-US' ? 'First setup · Check the link before enabling it.' : '首次设置 · 先检查链接，再选择是否启用。' }}</p>
         <p role="status">{{ displayMessage(uriResult) }}</p>
       </div>
       <button class="wu-link" data-uri :disabled="busy" @click="uri()">{{ tr(' 检查链接 ') }}</button>

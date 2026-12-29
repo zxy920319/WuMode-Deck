@@ -98,6 +98,9 @@ fn consider(source: &str, r: &Value, now: u64) -> Option<Decision> {
     if !matches!(source, "sessions" | "hub") {
         return None;
     }
+    if r["pendingReceipt"] == true {
+        return None;
+    }
     if source == "hub"
         && r["state"] == "waiting"
         && r["board"] == true
@@ -117,7 +120,6 @@ fn consider(source: &str, r: &Value, now: u64) -> Option<Decision> {
         return handoff::candidate(r, now);
     }
     if text(r, "request").is_empty()
-        || r["pendingReceipt"] == true
         || matches!(
             text(r, "state"),
             "expired" | "offline" | "unknown" | "ended" | "running"
@@ -176,7 +178,7 @@ fn project(source: &str, data: &Value, now: u64) -> Vec<Value> {
             continue;
         };
         let locator = match d.route {
-            "task" => &row["request"],
+            "task" => &json!([row["request"], row["execution"], row["turn"]]),
             _ => &row["ref"],
         };
         let key = hash(json!([
@@ -206,6 +208,7 @@ fn project(source: &str, data: &Value, now: u64) -> Vec<Value> {
         let target = hash(json!([locator, d.revision]));
         group["targets"][target.as_str()] = json!({"project":row["project"],"label":label.trim(),"id":target,
             "ref":row["ref"],"request":row["request"],"url":row["url"],
+            "agent":row["agent"],"device":row["device"],
             "projectId":row["projectId"],"ticket":if row["tickets"].as_array().is_some_and(|v|v.len()==1){row["tickets"][0].clone()}else{Value::Null}});
     }
     let mut result = groups
@@ -350,6 +353,25 @@ mod tests {
             r["quota"]["accountRef"] = Value::Null;
         }
         assert_eq!(result(&rows, "alice").len(), 3);
+    }
+    #[test]
+    fn waiting_requires_an_action_and_distinct_turns_keep_distinct_targets() {
+        let local = json!({"request":"r", "execution":"e", "turn":1, "state":"waiting",
+            "localPhase":"needs_input", "ref":"ref", "project":"p", "device":"desk", "agent":"codex"});
+        let mut next = local.clone();
+        next["turn"] = json!(2);
+        let mut pending = local.clone();
+        pending["pendingReceipt"] = json!(true);
+        pending["waitingFor"] = json!("user");
+        pending["board"] = json!(true);
+        pending["expiry"] = json!(200);
+        let data = json!({"scope":"p","items":[local,local,next,pending]});
+        let rows = project("hub", &data, 120);
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["token"], rows[1]["token"]);
+        assert_eq!(rows[0]["targets"][0]["device"], "desk");
+        assert_eq!(rows[0]["targets"][0]["agent"], "codex");
+        assert_eq!(rows[0]["targets"].as_array().unwrap().len(), 1);
     }
     #[test]
     fn only_explicit_user_actions_and_live_targets() {
