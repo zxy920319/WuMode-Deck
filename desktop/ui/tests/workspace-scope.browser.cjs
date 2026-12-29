@@ -168,6 +168,11 @@ const assert = require("node:assert/strict");
     await p.evaluate(() => window.release());
     await p.waitForTimeout(70);
     assert.equal(await scope.inputValue(), "local:Beta");
+    await p.locator(".ws-discovery-start .related-list button").filter({hasText:"本机项目"}).click();
+    await p.waitForFunction(()=>window.ops.some(([op])=>op==="deck_main"));
+    const target = await p.evaluate(()=>window.ops.find(([op])=>op==="deck_main")[1].target);
+    assert.equal(target.page,"projects");
+    assert.deepEqual(target.projectRoot,Array(16).fill(2));
     const mainAction = p.locator(".ws-discovery-start .ws-discovery-actions button").first();
     const returnButton = p.locator(".ws-discovery-bar .ws-link");
     await mainAction.click();
@@ -287,6 +292,9 @@ const assert = require("node:assert/strict");
     await reload();
     await p.getByText(/本机项目尚未完整核对/).waitFor();
     assert.equal(await p.locator(".ws-discovery-lead code").count(), 0);
+    await go({page:"automation",projectRoot:Array(16).fill(2)});
+    await p.getByText(/找不到来源项目/).waitFor();
+    assert.equal(await policies.count(),0);
     await p.evaluate(() => (window.scene = "empty"));
     await reload();
     await p.getByText(/尚未登记本机项目/).waitFor();
@@ -305,9 +313,9 @@ const assert = require("node:assert/strict");
     assert.deepEqual(
       ops
         .filter(([op]) => op === "deck_main")
-        .slice(0, 4)
+        .slice(0, 5)
         .map(([, args]) => args.target.page),
-      ["policies", "restore", "policies", "restore"],
+      ["projects", "policies", "restore", "policies", "restore"],
     );
     assert(
       !ops.some(

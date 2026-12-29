@@ -813,7 +813,7 @@ onUnmounted(() => {
           <DeckButton kind="primary" @click="jump('trees')">{{ t("管理工作树与缓存","Manage worktrees and cache") }}<ChevronRight :size="16" /></DeckButton>
           <DeckButton @click="openRegistration"><FolderPlus :size="18"/>{{ t("登记项目","Register project") }}</DeckButton>
         </div>
-        <RelatedFeatures page="overview" />
+        <RelatedFeatures page="overview" :project-root="registration?.root" />
       </section>
       <ProjectOverview v-if="!embedded && project && meterSession===null && view==='journal'" :data="data" :project="project"
         @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />

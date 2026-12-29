@@ -45,7 +45,7 @@ const assert = require("node:assert/strict");
         const project = {
           name: "Studio",
           location: "D:\\Studio",
-          root: [1],
+          root: Array(16).fill(1),
           id: [10],
           added: Date.now(),
           archived: false,
@@ -115,7 +115,7 @@ const assert = require("node:assert/strict");
                 return structuredClone(view);
               }
               if (action.kind === "browse")
-                return { ...view, picked: [1], candidate: project.location };
+                return { ...view, picked: project.root, candidate: project.location };
               if (action.kind === "register") {
                 if (window.conflict) throw "已有其他窗口登记同名项目。";
                 view.items = [{ ...project, name: action.name }];
@@ -302,7 +302,7 @@ const assert = require("node:assert/strict");
     assert(await btn("仅保存项目", dialog()).isDisabled());
     await close();
     await act("新建第一个任务");
-    assert.equal(await dialog().locator("select").inputValue(), "1");
+    assert.equal(await dialog().locator("select").inputValue(), Array(16).fill(1).join());
     await p.evaluate(() => (window.invalidRepo = true));
     await click(/独立存放目录|选择存放目录/);
     await dialog()
@@ -374,6 +374,16 @@ const assert = require("node:assert/strict");
         .map((x) => x.request.phase),
       ["running", "running", "paused", "running", "completed"],
     );
+    const openProject = (id) => p.evaluate(id => {
+      window.dispatchEvent(new CustomEvent("deck-go", {detail:{page:"projects",projectRoot:Array(16).fill(id)}}));
+    },id);
+    await openProject(1);
+    await dialog().getByRole("heading",{name:"项目详情"}).waitFor();
+    await dialog().getByRole("heading",{name:"Studio"}).waitFor();
+    await close();
+    await openProject(9);
+    await dialog().getByText(/找不到来源项目/).waitFor();
+    await close();
     const localCalls = (await calls("local_task")).length;
     const projectRow = home().locator("[data-project-id]").first();
     await projectRow.click();
@@ -389,6 +399,12 @@ const assert = require("node:assert/strict");
     const tasks = p.locator('[data-ux="tasks"]');
     const localRow = tasks.locator("[data-local-branch]").filter({hasText:"测试副本2"});
     await localRow.waitFor({timeout:3000});
+    assert(await localRow.evaluate(row => {
+      const title = row.querySelector("strong");
+      const meta = row.querySelector("small");
+      return parseFloat(getComputedStyle(title).fontSize) <= 16 &&
+        meta.offsetWidth >= title.offsetWidth - 1 && row.scrollWidth <= row.clientWidth + 1;
+    }), "compact task title and full-width metadata");
     await localRow.press("Enter");
     await dialog().getByText("100%").waitFor();
     await close();

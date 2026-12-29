@@ -503,14 +503,15 @@ function locate(id: string) {
 </template>
 <style scoped>
 .source-count { display: block; font-size: 12px; font-weight: 400; }
-.local-copies { margin-bottom: 16px; }
-.local-copies h2 { font-size: 16px; margin: 16px 22px 4px; }
+.local-copies { margin: 16px 0; padding: 0; }
+.local-copies h2 { font-size: 16px; margin: 16px 20px 4px; }
 .local-copies > .wu-link { margin: 6px 22px 14px; }
-.local-copies .local-copy { width: 100%; text-align: left; background: transparent; color: inherit; border-radius: 0; height: auto; white-space: normal; }
+.local-copies .local-copy { padding: 14px 20px; width: 100%; text-align: left; background: transparent; color: inherit; border-radius: 0; height: auto; white-space: normal; }
 .local-copies .local-copy:hover { background: var(--deck-selected); }
 .local-copies .local-copy:focus-visible { outline-offset: -3px; }
-.local-copy small { display: block; color: var(--wu-muted); margin-top: 4px; }
-.local-copy > svg { background: transparent; padding: 0; width: 16px; height: 16px; }
+.local-copy strong { font-size: 15px; color: var(--wu-ink); }
+.local-copies .local-copy small { max-width: none; display: block; font-size: 13px; color: var(--wu-muted); margin-top: 4px; }
+.local-copy > svg { display: block; background: transparent; padding: 0; width: 16px; height: 16px; }
 .source-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; font-size: 13px; }
 .wu-tabs button:has(.source-count) { flex-direction: column; gap: 2px; height: auto; }
 .history { margin-top: 12px; }
