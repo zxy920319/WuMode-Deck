@@ -195,7 +195,7 @@ pub(super) fn set_destination(value: Option<&String>) -> Result<(), String> {
     let target = match value {
         Some(text) if text.len() <= 8192 => {
             let item: serde_json::Value = serde_json::from_str(text).map_err(|_| "无效入口")?;
-            if !matches!(item["page"].as_str(), Some("trees"|"sessions"|"pulls"|"usage"|"budget"|"repeat"|"workspaces"|"overview")) {
+            if !matches!(item["page"].as_str(), Some("trees"|"sessions"|"pulls"|"usage"|"budget"|"repeat"|"workspaces"|"overview"|"cache"|"appdata"|"automation")) {
                 return Err("无效入口".into());
             }
             Some(item)
@@ -216,7 +216,7 @@ pub fn deck_destination(window: tauri::WebviewWindow) -> Result<Option<serde_jso
 #[tauri::command]
 pub fn deck_main(window: tauri::WebviewWindow, target: serde_json::Value) -> Result<(), ()> {
     if !visible(&window) || !matches!(target["page"].as_str(),
-        Some("home"|"projects"|"new-task"|"tasks"|"tools"|"library"|"workflow"|"terminal"|"quota"|
+        Some("home"|"all"|"register"|"layout"|"model"|"check"|"update"|"waza"|"docker"|"storage"|"scan"|"dupes"|"scanHistory"|"projects"|"new-task"|"tasks"|"tools"|"library"|"workflow"|"terminal"|"quota"|
              "monitor"|"processes"|"resident"|"files"|"cleanup"|"history"|"report"|"policies"|
              "protection"|"restore"|"ticket-review"|"external-index"|"device"|"settings"|"inbox"|"hub")) {
         return Err(());

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { computed, onMounted, onUnmounted, provide, ref } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 
 // Presentation only. The native operation still checks the exact target and
 // current grant. No device ID, project or credential crosses this channel.
@@ -17,6 +17,23 @@ export function provideHub() {
   const restricted = ref(false);
   const configured = computed(() => paired.value === true && !restricted.value);
   provide("hubConfigured", configured);
+  const repository = ref("");
+  const network = ref(navigator.onLine);
+  const verifiedPairing = ref(false);
+  const scopes = ref<string[]>([]);
+  const normalize=(s:string)=>s.replace(/^https:\/\/github.com\//i,"").replace(/\.git$/i,"").toLowerCase();
+  const connected=computed(()=>configured.value && network.value && verifiedPairing.value);
+  const grants=computed(()=>({
+    hub: connected.value,
+    configuration: connected.value,
+    budget: connected.value && scopes.value.some(key=>!repository.value||normalize(repository.value)===normalize(key)),
+    // The local LoginEntry integration does not grant remote shell access.
+    terminal:false
+  }));
+  provide("deckGrants",grants);
+  provide("deckRepository",repository);
+  function connectivity(){network.value=navigator.onLine;verifiedPairing.value=false;scopes.value=[];void refresh()}
+  watch(configured,v=>{if(!v)scopes.value=[]});
   let current = 0;
   let timer = 0;
   async function refresh() {
@@ -26,11 +43,21 @@ export function provideHub() {
     try {
       const result = await invoke<boolean>("deck_pairing");
       if (id !== current) return;
+      verifiedPairing.value=result===true;
       if (typeof result === "boolean") paired.value = result;
-    } catch { /* Don't infer disconnection from a failed probe. */ }
+      if (connected.value) {
+        // The optional budget scope cannot invalidate the independent pairing check.
+        const keys=await invoke<string[]>("deck_budget_scopes").catch(()=>[]);
+        if(id===current)scopes.value=Array.isArray(keys)?keys.filter(key=>typeof key==="string" && key.trim().length>0):[];
+      } else scopes.value=[];
+
+    } catch { if(id===current){scopes.value=[];verifiedPairing.value=false} }
     if (id === current) timer = window.setTimeout(refresh, 15000);
   }
   function notice(reason: Notice) {
+    // Drop the previous identity before starting the next asynchronous read.
+    verifiedPairing.value = false;
+    scopes.value = [];
     if (reason === "restricted") restricted.value = true;
     if (reason === "disconnected") paired.value = false;
     if (reason === "verified") restricted.value = false;
@@ -42,6 +69,7 @@ export function provideHub() {
     try { notice(JSON.parse(e.newValue)[0]); } catch { void refresh(); }
   }
   onMounted(() => {
+    window.addEventListener("offline",connectivity);window.addEventListener("online",connectivity);
     window.addEventListener(channel, receive);
     window.addEventListener("storage", storage);
     window.addEventListener("focus", refresh);
@@ -51,10 +79,11 @@ export function provideHub() {
   onUnmounted(() => {
     current++;
     clearTimeout(timer);
+    window.removeEventListener("offline",connectivity);window.removeEventListener("online",connectivity);
     window.removeEventListener(channel, receive);
     window.removeEventListener("storage", storage);
     window.removeEventListener("focus", refresh);
     document.removeEventListener("visibilitychange", refresh);
   });
-  return { configured, paired, restricted, refresh };
+  return { grants, configured, paired, restricted, refresh };
 }

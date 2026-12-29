@@ -7,18 +7,25 @@ import { provideHub } from "./hubPresence";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigation, type Destination } from "./deckNavigation";
 import { locale } from "./i18n";
-provideHub();
+const {refresh: refreshHub}=provideHub();
 const unavailable = ref(false);
+let navigation=0;
 const go = useNavigation(true, async (d:Destination) => {
+  const revision=++navigation;
   unavailable.value = false;
   if (d.page === "workspaces" || d.page==="trees" && d.path) return manage(d.path);
   await showOverview();
-  if (overview.value) home.value?.navigate(d);
-  else unavailable.value=true;
+  if (d.page==="budget") await refreshHub();
+  if (revision!==navigation) return false;
+  if (overview.value) return home.value?.navigate(d);
+  unavailable.value=true;
+  return false;
 },()=>unavailable.value=true);
 async function route(e?:Event) {
+  const revision=++navigation;
   try {
     const target=await invoke("deck_destination");
+    if (revision!==navigation) return;
     if (target) return go(target);
   } catch { /* Older shells can still show the overview. */ }
   if(e) await showOverview();

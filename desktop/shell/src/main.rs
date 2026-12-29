@@ -2455,6 +2455,7 @@ fn main() {
             startup::uri_entry,
             service::local_status,
             projects::project_index,
+            meter::deck_budget_scopes,
             choices::scan_choices,
             choices::discover,
             choices::agent_usage,

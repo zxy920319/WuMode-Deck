@@ -1724,3 +1724,48 @@ fn three_mobile_projects_keep_independent_grants_after_restart() -> Result<()> {
     assert_eq!(load(path)?.unwrap().grants().count(), 1);
     Ok(())
 }
+
+#[test]
+fn stale_budget_scope_cannot_read_or_save_after_grant_removal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path();
+    let device = id()?;
+    let mut link: Link = serde_json::from_value(json!({
+        "origin":"https://example.invalid", "root":id()?, "device":device, "token":"test"
+    }))?;
+    for n in 1..=2 {
+        link.add_grant(serde_json::from_value(json!({
+            "project":id()?, "device":id()?, "grant":id()?, "repo":format!("repo{n}"),
+            "remote":format!("https://github.com/test/example{n}.git"), "target":"main",
+            "github":n, "allow_delivery":true
+        }))?)?;
+    }
+    let sealed = local_data(entropy(), &serde_json::to_vec(&link)?, true)?;
+    db(path)?.execute("INSERT INTO assistant_link VALUES(1,?)", [sealed])?;
+    let read = || crate::meter::execute(path, &json!({"action":"budgets"}), None);
+    let remove = || -> Result<()> {
+        let current = load(path)?.unwrap();
+        let (binding, policy) = current.grants().next().unwrap();
+        development(path, &device, None, None, Some((binding.name(), &policy.revision)), "", |_| false)?;
+        Ok(())
+    };
+    let selected = read()?["items"][0].clone();
+    assert_eq!(selected["level"], "project");
+    let save = |version: &Value| crate::meter::execute(path, &json!({
+        "action":"save_budget", "scope":selected["scope"], "version":version,
+        "policy":{"tokens":321}
+    }), None);
+    let saved = save(&selected["version"])?["items"][0].clone();
+    assert_eq!(saved["policy"]["tokens"], 321);
+    remove()?;
+    let replacement = read()?;
+    assert_eq!(replacement["items"].as_array().unwrap().len(), 1);
+    assert_ne!(replacement["items"][0]["scope"], selected["scope"]);
+    assert_eq!(replacement["items"][0]["policy"]["tokens"], 0);
+    assert!(save(&saved["version"]).is_err());
+    assert_eq!(read()?, replacement);
+    remove()?;
+    assert_eq!(read()?, json!({"items":[]}));
+    assert_eq!(save(&saved["version"])?, json!({"items":[]}));
+    Ok(())
+}

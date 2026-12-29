@@ -133,6 +133,23 @@ pub(super) fn local(d: &Desktop, q: &Value) -> Result<Value, String> {
     run(d, q, path)
 }
 
+// Availability only. The meter remains restricted to the workspace window.
+#[tauri::command]
+pub async fn deck_budget_scopes(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> Result<Vec<String>, String> {
+    let d = state.inner().clone();
+    if !matches!(window.label(), "worktrees" | "main") || !window.is_visible().unwrap_or(false) || !active(&d) {
+        return Err("窗口不可用".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        meter::budget_project_name(&d.dir)
+            .map(|project| project.into_iter().collect())
+            .map_err(|_| "预算状态不可用".to_owned())
+    }).await.map_err(|_| "预算状态不可用")?
+}
+
 #[tauri::command]
 pub async fn token_meter(
     state: State<'_, Arc<Desktop>>,

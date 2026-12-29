@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import {computed,inject,nextTick,onMounted,onUnmounted,ref,watch} from "vue";
+import {computed,nextTick,onMounted,onUnmounted,ref,watch} from "vue";
 import { Search } from "@lucide/vue";
 import { locale } from "./i18n";
 import { matches } from "./functionSearch";
 import type { Page } from "./deckNavigation";
 const props=defineProps<{active?:boolean}>();
-const hub=inject("hubConfigured",ref(false));
+import {useFeatureAccess} from "./catalogue";
+const {grants}=useFeatureAccess();
+// Only offer routes rendered by this shell until the full directory is mounted.
+const available = new Set([
+  "home","overview","trees","pulls","sessions","usage","budget","repeat","tasks","new-task",
+  "ticket-review","external-index","inbox","tools","quota","settings","device","hub",
+  "library","workflow","monitor","resident","processes","report","policies","restore",
+  "cleanup","protection","register","scan","scanHistory","projects"
+]);
 const en=computed(()=>locale.value==="en-US");
 const label=computed(()=>en.value?"Find a feature":"搜索功能");
 const dialog=ref<HTMLDialogElement>(), field=ref<HTMLInputElement>();
 const query=ref(""), selected=ref(0);
-const rows=computed(()=>matches(query.value,en.value,hub.value));
+const rows=computed(()=>matches(query.value,en.value,grants.value).filter(row=>available.has(row.page)));
 watch(rows,()=>selected.value=0);
 let origin:HTMLElement|null;
 function open(){
@@ -25,7 +33,7 @@ function close(page?:Page){
   dialog.value?.close();
   if(origin?.isConnected) origin.focus({preventScroll:true});
   origin=null;
-  if(page) window.dispatchEvent(new CustomEvent("deck-go",{detail:page}));
+  if(page && rows.value.some(row=>row.page===page)) window.dispatchEvent(new CustomEvent("deck-go",{detail:page}));
 }
 function keys(e:KeyboardEvent){
   if(e.isComposing || e.defaultPrevented || !props.active) return;

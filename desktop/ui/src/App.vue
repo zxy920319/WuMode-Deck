@@ -62,7 +62,7 @@ import type { SpaceSelection } from "./space";
 import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
 import { provideHub } from "./hubPresence";
-const { configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
+const { grants, configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
 const connected = ref<boolean>();
 const canReceive = ref(false);
 const receiverVerified = ref(false);
@@ -186,7 +186,14 @@ import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
 const en = computed(()=>language()==="en-US");
 const storagePage=computed(()=>["files","history","report","cleanup","protection"].includes(section.value));
 const localNotice=ref(false);
-const go=useNavigation(false, navigate, ()=>workspaceError.value=true);
+import { accessible, info } from "./catalogue";
+import { featureId } from "./deckNavigation";
+const go=useNavigation(false, navigate, ()=>workspaceError.value=true,d=>{
+  const feature=info(featureId(d.page));
+  if(!feature || accessible(feature,grants.value))return true;
+  localNotice.value=true;
+  return false;
+});
 function homeOpen(page:string,id="",project="") {
   workspaceError.value=false;
   void go({page,id,project});
@@ -216,12 +223,13 @@ async function navigate(d:Destination) {
         }
         if(d.request) return historyPanel.value?.locate(d.request);
         break;
-      case "projects":
+      case "register": case "projects":
         section.value="files";
         await scopePanel();
         projectPanel.value?.registerProject();
         return;
-      case "files": section.value="files"; pane.value="disk"; break;
+      case "scanHistory": section.value="history"; break;
+      case "scan": case "files": section.value="files"; pane.value="disk"; break;
       case "library": case "workflow": section.value="library"; break;
       case "monitor": openMonitor(); break;
       case "resident": openMonitor(); break;
@@ -998,7 +1006,7 @@ onUnmounted(() => {
     </button>
     </div>
     <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
-    <small v-if="localNotice" role="alert">{{ en?"Connect a Hub to use this feature.":"接入 Hub 后才能使用此功能。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
+    <small v-if="localNotice" role="alert">{{ en?"Check your Hub connection and permission.":"请核对 Hub 连接和当前权限。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
     </nav>
     <SavedAnswer ref="saved" />
     <button
