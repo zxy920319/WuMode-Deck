@@ -36,6 +36,9 @@ import {
   type Period,
 } from "./workspaceJournal";
 import "./workspaceOverview.css";
+import {useFeatureAccess} from "./catalogue";
+const t=(cn:string,en:string)=>locale.value==="en-US"?en:cn;
+const {allowed,setRepository}=useFeatureAccess();
 const hubConfigured = inject("hubConfigured", ref(true));
 const props = defineProps<{ active: boolean; embedded?: boolean }>();
 const emit = defineEmits<{ manage: [path?: string]; open:[page:string, id?:string, project?:string] }>();
@@ -132,9 +135,26 @@ async function locateSession(request:string) {
 import { type Destination, reveal } from "./deckNavigation";
 const budgetRequest=ref<string>();
 const findingRepeats=ref(false);
+const repository=computed(()=>String(data.value.trees?.items.find(row=>row.main && row.project===project.value)?.github || project.value));
+watch(repository,value=>{
+  if(!props.embedded)setRepository(value);
+},{flush:"sync"});
+watch(project,()=>{
+  budgetRequest.value=undefined;
+},{flush:"sync"});
+watch(()=>allowed("budget"),enabled=>{
+  if(!enabled && budgetRequest.value!==undefined){
+    budgetRequest.value=undefined;
+    message.value=t("预算权限已变化，请重新核对。","Budget access changed. Check permission again.");
+  }
+});
 function navigate(d:Destination) {
   if(d.page==="sessions" && d.request) return locateSession(d.request);
   if (d.project) project.value=d.project;
+  if (d.page==="budget" && !allowed("budget")) {
+    message.value=t("当前项目没有可核对的执行预算权限。","Budget access is not available for this project.");
+    return false;
+  }
   if (d.page==="usage" || d.page==="budget") {
     showMeter(d.id);
     budgetRequest.value=d.page==="budget" ? d.request || d.id || "" : undefined;
@@ -643,7 +663,7 @@ onUnmounted(() => {
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
         <UsageCompare v-if="data.sessions" executions :data="data.sessions as any" :project="project"
           :visible-refs="view==='sessions' ? visibleSessions : undefined" @select="id=>jump('sessions',id)" />
-        <TokenMeter :budget-request="budgetRequest" :focus-ids="meterIds" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <TokenMeter :key="project" :budget-request="budgetRequest" :focus-ids="meterIds" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>

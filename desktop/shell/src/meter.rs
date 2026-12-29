@@ -144,11 +144,9 @@ pub async fn deck_budget_scopes(
         return Err("窗口不可用".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let data = run(&d, &json!({"action":"budgets"}), None)?;
-        Ok(data["items"].as_array().into_iter().flatten()
-            .filter(|item| item["level"] == "project")
-            .filter_map(|item| item["label"].as_str().map(str::to_owned))
-            .collect())
+        meter::budget_project_name(&d.dir)
+            .map(|project| project.into_iter().collect())
+            .map_err(|_| "预算状态不可用".to_owned())
     }).await.map_err(|_| "预算状态不可用")?
 }
 

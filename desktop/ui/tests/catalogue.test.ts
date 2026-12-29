@@ -1,7 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {accessible,features,lookup,related,independent,byLocale} from "../src/catalogue";
 import {destination,workspacePages,featureId} from "../src/deckNavigation";
-const all={hub:true,budget:true,terminal:true};
+const all={hub:true,budget:true,terminal:true,configuration:true};
 describe("Discovery contract",()=>{
  it("binds every title to the right window and an existing destination",()=>{
   expect(new Set(features.map(f=>f.id)).size).toBe(45);
@@ -15,11 +15,24 @@ describe("Discovery contract",()=>{
   }
  });
  it('independently gates configuration, budget and remote device',()=>{
-  const visible=(g:typeof all)=>features.filter(f=>f.g && accessible(f,g));
+  const visible=(g:typeof independent)=>features.filter(f=>f.g && accessible(f,g));
   expect(visible(independent)).toHaveLength(40);
+  expect(features.filter(f=>!f.g).map(f=>f.id)).toEqual(["home","all"]);
+  expect([1,2,3,4,5,6,7].map(g=>visible(independent).filter(f=>f.g===g).length)).toEqual([8,7,6,1,4,9,5]);
+  expect(features.filter(f=>f.workspace).map(f=>f.id)).toEqual([
+    "overview","trees","pulls","cache","appdata","automation","sessions","repeat","usage","budget"
+  ]);
+  expect(visible({...all,configuration:false})).toEqual(visible(all).filter(f=>f.id!=="hub"));
+  expect(visible({...independent,hub:true})).toEqual(visible(independent));
+  expect(visible(independent).some(f=>f.id==="device")).toBe(true);
   expect(visible(all)).toHaveLength(43);
   expect(visible({...all,hub:false})).toEqual(visible(independent));
   for (const key of ["budget","terminal"])expect(visible({...all,[key]:false}).map(f=>f.id)).toEqual(visible(all).filter(f=>f.id!==key).map(f=>f.id))
+ });
+ it("keeps every catalogue alias searchable",()=>{
+   for (const f of features) for(const q of f.aliases){
+     expect(lookup(q).map(hit=>hit.id),f.id+" "+q).toContain(f.id);
+   }
  });
  it("matches exact words and questions without short substring collisions",()=>{
   for(const q of ["pr","PR","ＰＲ"])expect(lookup(q).map(f=>f.id)).toEqual(["pulls"]);

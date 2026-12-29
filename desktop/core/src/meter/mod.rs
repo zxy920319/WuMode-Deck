@@ -336,3 +336,8 @@ fn open(path: &Path) -> crate::Result<File> {
     }
     Ok(f)
 }
+
+/// Local visibility hint only. Do not initialize the accounting database or read turns.
+pub fn budget_project_name(dir: &std::path::Path) -> crate::Result<Option<String>> {
+    Ok(crate::model_settings::assistant::budget_binding(dir)?.map(|b| b.name().to_owned()))
+}

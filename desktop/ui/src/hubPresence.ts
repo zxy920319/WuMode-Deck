@@ -19,17 +19,20 @@ export function provideHub() {
   provide("hubConfigured", configured);
   const repository = ref("");
   const network = ref(navigator.onLine);
+  const verifiedPairing = ref(false);
   const scopes = ref<string[]>([]);
   const normalize=(s:string)=>s.replace(/^https:\/\/github.com\//i,"").replace(/\.git$/i,"").toLowerCase();
+  const connected=computed(()=>configured.value && network.value && verifiedPairing.value);
   const grants=computed(()=>({
-    hub: configured.value && network.value,
-    budget: scopes.value.some(key=>!repository.value||normalize(repository.value)===normalize(key)),
+    hub: connected.value,
+    configuration: connected.value,
+    budget: connected.value && scopes.value.some(key=>!repository.value||normalize(repository.value)===normalize(key)),
     // The local LoginEntry integration does not grant remote shell access.
     terminal:false
   }));
   provide("deckGrants",grants);
   provide("deckRepository",repository);
-  function connectivity(){network.value=navigator.onLine;void refresh()}
+  function connectivity(){network.value=navigator.onLine;verifiedPairing.value=false;scopes.value=[];void refresh()}
   watch(configured,v=>{if(!v)scopes.value=[]});
   let current = 0;
   let timer = 0;
@@ -40,16 +43,21 @@ export function provideHub() {
     try {
       const result = await invoke<boolean>("deck_pairing");
       if (id !== current) return;
+      verifiedPairing.value=result===true;
       if (typeof result === "boolean") paired.value = result;
-      if (configured.value && network.value) {
-        const keys=await invoke<string[]>("deck_budget_scopes");
-        if(id===current)scopes.value=Array.isArray(keys)?keys:[];
+      if (connected.value) {
+        // The optional budget scope cannot invalidate the independent pairing check.
+        const keys=await invoke<string[]>("deck_budget_scopes").catch(()=>[]);
+        if(id===current)scopes.value=Array.isArray(keys)?keys.filter(key=>typeof key==="string" && key.trim().length>0):[];
       } else scopes.value=[];
 
-    } catch { if(id===current) scopes.value=[]; }
+    } catch { if(id===current){scopes.value=[];verifiedPairing.value=false} }
     if (id === current) timer = window.setTimeout(refresh, 15000);
   }
   function notice(reason: Notice) {
+    // Drop the previous identity before starting the next asynchronous read.
+    verifiedPairing.value = false;
+    scopes.value = [];
     if (reason === "restricted") restricted.value = true;
     if (reason === "disconnected") paired.value = false;
     if (reason === "verified") restricted.value = false;

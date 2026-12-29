@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { describe,expect,it } from "vitest";
+import {mount} from "@vue/test-utils";
+import {defineComponent,ref} from "vue";
+import {invoke} from "@tauri-apps/api/core";
+import {accessible,features,independent} from "../src/catalogue";
+import {useNavigation,featureId} from "../src/deckNavigation";
+import { describe,expect,it,vi } from "vitest";
 import { destination,workspacePages,mainPages,reveal } from "../src/deckNavigation";
 describe("Deck destinations",()=>{
   it("only routes known pages and bounded locator values",()=>{
@@ -18,4 +23,43 @@ describe("Deck destinations",()=>{
     expect(clicked).toBe(false);
     document.body.innerHTML="";
   });
+});
+
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+
+it("only dispatches navigation and rejects stale links before crossing windows",async()=>{
+  const grants=ref({hub:true,budget:true,terminal:true,configuration:true});
+  const local=vi.fn(), failed=vi.fn();
+  const view=mount(defineComponent({
+    setup(){
+      return { go:useNavigation(false,local,failed,d=>{
+        const f=features.find(f=>f.id===featureId(d.page));
+        return !!f && accessible(f,grants.value);
+      }) };
+    },template:"<div/>"
+  }));
+  try {
+    for(const f of features){
+      vi.clearAllMocks();
+      expect(await view.vm.go({page:f.id,execute:true,refresh:true})).toBe(true);
+      if(f.workspace){
+        expect(invoke).toHaveBeenCalledTimes(1);
+        expect(invoke).toHaveBeenCalledWith("worktree_manager",{
+          action:"overview",values:f.id==="overview"?[]:[JSON.stringify({page:f.id})]
+        });
+        expect(local).not.toHaveBeenCalled();
+      }else{
+        expect(local).toHaveBeenCalledWith(destination(f.id));
+        expect(invoke).not.toHaveBeenCalled();
+      }
+    }
+    vi.clearAllMocks();
+    grants.value={...independent,configuration:false};
+    for(const page of ["budget","terminal","hub"]){
+      expect(await view.vm.go({page,request:"previous"})).toBe(false);
+    }
+    expect(local).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  }finally{view.unmount()}
 });

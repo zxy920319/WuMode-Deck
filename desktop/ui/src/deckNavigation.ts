@@ -18,17 +18,21 @@ export function destination(raw:unknown): Destination | undefined {
   return {page:d.page as Page, path:text(d.path), project:text(d.project), id:text(d.id), request:text(d.request),
     projectRoot:Array.isArray(projectRoot) && projectRoot.length===16 && projectRoot.every(v=>Number.isInteger(v)&&v>=0&&v<256) ? projectRoot : undefined};
 }
-export function useNavigation(workspace:boolean, local:(d:Destination)=>void, failed:()=>void) {
+export function useNavigation(workspace:boolean, local:(d:Destination)=>unknown, failed:()=>void, permitted?:(d:Destination)=>boolean) {
   async function go(raw:unknown) {
     const d = destination(raw);
-    if(!d) return;
-    if(workspace===workspacePages.some(p=>p===d.page)) return local(d);
+    if(!d || permitted?.(d)===false) return false;
     try {
+      if(workspace===workspacePages.some(p=>p===d.page)) return (await local(d))!==false;
       if(workspace) await invoke("deck_main",{target:d});
       else await invoke("worktree_manager",{action:"overview",values:d.page==="overview"&&!d.project&&!d.projectRoot&&!d.id?[]:[JSON.stringify(d)]});
-    } catch { failed(); }
+    } catch { failed(); return false; }
+    return true;
   }
-  const receive = (e:Event)=>void go((e as CustomEvent).detail);
+  const receive = (e:Event)=>{
+    const event=e as CustomEvent & {onOpened?:()=>void};
+    void go(event.detail).then(ok=>{if(ok)event.onOpened?.()});
+  };
   onMounted(()=>window.addEventListener("deck-go",receive));
   onUnmounted(()=>window.removeEventListener("deck-go",receive));
   return go;

@@ -1,4 +1,5 @@
 import {it,expect} from "vitest";
+import {independent} from "../src/catalogue";
 import {matches} from "../src/functionSearch";
 it.each([
  ["查看余额","balance","quota"],["AGY 额度","AGY quota","quota"],
@@ -7,10 +8,10 @@ it.each([
  ["自动删除","auto delete","policies"],["恢复文件","restore files","restore"],
  ["AI 一直重复","AI repeats","repeat"],["缺少模型","missing model","workflow"]
 ])("finds %s without pairing",(zh,en,page)=>{
- expect(matches(zh,false,false)[0]?.page).toBe(page);
- expect(matches(en,true,false)[0]?.page).toBe(page);
+ expect(matches(zh,false,independent)[0]?.page).toBe(page);
+ expect(matches(en,true,independent)[0]?.page).toBe(page);
 });
 it("does not offer Hub-only destinations while unpaired",()=>{
- expect(matches("terminal",true,false)).toEqual([]);
- expect(matches("terminal",true,true)[0].page).toBe("terminal");
+ expect(matches("terminal",true,independent)).toEqual([]);
+ expect(matches("terminal",true,{hub:true,terminal:true,budget:false})[0].page).toBe("terminal");
 });

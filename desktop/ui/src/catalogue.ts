@@ -157,7 +157,7 @@ const items: Entry[] = [
     "从 Git 仓库建任务",
     GitFork,
     "先选仓库，再核对独立工作副本",
-    "新建本机任务|新建任务|创建任务|新建第一个任务|git|local task",
+    "新建本机任务|新建任务|创建任务|新建第一个任务|git|local task|Create a task from Git",
   ],
   [
     "sessions",
@@ -273,7 +273,7 @@ const items: Entry[] = [
     "系统监控",
     Activity,
     "查看 CPU、内存和显存，手动开始采样",
-    "显存不足|显存不够|显存|查看资源|查看电脑资源|查看系统资源|内存|GPU|CPU|VRAM|out of memory|system monitor",
+    "显存不足|显存不够|显存|查看资源|查看电脑资源|查看系统资源|内存|GPU|CPU|VRAM|out of memory|system monitor|View system resources",
   ],
   ["processes", 5, "本机进程", Cpu, "按进程查看资源占用", "进程列表|processes"],
   [
@@ -378,7 +378,7 @@ const items: Entry[] = [
     "设备连接",
     Monitor,
     "本机状态与 Hub 连接",
-    "这台电脑|设备与连接|连接配置|连接 Hub|配对|设备设置|hub|device",
+    "这台电脑|This computer|设备与连接|连接配置|连接 Hub|配对|设备设置|hub|device",
   ],
   [
     "hub",
@@ -948,11 +948,11 @@ export const localized = computed(()=>byLocale(locale.value==="en-US"));
 export const groupNames = computed(()=>locale.value==="en-US"?["Home","Projects & workspaces","Sessions & tasks","Tools & models","AI usage & cost","System monitor","Storage & cleanup","Settings & devices"]:groups);
 export type Feature = (typeof features)[number];
 export const info = (id: string) => localized.value.find((f) => f.id === id)!;
-export type Grants = {hub:boolean;budget:boolean;terminal:boolean};
+export type Grants = {hub:boolean;budget:boolean;terminal:boolean;configuration?:boolean};
 export const independent:Grants = {hub:false,budget:false,terminal:false};
 export function accessible(f:Feature, grants:Grants){
   if(f.kind==="B")return grants.hub && grants.budget;
-  if(f.kind==="H")return grants.hub && (f.id!=="terminal"||grants.terminal);
+  if(f.kind==="H")return grants.hub && (f.id==="terminal" ? grants.terminal : grants.configuration===true);
   return true;
 }
 export function useFeatureAccess(){
