@@ -58,7 +58,11 @@ fn home_summary(mut data: Value) -> Value {
     if let Some(rows) = data["items"].as_array_mut() {
         for row in rows {
             if let Some(fields) = row.as_object_mut() {
+                if fields.get("error").is_some_and(|v| !v.is_null() && v != "") {
+                    fields.insert("tree_unverified".into(), Value::Bool(true));
+                }
                 fields.retain(|k, _| matches!(k.as_str(),
+                    "tree_unverified" | "repoId" |
                     "id" | "ref" | "project" | "repo" | "branch" | "agent" | "state" |
                     "time" | "contact" | "key" | "title" | "number" | "requested" | "bot"));
             }

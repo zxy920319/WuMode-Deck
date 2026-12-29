@@ -890,13 +890,38 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     if std::env::args_os().skip(1).eq(["--backup-review-smoke"]) {
         return Ok(if removed_tools_only(&w)? { 0 } else { 98 });
     }
+    if std::env::args_os().skip(1).eq(["--deck-navigation"]) {
+        // This probe uses only temporary state and the product's actual window bridge.
+        w.eval("document.querySelector('[data-home]')?.click()")?;
+        if !until(|| {
+            let _ = w.eval("if(document.querySelectorAll('[data-quick]').length===5 && document.querySelector('[data-quick=monitor]').getClientRects().length)location.hash='local-ready'");
+            w.url().is_ok_and(|s| s.fragment()==Some("local-ready"))
+        }) { return Ok(171); }
+        w.eval("document.querySelector('[data-workspace]').click()")?;
+        if !until(|| app.get_webview_window("worktrees").is_some()) { return Ok(172); }
+        let other = app.get_webview_window("worktrees").ok_or("missing workspace")?;
+        if !until(|| {
+            let _=other.eval("if(document.querySelector('.ws-detail')?.getClientRects().length)location.hash='project-ready'");
+            other.url().is_ok_and(|s| s.fragment()==Some("project-ready"))
+        }) { return Ok(173); }
+        other.eval("window.dispatchEvent(new CustomEvent('deck-go',{detail:'monitor'}))")?;
+        if !until(|| {
+            let _=w.eval("if(document.querySelector('[data-monitor-start]')?.getClientRects().length)location.hash='monitor-ready'");
+            w.url().is_ok_and(|s| s.fragment()==Some("monitor-ready"))
+        }) { return Ok(174); }
+        other.close()?;
+        w.close()?;
+        if !until(|| matches!(w.is_visible(), Ok(false))) { return Ok(175); }
+        tray_action(app,"open");
+        return Ok(if until(|| matches!(w.is_visible(), Ok(true))) {0} else {176});
+    }
     if std::env::args_os().skip(1).eq(["--startup-timing"]) {
         // A visible, focusable control and a renderer round trip after snapshot().
         // Measuring process creation or an HWND alone would count a frozen window.
         if !until(|| {
             let _ = w.eval(
                 r#"requestAnimationFrame(() => {
-                const button = document.querySelector('.wu-rail [data-files]');
+                const button = document.querySelector('.wu-rail [data-home]');
                 if (!button?.getClientRects().length || document.hidden) return;
                 button.focus();
                 if (document.activeElement === button) location.hash = 'startup-ready';
@@ -1481,7 +1506,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
             }else if(panel.innerText.includes('安装状态未知')){
                 buttons[2].click();
             }else if(panel.innerText.includes('尚未选择候选文件')){
-                document.querySelector('aside button').click();
+                document.querySelector('[data-files]').click();
                 location.hash='tool-check';
             }
         })()"#,

@@ -1062,7 +1062,7 @@ onUnmounted(() => {
     @connect="configure(2)"
     v-model:metric="metric"
     v-model:limit="historyLimit"
-    :visible="monitoring"
+    :visible="monitoring && !settings"
     @active="monitorActive = $event"
     @stopping="updateStop"
     @inventory="openInventory"

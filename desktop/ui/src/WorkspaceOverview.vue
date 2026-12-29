@@ -611,7 +611,7 @@ onUnmounted(() => {
         </button>
         <button :aria-pressed="meterSession !== null" @click="showMeter()">{{ ui.tokenUsage }}</button>
       </nav>
-      <ProjectOverview v-if="project && meterSession===null && view==='journal'" :data="data" :project="project"
+      <ProjectOverview v-if="!embedded && project && meterSession===null && view==='journal'" :data="data" :project="project"
         @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
@@ -763,7 +763,7 @@ onUnmounted(() => {
       </div>
       <div v-if="embedded && projects.length" class="ws-actions project-jumps">
         <b>{{ locale === "en-US" ? "Recent projects" : "最近项目" }}</b>
-        <button v-for="name in recentProjects" :key="name" @click="emit('open','trees','',name)">{{ name }} <ArrowUpRight :size="14" /></button>
+        <button v-for="name in recentProjects" :key="name" @click="emit('open','trees','',name)">{{ projectLabel(name) }} <ArrowUpRight :size="14" /></button>
       </div>
       <!-- Keep filters and the originating row mounted during a usage drill-down. -->
       <div v-if="view !== 'journal'" v-show="meterSession === null" class="ws-box ws-detail">
