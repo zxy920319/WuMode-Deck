@@ -420,3 +420,25 @@ it("opens only the authorized labelled turn and focuses its disclosure", async (
   expect(w.get('.tm-toggle').text()).toContain("测试范围");
   w.unmount();
 });
+
+it("explains included cache and displays the selected repeated response with its verified delta",async()=>{
+  const turnReview={progress:null,activity:null,items:[{metric:"uncached",turn:1,model:"demo",ids:["a"],covered:1,current:20,baseline:8,delta:12,multiple:2.5,reason:"",refs:[]}]};
+  api(q=>q.action==="read"?{...report,rows:[row],totals:row,turnReview}:[]);
+  const v=mount(TokenMeter,{attachTo:document.body,props:{session,focusIds:["a"]}});
+  await flushPromises();
+  expect(v.get("[data-accounting]").text()).toContain("输入 100 已含缓存读取 80，加输出 20 共 120 Token");
+  expect(v.get("[data-accounting]").text()).toContain("非缓存输入加输出为 40");
+  expect(v.get("[data-accounting]").text()).toContain("无法确定账单");
+  expect(v.get(".tm-toggle").element).toBe(document.activeElement);
+  expect(v.get(".tm-evidence").text()).toContain("增量 12");
+  expect(v.get(".tm-evidence").text()).toContain("缓存读取 80 / 输入 100");
+  v.unmount();
+});
+it("never substitutes a different response for a stale repeat id",async()=>{
+  api(q=>q.action==="read"?report:[]);
+  const v=mount(TokenMeter,{props:{session,focusIds:["missing"],issueTurn:2}});
+  await flushPromises();
+  expect(v.find(".tm-detail").exists()).toBe(false);
+  expect(v.text()).toContain("缺少可核实的轮次");
+  v.unmount();
+});

@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 import ReviewHandoff, {type Handoff} from "./ReviewHandoff.vue";
+import RepeatReview, {type Repeats} from "./RepeatReview.vue";
 import SessionPulse, { type Pulse } from "./SessionPulse.vue";
 import RunExpectations from "./RunExpectations.vue";
 import ProjectRecap from "./ProjectRecap.vue";
-import UsageCompare from "./UsageCompare.vue";
+import UsageCompare, {type UsageEvidence} from "./UsageCompare.vue";
 import { tr, displayMessage, language } from "./messages";
 import { inject, type Ref, computed, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Coins, GitBranch, GitPullRequest } from "@lucide/vue";
 
 type Usage = {
   pulse?: Pulse;
+  evidence?: UsageEvidence & {repeats?:Repeats};
   meter?: string;
   issueTurn?: number;
   start?: number;
@@ -74,7 +76,8 @@ const props = defineProps<{
   device?: string;
 }>();
 const emit = defineEmits<{
-  meter: [session: string, ref: string];
+  meter: [session: string, ref: string, ids?:string[]];
+  visibleRefs:[refs:string[]];
   jump: [source: "trees" | "pulls", ref: string];
   open:[url:string];
   task: [request: string];
@@ -164,6 +167,8 @@ const filtered = computed(() =>
       (!days.value || r.contact >= now.value - 86400 * days.value),
   ),
 );
+const visibleRefs=computed(()=>filtered.value.map(r=>r.ref));
+watch(visibleRefs,ids=>emit("visibleRefs",ids),{immediate:true});
 const size = computed(() => limit.value || 20);
 const start = computed(() => page.value * size.value);
 const visible = computed(() =>
@@ -184,8 +189,8 @@ const total = computed(() =>
     .toLocaleString(language()),
 );
 function choose(id:string) {
-  reset();
-  const i=rows.value.findIndex(r=>r.ref===id);
+  if (!visibleRefs.value.includes(id)) reset();
+  const i=filtered.value.findIndex(r=>r.ref===id);
   if(i>=0){page.value=Math.floor(i/size.value);selected.value=id;}
 }
 function reset() {
@@ -283,7 +288,7 @@ function linked(r: Row, source: "pulls" | "trees") {
           <option :value="0">{{ tr('全部 · 分页') }}</option>
         </select>
       </div>
-      <UsageCompare v-if="data.scope" :data="data" :project="project" @select="choose" />
+      <UsageCompare v-if="data.scope" executions :visible-refs="visibleRefs" :data="data" :project="project" @select="choose" />
       <div v-if="filtered.length" class="usage">
         <Coins :size="16" aria-hidden="true" />
         <strong>{{ measured.length ? total + " Token" : tr('用量未提供') }}</strong>
@@ -367,7 +372,11 @@ function linked(r: Row, source: "pulls" | "trees") {
             <span v-for="(g, i) in r.usage.groups" :key="i"
               >{{ displayMessage(g.category) }} {{ g.tokens.toLocaleString(language()) }}</span
             >
-            <SessionPulse v-if="r.usage.pulse" :pulse="r.usage.pulse" />
+            <SessionPulse v-if="r.usage.pulse" :pulse="r.usage.pulse" :drill="!!r.usage.meter"
+              @focus="ids=>emit('meter',r.usage!.meter!,r.ref,ids)" />
+            <RepeatReview v-if="r.usage.evidence?.repeats && r.usage.meter" restricted
+              :review="r.usage.evidence.repeats" @focus="ids=>emit('meter',r.usage!.meter!,r.ref,ids)" />
+            <p v-else-if="!r.usage.issueTurn && !r.usage.pulse?.signals.length">{{ tr('缺少可核实的轮次，无法定位或分摊单次费用。') }}</p>
             <ReviewHandoff v-for="d in handoffs(r)" :entry="d" :key="d.token" @refresh="emit('refreshHandoff')" />
             <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
               <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ r.usage.issueTurn ? tr('查看问题与轮次') : tr('查看逐轮用量') }}</button>

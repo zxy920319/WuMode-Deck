@@ -74,7 +74,7 @@ type Item = {
   model: string;
   total: number | null;
 };
-const props = defineProps<{ session?: string; issueTurn?: number; run?: BoundRun; budgetRequest?: string }>();
+const props = defineProps<{ session?: string; focusIds?:string[]; issueTurn?: number; run?: BoundRun; budgetRequest?: string }>();
 const rules=ref<Rules>();
 const emit = defineEmits<{ changed: [session: string] }>();
 const data = ref<Report | null>(null),
@@ -131,8 +131,16 @@ const detail = ref<HTMLElement>();
 const subset = ref<Set<string>>();
 function focusResponses(ids: string[]) {
   clear();
-  subset.value = new Set(ids);
-  detail.value?.scrollIntoView?.({ block: "start" });
+  const verified=ids.filter(id=>rows.value.some(r=>r.id===id && r.turn));
+  if (!verified.length) {
+    message.value="缺少可核实的轮次，无法定位或分摊单次费用。";
+    return;
+  }
+  subset.value = new Set(verified);
+  if (verified.length===1) {
+    select(visible.value[0]);
+    void nextTick(()=>detail.value?.closest(".token-meter")?.querySelector<HTMLElement>('.tm-toggle[aria-expanded="true"]')?.focus());
+  } else detail.value?.scrollIntoView?.({ block: "start" });
 }
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(language());
 function drill(which: "new" | "failed") {
@@ -338,7 +346,9 @@ async function load(action: string, params: object = {}) {
       data.value = result;
       tracking.value = result.tracking;
       clear();
-      if (action === "read" && props.issueTurn && result.session === props.session) {
+      if (action === "read" && props.focusIds?.length && result.session===props.session) {
+        focusResponses(props.focusIds);
+      } else if (action === "read" && props.issueTurn && result.session === props.session) {
         const match = [...result.rows].reverse().find(r =>
           r.turn === props.issueTurn && r.issue?.trim() && r.issue !== "未归类");
         if (match) {
@@ -503,6 +513,10 @@ const analyze = () => {
           </div>
         </dl>
       </div>
+      <p class="tm-meta" data-accounting>
+        {{ tr('输入 {0} 已含缓存读取 {1}，加输出 {2} 共 {3} Token。',fmt(data.totals.input),fmt(data.totals.cached),fmt(data.totals.output),fmt(data.totals.total)) }}
+        {{ tr('非缓存输入加输出为 {0}，用于观察未复用的用量。缓存另列的来源需先统一口径。没有可核实的价格，无法确定账单。',fmt(data.totals.net)) }}
+      </p>
       <RunExpectations v-if="run && session===data.session" :run="run" @update="rules=$event"/>
       <SessionPulse v-if="data.pulse" :pulse="data.pulse" :key="data.session" drill @focus="focusResponses" />
       <RepeatReview :restricted="!!run && session===data.session && (!rules?.rules.allowsLocal || rules.effective.test?.value==='full')" v-if="data.repeats" :key="data.session" :review="data.repeats" :subset="subset" @focus="focusResponses" />
@@ -652,6 +666,13 @@ const analyze = () => {
               metrics.map(([k, label]) => displayMessage(label) + " " + fmt(r[k])).join(" · ")
             }}
           </p>
+          <div v-if="subset" class="tm-evidence">
+            <p>{{ tr('响应缓存读取 {0} / 输入 {1}。用量不能分摊到单次操作。',fmt(r.cached),fmt(r.input)) }}</p>
+            <template v-for="delta in data.turnReview?.items.filter(t=>t.ids.includes(r.id))" :key="delta.metric">
+              <p>{{ tr('本轮{0} {1} · 同模型基线 {2} · 增量 {3}',tr(delta.metric==='uncached'?'非缓存输入':'输出'),fmt(delta.current),fmt(delta.baseline),fmt(delta.delta)) }}</p>
+            </template>
+            <p v-if="!data.turnReview?.items.some(t=>t.ids.includes(r.id))">{{ tr('缺少同模型可比轮次，无法核对增量。') }}</p>
+          </div>
           <p v-if="r.basis">
             {{ displayMessage(r.basis) }}<template v-if="r.confidence != null">{{ tr(' · 置信度 {0}%', Math.round(r.confidence * 100)) }}</template
             >

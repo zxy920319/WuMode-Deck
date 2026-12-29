@@ -17,7 +17,7 @@ pub(crate) fn evidence(s: &Value) -> Value {
         }
     }
     let issues=groups.into_iter().map(|(name,(i,n))|json!({"index":if name=="未归类"||name.is_empty(){0}else{i},"tokens":n})).collect::<Vec<_>>();
-    json!({"pulse":crate::meter::pulse::summarize(rows,&turns,&repeats),"issues":issues,"turns":repeats["turns"],"tests":repeats["testTurns"],"sequences":sequences.len(),
+    json!({"pulse":crate::meter::pulse::summarize(rows,&turns,&repeats),"issues":issues,"turns":repeats["turns"],"repeats":repeats,"tests":repeats["testTurns"],"sequences":sequences.len(),
         "recoveries":sequences.iter().filter(|s|s["recovered"]==true).count(),"after":turns["after"],
         "complete":rows.iter().all(|r|matches!(r["usage_basis"].as_str(),Some("response"|"cumulative")) && r["cached"].is_u64())})
 }
@@ -25,6 +25,28 @@ pub(crate) fn evidence(s: &Value) -> Value {
 fn aggregate(view: &Value, key: &str, single: bool) -> Option<Value> {
     let rows = list(view, "items");
     let selected = rows.iter().find(|r| r["ref"] == key)?;
+    // An individually authorized local observation is comparable as a whole
+    // session only. It has no project, ticket or verifiable completion state.
+    if single && selected["source"] == "外部观察" && list(selected, "tickets").is_empty() {
+        let u = &selected["usage"];
+        let meter = text(u, "meter");
+        if meter.len() != 64
+            || selected["observation"] != meter
+            || key != format!("observed/{meter}")
+        {
+            return None;
+        }
+        let uncached = u["input"]
+            .as_u64()
+            .zip(u["cached"].as_u64())
+            .and_then(|(a, b)| a.checked_sub(b));
+        return Some(
+            json!({"project":null,"done":false,"measured":1,"members":[key],"attempts":1,
+            "agents":[selected["agent"]],"models":[u["model"].as_str().unwrap_or("未知")],"complete":false,
+            "unassigned":1,"total":u["total"],"input":u["input"],"cached":u["cached"],
+            "uncached":uncached,"output":u["output"]}),
+        );
+    }
     let [ticket] = list(selected, "tickets") else {
         return None;
     };
@@ -115,7 +137,9 @@ fn compare(view: &Value, q: &Value) -> Option<Value> {
         return None;
     }
     let known = |k: &str| matches!(text(q, k), "full" | "local");
-    let reason = if a["complete"] != true || b["complete"] != true {
+    let reason = if a["project"].is_null() {
+        "仅对照两份完整会话记录，未核实项目或执行范围，无法计算执行差异。"
+    } else if a["complete"] != true || b["complete"] != true {
         "覆盖或计量口径不足"
     } else if a["done"] != true || b["done"] != true {
         "执行结果未全部确认完成"
@@ -175,5 +199,23 @@ fn same_scope_only_and_no_percent_for_zero() {
     v["items"][1]["localPhase"] = "failed".into();
     assert!(compare(&v, &q).unwrap()["delta"].is_null());
     v["items"][1]["tickets"] = json!(["one", "two"]);
+    assert!(compare(&v, &q).is_none());
+}
+
+#[test]
+fn observed_pair_does_not_infer_execution_or_cost() {
+    let row = |id: &str| {
+        json!({"ref":format!("observed/{id}"),"source":"外部观察","tickets":[],
+        "observation":id,"usage":{"meter":id,"input":100,"output":20,"cached":80,"total":120}})
+    };
+    let mut v = json!({"scope":"local","items":[row(&"a".repeat(64)),row(&"b".repeat(64))]});
+    let q =
+        json!({"scope":"local","single":true,"a":v["items"][0]["ref"],"b":v["items"][1]["ref"]});
+    let result = compare(&v, &q).unwrap();
+    assert_eq!(result["a"]["uncached"], 20);
+    assert_eq!(result["b"]["total"], 120);
+    assert!(result["percent"].is_null());
+    assert!(result["delta"].is_null());
+    v["items"][0]["observation"] = Value::Null;
     assert!(compare(&v, &q).is_none());
 }

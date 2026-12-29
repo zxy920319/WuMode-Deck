@@ -2,8 +2,19 @@
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { tr, language } from "./messages";
+export type UsageEvidence = {
+  issues: { index: number; tokens: number }[];
+  tests: number;
+  turns: number;
+  recoveries: number;
+  after?: number;
+  sequences: number;
+};
 type Item = {
   ref: string;
+  observation?:string;
+  agent?:string;
+  time?:number;
   projectId?: string;
   project: string;
   tickets: string[];
@@ -14,14 +25,7 @@ type Item = {
   usage?: {
     start?: number;
     end?: number;
-    evidence?: {
-      issues: { index: number; tokens: number }[];
-      tests: number;
-      turns: number;
-      recoveries: number;
-      after?: number;
-      sequences: number;
-    };
+    evidence?: UsageEvidence;
   };
 };
 type Side = {
@@ -48,9 +52,12 @@ type Result = {
 const props = defineProps<{
   data: { items: Item[]; scope?: string; hub?: boolean };
   project: string;
+  executions?:boolean;
+  visibleRefs?:string[];
 }>();
 defineEmits<{ select: [id: string] }>();
-const single = ref(false),
+const single = ref(props.executions),
+  wider = ref(false),
   left = ref(""),
   right = ref(""),
   a = ref(""),
@@ -59,20 +66,22 @@ const single = ref(false),
   busy = ref(false),
   result = ref<Result>();
 const items = computed(() =>
-  props.data.items.filter((r) => !props.project || r.project === props.project),
+  props.data.items.filter((r) => (!props.project || r.project === props.project)
+    && (wider.value || !props.visibleRefs || props.visibleRefs.includes(r.ref))),
 );
 const unassigned = computed(
   () =>
     items.value.filter(
-      (r) => r.tickets.length !== 1 || r.meterState === "shared",
+      (r) => r.tickets?.length !== 1 || r.meterState === "shared",
     ).length,
 );
 const choices = computed(() => {
   const seen = new Set<string>();
   return items.value.filter((r) => {
+    if (r.observation) return single.value && !!r.usage;
     if (
       !r.projectId ||
-      r.tickets.length !== 1 ||
+      r.tickets?.length !== 1 ||
       r.meterState === "shared" ||
       (single.value && !r.execution)
     )
@@ -89,9 +98,11 @@ const choices = computed(() => {
 });
 const label = (r: Item) =>
   [
-    r.project,
-    r.key || r.ticketLabels?.[0] || r.tickets[0].slice(0, 8),
+    r.project || tr("未关联项目"),
+    r.key || r.ticketLabels?.[0] || r.tickets[0]?.slice(0, 8) || r.observation?.slice(0,8),
     single.value ? r.execution?.slice(0, 8) : "",
+    r.agent,
+    date(r.usage?.start || r.time),
   ].join(" ");
 const date = (v?: number) =>
   v ? new Date(v * 1000).toLocaleString(language()) : "—";
@@ -106,7 +117,8 @@ function clear() {
   error.value = false;
   result.value = undefined;
 }
-watch([single, () => props.data, () => props.project], () => {
+watch([()=>props.project,()=>props.data.scope],()=>{wider.value=false;});
+watch([single, wider, () => props.data, () => props.project, ()=>props.visibleRefs?.join("|")], () => {
   clear();
   a.value = b.value = "";
 });
@@ -159,6 +171,11 @@ async function compare() {
       ><input type="checkbox" v-model="single" />
       {{ tr("比较单次执行") }}</label
     >
+    <p v-if="items.some(r=>r.meterState==='shared')">{{ tr('同一会话被多个执行共用，无法拆分，已排除。') }}</p>
+    <p v-if="choices.length<2">{{ tr('至少需要两项。可放宽会话日期或工具筛选，切换到全部项目，或授权另一份本机记录。') }}</p>
+    <label v-if="visibleRefs && visibleRefs.length<data.items.length">
+      <input type="checkbox" v-model="wider" />{{ tr('扩大对比范围，保留原列表筛选') }}
+    </label>
     <div class="pair">
       <div v-for="k in ['A', 'B']" :key="k">
         <label
@@ -172,7 +189,8 @@ async function compare() {
             "
           >
             <option value="">{{ tr("选择对比对象") }}</option>
-            <option v-for="r in choices" :key="r.ref" :value="r.ref">
+            <option v-for="r in choices" :key="r.ref" :value="r.ref"
+              :disabled="(k==='A'? b : a)===r.ref">
               {{ label(r) }}
             </option>
           </select></label

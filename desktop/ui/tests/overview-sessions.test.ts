@@ -182,3 +182,17 @@ it("never offers a run control for an unbound local observation",async()=>{
   expect(v.emitted("task")).toBeUndefined();
   v.unmount();
 });
+
+it("drills through a verified repeat while retaining the originating session filter",async()=>{
+  const meter="a".repeat(64);
+  const events=[{turn:1,id:"first",result:"failed"},{turn:2,id:"last",result:"ok"}];
+  const repeats={turns:2,testTurns:2,tokens:120,sequences:[{events,kind:"test",recovered:true}]};
+  const item={...create(1),usage:{meter,total:120,input:100,output:20,cached:80,reasoning:5,model:"demo",partial:false,groups:[],evidence:{repeats}}};
+  const w=mount(OverviewSessions,{props:{...props,data:{scope:"local",items:[item,create(2)]}}});
+  await w.get('[aria-label="会话 Agent"]').setValue("codex");
+  await w.get(".summary").trigger("click");
+  await w.findAll('[data-ux="repeat"] button')[1].trigger("click");
+  expect(w.emitted("meter")).toEqual([[meter,item.ref,["last"]]]);
+  expect(w.findAll(".summary")).toHaveLength(1);
+  w.unmount();
+});
