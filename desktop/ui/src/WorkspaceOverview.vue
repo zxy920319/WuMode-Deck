@@ -127,6 +127,7 @@ async function locateSession(request:string) {
 }
 import { type Destination, reveal } from "./deckNavigation";
 const budgetRequest=ref<string>();
+const findingRepeats=ref(false);
 function navigate(d:Destination) {
   if(d.page==="sessions" && d.request) return locateSession(d.request);
   if (d.project) project.value=d.project;
@@ -140,7 +141,7 @@ function navigate(d:Destination) {
   if (key==="trees" || key==="sessions" || key==="pulls") {
     jump(key,d.id);
     nextTick(()=>{ if(!d.id) detailBack.value?.focus(); });
-    if (d.page==="repeat") void reveal("repeat");
+    if (d.page==="repeat") {findingRepeats.value=true; void reveal("repeat");}
   } else restoreFocus();
 }
 defineExpose({ restoreFocus, navigate, locateSession });
@@ -229,7 +230,7 @@ function projectLabel(key:string) {
 const recentProjects = computed(() => [...new Set(
   sources.flatMap(s => data.value[s]?.items ?? [])
     .sort((a,b) => (b.contact || b.time || 0) - (a.contact || a.time || 0))
-    .map(r => r.project || r.repo).filter(Boolean)
+    .map(r => r.project || r.repo).filter(Boolean).concat(projects.value)
 )].slice(0, 5));
 const devices = computed(() => [
   ...new Set(
@@ -391,6 +392,7 @@ function refreshDecisions(source: Source | "hub" | "pulls_shared") {
   else void load(source);
 }
 function jump(target: Source | "journal", id = "") {
+  findingRepeats.value=false;
   suspendLayout();
   if (props.embedded && target !== "journal") return emit("open", target, id, project.value);
   meterSession.value = null;
@@ -819,6 +821,9 @@ onUnmounted(() => {
         </div>
         <p v-if="errors[view]" role="alert" class="ws-error">
           {{ displayMessage(errors[view]) }}
+        </p>
+        <p v-if="findingRepeats && view==='sessions'" data-ux="repeat" role="status">
+          {{ locale === "en-US" ? "Open a metered session and review repeated actions by turn. Unmetered sessions have no evidence." : "展开已计量会话，按轮次核对重复动作。没有计量记录时无法判断是否重复。" }}
         </p>
         <component
           v-if="data[view]"

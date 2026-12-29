@@ -103,11 +103,11 @@ watch(
       {{ scan.ranges?.join(" · ") || t("未记录目录", "Folders unavailable") }}
       {{ scan.status === "partial" ? t("（部分结果）", " (partial)") : "" }}
     </p>
-    <p v-else role="status">
+    <p v-else role="status" data-ux="workflow">
       {{
         t(
-          "尚未加载扫描结果。请先扫描本机模型目录。",
-          "No scan loaded. Scan a local model folder first.",
+          "先扫描本机模型目录，再从按文件查找进入核对工作流依赖，检查缺少的模型。",
+          "Scan a local model folder, then open Find files and check workflow dependencies for missing models.",
         )
       }}
     </p>
