@@ -1,3 +1,5 @@
+import Report from "../src/Report.vue";
+import LocalMonitor from "../src/LocalMonitor.vue";
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
@@ -11,7 +13,7 @@ const mock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: (...args: unknown[]) =>
-    args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
+    args[0] === "deck_pairing" ? Promise.resolve(true) : args[0] === "space_map" ? Promise.resolve([]) : args[0] === "discover" ? Promise.resolve({groups:[],omitted:0}) : args[0] === "assistant_connection" ? Promise.resolve(null) : args[0] === "list_disks" ? Promise.resolve([]) : mock(...args),
 }));
 const init = {
   ready: true,
@@ -125,7 +127,7 @@ it("keeps the metric, range and file filter through a round trip, with one activ
       (view.get('input[aria-label="筛选服务"]').element as HTMLInputElement)
         .value,
     ).toBe("搜索");
-    expect(view.findAll("tbody tr")).toHaveLength(10);
+    expect(view.getComponent(LocalMonitor).findAll("tbody tr")).toHaveLength(10);
     expect((view.get("select").element as HTMLSelectElement).value).toBe(
       "receive",
     );
@@ -152,6 +154,7 @@ it("keeps the metric, range and file filter through a round trip, with one activ
   }
 });
 beforeEach(() => {
+  localStorage.setItem("wumode.deck.startPage","files");
   mock.mockReset();
   setActivePinia(createPinia());
 });
@@ -168,17 +171,11 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
     expect(rail.text()).not.toContain("更多本机工具");
     for (const gone of ["backups", "apps", "environment", "observe"])
       expect(rail.find(`[data-${gone}]`).exists()).toBe(false);
-    const labels = Array.from(rail.element.querySelectorAll(":scope > button"))
-      .map((button) => button.textContent?.replace(/\s+/g, " ").trim());
-    const cleanup = labels.indexOf("清理与恢复");
-    expect(labels.slice(cleanup + 1, cleanup + 6)).toEqual([
-      "保护清单",
-      "扫描历史",
-      "本机进程",
-      "巡检与报告",
-      "工作区总览",
+    const ids=["home","workspace","tasks","tools","usage","monitor","storage"];
+    expect(ids.map(id=>rail.get("[data-"+id+"]").text())).toEqual([
+      "工作台","项目与工作区","会话与任务","工具与模型","用量与预算","系统监控","存储与清理"
     ]);
-    expect(rail.get("button[data-tasks]").text()).toContain("任务中心");
+    expect(rail.get(".storage-links").findAll("button")).toHaveLength(5);
     expect(rail.get("button[data-access]").text()).toBe("设置");
     expect(rail.find("[data-saved]").exists()).toBe(false);
     expect(rail.text()).not.toContain("上次文本结果");
@@ -1112,7 +1109,7 @@ it("keeps cleanup during rail navigation and releases it on unmount", async () =
   await flushPromises();
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
-  await v.get("aside button").trigger("click");
+  await v.get("[data-files]").trigger("click");
   expect(mock).not.toHaveBeenCalledWith("cleanup_discard", { number: 7 });
   v.unmount();
   expect(mock).toHaveBeenCalledWith("cleanup_discard", { number: 7 });
@@ -2090,7 +2087,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
     for (seq = 0; seq < 3; seq++) {
       await v.get("[data-history]").trigger("click");
       await useInventory().refresh();
-      await v.findAll("aside button")[0].trigger("click");
+      await v.get("[data-files]").trigger("click");
       await v
         .findAll("aside button")
         .find((b) => b.text().includes("需处理"))!
@@ -2108,7 +2105,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
       dialog.close();
       await v.get("[data-report]").trigger("click");
       await flushPromises();
-      const report = v.get("main");
+      const report = v.getComponent(Report);
       await report
         .findAll("button")
         .find((b) => b.text().includes("磁盘容量"))!

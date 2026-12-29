@@ -156,7 +156,7 @@ describe("Workspace decisions", () => {
     await v.setProps({
       data: { pulls: { decisions: [{ ...pr, expiry: 1 }] } },
     });
-    expect(v.get("[data-decision-count]").text()).toBe("0");
+    expect(v.get("[data-decision-count]").text()).toBe("—");
     expect(v.text()).toContain("证据过期");
     v.unmount();
   });

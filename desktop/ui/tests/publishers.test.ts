@@ -22,10 +22,16 @@ it("does not fetch on entry or forward local queries", async () => {
   await v.get("input").setValue("private");
   expect(v.findAll("li")).toHaveLength(0);
   await click("[data-refresh-publishers]");
+  await click("[data-publisher-confirm] .outline");
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(v.get("input").element.value).toBe("private");
+  await click("[data-refresh-publishers]");
+  await click("[data-publisher-confirm] .primary");
   expect(call).toHaveBeenLastCalledWith("model_publishers", { online: true });
   expect(v.text()).toContain("已取消");
   await v.get("input").setValue("");
   await click("[data-refresh-publishers]");
+  await click("[data-publisher-confirm] .primary");
   expect(v.text()).toContain("保留上次");
   expect(v.text()).toContain("Qwen/demo");
   v.unmount();
