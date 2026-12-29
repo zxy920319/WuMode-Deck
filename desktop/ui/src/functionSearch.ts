@@ -25,7 +25,7 @@ const entries:Entry[]=[
  ["protection","保护清单","Protection list","白名单 exclusions whitelist"],
  ["cleanup","清理与恢复","Cleanup","释放空间 clean files"],
  ["processes","本机进程","Processes","进程列表 process list"],
- ["resident","常驻程序","Startup apps","开机 启动项 resident"],
+ ["resident","查询驻留模型","Resident models","驻留 ollama resident models"],
  ["report","巡检与报告","Reports","巡检报告 patrol"],
  ["inbox","需处理","Inbox","待处理 待确认 pending"],
  ["device","设备与连接","Device connections","连接 配对 connect pair hub"],

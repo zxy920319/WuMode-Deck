@@ -207,7 +207,7 @@ async function navigate(d:Destination) {
       case "new-task": case "tasks": case "ticket-review": case "external-index":
         await showTasks();
         if(page==="new-task"){
-          (historyPanel.value as {newTask?:(root?:number[])=>void})?.newTask?.(d.projectRoot);
+          historyPanel.value?.newTask(d.projectRoot);
           return;
         }
         if(d.request) return historyPanel.value?.locate(d.request);
@@ -215,7 +215,7 @@ async function navigate(d:Destination) {
       case "projects":
         section.value="files";
         await scopePanel();
-        (projectPanel.value as {registerProject?:()=>void})?.registerProject?.();
+        projectPanel.value?.registerProject();
         return;
       case "files": section.value="files"; pane.value="disk"; break;
       case "library": case "workflow": section.value="library"; break;
@@ -894,12 +894,13 @@ onUnmounted(() => {
   >
     <div class="brand"><span>WuMode <span>Deck</span></span></div>
     <FunctionSearch active />
+    <nav class="rail-pages" :aria-label="ui.nav">
     <button data-home :aria-current="!settings && section === 'home' ? 'page' : undefined"
       :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
       <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
     </button>
     <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('trees')">
-      <PanelsTopLeft />{{ en ? "Projects & spaces" : "项目与工作区" }}<ExternalLink aria-hidden="true" />
+      <PanelsTopLeft />{{ en ? "Projects" : "项目与工作区" }}<ExternalLink aria-hidden="true" />
     </button>
     <button
       data-tasks
@@ -994,6 +995,7 @@ onUnmounted(() => {
     </div>
     <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
     <small v-if="localNotice" role="alert">{{ en?"Connect a Hub to use this feature.":"接入 Hub 后才能使用此功能。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
+    </nav>
     <SavedAnswer ref="saved" />
     <button
       data-access
@@ -1062,7 +1064,7 @@ onUnmounted(() => {
     @connect="configure(2)"
     v-model:metric="metric"
     v-model:limit="historyLimit"
-    :visible="monitoring"
+    :visible="monitoring && !settings"
     @active="monitorActive = $event"
     @stopping="updateStop"
     @inventory="openInventory"

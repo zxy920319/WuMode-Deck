@@ -109,6 +109,7 @@ const assert = require("node:assert/strict");
         },
         invoke: async (op, args) => {
           window.ops.push([op, args]);
+          if (op === "deck_pairing") return true;
           if (op === "token_meter") {
             const session = "a".repeat(64), at = new Date(time * 1000).toISOString();
             const totals = { input:100,cached:80,uncached:20,output:20,reasoning:5,net:40,total:120 };
@@ -300,7 +301,7 @@ const assert = require("node:assert/strict");
     assert.equal(await picker.inputValue(), "client");
     assert(await focused(".insights select"));
     assert(!(await p.locator(".insights .totals").innerText()).includes("未知"));
-    await p.locator(".head-actions button").first().click();
+    await p.locator("[data-return-overview]").click();
     await p.locator('.tree-toggle[aria-expanded="true"]').waitFor();
     assert(await focused(".tree-toggle"));
     await manageTree.click();

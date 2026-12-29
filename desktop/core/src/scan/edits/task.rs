@@ -738,6 +738,32 @@ fn task_tree_roundtrip() -> Result<()> {
     assert!(private(".wumode-held-test"));
     assert!(private(".witchup-held-test"));
     let another = || TaskTree::prepare(&state, &repo, &parent, |_| true, || true);
+    // A proposed file needs its own review, separate from the tool grant.
+    for accept_file in [false, true] {
+        let task = another()?;
+        let confirmations = std::cell::Cell::new(0);
+        let receipt = task.codex(
+            &state,
+            "offline-proposal-fixture",
+            |message| {
+                confirmations.set(confirmations.get() + 1);
+                match confirmations.get() {
+                    1 => message.contains(&task.branch) && message.contains("Codex"),
+                    2 => accept_file && message.contains("receipt.md") && message.contains("LOCAL_OK"),
+                    _ => panic!("duplicate execution or review"),
+                }
+            },
+            || true,
+        )?;
+        assert_eq!(confirmations.get(), 2);
+        assert!(receipt.contains("fixture-session"));
+        assert_eq!(TaskTree::latest_codex(&state)?, receipt);
+        assert_eq!(task.path().join("receipt.md").exists(), accept_file);
+        if accept_file {
+            assert_eq!(fs::read_to_string(task.path().join("receipt.md"))?, "LOCAL_OK");
+        }
+        assert!(!repo.join("receipt.md").exists());
+    }
     let clean = another()?;
     let root = clean.root.clone();
     assert!(clean.remove(&state, |_| true, || true)?);

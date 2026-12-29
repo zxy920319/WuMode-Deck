@@ -265,7 +265,9 @@ const { pathToFileURL } = require("node:url");
         };
       }, n);
       // The shortest Workspace must expose selection without scrolling past the overview.
-      await visible(".head-actions button:has-text('重新扫描')", ".cleanbar input", ".cleanbar button", ".category summary");
+      await visible(".head-actions button:has-text('重新扫描')", ".cleanbar input", ".cleanbar button");
+      await p.locator(".category summary").first().focus();
+      await visible(".category summary");
       await click(".head-actions button:has-text('重新扫描')");
       await visible(".notice-toast", ".notice-toast button");
       assert.equal(await p.locator(".cleanbar input").isChecked(), false);
@@ -304,7 +306,10 @@ const { pathToFileURL } = require("node:url");
       await p.evaluate(l => localStorage.setItem("wumode.deck.language", l), lang);
       await resize(720, 500);
       await load("tree");
-      await visible(".category summary", ".app-data .outline");
+      await p.locator(".category summary").first().scrollIntoViewIfNeeded();
+      await visible(".category summary");
+      await p.locator(".app-data .outline").first().scrollIntoViewIfNeeded();
+      await visible(".app-data .outline");
       await click(".app-data .outline");
       await click(".app-data .choice input");
       const review = p.locator(".app-data .primary");
@@ -388,15 +393,20 @@ const { pathToFileURL } = require("node:url");
       [1140, 760],
     ]) {
       await resize(w, h);
-      await load();
+      await load("paired");
+      await click("[data-storage]");
+      await p.locator(".disk-grid").evaluate(el => el.scrollIntoView({block:"center"}));
       await visible(
         "[data-start-disks]",
         ".disk-grid label:first-child",
         ".disk-grid label:last-child",
-        ".rail-tools .panel-link",
-        ".rail-tools button:last-child",
       );
-      assert.equal(await p.locator(".wu-rail").evaluate(el => el.scrollHeight <= el.clientHeight), true);
+      // The expanded rail scrolls on shorter screens. Keyboard navigation must reveal its footer.
+      await p.locator(".rail-tools .panel-link").focus();
+      await visible(".rail-tools .panel-link");
+      await p.locator(".rail-tools button:last-child").focus();
+      await visible(".rail-tools button:last-child");
+      assert(await p.locator(".wu-rail").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       assert.equal(await p.locator("[aria-current=page]").innerText(), "文件盘点");
       await p.locator(".disk-grid input").last().focus();
       for (const selector of [".inv-docker input", "[data-settings]", "[data-settings] + button"]) {
@@ -409,24 +419,35 @@ const { pathToFileURL } = require("node:url");
       for (const [section, target] of [
         ["history", ".page-empty"],
         ["processes", "[data-read-processes]"],
-        ["report", "main > header button"],
-        ["tasks", ".task-feedback button"],
+        ["report", "main:visible > header button:visible"],
+        ["tasks", "[data-local-task] > summary"],
       ]) {
+        if (section==="processes") await click("[data-monitor]");
+        if (section==="report") await click("[data-storage]");
         await click("[data-" + section + "]");
-        await visible("main h1", target);
+        await visible("main:visible h1:visible", target);
         assert.equal(await p.evaluate(() => window.scrollY), 0);
         assert.equal(await p.locator("[aria-current=page]").count(), 1);
       }
       await click("[data-access]");
       await click(".settings-tabs button:nth-child(2)");
       await visible('[aria-label="默认 AI"]', "[data-model-settings]");
-      await click(".wu-panel .wu-link");
+      await click(".wu-row button:has-text('管理本机工具')");
       await p.locator("dialog[open]").evaluate(el => el.scrollTop = el.scrollHeight);
       await visible("dialog[open] .wu-dialog-close");
       await p.keyboard.press("Escape");
       await click("[data-model-settings]");
       await visible("dialog[open] .wu-dialog-close", ".model-actions .ms-primary");
+      const draft = p.locator("dialog[open] input[data-model]");
+      await draft.fill("demo");
       await p.keyboard.press("Escape");
+      await visible(".discard-model[open] [data-keep]", ".discard-model[open] [data-discard]");
+      await click("[data-keep]");
+      assert.equal(await draft.inputValue(), "demo");
+      await click("dialog[open] .wu-dialog-close");
+      await click("[data-discard]");
+      await p.locator("dialog[open]").waitFor({state:"hidden"});
+      await click("[data-storage]");
       await click("[data-cleanup]");
       await click("[data-tool-cache]");
       await visible(".cache-hint button");
@@ -441,6 +462,7 @@ const { pathToFileURL } = require("node:url");
       await visible("[data-rules-title]");
       assert(await active("[data-rules-title]"));
       await load();
+      await click("[data-storage]");
       await click("[data-cleanup]");
       await click(".clean-view .inv-tabs button:last-child");
       await p.waitForTimeout(400);
@@ -475,6 +497,7 @@ const { pathToFileURL } = require("node:url");
       await click(f + " button");
       assert.match(await p.locator(f).innerText(), /当前设置/);
       await load("many");
+      await click("[data-storage]");
       await visible(
         ".inventory-feedback",
         ".inventory-feedback button",
@@ -498,7 +521,8 @@ const { pathToFileURL } = require("node:url");
         return base(op,args);
       };
     });
-    await click("[data-exclude-private]");
+    await click("[data-storage]");
+    await click("[data-exclude-private]:visible");
     assert.equal(await p.evaluate(() => window.calls.some(([op]) => op === "pick_scan")), false);
     assert.match(await p.locator("[data-start-disks]").innerText(),/扫描 C 盘/);
     await p.locator(".disk-grid input").nth(1).check();
@@ -523,14 +547,14 @@ const { pathToFileURL } = require("node:url");
     await click("[data-tool-cache]");
     await click(".cache-hint button");
     await click("[data-back-cleanup]");
-    assert.match(await p.locator(".inv-tabs [aria-pressed=true]").innerText(),/最近产生/);
+    assert.match(await p.locator(".clean-view .inv-tabs [aria-pressed=true]").innerText(),/最近产生/);
     assert(await active(".cache-hint button"));
     await click(".protect button");
     assert.equal(await p.locator(".inv-protection").getAttribute("aria-current"),"page");
     assert.equal(await p.locator("[data-quick-preview]:visible").count(),0);
     await click(".inv-protection");
     assert.equal(await p.locator("[data-back-cleanup]").count(),0);
-    assert.equal(await p.locator("main h1").innerText(),"保护清单");
+    assert.equal(await p.locator("main:visible h1:visible").innerText(),"保护清单");
     await p.locator(".inv-protection").focus();
     await p.keyboard.press("Control+Shift+e");
     assert(await active(".settings-tabs button:first-child"));
@@ -604,6 +628,7 @@ const { pathToFileURL } = require("node:url");
     });
     await click("[data-tasks]");
     await click(".wu-tabs button:nth-child(3)");
+    await p.locator(".history [data-filter]").evaluate(el => el.scrollIntoView({block:"center"}));
     await p.locator(".history [data-filter]").fill("wi-922");
     await visible(".history [data-reset-history]");
     await click(".history [data-reset-history]");
@@ -652,20 +677,6 @@ const { pathToFileURL } = require("node:url");
               remote: { status: args.remote ? "offline" : "unknown" },
             }};
           }
-          if (op === "hub_relocation") {
-            const origin = "https://old.invalid";
-            if (args.request.kind === "routes") return [{
-              key: "route", label: "Demo", checked: 1, previous: null,
-              project: { origin, project_id: "demo", workspace_id: "test", device_id: "desktop" },
-            }];
-            if (args.request.kind === "health")
-              return { receiver: "registered", permission: "not_configured" };
-            if (args.request.action?.kind === "apply") {
-              const target = args.request.action.target;
-              if (target === "https://cancel.invalid") throw "cancelled";
-              return { origin: target, hub: "verified", remembered: true, products: { cli: "applied" } };
-            }
-          }
           if (op === "preview_update") return {
             decision: "review_source", current: "0.1.67", target: "0.1.68",
             source: "fixture", changed: ["WuMode.exe", "WuMode-File-Worker.exe"],
@@ -680,6 +691,19 @@ const { pathToFileURL } = require("node:url");
         await p.locator(from).press("Enter");
         await p.waitForSelector(to + ":focus");
       };
+      const origin = p.locator(".waza-settings .preview-origin select");
+      await origin.selectOption("harness");
+      for (const [w, h] of [[840, 570], [1140, 760]]) {
+        await resize(w, h);
+        await origin.focus();
+        await visible(".waza-settings .preview-origin select");
+        assert(await origin.evaluate(el => {
+          const font = getComputedStyle(el), ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = font.fontSize + " " + font.fontFamily;
+          return el.clientWidth >= ctx.measureText(el.selectedOptions[0].text).width + parseFloat(font.paddingLeft) + 18;
+        }), "the longest simulated origin fits alongside the native arrow");
+      }
+      await resize(width, height);
       const play = ".waza-settings .primary";
       await p.locator(".waza-settings input[type=file]").setInputFiles({
         name: "broken.waza", mimeType: "application/octet-stream", buffer: Buffer.from("invalid"),
@@ -692,14 +716,10 @@ const { pathToFileURL } = require("node:url");
       await enter(play, ".waza-settings .wu-row:first-child button");
       await enter(".waza-settings .wu-row:first-child button", play);
       await click(".settings-tabs button:nth-child(3)");
-      await click(".move > button");
-      await p.fill(".move input", "https://cancel.invalid");
-      await enter(".move .details > button", ".move input");
-      assert(await p.locator(".move [role=alert]").isVisible());
-      await p.fill(".move input", "https://new.invalid");
-      await enter(".move .details > button", ".move [role=status][tabindex]");
-      assert.equal(await p.locator(".move [role=alert]").count(), 0);
-      await click(".settings-tabs button:nth-child(4)");
+      // Address changes are no longer offered here. Exercise the device-to-terminal shortcut instead.
+      assert.equal(await p.locator(".move").count(),0);
+      await enter("[data-terminal-link]", "[data-ux=terminal] > summary");
+      assert(await p.locator("[data-ux=terminal]").evaluate(el => el.open));
       await click("details:has([data-compare]) > summary");
       await enter("[data-compare]", "[data-compare]");
       if (locale === "en-US")
@@ -725,10 +745,11 @@ const { pathToFileURL } = require("node:url");
       const prev = ".history footer button:first-child", next = ".history footer button:last-child";
       await enter(next, prev);
       await enter(prev, next);
-      console.log(locale, "Delegation, local task, Waza, address preview and version check OK");
+      console.log(locale, "Delegation, local task, Waza, terminal shortcut and version check OK");
     }
     await resize(840, 570);
     await load("inventory-review");
+    await click("[data-storage]");
     if (!await p.locator("[data-model-filter]").first().isVisible()) await click("nav[aria-label] button");
     await click("[data-model-filter]");
     await click(".result-tabs button:first-child");

@@ -11,7 +11,7 @@ aside.wu-rail {
   margin-left: 210px;
 }
 .wu-rail .storage-links button,
-.wu-rail > button,
+:is(.wu-rail .rail-pages, .wu-rail) > button,
 .rail-tools button {
   display: flex;
   align-items: center;
@@ -25,7 +25,7 @@ aside.wu-rail {
   font-weight: 500;
   cursor: pointer;
 }
-.wu-rail .storage-links button, .wu-rail > button.secondary {
+.wu-rail .storage-links button, :is(.wu-rail .rail-pages, .wu-rail) > button.secondary {
   padding: 5px 6px 5px 20px; font-size: 13px; min-height: 31px; gap: 8px;
 }
 .wu-rail .storage-links button svg,.wu-rail .secondary svg {width:15px; height:15px}
@@ -388,7 +388,7 @@ aside.wu-rail {
   }
 }
 @media (max-height: 760px) {
-  .wu-rail > button {
+  :is(.wu-rail .rail-pages, .wu-rail) > button {
     min-height: 34px;
     padding: 5px 10px;
   }
@@ -505,7 +505,7 @@ aside.wu-rail {
 }
 @media (max-height: 640px) {
   aside.wu-rail { padding: 12px 12px 8px; gap: 2px; }
-  .wu-rail > button { min-height: 34px; padding-block: 5px; gap: 10px; }
+  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height: 34px; padding-block: 5px; gap: 10px; }
   .rail-tools { padding-top: 4px; }
   .wu-rail p { margin: 6px 12px 2px; }
   .wu-rail .device-foot { padding-top: 8px; }
@@ -690,13 +690,22 @@ aside.wu-rail {
 .once-option span { color:#635775; font-size:13px; }
 [data-back-cleanup] { margin-bottom:12px; }
 @media (max-height: 760px) {
-  .wu-rail > button { min-height:36px; padding-block:6px; }
+  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height:36px; padding-block:6px; }
   aside.wu-rail { gap:2px; padding-block:14px 8px; }
 }
 @media (max-height: 605px) {
-  .wu-rail > button { min-height:32px; padding-block:4px; }
+  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height:32px; padding-block:4px; }
   .wu-rail .brand { margin-bottom:2px; }
   .wu-rail p { margin-block:3px 1px; }
 }
 
 .once-scope { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; justify-content:space-between; margin-block:8px; }
+
+.wu-rail .rail-pages {display:flex;flex-direction:column;min-height:0;gap:inherit;overflow-y:auto;scrollbar-width:thin;flex:1}
+.wu-rail .rail-pages button {flex-shrink:0;line-height:1.35}
+.wu-rail .device-foot {margin-top:0}
+.wu-rail [data-find-feature] {gap:6px; justify-content:space-between}
+@media (max-height:620px){
+  .wu-rail .rail-pages > button {gap:7px;min-height:30px;font-size:13px;padding:4px 8px}
+  .wu-rail .storage-links button {min-height:28px}
+}

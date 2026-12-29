@@ -269,3 +269,26 @@
     flex-wrap: wrap;
   }
 }
+
+/* On a short display, show the indexed map before secondary metrics and filters.
+   Keep the toolbar first when navigating a folder or editing a filter. */
+@media (max-height: 640px) {
+  .inventory-view > header { gap: 4px; }
+  .inventory-view > header .inv-buttons { gap: 4px; }
+  .inventory-view > header .inv-buttons button { padding: 4px 8px; min-height: 30px; gap: 4px; }
+  .inventory-view .inv-tabs { margin-bottom: 4px; gap: 10px; }
+  .inventory-view .inv-tabs button { padding: 4px 2px; min-height: 30px; }
+  .inventory-view .result-summary button { min-height: 28px; }
+  .inventory-view .category-warning { margin: 3px 0; gap: 4px; padding: 3px 8px; }
+  .inventory-view .category-warning details, .inventory-view .categories { margin: 0; padding: 0; }
+  .inventory-view .catalog:not(:has(details[open])) { flex-wrap:nowrap; overflow-x:auto; }
+  .inventory-view .catalog:not(:has(details[open])) > * { white-space:nowrap; flex-shrink:0; }
+  .inventory-view .category-warning button { padding: 4px 8px; min-height: 28px; }
+  .inventory-results > div:has(> .chart):has([data-up]:disabled):not(:has(> .meta, [data-check-files][aria-expanded=true])) {
+    display: flex;
+    flex-direction: column;
+    reading-flow: flex-visual;
+  }
+  .inventory-view .inventory-results > div > .chart { order: -1; margin-bottom: 3px; }
+  .inventory-view .inventory-results .canvas { height: 170px; }
+}

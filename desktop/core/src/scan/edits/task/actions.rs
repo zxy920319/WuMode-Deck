@@ -27,6 +27,22 @@ fn inventory(path: &Path, entries: &mut Vec<(PathBuf, u64, u64)>, depth: u32) ->
     }
     Ok(())
 }
+// Exercise the real consent, journal and proposal path in an isolated unit test.
+// Only the CLI boundary is simulated. This adapter does not exist in product builds.
+#[cfg(test)]
+fn proposal_fixture(
+    root: &Path,
+    task: &str,
+    record: impl FnOnce(wumode_file_worker::Launch) -> Result<()>,
+    live: impl Fn() -> bool,
+) -> Result<(String, String)> {
+    assert_eq!(task, "offline-proposal-fixture");
+    assert!(live() && root.join(".git").is_file());
+    assert_eq!(fs::read_to_string(root.join("src/demo.rs"))?, "before");
+    record(wumode_file_worker::Launch { pid: 42, created: 12345 })?;
+    Ok(("fixture-session".into(), r#"{"new_file":"receipt.md","text":"LOCAL_OK"}"#.into()))
+}
+
 impl TaskTree {
     pub fn codex(
         &self,
@@ -89,6 +105,12 @@ impl TaskTree {
         self.check(&live)?;
         let valid = || live() && Instant::now() < self.until;
         let (account, disclosure, run): (_, _, fn(&Path, &str, _, _) -> Result<_>) = match tool {
+            #[cfg(test)]
+            Tool::Codex if prompt == "offline-proposal-fixture" => (
+                "Codex 测试实例",
+                "本地测试适配器发送任务",
+                proposal_fixture,
+            ),
             Tool::Codex => (
                 "Codex 使用原生登录",
                 "模型发送任务及相关代码，可能消耗额度",

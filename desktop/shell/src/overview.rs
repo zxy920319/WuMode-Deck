@@ -52,13 +52,24 @@ fn home_visible(w: &tauri::WebviewWindow) -> bool {
 fn home_summary(mut data: Value) -> Value {
     if let Some(obj) = data.as_object_mut() {
         obj.retain(|key, _| matches!(key.as_str(),
-            "scope" | "events" | "fetchedAt" | "items" | "partial" | "decisions" |
+            "scope" | "events" | "registrations" | "fetchedAt" | "items" | "partial" | "decisions" |
             "decisionsUnavailable" | "markersUnavailable" | "hub" | "notice" | "login" | "shared"));
+    }
+    if let Some(registrations) = data.get_mut("registrations").and_then(Value::as_array_mut) {
+        for item in registrations {
+            if let Some(fields) = item.as_object_mut() {
+                fields.retain(|k,_| matches!(k.as_str(), "key"|"name"|"tree"));
+            }
+        }
     }
     if let Some(rows) = data["items"].as_array_mut() {
         for row in rows {
             if let Some(fields) = row.as_object_mut() {
+                if fields.get("error").is_some_and(|v| !v.is_null() && v != "") {
+                    fields.insert("tree_unverified".into(), Value::Bool(true));
+                }
                 fields.retain(|k, _| matches!(k.as_str(),
+                    "tree_unverified" | "repoId" |
                     "id" | "ref" | "project" | "repo" | "branch" | "agent" | "state" |
                     "time" | "contact" | "key" | "title" | "number" | "requested" | "bot"));
             }
