@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
 import { nextTick, ref, onBeforeUnmount, watch } from "vue";
 import {useOllamaNames} from "./ollamaSession";
 const names=useOllamaNames();
-defineProps<{ size: (n: number | null) => string }>();
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
+defineProps<{ monitor?: boolean; size: (n: number | null) => string }>();
 type View = [
   number,
   { name: string; digest: string; size: number; size_vram: number }[],
@@ -17,6 +18,12 @@ const outcomes = {
   unconfirmed: "结果未确认，请重新读取核对",
 };
 const queryButton = ref<HTMLButtonElement>();
+defineExpose({
+  focusQuery() {
+    queryButton.value?.focus({preventScroll:true});
+    queryButton.value?.scrollIntoView?.({block:"center"});
+  }
+});
 async function returnToQuery() {
   await nextTick();
   if ((stale.value || document.activeElement === document.body) && !document.hidden)
@@ -26,6 +33,23 @@ const view = ref<View>(),
   busy = ref(false),
   info = ref("");
 const stale = ref(false);
+const checkedAt = ref<number>();
+const failed = ref(false);
+const target = ref("");
+const back = ref<HTMLButtonElement>();
+const table = ref<HTMLTableElement>();
+function locate(name:string, event:MouseEvent) {
+  const row = Array.from(table.value?.rows ?? []).find(r=>r.dataset.modelName===name);
+  if (!row) return;
+  back.value = event.currentTarget as HTMLButtonElement;
+  target.value = name;
+  row.focus({preventScroll:true});
+  row.scrollIntoView?.({block:"nearest"});
+}
+function returnToCard() {
+  target.value = "";
+  back.value?.focus();
+}
 function share(current:View){
   names.value={at_ms:Date.now(),names:current[1].map(m=>m.name)};
 }
@@ -42,6 +66,9 @@ function clear() {
     void Promise.resolve(invoke("close_models")).catch(() => {});
   view.value = undefined;
   info.value = "";
+  checkedAt.value = undefined;
+  failed.value = false;
+  target.value = "";
 }
 async function run(index?: number) {
   if (busy.value || (index !== undefined && stale.value)) return;
@@ -55,7 +82,9 @@ async function run(index?: number) {
       if (before) stale.value = true;
       const next = await invoke<View | null>("read_models");
       if (!next || id !== turn) return;
-      stale.value = false;
+      stale.value = failed.value = false;
+      checkedAt.value = Date.now();
+      target.value = "";
       view.value = next;
       share(next);
       timer = window.setTimeout(() => {
@@ -75,6 +104,7 @@ async function run(index?: number) {
       info.value = outcomes[result];
     }
   } catch {
+    if (turn === id && index === undefined) failed.value = true;
     if (turn === id && before) stale.value = true;
     if (turn === id)
       info.value =
@@ -96,9 +126,15 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section>
+  <section :data-ux="monitor ? 'resident' : undefined">
     <h2>{{ tr('本机 Ollama') }}</h2>
     <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
+    <dl class="signals">
+      <div><dt>{{ tr('服务健康') }}</dt><dd>{{ failed ? t('查询失败，请检查服务并重试','Query failed. Check service and retry.') : stale && view ? tr('已过期') : view ? t('查询时可达','Reachable at last check') : tr('未连接模型服务') }}</dd></div>
+      <div><dt>{{ tr('模型驻留') }}</dt><dd>{{ !view ? t('未采样','Not sampled') : stale ? tr('已过期') : view[1].length || tr('无驻留模型') }}</dd></div>
+      <div><dt>{{ tr('推理活动') }}</dt><dd>{{ t('未知，未获取推理证据','Unknown. No inference evidence.') }}</dd></div>
+      <div><dt>{{ t('上次成功刷新','Last successful refresh') }}</dt><dd>{{ checkedAt ? new Date(checkedAt).toLocaleTimeString(language()) : '—' }}</dd></div>
+    </dl>
     <div class="model-actions">
       <button ref="queryButton" data-resident class="outline" :disabled="busy" @click="run()">{{ view ? tr('重新查询') : tr('查询驻留模型') }}</button>
       <button v-if="view" :disabled="busy" class="outline" @click="clear(); names=undefined; returnToQuery()">{{ tr('清空模型列表') }}</button>
@@ -109,7 +145,10 @@ onBeforeUnmount(() => {
     </p>
     <p v-if="view && stale && !busy && info !== '当前为历史数据，请重新读取后再操作。'">{{ tr('当前为历史数据，请重新读取后再操作。') }}</p>
     <p v-if="view && !view[1].length && !stale">{{ tr('当前没有驻留模型') }}</p>
-    <table v-if="view?.[1].length">
+    <div v-if="view?.[1].length && !stale" class="model-actions">
+      <button v-for="row in view[1]" :key="row.name" class="wu-link" data-locate-model @click="locate(row.name, $event)">{{ t('定位','Locate') }} · {{ row.name }}</button>
+    </div>
+    <table ref="table" v-if="view?.[1].length">
       <thead>
         <tr>
           <th>{{ tr('本机模型') }}</th>
@@ -119,8 +158,10 @@ onBeforeUnmount(() => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="(row, i) in view[1]" :key="row.name">
-          <td>{{ row.name }} <small>· {{ row.digest.slice(-12) }}</small></td>
+        <tr v-for="(row, i) in view[1]" :key="row.name" :data-model-name="row.name" tabindex="-1">
+          <td>{{ row.name }} <small>· {{ row.digest.slice(-12) }}</small>
+            <button v-if="target===row.name" data-back-model class="wu-link" @click="returnToCard">{{ t('返回卡片','Back to card') }}</button>
+          </td>
           <td :data-field="tr('总占用')">{{ size(row.size) }}</td>
           <td :data-field="tr('其中显存')">{{ size(row.size_vram) }}</td>
           <td>
@@ -138,6 +179,11 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.signals {display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}
+.signals dt {font-size:13px;color:#625b76}
+.signals dd {margin:4px 0;overflow-wrap:anywhere}
+tr:focus {outline:2px solid #7356bd;outline-offset:-2px}
+.model-actions button {max-width:100%;overflow-wrap:anywhere}
 section {
   margin-block: 1rem;
   container: resident / inline-size;

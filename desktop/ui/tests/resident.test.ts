@@ -28,6 +28,12 @@ it("queries on demand, handles outages and submits just the selected slot once",
   expect(v.text()).toContain("未响应");
   expect(v.text()).not.toContain("private");
   await read();
+  expect(v.text()).toContain("未获取推理证据");
+  const locate = v.findAll("[data-locate-model]")[1];
+  await locate.trigger("click");
+  expect(document.activeElement).toBe(v.get('[data-model-name="b"]').element);
+  await v.get("[data-back-model]").trigger("click");
+  expect(document.activeElement).toBe(locate.element);
   const unload = v.findAll("[data-unload]")[1];
   expect(unload.attributes("aria-label")).toContain("b");
   (unload.element as HTMLButtonElement).focus();
