@@ -1,6 +1,6 @@
 aside.wu-rail {
   width: 210px;
-  padding: 24px 14px 14px;
+  padding: 14px 12px 8px;
   gap: 4px;
   z-index: 4;
   scrollbar-width: thin;
@@ -10,45 +10,74 @@ aside.wu-rail {
 .wu-rail ~ main {
   margin-left: 210px;
 }
-.wu-rail .storage-links button,
-:is(.wu-rail .rail-pages, .wu-rail) > button,
+.wu-rail .rail-pages button,
+.wu-rail > button,
 .rail-tools button {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 42px;
+  gap: 10px;
+  min-height: 36px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 6px 10px;
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--deck-nav-radius);
   color: #e4def1;
-  font-weight: 500;
+  font: 500 14px/1.35 var(--deck-font);
   cursor: pointer;
 }
-.wu-rail .storage-links button, :is(.wu-rail .rail-pages, .wu-rail) > button.secondary {
-  padding: 5px 6px 5px 20px; font-size: 13px; min-height: 31px; gap: 8px;
+.wu-rail .rail-pages {
+  display: block;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
-.wu-rail .storage-links button svg,.wu-rail .secondary svg {width:15px; height:15px}
+.wu-rail .rail-pages button {
+  margin: 0;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.wu-rail .rail-pages p {
+  margin: 10px 10px 3px;
+  color: var(--deck-rail-muted);
+  font: 600 12px/1.4 var(--deck-font);
+}
+.wu-rail .rail-count {
+  margin-left: auto;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 12px;
+  background: var(--deck-rail-active);
+}
+.wu-rail [data-find-feature] {
+  gap: 6px;
+  justify-content: space-between;
+  background: #ffffff0d;
+  border: 1px solid #ffffff20;
+}
+.wu-rail .rail-pages [role="alert"] {
+  display: block;
+  padding: 6px 8px;
+  color: #ffd2be;
+}
 .wu-rail button svg {flex-shrink:0}
 .library-page {overflow:auto}
 .wu-rail .brand {
   margin-bottom: 10px;
 }
-.wu-rail p {
-  margin: 13px 12px 4px;
-  padding: 0;
-  color: #bbafce;
-}
-.wu-rail .selected {
-  background: #493368;
+.wu-rail [aria-current="page"] {
+  background: var(--deck-rail-active);
   color: white;
+  font-weight: 650;
 }
 .wu-rail .device-foot {
-  margin-top: auto;
+  margin-top: 0;
   flex-shrink: 0;
   border-top: 1px solid #493c61;
   border-radius: 0;
-  padding-top: 16px;
+  padding-block: 6px;
 }
 .wu-rail .device-foot span {
   display: grid;
@@ -387,18 +416,6 @@ aside.wu-rail {
     min-width: 220px;
   }
 }
-@media (max-height: 760px) {
-  :is(.wu-rail .rail-pages, .wu-rail) > button {
-    min-height: 34px;
-    padding: 5px 10px;
-  }
-  .wu-rail .brand {
-    margin-bottom: 0;
-  }
-  .wu-rail p {
-    margin-top: 6px;
-  }
-}
 @media (max-width: 740px) {
   aside.wu-rail {
     width: 168px;
@@ -488,9 +505,9 @@ aside.wu-rail {
 .rail-tools > small { grid-column: 1 / -1; color: #ffd2be; }
 .wu-rail button:focus-visible { outline: 2px solid #d7c3ff; outline-offset: -2px; }
 .wu-rail button:enabled:hover { background: #453260; color: white; }
-.wu-rail button.selected:hover { background: #553d77; }
-.wu-rail .selected svg { color: #dacaff; }
-@media (max-height: 855px) {
+.wu-rail button[aria-current="page"]:hover { background: #553d77; }
+.wu-rail [aria-current="page"] svg { color: #dacaff; }
+@media (max-height: 1040px) {
   .rail-tools { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .rail-tools button {
     justify-content: center;
@@ -504,11 +521,6 @@ aside.wu-rail {
   .rail-tools .rail-short { display: inline; }
 }
 @media (max-height: 640px) {
-  aside.wu-rail { padding: 12px 12px 8px; gap: 2px; }
-  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height: 34px; padding-block: 5px; gap: 10px; }
-  .rail-tools { padding-top: 4px; }
-  .wu-rail p { margin: 6px 12px 2px; }
-  .wu-rail .device-foot { padding-top: 8px; }
   .wu-page .wu-tabs { margin: 8px 0 14px; }
   .wu-page .wu-tabs button { padding: 8px 2px; }
   .wu-page .wu-lead { padding: 16px; gap: 12px; margin-bottom: 14px; }
@@ -644,7 +656,7 @@ aside.wu-rail {
   color: #fff;
   font-size: 12px;
 }
-.wu-rail > [data-report]:has(.patrol-badge) {
+.wu-rail [data-report]:has(.patrol-badge) {
   flex-wrap: wrap;
   gap: 6px;
   padding-inline: 8px;
@@ -689,23 +701,36 @@ aside.wu-rail {
 .once-option { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:10px 0; font-size:14px; }
 .once-option span { color:#635775; font-size:13px; }
 [data-back-cleanup] { margin-bottom:12px; }
-@media (max-height: 760px) {
-  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height:36px; padding-block:6px; }
-  aside.wu-rail { gap:2px; padding-block:14px 8px; }
-}
-@media (max-height: 605px) {
-  :is(.wu-rail .rail-pages, .wu-rail) > button { min-height:32px; padding-block:4px; }
-  .wu-rail .brand { margin-bottom:2px; }
-  .wu-rail p { margin-block:3px 1px; }
-}
-
 .once-scope { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; justify-content:space-between; margin-block:8px; }
 
-.wu-rail .rail-pages {display:flex;flex-direction:column;min-height:0;gap:inherit;overflow-y:auto;scrollbar-width:thin;flex:1}
-.wu-rail .rail-pages button {flex-shrink:0;line-height:1.35}
-.wu-rail .device-foot {margin-top:0}
-.wu-rail [data-find-feature] {gap:6px; justify-content:space-between}
-@media (max-height:620px){
-  .wu-rail .rail-pages > button {gap:7px;min-height:30px;font-size:13px;padding:4px 8px}
-  .wu-rail .storage-links button {min-height:28px}
+@media (max-height: 935px) {
+  aside.wu-rail { padding-block: 10px 6px; gap: 2px; }
+  .wu-rail .brand { margin-bottom: 3px; }
+  .wu-rail .rail-pages p { margin-block: 5px 1px; }
+  /* Reserve the header, section headings and two-line device status. */
+  .wu-rail .rail-pages button { min-height: clamp(29px, (100vh - 268px) / 17, 36px); padding-block: 4px; }
+  .wu-rail .device-foot span {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    font-size: 14px;
+  }
+  .wu-rail .device-foot small { margin: 0; font-size: 12px; }
+  .rail-tools { padding-top: 3px; }
+}
+@media (max-height: 660px), (max-width: 760px) {
+  .wu-rail .rail-pages button, .wu-rail > button {
+    padding: 4px 7px;
+    min-height: 30px;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .wu-rail .rail-pages p { margin-block: 4px 1px; }
+  .wu-rail .rail-pages { scrollbar-color: var(--deck-rail-muted) #362a4d; }
+  .wu-rail .brand::before { flex-basis: 26px; height: 26px; }
+  .wu-rail .brand > span { font-size: 18px; }
+}
+@media (forced-colors: active) {
+  .wu-rail [aria-current="page"] { border-inline-start: 4px solid Highlight; }
 }

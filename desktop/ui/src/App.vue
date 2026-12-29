@@ -3,7 +3,7 @@ import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import WorkspaceOverview from "./WorkspaceOverview.vue";
 import { initialPage } from "./startPage";
-import { House } from "@lucide/vue";
+import { FolderGit2, GitBranch, House, MessagesSquare } from "@lucide/vue";
 import { ui } from "./i18n";
 import Feedback from "./Feedback.vue";
 import ProjectStar from "./ProjectStar.vue";
@@ -140,7 +140,7 @@ function navigateRail(e: MouseEvent) {
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
   if (
     button?.matches(
-      "[data-files], [data-monitor], [data-cleanup], [data-history], [data-processes], [data-report], [data-tasks], .inv-protection",
+      "[data-home], [data-library], [data-local-projects], [data-files], [data-monitor], [data-cleanup], [data-history], [data-processes], [data-report], [data-tasks], .inv-protection",
     )
   ) {
     // Cleanup resumes its existing list. Other rail destinations start at the heading.
@@ -184,7 +184,16 @@ import ModelLibrary from "./ModelLibrary.vue";
 import { useNavigation, reveal, type Destination } from "./deckNavigation";
 import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
 const en = computed(()=>language()==="en-US");
-const storagePage=computed(()=>["files","history","report","cleanup","protection"].includes(section.value));
+const newWindow = computed(() => en.value ? "Opens in the workspace window" : "在独立工作区窗口打开");
+const taskCount = computed(() => (store.state.batch?.length || 0) + development.active.length + development.pending.length);
+function current(page: Section | "projects" | "tools" | "device" | "settings") {
+  if (settings.value) {
+    const tab = access.value?.tab ?? settingsTab.value;
+    return page === (tab === 1 ? "tools" : tab === 2 ? "device" : "settings") ? "page" : undefined;
+  }
+  const projects = section.value === "files" && pane.value === "projects";
+  return page === (projects ? "projects" : section.value) ? "page" : undefined;
+}
 const localNotice=ref(false);
 import { accessible, info } from "./catalogue";
 import { featureId } from "./deckNavigation";
@@ -196,7 +205,8 @@ const go=useNavigation(false, navigate, ()=>workspaceError.value=true,d=>{
 });
 function homeOpen(page:string,id="",project="") {
   workspaceError.value=false;
-  void go({page,id,project});
+  // The existing Home "Add a project" action starts registration.
+  void go({page: page === "projects" ? "register" : page,id,project});
 }
 async function navigate(d:Destination) {
   const page=d.page;
@@ -225,8 +235,13 @@ async function navigate(d:Destination) {
         break;
       case "register": case "projects":
         section.value="files";
-        await scopePanel();
-        projectPanel.value?.registerProject();
+        if (store.archived) void store.reopen(null);
+        pane.value = "projects";
+        await nextTick();
+        if (section.value !== "files" || pane.value !== "projects") return;
+        savedPanel.value?.show();
+        if (page === "register") await projectPanel.value?.registerProject();
+        else projectPanel.value?.showIndex();
         return;
       case "scanHistory": section.value="history"; break;
       case "scan": case "files": section.value="files"; pane.value="disk"; break;
@@ -361,9 +376,13 @@ const maintenance = computed(() => {
   const phase = store.state.inventory_maintenance;
   return store.stale || (phase === "complete" && maintenanceDismissed.value) ? null : phase;
 });
-const pane = ref<"results" | "scope" | "disk">();
+const pane = ref<"results" | "scope" | "projects" | "disk">();
+function openFiles() {
+  if (pane.value === "projects") pane.value = undefined;
+  section.value = "files";
+}
 const activePane = computed(
-  () => pane.value ?? (store.last ? "results" : "disk"),
+  () => pane.value === "projects" ? "scope" : pane.value ?? (store.last ? "results" : "disk"),
 );
 // Keep drive discoveries available after a narrow folder scan.
 const catalogId = computed(() => {
@@ -907,117 +926,80 @@ onUnmounted(() => {
     <div class="brand"><span>WuMode <span>Deck</span></span></div>
     <FunctionSearch active />
     <nav class="rail-pages" :aria-label="ui.nav">
-    <button data-home :aria-current="!settings && section === 'home' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
-      <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
-    </button>
-    <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('trees')">
-      <PanelsTopLeft />{{ en ? "Projects" : "项目与工作区" }}<ExternalLink aria-hidden="true" />
-    </button>
-    <button
-      data-tasks
-      :aria-current="!settings && section === 'tasks' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'tasks' }"
-      @click="section = 'tasks'"
-    >
-      <ListChecks />{{ en ? "Sessions & tasks" : "会话与任务" }}{{ (store.state.batch?.length || 0) + development.active.length + development.pending.length ? " · " + ((store.state.batch?.length || 0) + development.active.length + development.pending.length) : "" }}
-    </button>
-    <button v-show="section==='tasks' && !settings" class="secondary" data-sessions @click="homeOpen('sessions')">
-      <ExternalLink />{{ en ? "View sessions" : "查看会话" }}
-    </button>
-    <button data-tools :class="{selected:settings && settingsTab===1 || section==='library' && !settings}" @click="configure(1)">
-      <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
-    </button>
-    <button class="secondary" v-show="settings && settingsTab===1 || section==='library' && !settings" data-library @click="homeOpen('library')">
-      <BookOpen />{{ en ? "Model library" : "模型库" }}
-    </button>
-    <button data-usage class="workspace-link" @click="homeOpen('usage')">
-      <ChartPie />{{ en ? "Usage & budget" : "用量与预算" }}<ExternalLink aria-hidden="true" />
-    </button>
-    <button
-      data-monitor
-      :aria-current="!settings && section === 'monitor' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'monitor' }"
-      @click="openMonitor()"
-    >
-      <Activity />{{ en ? 'System monitor' : '系统监控' }}
-    </button>
-    <button
-      class="secondary" v-show="monitoring || section==='processes'" data-processes
-      :aria-current="!settings && section === 'processes' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'processes' }"
-      @click="section = 'processes'"
-    >
-      <Cpu />{{ ui.processes }}
-    </button>
-    <button
-      data-stop-monitor
-      v-if="monitorActive && !monitoring"
-      :disabled="!!stopStatus && !retryStop"
-      @click="monitor?.stop()"
-    >
-      <Square />{{
-        retryStop ? ui.retryStop : stopStatus || ui.stop
-      }}
-    </button>
-    <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
-    <button data-storage :aria-expanded="storagePage" @click="settings=false; if (!storagePage) section='files'">
-      <HardDrive />{{ en ? "Storage & cleanup" : "存储与清理" }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
-    </button>
-    <div v-show="storagePage" class="storage-links">
-    <button
-      data-files
-      :aria-current="!settings && section === 'files' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'files' }"
-      @click="section = 'files'"
-    >
-      <HardDrive />{{ ui.files }}
-    </button>
-    <button
-      data-cleanup
-      :aria-current="!settings && section === 'cleanup' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'cleanup' }"
-      @click="section = 'cleanup'"
-    >
-      <Brush />{{ ui.cleanup }}
-    </button>
-    <button
-      class="inv-protection"
-      :aria-current="!settings && section === 'protection' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'protection' }"
-      @click="section = 'protection'">
-      <ShieldCheck />{{ ui.protection }}
-    </button>
-    <button
-      data-history
-      :aria-current="!settings && section === 'history' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'history' }"
-      @click="section = 'history'"
-    >
-      <History />{{ ui.history }}
-    </button>
-    <button
-      data-report
-      :aria-current="!settings && section === 'report' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'report' }"
-      @click="section = 'report'"
-    >
-      <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
-    </button>
-    </div>
-    <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
-    <small v-if="localNotice" role="alert">{{ en?"Check your Hub connection and permission.":"请核对 Hub 连接和当前权限。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
+      <button data-home :aria-current="current('home')" @click="section = 'home'">
+        <House />{{ en ? "Home" : "首页" }}
+      </button>
+      <button class="panel-link" data-inbox :title="ui.inbox + ' (Alt + Home)'"
+        aria-keyshortcuts="Alt+Home" @click="panel?.open('inbox')">
+        <Inbox />{{ en ? "Inbox" : "待处理" }}
+      </button>
+
+      <div role="group" aria-labelledby="rail-development">
+        <p id="rail-development">{{ en ? "Development" : "开发" }}</p>
+        <button data-local-projects :aria-current="current('projects')" @click="go({page: 'projects'})">
+          <FolderGit2 />{{ en ? "Projects" : "项目" }}
+        </button>
+        <button data-workspace class="workspace-link" :title="newWindow" @click="homeOpen('trees')">
+          <GitBranch />{{ en ? "Worktrees" : "工作树" }}<ExternalLink :aria-label="newWindow" role="img" />
+        </button>
+        <button data-tasks :aria-current="current('tasks')" @click="section = 'tasks'">
+          <ListChecks />{{ en ? "Tasks" : "任务" }}<span v-if="taskCount" class="rail-count">{{ taskCount }}</span>
+        </button>
+        <button data-sessions class="workspace-link" :title="newWindow" @click="homeOpen('sessions')">
+          <MessagesSquare />{{ en ? "AI sessions" : "AI 会话" }}<ExternalLink :aria-label="newWindow" role="img" />
+        </button>
+        <button data-usage class="workspace-link" :title="newWindow" @click="homeOpen('usage')">
+          <ChartPie />{{ en ? "Usage & cost" : "用量与费用" }}<ExternalLink :aria-label="newWindow" role="img" />
+        </button>
+        <button data-workspace-overview class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('overview')">
+          <PanelsTopLeft />{{ en ? "Workspace" : "工作区总览" }}<ExternalLink :aria-label="newWindow" role="img" />
+        </button>
+        <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
+      </div>
+
+      <div role="group" aria-labelledby="rail-computer">
+        <p id="rail-computer">{{ en ? "Computer" : "电脑" }}</p>
+        <button data-monitor :aria-current="current('monitor')" @click="openMonitor()">
+          <Activity />{{ en ? "System monitor" : "系统监控" }}
+        </button>
+        <button data-processes :aria-current="current('processes')" @click="section = 'processes'">
+          <Cpu />{{ ui.processes }}
+        </button>
+        <button v-if="monitorActive && !monitoring" data-stop-monitor
+          :disabled="!!stopStatus && !retryStop" @click="monitor?.stop()">
+          <Square />{{ retryStop ? ui.retryStop : stopStatus || ui.stop }}
+        </button>
+        <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
+        <button data-files :aria-current="current('files')" @click="openFiles">
+          <HardDrive />{{ ui.files }}
+        </button>
+        <button data-history :aria-current="current('history')" @click="section = 'history'">
+          <History />{{ ui.history }}
+        </button>
+        <button data-cleanup :aria-current="current('cleanup')" @click="section = 'cleanup'">
+          <Brush />{{ ui.cleanup }}
+        </button>
+        <button class="inv-protection" :aria-current="current('protection')" @click="section = 'protection'">
+          <ShieldCheck />{{ ui.protection }}
+        </button>
+        <button data-report :aria-current="current('report')" @click="section = 'report'">
+          <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
+        </button>
+      </div>
+
+      <div role="group" aria-labelledby="rail-ai">
+        <p id="rail-ai">{{ en ? "AI environment" : "AI 环境" }}</p>
+        <button data-tools :aria-current="current('tools')" @click="configure(1)">
+          <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
+        </button>
+        <button data-library :aria-current="current('library')" @click="section = 'library'">
+          <BookOpen />{{ en ? "Model library" : "模型库" }}
+        </button>
+      </div>
+      <small v-if="localNotice" role="alert">{{ en?"Check your Hub connection and permission.":"请核对 Hub 连接和当前权限。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
     </nav>
     <SavedAnswer ref="saved" />
-    <button
-      data-access
-      :aria-current="settings ? 'page' : undefined"
-      :class="{ selected: settings }"
-      @click="configure()"
-    >
-      <Settings />{{ ui.settings }}
-    </button>
-    <button data-access class="device-foot" @click="configure(2)">
+    <button data-device class="device-foot" :aria-current="current('device')" @click="configure(2)">
       <HardDrive /><span
         >{{ !hubConfigured && paired === false ? (language() === 'en-US' ? 'Local device' : '本机可用') : ui.computer }}<small v-if="!hubConfigured">
           {{ restricted ? (language() === 'en-US' ? 'Access restricted' : '授权受限') : paired === false ? (language() === 'en-US' ? 'Local mode' : '独立使用') : ui.pending }}
@@ -1027,8 +1009,8 @@ onUnmounted(() => {
       >
     </button>
     <div class="rail-tools" role="group" :aria-label="ui.actions">
-      <button class="panel-link" :title="ui.inbox + ' (Alt + Home)'" aria-keyshortcuts="Alt+Home" @click="panel?.open('inbox')">
-        <Inbox aria-hidden="true" /><span>{{ ui.inbox }}</span>
+      <button data-access :aria-current="current('settings')" @click="configure()">
+        <Settings /><span>{{ ui.settings }}</span>
       </button>
       <button :title="ui.keys + ' (F1)'" :aria-label="ui.keys" aria-keyshortcuts="F1" @click="panel?.open('help')">
         <Keyboard aria-hidden="true" /><span class="rail-long">{{ ui.keys }} · F1</span>

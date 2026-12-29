@@ -39,7 +39,7 @@ function select(index: number) {
     window.scrollTo(0, 0);
   });
 }
-defineExpose({select});
+defineExpose({ select, tab });
 const trayError = ref(false);
 async function tray() {
   trayError.value = false;

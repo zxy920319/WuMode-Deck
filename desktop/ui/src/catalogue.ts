@@ -64,7 +64,7 @@ export const groups = [
 ];
 type Entry = [string, number, string, typeof House, string, string, string?];
 const items: Entry[] = [
-  ["home", 0, "工作台", House, "回到当前场景", "主页|最近工作|Home|dashboard"],
+  ["home", 0, "工作台", House, "回到当前场景", "首页|主页|最近工作|Home|dashboard"],
   [
     "all",
     0,
@@ -79,7 +79,7 @@ const items: Entry[] = [
     "项目与工作区",
     PanelsTopLeft,
     "查看项目、工作树与协作动态",
-    "工作区总览|项目总览|工作区|overview|project workspace",
+    "工作区总览|项目总览|工作区|overview|workspace|project workspace",
     "W",
   ],
   [
@@ -96,7 +96,7 @@ const items: Entry[] = [
     "本机项目",
     FolderGit2,
     "查看已登记的目录与项目任务",
-    "项目列表|我的项目|projects|项目详情",
+    "项目|项目列表|我的项目|projects|项目详情",
   ],
   [
     "trees",
@@ -149,7 +149,7 @@ const items: Entry[] = [
     "会话与任务",
     MessagesSquare,
     "查看本机任务和执行状态",
-    "任务中心|任务历史|本机任务|tasks",
+    "任务|任务中心|任务历史|本机任务|tasks",
   ],
   [
     "newTask",
@@ -255,7 +255,7 @@ const items: Entry[] = [
     "AI 用量与费用",
     ChartPie,
     "按工具查看 Token 与费用",
-    "用量与预算|查看 AI 用量与费用|Token 用量|花了多少钱|usage|cost",
+    "用量与费用|用量与预算|查看 AI 用量与费用|Token 用量|花了多少钱|usage|cost|Usage & cost",
     "W",
   ],
   [
@@ -306,7 +306,7 @@ const items: Entry[] = [
     "扫描文件夹",
     FolderSearch,
     "文件盘点 · 手动开始，只读扫描",
-    "文件盘点|扫描一个文件夹|扫描目录|只扫一次|常用目录|磁盘扫描|scan folder",
+    "文件盘点|扫描一个文件夹|扫描目录|只扫一次|常用目录|磁盘扫描|scan folder|File inventory",
   ],
   [
     "dupes",
@@ -346,7 +346,7 @@ const items: Entry[] = [
     "清理与恢复",
     Trash2,
     "区分暂存、清缓存与永久移除",
-    "清理预览|手动清理|cleanup",
+    "清理预览|手动清理|cleanup|Cleanup & restore",
   ],
   [
     "protection",
@@ -354,7 +354,7 @@ const items: Entry[] = [
     "保护清单",
     ShieldAlert,
     "核对保护与排除的目录",
-    "白名单|排除|保护目录|exclusions",
+    "白名单|排除|保护目录|exclusions|Protected items",
   ],
   [
     "report",
@@ -362,7 +362,7 @@ const items: Entry[] = [
     "巡检与报告",
     ListChecks,
     "查看自动巡检与空间提醒",
-    "巡检报告|空间提醒|巡检",
+    "巡检报告|空间提醒|巡检|Checks & reports",
   ],
   [
     "settings",
@@ -963,14 +963,10 @@ export function useFeatureAccess(){
   return {allowed, visible, grants,online:computed(()=>grants.value.hub),setRepository(name:string){repository.value=name||""}};
 }
 export const railKeys = [
-  "home",
-  "all",
-  "overview",
-  "tasks",
-  "tools",
-  "usage",
-  "monitor",
-  "storage",
+  "home", "inbox",
+  "projects", "trees", "tasks", "sessions", "usage", "overview",
+  "monitor", "processes", "scan", "scanHistory", "cleanup", "protection", "report",
+  "tools", "library", "device",
 ];
 export const pinned = [
   "monitor",

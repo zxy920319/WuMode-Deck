@@ -64,6 +64,14 @@ async function registerProject() {
   (pick.value ?? section.value.querySelector("summary"))?.focus();
 }
 defineExpose({
+  // The navigation shortcut must not reset an existing selection or draft.
+  showIndex() {
+    if (!section.value) return;
+    section.value.open = true;
+    const heading = section.value.querySelector("summary");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "start" });
+  },
   registerProject,
   editing: computed(() => !!rev.value),
   updateChoices(choices: View["choices"]) {
