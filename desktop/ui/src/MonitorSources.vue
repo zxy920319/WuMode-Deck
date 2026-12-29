@@ -63,8 +63,10 @@ async function read() {
     );
   if (
     inventory.status === "rejected" ||
-    inventory.value?.partial ||
-    bindings.status === "rejected"
+    !Array.isArray(inventory.value?.items) ||
+    inventory.value.partial ||
+    bindings.status === "rejected" ||
+    (hub.value && !Array.isArray(bindings.value?.items))
   )
     issue.value = t(
       "部分来源未能核对，请重新读取。",

@@ -42,3 +42,28 @@ it("opens only identified trees and limits delegation reads to configured worksp
   window.removeEventListener("deck-go", go);
   v.unmount();
 });
+
+it("distinguishes malformed source snapshots from confirmed empty lists", async () => {
+  const call = vi.mocked(invoke).mockReset();
+  const v = mount(MonitorSources, { global: { provide: { hubConfigured: ref(true) } } });
+  call.mockResolvedValueOnce({}).mockResolvedValueOnce({
+    items: [{ project: "demo", request: "task", agent: "codex" }],
+  });
+  await v.get("button").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("部分来源未能核对");
+  expect(v.findAll("li")).toHaveLength(1);
+  call.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce(null);
+  await v.get("button").trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("部分来源未能核对");
+  call.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [] });
+  await v.get("button").trigger("click");
+  await flushPromises();
+  expect(v.text()).not.toContain("部分来源未能核对");
+  expect(v.findAll("li")).toHaveLength(0);
+  expect(call.mock.calls.map(([op]) => op)).toEqual(
+    Array(3).fill(["workspace_read", "tool_instances"]).flat(),
+  );
+  v.unmount();
+});
