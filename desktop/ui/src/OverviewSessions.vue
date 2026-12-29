@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { invoke } from "@tauri-apps/api/core";
 import ReviewHandoff, {type Handoff} from "./ReviewHandoff.vue";
 import SessionPulse, { type Pulse } from "./SessionPulse.vue";
 import RunExpectations from "./RunExpectations.vue";
@@ -11,6 +12,7 @@ import { ChevronRight, Coins, GitBranch, GitPullRequest } from "@lucide/vue";
 type Usage = {
   pulse?: Pulse;
   meter?: string;
+  issueTurn?: number;
   start?: number;
   end?: number;
   total: number;
@@ -109,6 +111,32 @@ function reason(r: Row) {
       || (p?.signals[0]?.at && now.value - p.signals[0].at/1000 > 900))
     return tr("缺少当前证据");
   return tr(r.reason || "缺少当前证据");
+}
+const opening = ref(false);
+const stale = ref("");
+function waiting(r: Row) {
+  const match = props.data.decisions?.find(d => !d.preview &&
+    d.targets.some(t => t.ref === r.ref && (!t.request || t.request === r.request)));
+  if (r.pendingReceipt) return { reason: "" };
+  if (code(r) === "expired" || (match?.expiry && match.expiry <= now.value))
+    return { reason: "等待已过期，请回原工具核实。" };
+  if (!match) return { reason: "仅观察到等待，尚无明确的处理人或可用动作。请回原工具核实。" };
+  if (match.later > now.value) return { reason: "已暂缓，可在待办中恢复。" };
+  return { match };
+}
+async function resolveWait(r: Row) {
+  const d = waiting(r).match;
+  const target = d?.targets.find(t => t.ref === r.ref && (!t.request || t.request === r.request));
+  if (opening.value || !d || !target) return;
+  opening.value = true;
+  stale.value = "";
+  try {
+    if (!await invoke("decision_open", { source:d.source, token:d.token, target:target.id }))
+      throw Error();
+  } catch {
+    stale.value = r.ref;
+    emit("refreshHandoff");
+  } finally { opening.value = false; }
 }
 const handoffs = (r: Row) => (props.data?.decisions || []).filter(d =>
   !!r.request && !!d.preview && d.targets[0]?.request === r.request &&
@@ -295,6 +323,14 @@ function linked(r: Row, source: "pulls" | "trees") {
           <p>
             {{ tr('{0} · 最近活动 {1} · 最后联系 {2}', displayMessage(r.action), displayMessage(when(r.time)), displayMessage(when(r.contact))) }}
           </p>
+          <div v-if="r.state === 'waiting' || code(r) === 'expired'" class="wait-action">
+            {{ r.agent }} · {{ r.device }}
+            <button type="button" v-if="waiting(r).match" :disabled="opening" @click="resolveWait(r)">
+              {{ r.request ? tr('回原执行处理') : tr('到原看板处理') }}
+            </button>
+            <span v-else-if="waiting(r).reason">{{ tr(waiting(r).reason!) }}</span>
+            <p role="status" v-if="stale===r.ref">{{ tr('事项或授权已变化，未能定位。已重新核对该来源。') }}</p>
+          </div>
           <p v-if="r.lastTool">{{ tr('最近工具事件 {0}', displayMessage(when(r.lastTool))) }}</p>
           <p v-if="r.localState && r.source !== '本机'">{{ tr(' 本机委托 · {0}', displayMessage(r.localState)) }}
           </p>
@@ -330,7 +366,7 @@ function linked(r: Row, source: "pulls" | "trees") {
             <SessionPulse v-if="r.usage.pulse" :pulse="r.usage.pulse" />
             <ReviewHandoff v-for="d in handoffs(r)" :entry="d" :key="d.token" @refresh="emit('refreshHandoff')" />
             <p v-if="r.usage.meter">{{ tr(' 本机 Codex · ') }}{{ displayMessage(when(r.usage.start)) }}{{ tr(' 至 ') }}{{ displayMessage(when(r.usage.end)) }}
-              <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ tr('查看问题与轮次') }}</button>
+              <button type="button" @click="emit('meter',r.usage.meter,r.ref)">{{ r.usage.issueTurn ? tr('查看问题与轮次') : tr('查看逐轮用量') }}</button>
             </p>
           </div>
           <p v-else-if="r.meterState === 'shared'">{{ tr('多个执行共用同一会话，无法拆分用量。请在 Token 用量中查看整份记录。') }}</p>

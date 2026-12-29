@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ListChecks, ArrowUpRight, RefreshCw, Clock3 } from "@lucide/vue";
 type Source = "sessions" | "hub" | "pulls" | "pulls_shared" | "trees";
 type Flags = { seen: boolean; later: number };
-type Target = { ticket?: string; project: string; label: string; id: string };
+type Target = { device?: string; agent?: string; ticket?: string; project: string; label: string; id: string };
 type Entry = Flags & {
   preview?: string;
   token: string;
@@ -323,7 +323,7 @@ onUnmounted(() => {
           :disabled="!!pending"
           @click="open(r, t)"
         >
-          <span>{{ t.project }} · {{ t.label }}</span
+          <span>{{ [t.project,t.device,t.agent,t.label].filter(Boolean).join(" · ") }}</span
           ><ArrowUpRight />
         </button>
       </template>

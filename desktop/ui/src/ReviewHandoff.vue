@@ -7,7 +7,7 @@ export type Handoff = {
   source: string;
   preview?: string;
   expiry: number;
-  targets: { id: string; request?: string; ticket?: string }[];
+  targets: { id: string; ref?: string; request?: string; ticket?: string }[];
 };
 const props = defineProps<{
   entry: Handoff;

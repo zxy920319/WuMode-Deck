@@ -6,7 +6,7 @@ import RunExpectations, { type BoundRun,type Rules } from "./RunExpectations.vue
 import RepeatReview, { type Repeats } from "./RepeatReview.vue";
 import TurnReview, { type Review } from "./TurnReview.vue";
 import CacheTrend from "./CacheTrend.vue";
-import { computed, ref, onBeforeUnmount, watch } from "vue";
+import { computed, nextTick, ref, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, FilePlus2, MonitorCog, ShieldCheck } from "@lucide/vue";
 type Metrics = Record<
@@ -74,7 +74,7 @@ type Item = {
   model: string;
   total: number | null;
 };
-const props = defineProps<{ session?: string; run?: BoundRun }>();
+const props = defineProps<{ session?: string; issueTurn?: number; run?: BoundRun }>();
 const rules=ref<Rules>();
 const emit = defineEmits<{ changed: [session: string] }>();
 const data = ref<Report | null>(null),
@@ -338,6 +338,18 @@ async function load(action: string, params: object = {}) {
       data.value = result;
       tracking.value = result.tracking;
       clear();
+      if (action === "read" && props.issueTurn && result.session === props.session) {
+        const match = [...result.rows].reverse().find(r =>
+          r.turn === props.issueTurn && r.issue?.trim() && r.issue !== "未归类");
+        if (match) {
+          turn.value = String(match.turn);
+          limit.value = Math.max(limit.value, visible.value.findIndex(r=>r.id===match.id) + 1);
+          select(match);
+          await nextTick();
+          if (disposed || generation !== seq) return;
+          detail.value?.closest(".token-meter")?.querySelector<HTMLElement>('.tm-toggle[aria-expanded="true"]')?.focus();
+        } else message.value = "原问题或轮次已变化，请核对最新记录。";
+      }
       if (action === "correct") message.value = "已保存修正。";
       if (action === "analyze")
         message.value = "已更新问题归类，保留所有人工修正。";
