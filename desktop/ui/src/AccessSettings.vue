@@ -230,7 +230,7 @@ onUnmounted(() => {
           <Plus aria-hidden="true" />{{ ui.addAI }}
         </button>
         <button
-          v-if="tab === 2"
+          v-if="tab === 2 && !status"
           class="outline"
           @click="
             update();

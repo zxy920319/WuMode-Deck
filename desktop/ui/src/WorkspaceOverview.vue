@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
 import { ui, locale } from "./i18n";
-import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
+import { inject, computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Ellipsis,
@@ -32,6 +32,7 @@ import {
   type Period,
 } from "./workspaceJournal";
 import "./workspaceOverview.css";
+const hubConfigured = inject("hubConfigured", ref(true));
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ manage: [path?: string] }>();
 const panels = {
@@ -243,7 +244,7 @@ async function load(
   hub = false,
   shared = s === "pulls" && !!data.value.pulls?.shared,
 ) {
-  if (!props.active || busy.value[s] || document.hidden) return;
+  if ((hub && !hubConfigured.value) || !props.active || busy.value[s] || document.hidden) return;
   if(s!=="trees") reset(s);
   else {generation[s]++;delete errors.value[s];}
   const id = generation[s];
@@ -365,6 +366,12 @@ function sync() {
     if(!data.value.trees) void load("trees");
   }
 }
+watch(hubConfigured, (enabled) => {
+  if (!enabled) {
+    reset("sessions");
+    void load("sessions");
+  }
+});
 watch(() => props.active, sync);
 watch([project, device, period], () => {
   limit.value = 8;
@@ -643,7 +650,7 @@ onUnmounted(() => {
               {{ displayMessage(hubNotice) }}
             </p>
             <button
-              v-if="s === 'sessions' && !loadedHub && count(s)"
+              v-if="hubConfigured && s === 'sessions' && !loadedHub && count(s)"
               class="ws-link"
               :disabled="busy[s]"
               @click="load('sessions', true)"
@@ -685,7 +692,7 @@ onUnmounted(() => {
               {{ data.pulls?.shared ? ui.defaultOnly : ui.sharedRepos }}
             </button>
             <button
-              v-if="view === 'sessions'"
+              v-if="hubConfigured && view === 'sessions'"
               :disabled="busy.sessions"
               @click="load('sessions', !loadedHub)"
             >
