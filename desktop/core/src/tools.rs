@@ -4,6 +4,7 @@ pub mod docker;
 pub mod environment;
 mod events;
 pub mod harness;
+pub(crate) mod context_mode;
 pub(crate) mod mobile;
 pub mod onboarding;
 pub mod package;
