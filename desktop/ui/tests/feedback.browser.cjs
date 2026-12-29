@@ -317,12 +317,21 @@ const { pathToFileURL } = require("node:url");
       await load("paired");
       await click("[data-access]");
       await click(".settings-tabs button:nth-child(3)");
-      const manage = ".wu-row:has(.directory) button";
-      await click(manage);
-      await visible("#hub-pick-title", ".project-picker dialog .wu-actions button:last-child");
-      assert(await active(".project-picker [autofocus]"));
-      await p.keyboard.press("Escape");
-      assert(await active(manage));
+      await p.evaluate(() => {
+        const ipc = window.__TAURI_INTERNALS__, base = ipc.invoke;
+        ipc.invoke = async (op, args = {}) => op !== "project_browser" ? base(op,args) : {
+          projects: ["p1","p2"], state:"ready",
+          summary:{name:"Browser "+args.query.project,project_id:args.query.project}
+        };
+      });
+      const project = ".project-browser .project-list button:first-child";
+      await p.locator(project).focus();
+      await p.keyboard.press("Enter");
+      await p.locator(".project-content h3").filter({hasText:"Browser p1"}).waitFor();
+      assert(await active(project));
+      await click(".project-toolbar button");
+      await p.locator(".project-instruction").waitFor();
+      assert.equal(await p.locator(".project-content h3").count(), 0);
     }
     // Pair once, then retry only the project list while the new device syncs.
     await load("paired");
@@ -331,7 +340,7 @@ const { pathToFileURL } = require("node:url");
       const base = ipc.invoke;
       ipc.transformCallback = () => 1;
       window.pairActions = [];
-      let paired = false, reads = 0, selected = null;
+      let paired = false, reads = 0;
       ipc.invoke = async (op, args = {}) => {
         if (op === "pair_hub") {
           window.pairActions.push("pair");
@@ -344,16 +353,20 @@ const { pathToFileURL } = require("node:url");
           const kind = args.request.kind;
           window.pairActions.push(kind);
           const catalog = await base(op, args);
-          if (kind === "list" && paired) reads++;
-          if (kind === "select") selected = catalog.projects[args.request.index];
-          return {...catalog, projects: reads >= 2 ? catalog.projects : [], selected};
+          if (!paired) throw "unconfigured";
+          if (kind === "list") reads++;
+          return {...catalog, projects: reads >= 2 ? catalog.projects : [], selected:null};
+        }
+        if (op === "project_browser") {
+          window.pairActions.push(args.query.project);
+          return {state:"ready",projects:["p1","p2"],summary:{name:"Browser p2",project_id:args.query.project}};
         }
         return base(op, args);
       };
     });
     await click("[data-access]");
     await click(".settings-tabs button:nth-child(3)");
-    await click(".workspace-lead button");
+    await click(".workspace-lead .primary");
     await p.locator(".connect-guide input").fill("https://demo.invalid/owner/");
     await p.keyboard.press("Enter");
     await visible(".connect-guide .fingerprint", ".connect-guide .wu-actions button");
@@ -362,15 +375,12 @@ const { pathToFileURL } = require("node:url");
     await p.locator(".connect-guide .primary:focus").waitFor();
     assert.match(await p.locator(".connect-guide").innerText(), /无需重新配对/);
     await p.keyboard.press("Enter");
-    await p.locator(".connect-guide button.primary[type=button]:focus").waitFor();
+    await p.locator(".connect-guide").waitFor({state:"hidden"});
+    await p.locator(".project-list button").nth(1).focus();
     await p.keyboard.press("Enter");
-    await click(".project-picker input[name=project]");
-    await click(".project-picker dialog .primary");
-    await click(".wu-row:has(.directory) button");
-    assert.equal(await p.locator(".project-picker dialog [role=status]").count(), 0);
-    await p.keyboard.press("Escape");
-    assert.deepEqual(await p.evaluate(() => window.pairActions), ["list", "pair", "list", "list", "select"]);
-    console.log("Pairing, delayed project list, keyboard retry and cancelled binding OK");
+    await p.locator(".project-content h3").filter({hasText:"Browser p2"}).waitFor();
+    assert.deepEqual(await p.evaluate(() => window.pairActions), ["list", "pair", "list", "list", "p2"]);
+    console.log("Pairing, delayed project list, keyboard retry and project browser OK");
     for (const [w, h] of [
       [840, 570],
       [1140, 760],

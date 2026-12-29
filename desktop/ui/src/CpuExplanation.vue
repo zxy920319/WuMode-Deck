@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { ref, onUnmounted, onMounted, watch } from "vue";
 import AnalysisSource from "./AnalysisSource.vue";
 import { useAnalysisSources, type SourceChoice } from "./analysisSources";
 import { invoke } from "@tauri-apps/api/core";
+const emit = defineEmits<{settings:[]}>();
 const props = defineProps<{ generation: number }>();
 const fields = {
   decision: "判断",
@@ -95,13 +96,15 @@ async function explain() {
 }
 </script>
 <template>
-  <section>
+  <section tabindex="-1" data-cpu-explanation>
+    <h3>{{ language() === 'en-US' ? 'Explain recent CPU samples' : '解释最近采样' }}</h3>
     <AnalysisSource v-if="choices.length" :sources="sources" :busy="request !== undefined || loading">
       <button class="outline" v-if="request === undefined" :disabled="!selected || loading" @click="explain">{{ tr(' 解释本机 CPU 趋势 ') }}</button>
       <button v-if="answer || request !== undefined" @click="cancel()">
         {{ answer ? tr('清除解释') : tr('取消等待') }}
       </button>
     </AnalysisSource>
+    <button v-if="!loading && !selected" data-setup-cpu class="outline" @click="emit('settings')">{{ tr('配置分析模型') }}</button>
     <button class="outline" :disabled="loading || request !== undefined" @click="loadSources">{{ tr('刷新 AI 来源') }}</button>
     <p class="meta">{{ tr(' 仅本次汇总最近最多 30 条 CPU 读数，发送前在本机确认。取消等待无法撤回已发送的数据。 ') }}</p>
     <p role="status" v-if="message">{{ displayMessage(message) }}</p>

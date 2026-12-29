@@ -24,6 +24,27 @@ beforeEach(() => {
   call.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
+it("opens the CPU source from the card without sending readings, returns to the same generation",async () => {
+  const v=mount(LocalMonitor,{props:{visible:true}});
+  expect(v.get('[data-ux="resident"]').text()).toContain('未采样');
+  expect(call).not.toHaveBeenCalled();
+  call.mockImplementation(async op => op==="start_local" ? 7 : op==="read_local" ? [sample(7)] : []);
+  await v.get("[data-monitor-start]").trigger("click");
+  await flushPromises();
+  await v.get("[data-explain-recent]").trigger("click");
+  expect(v.get("[data-cpu-explanation]").element.closest("details")?.open).toBe(true);
+  const listener=vi.fn();
+  window.addEventListener("deck-go",listener);
+  await v.get("[data-setup-cpu]").trigger("click");
+  expect(listener.mock.calls[0][0].detail).toBe("tools");
+  await v.setProps({visible:false});
+  await v.setProps({visible:true});
+  await flushPromises();
+  expect(v.text()).toContain("原采样仍在");
+  expect(call.mock.calls.some(([op])=>op==="explain_cpu")).toBe(false);
+  window.removeEventListener("deck-go",listener);
+  v.unmount();
+});
 it("requests a basic scope without optional service or PDH queries", async () => {
   const v = mount(LocalMonitor);
   await v.get("[data-performance]").setValue(false);

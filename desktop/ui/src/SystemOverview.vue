@@ -415,9 +415,8 @@ function step(dir: number) {
         ><small>{{ stale ? tr('采样已过期') : tr('更新于 {0}', clock(latest.at_ms)) }}</small>
       </div>
       <div class="meters">
+        <div v-for="k in localKeys" :key="k" class="meter">
         <button
-          v-for="k in localKeys"
-          :key="k"
           :aria-pressed="metric === k"
           @click="metric = k"
         >
@@ -427,6 +426,8 @@ function step(dir: number) {
           </div>
           <small>{{ displayMessage(detail(k)) }}</small>
         </button>
+        <slot v-if="k==='cpu'" name="cpu" />
+        </div>
       </div>
       <div v-if="host" class="server">
         <div class="line">
@@ -582,7 +583,9 @@ section {
   gap: 10px;
   margin-bottom: 12px;
 }
+.meter {min-width:0}
 .meters button {
+  width:100%;
   display: grid;
   text-align: left;
   gap: 2px;

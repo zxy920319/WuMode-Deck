@@ -8,10 +8,13 @@ import type { Proposal } from "./Proposal.vue";
 import { taskMessage } from "./taskStatus";
 import Trend from "./Trend.vue";
 import ProcessTree from "./ProcessTree.vue";
+import Resident from "./Resident.vue";
+import MonitorSources from "./MonitorSources.vue";
 import LocalModels from "./LocalModels.vue";
 import CpuExplanation from "./CpuExplanation.vue";
 import ServiceList, { type ServiceSnapshot } from "./ServiceList.vue";
 import SystemOverview from "./SystemOverview.vue";
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
 const props = defineProps<{
   hub?: string;
   visible?: boolean;
@@ -337,6 +340,8 @@ async function release(g: number) {
   }
 }
 function stop() {
+  cpuNotice.value = "";
+  settingsSample.value = undefined;
   expanded.value = false;
   showTasks.value = false;
   if (releasing.value !== undefined) {
@@ -483,6 +488,44 @@ onUnmounted(() => {
   window.removeEventListener("pagehide", stop);
   if (enabled.value) stop();
 });
+const resident = ref<InstanceType<typeof Resident>>();
+const unassignedServices = computed(() => {
+  const snapshot = latest.value?.services;
+  if (!services.value || !snapshot || stale.value || snapshot.device !== "local" ||
+      snapshot.source !== "Windows SCM" || snapshot.generation !== generation ||
+      snapshot.at_ms > observedAt.value || observedAt.value - snapshot.at_ms >= snapshot.ttl_ms) return [];
+  return snapshot.items.map(item => item.name);
+});
+const details = ref<HTMLDetailsElement>();
+const cpuSource = ref<InstanceType<typeof CpuExplanation>>();
+const settingsSample = ref<{generation:number; at:number}>();
+const cpuNotice = ref("");
+async function openCpu() {
+  if (stale.value || !latest.value) return;
+  if (details.value) details.value.open = true;
+  metric.value = "cpu";
+  await nextTick();
+  const panel = cpuSource.value?.$el as HTMLElement | undefined;
+  panel?.focus?.({preventScroll:true});
+  panel?.scrollIntoView?.({block:"center"});
+}
+function configureCpu() {
+  const reading = latest.value;
+  if (!reading) return;
+  settingsSample.value = {generation:reading.generation,at:reading.at_ms};
+  cpuNotice.value = "";
+  window.dispatchEvent(new CustomEvent("deck-go", {detail:"tools"}));
+}
+watch(() => props.visible, visible => {
+  const old = settingsSample.value;
+  if (!visible || !old) return;
+  settingsSample.value = undefined;
+  if (stale.value || !rows.value.slice(0,30).some(r => r.generation===old.generation && r.at_ms===old.at))
+    cpuNotice.value = t("原采样已过期，请重新核对最新读数与模型。","The original sample expired. Check the latest readings and model again.");
+  else cpuNotice.value = t("原采样仍在最近记录内，请核对本次范围。","The original sample is still in the recent readings. Check the current range.")+" · "+time(old.at);
+  void openCpu();
+});
+const size = (n:number|null) => n == null ? tr("未知") : (n/1048576).toFixed(1)+" MiB";
 const percent = (n: number | null) =>
   n === null ? tr("未知") : n.toFixed(1) + "%";
 const memory = (r: Reading) =>
@@ -524,6 +567,7 @@ const time = (n: number) =>
     <Feedback v-if="stopStatus || message" style="margin-bottom: 16px"
       :tone="stopStatus && !stopFailed ? 'info' : 'warning'"
       :urgent="stopFailed" :title="stopStatus || displayMessage(message)" />
+    <p v-if="cpuNotice" role="status">{{ cpuNotice }}</p>
     <template v-if="latest">
       <SystemOverview
         :latest="latest"
@@ -531,7 +575,12 @@ const time = (n: number) =>
         :visible="visible"
         :host="hasMonitor"
         :gpu="performanceCounters"
-      />
+      >
+        <template #cpu>
+          <button data-explain-recent class="wu-link" :disabled="stale" @click="openCpu">{{ t('解释最近采样','Explain recent samples') }}</button>
+          <small v-if="stale">{{ t('请重新核对采样。','Check the latest samples first.') }}</small>
+        </template>
+      </SystemOverview>
       <p v-if="!hasMonitor" class="meta">
         {{ displayMessage(hubText) }}
         <button
@@ -557,7 +606,7 @@ const time = (n: number) =>
         :stale="stale"
       />
       <p v-else class="meta">{{ tr(' 本机服务与端口未开启。请先停止监控，勾选「查看本机服务与端口」，再开始监控。 ') }}</p>
-      <details @toggle="expanded = ($event.target as HTMLDetailsElement).open">
+      <details ref="details" @toggle="expanded = ($event.target as HTMLDetailsElement).open">
         <summary>{{ tr('本机采样详情') }}</summary>
         <div class="stats">
           <div>
@@ -653,6 +702,8 @@ const time = (n: number) =>
           />
           <p v-else class="meta">{{ tr('暂无可用读数') }}</p>
           <CpuExplanation
+            ref="cpuSource"
+            @settings="configureCpu"
             v-if="
               metric === 'cpu' &&
               visible !== false &&
@@ -692,6 +743,7 @@ const time = (n: number) =>
           <div>
             <h2>{{ tr('本机模型') }}</h2>
             <LocalModels
+              @locate="resident?.focusQuery()"
               v-if="
                 expanded && visible !== false && !stale && generation != null
               "
@@ -848,9 +900,14 @@ const time = (n: number) =>
         :stale="true"
       />
     </template>
+    <div class="resource-links">
+      <Resident ref="resident" :size="size" monitor />
+      <MonitorSources v-if="visible !== false" :process-count="stale ? null : latest?.process_count" :services="unassignedServices" />
+    </div>
   </main>
 </template>
 <style scoped>
+.resource-links {margin-top:16px;display:grid;gap:14px;min-width:0}
 .live {
   padding-top: 18px;
 }
