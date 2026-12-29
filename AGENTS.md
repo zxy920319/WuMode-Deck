@@ -9,3 +9,7 @@
 
 用户要求创建项目时，先查目标工作区 `project_create` 为真的连接，核对 `status` 中的 `workspace_scopes["project:create"]` 后按 WuMode 技能调用 `manage` 的 `create_project`。新项目访问权单独核对。目标不明确时先确认，拒绝后不得切换身份重试。
 <!-- witchup:end -->
+
+## Deck 桌面界面
+
+涉及桌面 UI 时，先读 [DESIGN.md](DESIGN.md) 和 [PRODUCT.md](PRODUCT.md)，在 `desktop/ui` 用 `npm run patterns` 查看对应范例。复用 `src/design` 的变量与组件。新增交互模式要补充可运行范例，记录窄屏、键盘与异常恢复结果。范例使用模拟数据，正式应用不能依赖 `src/patterns`。

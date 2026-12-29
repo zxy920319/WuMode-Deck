@@ -1,0 +1,34 @@
+:root {
+  --wu-accent: #6142b8;
+  --wu-ink: #211a30;
+  --wu-muted: #615971;
+  --wu-divider: #e4dfed;
+  --wu-control: 9px;
+  --deck-primary-hover: #4a2d96;
+  --deck-focus: #855bdb;
+  --deck-selected: #eee7fb;
+  --deck-canvas: #f7f6fa;
+  --deck-paper: #ffffff;
+  --deck-rail: #211834;
+  --deck-rail-active: #453260;
+  --deck-rail-text: #f7f2ff;
+  --deck-rail-muted: #c3b9d7;
+  --deck-field-line: #92889f;
+  --deck-danger: #ad263b;
+  --deck-danger-bg: #fff1f2;
+  --deck-warning: #854619;
+  --deck-warning-bg: #fff5e3;
+  --deck-success: #245d50;
+  --deck-success-bg: #e6f5ee;
+  --deck-panel-radius: 12px;
+  --deck-nav-radius: 8px;
+  --deck-action-height: 44px;
+  --deck-font:
+    Aptos, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --deck-mono: Consolas, "Cascadia Mono", monospace;
+  --deck-space-xs: 4px;
+  --deck-space-sm: 8px;
+  --deck-space-md: 16px;
+  --deck-space-lg: 24px;
+  --deck-space-xl: 32px;
+}
