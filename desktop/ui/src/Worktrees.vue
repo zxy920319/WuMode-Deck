@@ -557,6 +557,7 @@ type Progress = {
   stopping?: boolean;
   cleaning?: boolean;
   enabled?: boolean;
+  scheduled?: boolean;
   paused?: boolean;
   next?: number;
   done: number;
@@ -605,7 +606,8 @@ async function tick() {
       if (pendingRequested) showPending();
     }
     if (result && !result.total && typeof result.enabled === "boolean") {
-      if (data.value.enabled !== result.enabled && !busy.value)
+      if ((data.value.enabled !== result.enabled ||
+          (result.scheduled != null && result.scheduled !== data.value.scheduled)) && !busy.value)
         await run("read");
       data.value.paused = result.paused;
       data.value.next = result.next;
@@ -940,6 +942,45 @@ async function revealPending() {
   await run("read");
   if (pendingRequested) showPending();
 }
+const grants = computed(() => [
+  ...(data.value.projects ?? []).flatMap(p => p.policy?.automatic ? [{
+    id: p.id, repo: p.repo, project: true,
+    rule: tr('项目收尾 · 完工且闲置 {0} 小时 · 每种保留 {1} 个任务版本 · {2}', p.policy.hours, p.policy.keep, p.policy.types.map(t => displayMessage(t)).join(" / ")),
+  }] : []),
+  ...(data.value.budgets ?? []).flatMap(b => b.limits?.automatic ? [{
+    id: b.id, repo: b.repo, project: false,
+    rule: tr('缓存预算 · 闲置 {0} 小时 · {1}', b.limits.hours, [
+      b.limits.cap && tr('缓存超过 {0}', format(b.limits.cap)),
+      b.limits.reserve && tr('磁盘可用低于 {0}', format(b.limits.reserve)),
+    ].filter(Boolean).join(tr(' 或 '))),
+  }] : []),
+]);
+const dependency = computed(() => error.value || data.value.scheduled == null
+  ? tr('巡检状态未知，请刷新')
+  : !data.value.scheduled ? tr('常用目录巡检已关闭，当前不执行')
+    : data.value.paused ? tr('巡检已暂停，当前不执行') : tr('等待空闲巡检并复核条件'));
+function latest(repo: string) {
+  const row = data.value.history.filter(r => r.repo === repo).sort((a,b) => b.time - a.time)[0];
+  if (!row) return tr('暂无项目回收记录');
+  const result = row.pending ? tr('待确认') : row.failed ? tr('失败') : row.skipped ? tr('已跳过') : tr('已回收');
+  return tr('项目最近记录 · {0} · {1} · {2}', fmtTime(row.time), row.manual ? tr('手动') : tr('来源待核对'), result);
+}
+async function inspectGrant(id: string, project: boolean) {
+  changeTab(project ? "项目与资源" : "可以清理");
+  await nextTick();
+  if (project) await insights.value?.selectProject(id);
+  else chooseBudget(data.value.budgets?.find(b => b.id === id));
+  await nextTick();
+  const panel = document.querySelector<HTMLDetailsElement>(project ? ".trees .project-policy" : ".trees .cache-budget");
+  if (panel) {
+    panel.open = true;
+    panel.querySelector("summary")?.focus();
+    panel.scrollIntoView?.({ block: "nearest" });
+  }
+}
+function managePatrol() {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: "report" }));
+}
 const heading = ref<HTMLHeadingElement>();
 function focusPage() {
   heading.value?.focus();
@@ -1020,6 +1061,21 @@ onMounted(() => {
       </div>
     </section>
 
+    <details class="policy-list" data-ux="policies">
+      <summary>{{ tr('自动化状态 · 全局删除 {0} · {1} 项独立授权', error || data.enabled == null ? tr('未知') : displayMessage(mode), grants.length) }}
+        <strong v-if="grants.length"> · {{ dependency }}</strong>
+      </summary>
+      <p>{{ tr('全局删除和项目规则分别授权，都依赖常用目录巡检。手动清理不会启用规则。') }}</p>
+      <button @click="managePatrol">{{ tr('管理巡检与全局删除') }} ↗</button>
+      <button @click="openHistory">{{ tr('核对项目授权与最近回收') }}</button>
+      <p v-if="error || !data.projects || !data.budgets" role="status">{{ tr('授权清单可能不完整，请刷新') }}</p>
+      <article v-for="grant in grants" :key="grant.project + grant.id">
+        <b>{{ grant.repo }}</b> · {{ tr('已授权') }} · {{ dependency }}
+        <p>{{ grant.rule }}</p>
+        <span>{{ latest(grant.repo) }}</span>
+        <button :disabled="!!busy" @click="inspectGrant(grant.id, grant.project)">{{ tr('核对或撤销授权') }}</button>
+      </article>
+    </details>
     <div v-if="data.enabled && recent.length" class="submetrics">
       <span v-for="m in monthly" :key="m.label">
         {{ tr('{0} · {1} 个 · {2}', displayMessage(m.label), m.count, m.size) }}
@@ -2224,6 +2280,10 @@ button.overview-card.attention:not(.quiet):enabled:hover { background: #ffeed4; 
   font-size: 12px;
   line-height: 1.55;
 }
+.policy-list { margin: 8px 0; overflow-wrap: anywhere; }
+.policy-list summary { cursor: pointer; }
+.policy-list article { margin-block: 10px; padding-inline-start: 14px; border-inline-start: 2px solid var(--wu-accent); }
+.policy-list button { color: var(--wu-accent); }
 .mode-card {
   cursor: default;
 }

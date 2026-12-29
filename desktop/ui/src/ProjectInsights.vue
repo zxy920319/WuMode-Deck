@@ -308,8 +308,8 @@ const types = computed(() => [
             </p>
           </template>
         </section>
-        <details>
-          <summary>{{ tr(' 项目提醒与完工回收 · {0}', current.policy?.automatic ? tr('已授权') : tr('未开启自动回收')) }}
+        <details class="project-policy">
+          <summary>{{ tr(' 项目提醒与完工回收 · {0}', current.policy?.automatic ? scheduled ? tr('已授权，等待符合条件') : tr('已授权，当前不执行') : tr('未开启自动回收')) }}
           </summary>
           <form @submit.prevent="save">
             <small
