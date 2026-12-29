@@ -15,7 +15,6 @@ const props = defineProps<{
 import Feedback from "./Feedback.vue";
 import { Plus, X, PanelLeft, HardDrive, Activity, ShieldCheck, RefreshCw } from "@lucide/vue";
 import LoginEntry from "./LoginEntry.vue";
-import ServiceStatus from "./ServiceStatus.vue";
 import AiPage from "./AiPage.vue";
 const tabs = computed(() => [ui.value.general, ui.value.models, ui.value.devices, ui.value.advanced]);
 const tab = ref(props.startTab ?? (props.models ? 1 : 2));
@@ -68,6 +67,7 @@ type Status = {
 };
 const emit = defineEmits<{
   tasks: [];
+  history: [];
 
   close: [];
   refresh: [];
@@ -373,10 +373,7 @@ onUnmounted(() => {
             <button class="wu-link" @click="tab = 2">{{ tr('管理设备连接') }}</button>
           </div>
         </div>
-        <details class="wu-sheet">
-          <summary>{{ tr('查看文件盘点记录') }}</summary>
-          <ServiceStatus />
-        </details>
+        <button class="wu-link" @click="emit('history')">{{ tr('查看文件盘点记录') }} · {{ tr('本次扫描与上次完整盘点') }} ↗</button>
 
         <details
           v-if="
