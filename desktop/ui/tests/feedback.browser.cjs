@@ -39,6 +39,7 @@ const { pathToFileURL } = require("node:url");
       });
     });
     await p.addInitScript(() => {
+      localStorage.setItem("wumode.deck.startPage","files");
       const inventory = location.search.includes("inventory-review");
       if (inventory) localStorage.setItem("wumode.deck.language", "en-US");
       let tree = location.search.includes("tree"),
