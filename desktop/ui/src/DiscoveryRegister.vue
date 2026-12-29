@@ -49,7 +49,7 @@ const fieldError = computed(() =>
 function choose(row: FolderItem) {
   if (row.registered) return;
   picked.value = row;
-  name.value = basename(row.path).slice(0, 60);
+  name.value = basename(row.path).slice(0, 60).replace(/[\uD800-\uDBFF]$/, "");
   error.value = "";
   nextTick(() => input.value?.focus());
 }
