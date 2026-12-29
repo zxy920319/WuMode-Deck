@@ -2479,6 +2479,8 @@ fn main() {
             overview::workspace_open_pr,
             overview::workspace_board,
             overview::workspace_task,
+            overview::deck_main,
+            overview::deck_destination,
             diagnostics::selected_capacity,
             cleanup::quick_inventory,
             cleanup::batch::quick_sources,

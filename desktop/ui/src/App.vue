@@ -165,6 +165,7 @@ import FileReview from "./FileReview.vue";
 import Cleanup from "./Cleanup.vue";
 type Section =
   | "home"
+  | "library"
   | "files"
   | "history"
   | "monitor"
@@ -177,13 +178,57 @@ type Section =
 const section = ref<Section>(initialPage());
 const homeVisited = ref(section.value === "home");
 watch(section, page => { if (page === "home") homeVisited.value = true; });
-function homeOpen(page: string, id = "", project = "") {
-  if (page === "files") { section.value = "files"; pane.value = "disk"; }
-  else if (page === "monitor") openMonitor();
-  else if (page === "tools") configure(1);
-  else if (page === "new-task") void showTasks();
-  else if (page === "projects") {section.value = "files"; void scopePanel();}
-  else void openWorkspace();
+import ModelLibrary from "./ModelLibrary.vue";
+import { useNavigation, reveal, type Destination } from "./deckNavigation";
+import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
+const en = computed(()=>language()==="en-US");
+const storagePage=computed(()=>["files","history","report","cleanup","protection"].includes(section.value));
+const localNotice=ref(false);
+const go=useNavigation(false, navigate, ()=>workspaceError.value=true);
+function homeOpen(page:string,id="",project="") {
+  workspaceError.value=false;
+  void go({page,id,project});
+}
+async function navigate(d:Destination) {
+  const page=d.page;
+  localNotice.value=false;
+  if (["hub","terminal"].includes(page) && !hubConfigured.value) {
+    localNotice.value=true;
+    return;
+  }
+  if(page==="inbox") return panel.value?.open("inbox");
+  if(["tools","quota","settings","device","terminal","hub"].includes(page)){
+    configure(page==="terminal"?3:page==="device"||page==="hub"?2:page==="settings"?0:1);
+  } else {
+    settings.value=false;
+    switch(page) {
+      case "new-task": case "tasks": case "ticket-review": case "external-index":
+        await showTasks();
+        if(page==="new-task"){
+          (historyPanel.value as {newTask?:(root?:number[])=>void})?.newTask?.(d.projectRoot);
+          return;
+        }
+        if(d.request) return historyPanel.value?.locate(d.request);
+        break;
+      case "projects":
+        section.value="files";
+        await scopePanel();
+        (projectPanel.value as {registerProject?:()=>void})?.registerProject?.();
+        return;
+      case "files": section.value="files"; pane.value="disk"; break;
+      case "library": case "workflow": section.value="library"; break;
+      case "monitor": openMonitor(); break;
+      case "processes": case "resident": section.value="processes"; break;
+      case "report": case "policies": section.value="report"; break;
+      case "restore":
+        section.value="cleanup";
+        await nextTick();
+        document.querySelector<HTMLButtonElement>('[data-ux="restore"]')?.click();
+        break;
+      case "home": case "cleanup": case "protection": case "history": section.value=page; break;
+    }
+  }
+  if(!await reveal(page)) skipToContent();
 }
 const ranking = ref(true);
 const selection = ref<SpaceSelection>();
@@ -644,14 +689,6 @@ watch(
   },
 );
 const workspaceError = ref(false);
-async function openWorkspace() {
-  workspaceError.value = false;
-  try {
-    await invoke("worktree_manager", { action: "overview", values: [] });
-  } catch {
-    workspaceError.value = true;
-  }
-}
 const historyPanel = ref<InstanceType<typeof TaskHistory>>();
 async function workspaceTask(event: Event) {
   const request = (event as CustomEvent).detail;
@@ -851,14 +888,28 @@ onUnmounted(() => {
       :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
       <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
     </button>
-    <p>{{ ui.storage }}</p>
+    <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="homeOpen('trees')">
+      <PanelsTopLeft />{{ en ? "Projects & spaces" : "项目与工作区" }}<ExternalLink aria-hidden="true" />
+    </button>
     <button
-      data-files
-      :aria-current="!settings && section === 'files' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'files' }"
-      @click="section = 'files'"
+      data-tasks
+      :aria-current="!settings && section === 'tasks' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'tasks' }"
+      @click="section = 'tasks'"
     >
-      <HardDrive />{{ ui.files }}
+      <ListChecks />{{ en ? "Sessions & tasks" : "会话与任务" }}{{ (store.state.batch?.length || 0) + development.active.length + development.pending.length ? " · " + ((store.state.batch?.length || 0) + development.active.length + development.pending.length) : "" }}
+    </button>
+    <button v-show="section==='tasks' && !settings" class="secondary" data-sessions @click="homeOpen('sessions')">
+      <ExternalLink />{{ en ? "View sessions" : "查看会话" }}
+    </button>
+    <button data-tools :class="{selected:settings && settingsTab===1 || section==='library' && !settings}" @click="configure(1)">
+      <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
+    </button>
+    <button class="secondary" v-show="settings && settingsTab===1 || section==='library' && !settings" data-library @click="homeOpen('library')">
+      <BookOpen />{{ en ? "Model library" : "模型库" }}
+    </button>
+    <button data-usage class="workspace-link" @click="homeOpen('usage')">
+      <ChartPie />{{ en ? "Usage & budget" : "用量与预算" }}<ExternalLink aria-hidden="true" />
     </button>
     <button
       data-monitor
@@ -866,7 +917,15 @@ onUnmounted(() => {
       :class="{ selected: !settings && section === 'monitor' }"
       @click="openMonitor()"
     >
-      <Activity />{{ ui.monitor }}
+      <Activity />{{ en ? 'System monitor' : '系统监控' }}
+    </button>
+    <button
+      class="secondary" v-show="monitoring || section==='processes'" data-processes
+      :aria-current="!settings && section === 'processes' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'processes' }"
+      @click="section = 'processes'"
+    >
+      <Cpu />{{ ui.processes }}
     </button>
     <button
       data-stop-monitor
@@ -878,9 +937,19 @@ onUnmounted(() => {
         retryStop ? ui.retryStop : stopStatus || ui.stop
       }}
     </button>
-    <small v-if="stopStatus && !monitoring" role="alert">{{
-      stopStatus
-    }}</small>
+    <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
+    <button data-storage :aria-expanded="storagePage" @click="settings=false; if (!storagePage) section='files'">
+      <HardDrive />{{ en ? "Storage & cleanup" : "存储与清理" }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
+    </button>
+    <div v-show="storagePage" class="storage-links">
+    <button
+      data-files
+      :aria-current="!settings && section === 'files' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'files' }"
+      @click="section = 'files'"
+    >
+      <HardDrive />{{ ui.files }}
+    </button>
     <button
       data-cleanup
       :aria-current="!settings && section === 'cleanup' ? 'page' : undefined"
@@ -905,14 +974,6 @@ onUnmounted(() => {
       <History />{{ ui.history }}
     </button>
     <button
-      data-processes
-      :aria-current="!settings && section === 'processes' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'processes' }"
-      @click="section = 'processes'"
-    >
-      <Cpu />{{ ui.processes }}
-    </button>
-    <button
       data-report
       :aria-current="!settings && section === 'report' ? 'page' : undefined"
       :class="{ selected: !settings && section === 'report' }"
@@ -920,19 +981,9 @@ onUnmounted(() => {
     >
       <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
     </button>
-    <p>{{ ui.tools }}</p>
-    <button data-workspace class="workspace-link" :title="ui.openWorkspace" @click="openWorkspace">
-      <PanelsTopLeft />{{ ui.workspace }}<ExternalLink aria-hidden="true" />
-    </button>
+    </div>
     <small v-if="workspaceError" role="alert">{{ ui.openFailed }}</small>
-    <button
-      data-tasks
-      :aria-current="!settings && section === 'tasks' ? 'page' : undefined"
-      :class="{ selected: !settings && section === 'tasks' }"
-      @click="section = 'tasks'"
-    >
-      <ListChecks />{{ ui.tasks }}{{ (store.state.batch?.length || 0) + development.active.length + development.pending.length ? " · " + ((store.state.batch?.length || 0) + development.active.length + development.pending.length) : "" }}
-    </button>
+    <small v-if="localNotice" role="alert">{{ en?"Connect a Hub to use this feature.":"接入 Hub 后才能使用此功能。" }} <button @click="localNotice=false">{{ en?"Back":"返回" }}</button></small>
     <SavedAnswer ref="saved" />
     <button
       data-access
@@ -965,6 +1016,7 @@ onUnmounted(() => {
       </button>
     </div>
   </aside>
+  <main v-if="section==='library'" class="library-page"><ModelLibrary /></main>
   <WorkspaceOverview v-if="homeVisited" v-show="section === 'home'" embedded
     :active="section === 'home' && !settings" @open="homeOpen"
     @manage="homeOpen('workspaces')" />

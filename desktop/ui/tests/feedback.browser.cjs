@@ -62,6 +62,7 @@ const { pathToFileURL } = require("node:url");
           currentWebview: { label: "main" },
         },
         invoke: async (c, a = {}) => {
+          if(c==="deck_pairing") return location.search.includes("paired");
           if (inventory) {
             const name = "model-" + "verylong".repeat(12) + ".gguf";
             if (c === "scans") return [{

@@ -177,6 +177,49 @@ pub(super) fn open_verified(url: &str) -> Result<(), ()> {
     Ok(())
 }
 
+// Only the latest navigation is consumed, even if a window is still starting.
+// Never put project or session identifiers in the URL or in persistent storage.
+static DESTINATION: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+pub(super) fn set_destination(value: Option<&String>) -> Result<(), String> {
+    let target = match value {
+        Some(text) if text.len() <= 8192 => {
+            let item: serde_json::Value = serde_json::from_str(text).map_err(|_| "无效入口")?;
+            if !matches!(item["page"].as_str(), Some("trees"|"sessions"|"pulls"|"usage"|"budget"|"repeat"|"workspaces"|"overview")) {
+                return Err("无效入口".into());
+            }
+            Some(item)
+        },
+        Some(_) => return Err("无效入口".into()),
+        None => None,
+    };
+    *DESTINATION.lock().map_err(|_| "无法切换工作区")? = target;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_destination(window: tauri::WebviewWindow) -> Result<Option<serde_json::Value>, ()> {
+    if !visible(&window) { return Err(()); }
+    Ok(DESTINATION.lock().map_err(|_| ())?.take())
+}
+
+#[tauri::command]
+pub fn deck_main(window: tauri::WebviewWindow, target: serde_json::Value) -> Result<(), ()> {
+    if !visible(&window) || !matches!(target["page"].as_str(),
+        Some("home"|"projects"|"new-task"|"tasks"|"tools"|"library"|"workflow"|"terminal"|"quota"|
+             "monitor"|"processes"|"resident"|"files"|"cleanup"|"history"|"report"|"policies"|
+             "protection"|"restore"|"ticket-review"|"external-index"|"device"|"settings"|"inbox"|"hub")) {
+        return Err(());
+    }
+    let payload = serde_json::to_string(&target).map_err(|_| ())?;
+    if payload.len() > 8192 { return Err(()); }
+    let app = window.app_handle();
+    let main = app.get_webview_window("main").ok_or(())?;
+    show(app);
+    main.eval(format!(
+        "window.dispatchEvent(new CustomEvent('deck-go',{{detail:{payload}}}))"
+    )).map_err(|_| ())
+}
+
 #[tauri::command]
 pub fn workspace_task(window: tauri::WebviewWindow, request: String) -> Result<(), ()> {
     if !visible(&window) {
