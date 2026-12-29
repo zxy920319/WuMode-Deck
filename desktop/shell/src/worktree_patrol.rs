@@ -1068,6 +1068,7 @@ pub async fn worktree_manager(
             let pending = action == "window" && values.first().is_some_and(|s| s == "pending");
             let app = window.app_handle();
             let overview = action == "overview";
+            crate::overview::set_destination(if overview { values.first() } else { None })?;
             if let Some(w) = app.get_webview_window("worktrees") {
                 w.show()
                     .and_then(|_| w.unminimize())
@@ -1191,7 +1192,7 @@ pub async fn worktree_manager(
                 notes = fresh_notes;
             }
             "stop_batch" => return Ok(json!(request_stop(&mut PROGRESS.lock().unwrap(),first()?))),
-            "progress" => return Ok(PROGRESS.lock().unwrap().clone().unwrap_or_else(||{let j=d.job.lock().unwrap();json!({"enabled":j.patrol.config.recycle,"paused":j.paused,"next":NEXT.load(std::sync::atomic::Ordering::Relaxed)})})),
+            "progress" => return Ok(PROGRESS.lock().unwrap().clone().unwrap_or_else(||{let j=d.job.lock().unwrap();json!({"enabled":j.patrol.config.recycle,"scheduled":!j.patrol.config.roots.is_empty(),"paused":j.paused,"next":NEXT.load(std::sync::atomic::Ordering::Relaxed)})})),
             "clean"|"discard"=>{
                 outcome=batch(&d,&window,&values,action=="discard")?;
                 if outcome.is_null(){return Ok(Value::Null)}

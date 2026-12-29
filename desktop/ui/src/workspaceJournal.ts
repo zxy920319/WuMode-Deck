@@ -14,7 +14,9 @@ export type JournalEvent = {
   commit?: string;
   prUrl?: string;
 };
+export type Registration = { key: string; name: string; path: string; root: number[]; tree?: string };
 export type Snapshot = {
+  registrations?: Registration[];
   scope: string;
   partial: boolean;
   fetchedAt: number;

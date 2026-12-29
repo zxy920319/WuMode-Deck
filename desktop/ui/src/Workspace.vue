@@ -3,6 +3,26 @@ import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import Worktrees from "./Worktrees.vue";
 import WorkspaceOverview from "./WorkspaceOverview.vue";
 
+import { provideHub } from "./hubPresence";
+import { invoke } from "@tauri-apps/api/core";
+import { useNavigation, type Destination } from "./deckNavigation";
+import { locale } from "./i18n";
+provideHub();
+const unavailable = ref(false);
+const go = useNavigation(true, async (d:Destination) => {
+  unavailable.value = false;
+  if (d.page === "workspaces" || d.page==="trees" && d.path) return manage(d.path);
+  await showOverview();
+  if (overview.value) home.value?.navigate(d);
+  else unavailable.value=true;
+},()=>unavailable.value=true);
+async function route(e?:Event) {
+  try {
+    const target=await invoke("deck_destination");
+    if (target) return go(target);
+  } catch { /* Older shells can still show the overview. */ }
+  if(e) await showOverview();
+}
 const overview = ref(new URLSearchParams(location.search).has("overview"));
 const home = ref<InstanceType<typeof WorkspaceOverview>>();
 const manager = ref<InstanceType<typeof Worktrees>>();
@@ -29,17 +49,19 @@ async function showPending() {
 }
 const showManage = () => void manage();
 onMounted(() => {
-  window.addEventListener("wumode-overview", showOverview);
+  void route();
+  window.addEventListener("wumode-overview", route);
   window.addEventListener("wumode-pending", showPending);
   window.addEventListener("wumode-manage", showManage);
 });
 onUnmounted(() => {
-  window.removeEventListener("wumode-overview", showOverview);
+  window.removeEventListener("wumode-overview", route);
   window.removeEventListener("wumode-pending", showPending);
   window.removeEventListener("wumode-manage", showManage);
 });
 </script>
 <template>
+  <div v-if="unavailable" role="alert">{{ locale === "en-US" ? "Finish editing or retry opening the window." : "请先完成编辑，或重试打开窗口。" }} <button @click="unavailable=false">×</button></div>
   <WorkspaceOverview
     v-if="visited"
     ref="home"
@@ -49,7 +71,7 @@ onUnmounted(() => {
   />
   <Worktrees
     v-if="opened"
-    ref="manager"
+    ref="manager" :search-active="!overview"
     v-show="!overview"
     @overview="showOverview"
   />

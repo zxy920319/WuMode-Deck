@@ -913,3 +913,68 @@ it("keeps polling during confirmation and stops only the current batch", async (
     w.unmount();
   } finally { vi.useRealTimers(); }
 });
+
+it("separates saved project authorization, inspection readiness, global deletion and actual history", async () => {
+  call.mockResolvedValueOnce({
+    ...data, scheduled: false, enabled: false,
+    history: [{ ...data.history[0], failed: true, manual: true }],
+    projects: [{ id: "p", repo: "repo", trees: [], policy: { automatic: true, hours: 72, keep: 3, types: ["Go"] } }],
+    budgets: [{ id: "b", repo: "cache", limits: {automatic: true, hours: 24, cap: 1024, reserve: 0} }],
+  });
+  const { w } = await screen();
+  const panel = w.get("[data-ux=policies]");
+  expect(panel.text()).toContain("全局删除 已关闭 · 2 项独立授权");
+  expect(panel.text()).toContain("当前不执行");
+  expect(panel.text()).toContain("72 小时");
+  expect(panel.text()).toContain("手动 · 失败");
+  expect(panel.text()).toContain("暂无项目回收记录");
+  const nav = vi.fn();
+  window.addEventListener("deck-go", nav, { once: true });
+  await panel.get("button").trigger("click");
+  expect(nav.mock.calls[0][0].detail).toBe("report");
+});
+
+it("warns before resuming existing grants and never applies a global grant", async () => {
+  const panel = mount(Report, { props: { compact:true, folders:[{label:"demo"}], enabled:false, size:String } });
+  expect(panel.text()).toContain("按原条件恢复");
+  call.mockResolvedValueOnce({ result: "已取消", rows: [] });
+  await panel.find('[role=switch]').trigger("click");
+  await flushPromises();
+  expect(panel.emitted("refresh")).toHaveLength(1);
+  expect(panel.find('[role=switch]').attributes("aria-checked")).toBe("false");
+  expect(call).toHaveBeenLastCalledWith("patrol", expect.objectContaining({ action: {kind:"enable"} }));
+it("separates AppData selection from twelve worktrees and lists retained branches", async () => {
+  const items = Array.from({length:12},(_,i)=>({...item,path:'D:/'+i,token:String(i),eligible:true,pending:false}))
+  call.mockResolvedValueOnce({...data,items})
+  const {w,click,cancel} = await screen()
+  await click("可以清理")
+  call.mockResolvedValueOnce({rows:[{token:"app",kind:"temp",estimate:100,path:"C:/temp"}],skipped:[]})
+  await click("扫描 AppData")
+  expect(w.text()).toContain("全选工作区 12 项")
+  expect(w.text()).toContain("全选 AppData 1 项")
+  const app = w.get('.app-data fieldset input')
+  await app.setValue(true)
+  await w.get('.cleanbar input').setValue(true)
+  expect(w.get('[data-branch-preview]').text()).toContain('topic')
+  await app.setValue(false)
+  expect(w.get('.cleanbar').text()).toContain('已选 12 项')
+  await click("核对清理范围")
+  expect(w.findAll('[data-branch-impact] p')).toHaveLength(12)
+  expect(w.get('.confirm-actions .danger-solid').text()).toContain('保留分支')
+  await cancel()
+  expect(call.mock.calls.some(([,a])=>(a as any)?.action==='confirm_commit')).toBe(false)
+})
+it("restricts cache review to verified trees in the chosen project and returns to it",async()=>{
+  const projects=["one","two"].map(id=>({id,repo:"D:/"+id,time:111,common:id+"/.git",trees:[{path:"D:/"+id,verified:true,state:"主仓库",aliases:[]}],types:{},versions:0,bytes:1024,estimate:512,sharedTotal:0}));
+  const items=projects.map(p=>({...item,pending:false,eligible:true,cache:true,repo:p.repo,path:p.repo+"/target",kind:"Rust",token:p.id}));
+  call.mockResolvedValueOnce({...data,items,projects});
+  const {w,click}=await screen();
+  await click("项目与资源");
+  await w.get('[aria-label="查看项目"]').setValue("two");
+  await click("核对本项目缓存");
+  expect(w.text()).toContain("D:/two/target");
+  expect(w.text()).not.toContain("D:/one/target");
+  await click("返回原项目");
+  expect((w.get('[aria-label="查看项目"]').element as HTMLSelectElement).value).toBe("two");
+  expect(call.mock.calls.map(([,args]:any)=>args.action)).toEqual(["read"]);
+});
