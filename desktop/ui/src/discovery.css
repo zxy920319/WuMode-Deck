@@ -769,7 +769,7 @@ footer {
   .top .inline {
     gap: 6px;
   }
-  .top h1 {
+  :scope .desk > main .top h1 {
     font-size: 23px;
   }
 }

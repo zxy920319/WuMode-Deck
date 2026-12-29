@@ -120,6 +120,7 @@ const aliases={
    }
    for(const width of [760,672,390]){
      await p.setViewportSize({width,height:456});
+     assert.equal(await p.locator(".discovery-main .top h1").evaluate(h=>getComputedStyle(h).fontSize),"23px");
      await p.locator(".discovery-main .top > button").click();
      await toggle.click();
      assert(!await p.locator(".extras").isVisible(),"More must close before opening the drawer");
