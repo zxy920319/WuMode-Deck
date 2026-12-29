@@ -143,11 +143,15 @@ function navigate(d:Destination) {
   if(d.page==="sessions" && d.request) return locateSession(d.request);
   pendingRoot.value = d.projectRoot;
   if (!d.projectRoot && d.project) project.value=d.project;
-  if (d.projectRoot && !matchRoot() && data.value.trees) {
+  if (d.projectRoot && !matchRoot()) {
+    // A failed read must not leave a pending root that can select a later project.
+    pendingRoot.value = undefined;
+    project.value = "";
+    missingRegistration.value = true;
     jump("journal");
     message.value=t("找不到来源项目，请重新选择。", "Source project unavailable. Select another project.");
     nextTick(restoreFocus);
-    return;
+    return false;
   }
   if (d.page === "overview") {
     if (view.value !== "journal" || meterSession.value !== null) jump("journal");
@@ -192,7 +196,7 @@ const projectPath = computed(()=>scopeUnavailable.value ? "" : registration.valu
 let initialProjects=Promise.resolve();
 async function verifyProject() {
   if (busy.value.trees) return initialProjects;
-  if (props.active) initialProjects=load("trees");
+  if (props.active) void load("trees");
   await initialProjects;
 }
 defineExpose({ restoreFocus, navigate, locateSession, project, projectPath, scopeUnavailable, verifyProject, goBack, returnToMain, projectsReady:()=>initialProjects });
@@ -289,7 +293,7 @@ const heading = computed(() =>
     : findingRepeats.value ? t("检查重复动作", "Review repeated activity")
     : displayMessage(labels.value[view.value]));
 const hero = computed(() => meterSession.value === null && view.value === "journal" && !props.embedded);
-type Visit = { tab: Source; id: string; top: number };
+type Visit = { tab: Source; id: string; top: number; repeats: boolean };
 const visits: Visit[] = [];
 function goBack() {
   if (editing.value) { suspendLayout(); return true; }
@@ -302,7 +306,16 @@ function goBack() {
   if (view.value === "journal") return false;
   const previous = visits.pop();
   jump(previous?.tab ?? "journal", previous?.id, previous?.top ?? scroll);
+  if (previous?.repeats) findingRepeats.value = true;
   nextTick(() => {
+    if (previous?.repeats && findingRepeats.value) {
+      const title = root.value?.querySelector<HTMLElement>('[data-ux="repeat"] h2');
+      if (title) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+        return;
+      }
+    }
     const origin = view.value === "journal" && journalOrigin?.isConnected ? journalOrigin : null;
     const tab = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
     if (origin || !previous?.id || !root.value?.querySelector(".ws-detail :focus"))
@@ -432,7 +445,13 @@ function reset(s: Source) {
   delete errors.value[s];
   if (s === "sessions") loadedHub.value = false;
 }
-async function load(
+function load(s: Source, hub = false, shared?: boolean) {
+  // Deep links must await any active project read, including a manual refresh.
+  if (s !== "trees") return readSource(s, hub, shared);
+  if (!busy.value.trees) initialProjects = readSource(s, hub, shared);
+  return initialProjects;
+}
+async function readSource(
   s: Source,
   hub = false,
   shared = s === "pulls" && !!data.value.pulls?.shared,
@@ -522,7 +541,7 @@ async function load(
 }
 let previouslyLoaded = false;
 function refresh() {
-  if (!busy.value.trees) initialProjects=load("trees");
+  void load("trees");
   void load("sessions", loadedHub.value);
 }
 function refreshDecisions(source: Source | "hub" | "pulls_shared") {
@@ -531,6 +550,7 @@ function refreshDecisions(source: Source | "hub" | "pulls_shared") {
   else void load(source);
 }
 function jump(target: Source | "journal", id = "", restoreTop?: number) {
+  const repeats = findingRepeats.value;
   findingRepeats.value=false;
   suspendLayout();
   if (props.embedded && target !== "journal") return emit("open", target, id, project.value);
@@ -539,10 +559,10 @@ function jump(target: Source | "journal", id = "", restoreTop?: number) {
   const returning = view.value !== "journal" && target === "journal";
   if (target === "journal") visits.length = 0;
   else if (restoreTop === undefined && view.value !== "journal" && target !== view.value) {
-    visits.push({tab:view.value, id:focusRef.value, top:root.value?.scrollTop ?? 0});
+    visits.push({tab:view.value, id:focusRef.value, top:root.value?.scrollTop ?? 0, repeats});
     if (visits.length > 32) visits.shift();
   }
-  const fromGrid = document.activeElement?.closest(".ws-grid");
+  const fromGrid = document.activeElement?.closest(".ws-grid, .ws-discovery-start");
   if (view.value === "journal" && target !== "journal") {
     scroll = root.value?.scrollTop || 0;
     journalOrigin = document.activeElement instanceof HTMLElement &&
@@ -600,7 +620,7 @@ function sync() {
     last.value = {};
   } else {
     if (!data.value.sessions || !props.embedded) void load("sessions");
-    if(!data.value.trees) initialProjects=load("trees");
+    if(!data.value.trees) void load("trees");
   }
 }
 watch(hubConfigured, (enabled) => {
@@ -776,7 +796,7 @@ onUnmounted(() => {
       <DecisionPanel v-if="showDecisions" class="ws-box ws-preview" :data="data" :failures="errors" :loading="busy"
         :project="project" @refresh="refreshDecisions" @manage="emit('manage')" />
       <HomeActions v-if="embedded" :first="loaded && !events.length && !count('sessions') && !count('trees')" @open="emit('open',$event)" />
-      <section v-if="hero && !editing" class="ws-discovery-start dk-surface">
+      <section v-if="!embedded" v-show="hero && !editing" class="ws-discovery-start dk-surface">
         <div class="ws-discovery-lead">
           <FolderGit2 v-if="registration || projectTree" :size="28"/>
           <Folder v-else :size="28"/>
@@ -793,7 +813,7 @@ onUnmounted(() => {
           <DeckButton kind="primary" @click="jump('trees')">{{ t("管理工作树与缓存","Manage worktrees and cache") }}<ChevronRight :size="16" /></DeckButton>
           <DeckButton @click="openRegistration"><FolderPlus :size="18"/>{{ t("登记项目","Register project") }}</DeckButton>
         </div>
-        <RelatedFeatures page="overview" />
+        <RelatedFeatures page="overview" :project-root="registration?.root" />
       </section>
       <ProjectOverview v-if="!embedded && project && meterSession===null && view==='journal'" :data="data" :project="project"
         @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />

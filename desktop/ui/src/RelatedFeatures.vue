@@ -3,11 +3,16 @@ import {computed} from "vue";
 import {related,info,useFeatureAccess} from "./catalogue";
 import {ChevronRight,ExternalLink} from "@lucide/vue";
 import {locale} from "./i18n";
-const props=defineProps<{page:string}>();
+const props=defineProps<{page:string; projectRoot?:number[]}>();
 const {allowed}=useFeatureAccess();
 const primary:Record<string,string>={overview:"trees",tools:"model",tasks:"newTask",policies:"restore"};
 const links=computed(()=>(related[props.page]||[]).filter(id=>id!==primary[props.page]&&allowed(id)).map(info));
-function open(id:string){if(allowed(id))window.dispatchEvent(new CustomEvent("deck-go",{detail:id}))}
+function open(id:string) {
+  if (!allowed(id)) return;
+  const detail = id === "projects" && props.projectRoot
+    ? {page:id, projectRoot:[...props.projectRoot]} : id;
+  window.dispatchEvent(new CustomEvent("deck-go", {detail}));
+}
 </script>
 <template>
 <section class="related-list" v-if="links.length">
