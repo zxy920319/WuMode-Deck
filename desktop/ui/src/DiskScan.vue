@@ -4,8 +4,9 @@ import Feedback from "./Feedback.vue";
 import { Search, HardDrive, Box, ScanLine, Plus, Lock } from "@lucide/vue";
 const emit = defineEmits<{ rules: [] }>();
 
-import Publishers from "./Publishers.vue";
-import ExternalIndex from "./ExternalIndex.vue";
+function locateTool(page: "external-index" | "library") {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: page }));
+}
 import { watch, computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useInventory } from "./inventory";
@@ -84,9 +85,7 @@ type Mode = "files" | "models" | "flows";
 type Choice = { label: string | null; id: number[] };
 const mode = ref<Mode>("files"),
   choices = ref<Choice[]>([]),
-  editing = ref(false),
-  catalog = ref(false),
-  sessions = ref(false);
+  editing = ref(false);
 const folders = ref<Record<Mode, string[]>>({
   files: [],
   models: [],
@@ -105,12 +104,10 @@ try {
   ) {
     if (config.mode === "models" || config.mode === "flows") mode.value = config.mode;
     folders.value = config.folders;
-    catalog.value = config.catalog === true;
-    sessions.value = config.sessions === true;
   }
 } catch {}
 watch(
-  [mode, folders, sessions, catalog],
+  [mode, folders],
   () => {
     try {
       localStorage.setItem(
@@ -118,8 +115,6 @@ watch(
         JSON.stringify({
           mode: mode.value,
           folders: folders.value,
-          sessions: sessions.value,
-          catalog: catalog.value,
         }),
       );
     } catch {
@@ -310,15 +305,10 @@ onBeforeUnmount(() => {
       >
       <button :disabled="locked" @click="folders[mode] = []">{{ tr(' 清空本预设目录 ') }}</button>
       <button @click="editing = false">{{ tr('收起') }}</button>
-      <label
-        ><input type="checkbox" v-model="sessions" />{{ tr('核对 Codex 会话索引（手动提供）') }}</label
-      >
-      <ExternalIndex v-if="sessions && !inactive" /><label
-        ><input
-          type="checkbox"
-          v-model="catalog"
-        />{{ tr('公开模型目录（更新前另行确认）') }}</label
-      ><Publishers v-if="catalog" />
+      <p class="disk-actions">
+        <button type="button" class="wu-link" @click="locateTool('external-index')">{{ tr('核对外部会话索引') }} →</button>
+        <button type="button" class="wu-link" @click="locateTool('library')">{{ tr('公开模型目录（更新前另行确认）') }} →</button>
+      </p>
       <p>{{ tr('工作流仅列出 JSON 文件。依赖核对需在模型明细中单独发起。') }}</p>
     </div>
     <details class="inv-options">
