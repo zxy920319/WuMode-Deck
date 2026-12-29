@@ -315,10 +315,10 @@ function locate(id: string) {
         <InstallCheck />
         <LocalTask :answers="tasks.filter((t) => t.text && !t.pending)" />
         <Schedule v-if="!inventory.state.batch?.length" />
-        <ExplainScan review />
-        <TicketReview />
-        <ExternalIndex />
       </details>
+      <ExternalIndex />
+      <ExplainScan data-review-settings review />
+      <TicketReview />
       <section v-show="view === 2" class="history">
         <div class="tools">
           <div class="search">
