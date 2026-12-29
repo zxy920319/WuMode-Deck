@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   Folder,
   FolderPlus,
@@ -48,6 +48,24 @@ const title = computed(() =>
       }[s.panel]
     : "",
 );
+const stack = ref<HTMLElement>();
+type Origin = { panel: "projects" | "project"; id: string; top: number };
+const origins = ref<Origin[]>([]);
+function remember(panel: Origin["panel"], id: string) {
+  const top = stack.value?.closest(".dk-dialog-body")?.scrollTop ?? 0;
+  origins.value.push({ panel, id, top });
+}
+async function back() {
+  const previous = origins.value.pop();
+  s.panel = previous?.panel;
+  if (!previous) return;
+  await nextTick();
+  if (s.panel !== previous.panel) return;
+  const body = stack.value?.closest(".dk-dialog-body");
+  if (body) body.scrollTop = previous.top;
+  const rows = stack.value?.querySelectorAll<HTMLButtonElement>("[data-origin]") ?? [];
+  Array.from(rows).find(row => row.dataset.origin === previous.id)?.focus({ preventScroll: true });
+}
 function open(panel: Panel, root?: number[]) {
   if (s.panel === "register" || s.panel === "newTask") return;
   if (panel === "requestHistory" && !props.online) return;
@@ -66,9 +84,10 @@ function open(panel: Panel, root?: number[]) {
 }
 watch(
   () => s.panel,
-  (panel) => {
+  (panel, previous) => {
+    if (!panel || !["task", "project", "projects"].includes(panel)) origins.value = [];
     if (
-      panel === "projects" ||
+      (panel === "projects" && previous !== "project") ||
       panel === "register" ||
       (panel === "newTask" && !s.ready)
     )
@@ -89,9 +108,9 @@ defineExpose({ open });
     :key="s.panel"
     drawer
     :title="title"
-    @dismiss="s.panel = undefined"
+    @dismiss="back"
   >
-    <div class="stack">
+    <div ref="stack" class="stack">
       <template v-if="s.panel === 'layout'">
         <p>
           {{
@@ -165,7 +184,8 @@ defineExpose({ open });
             v-for="p in projects"
             :key="key(p.id)"
             class="entry"
-            @click="project(p.id)"
+            :data-origin="key(p.id)"
+            @click="remember('projects', key(p.id)); project(p.id)"
           >
             <Folder /><span
               >{{ p.name }}<small>{{ p.path }}</small></span
@@ -204,7 +224,8 @@ defineExpose({ open });
             v-for="row in related"
             :key="row.branch"
             class="entry"
-            @click="showTask(row)"
+            :data-origin="row.branch"
+            @click="remember('project', row.branch); showTask(row)"
           >
             <SquareTerminal /><span
               >{{ row.title
@@ -272,7 +293,8 @@ defineExpose({ open });
       </p>
     </div>
     <template #actions
-      ><Btn @click="s.panel = undefined">{{
+      ><Btn v-if="origins.length" kind="quiet" @click="back">{{ t("返回上一级", "Back") }}</Btn>
+      <Btn @click="s.panel = undefined">{{
         t("关闭", "Close")
       }}</Btn></template
     >

@@ -20,6 +20,14 @@ import ExplainScan from "./ExplainScan.vue";
 import TicketReview from "./TicketReview.vue";
 import LocalTask from "./LocalTask.vue";
 import RelatedFeatures from "./RelatedFeatures.vue";
+import { t, time as taskTime, useDiscovery } from "./discoveryState";
+const local = useDiscovery();
+const expanded = ref(false);
+const localRowsShown = computed(() => expanded.value ? local.state.tasks : local.state.tasks.slice(0, 3));
+function refreshLocal() {
+  if (!local.state.loading && !local.state.busy) void local.load();
+}
+onMounted(refreshLocal);
 function beginGitTask() {
   window.dispatchEvent(new CustomEvent("deck-go",{detail:"new-task"}));
 }
@@ -27,7 +35,7 @@ import Schedule from "./Schedule.vue";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw, Search } from "@lucide/vue";
+import { ChevronRight, RefreshCw, Search } from "@lucide/vue";
 defineProps<{ connected?: boolean }>();
 const emit = defineEmits<{ settings: []; open: [cursor: number[]] }>();
 const checkNames = {
@@ -203,6 +211,7 @@ watch(view, (next) => {
   if (next === 3) void refresh();
 });
 function refreshPage() {
+  if (view.value === 0) refreshLocal();
   if (view.value !== 3) {
     inventory.refresh(true);
     if (online.value) dev.refresh(true);
@@ -286,6 +295,27 @@ function locate(id: string) {
           <RefreshCw />{{ loading || (view!==3 && dev.busy) ? tr('核对中…') : tr('刷新') }}
         </button>
       </header>
+      <section v-if="view === 0" class="wu-panel local-copies" aria-labelledby="local-copies-title">
+        <h2 id="local-copies-title">{{ t("本机任务", "Local tasks") }}</h2>
+        <div v-if="local.state.readError" role="alert" class="wu-row">
+          {{ local.state.readError }}
+          <button class="wu-link" :disabled="local.state.loading" @click="refreshLocal">{{ t("重试", "Retry") }}</button>
+        </div>
+        <p v-else-if="!local.state.ready" class="wu-row" role="status">{{ t("正在读取本机任务…", "Loading local tasks…") }}</p>
+        <p v-else-if="!localRowsShown.length" class="wu-row">{{ t("还没有从 Git 仓库创建任务。", "No tasks created from Git yet.") }}</p>
+        <template v-else>
+          <button v-for="row in localRowsShown" :key="row.branch" class="wu-row local-copy"
+            :data-local-branch="row.branch" @click="local.showTask(row)">
+            <span class="wu-grow"><strong>{{ row.title }}</strong>
+              <small>{{ local.projectName(row) }} · {{ local.tool(row) }} · {{ taskTime(row.updated) }}</small>
+            </span>
+            <span>{{ local.status(row) }}</span><ChevronRight :size="16" />
+          </button>
+          <button v-if="local.state.tasks.length > 3" class="wu-link" :aria-expanded="expanded" @click="expanded = !expanded">
+            {{ expanded ? t("收起列表", "Show fewer") : t("查看全部本机任务", "Show all local tasks") }}
+          </button>
+        </template>
+      </section>
       <LocalTask ref="localTask" class="wu-sheet" :answers="tasks.filter((t) => t.text && !t.pending)" />
       <div class="wu-tabs" role="group" :aria-label="tr('任务状态')">
         <button
@@ -473,6 +503,14 @@ function locate(id: string) {
 </template>
 <style scoped>
 .source-count { display: block; font-size: 12px; font-weight: 400; }
+.local-copies { margin-bottom: 16px; }
+.local-copies h2 { font-size: 16px; margin: 16px 22px 4px; }
+.local-copies > .wu-link { margin: 6px 22px 14px; }
+.local-copies .local-copy { width: 100%; text-align: left; background: transparent; color: inherit; border-radius: 0; height: auto; white-space: normal; }
+.local-copies .local-copy:hover { background: var(--deck-selected); }
+.local-copies .local-copy:focus-visible { outline-offset: -3px; }
+.local-copy small { display: block; color: var(--wu-muted); margin-top: 4px; }
+.local-copy > svg { background: transparent; padding: 0; width: 16px; height: 16px; }
 .source-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; font-size: 13px; }
 .wu-tabs button:has(.source-count) { flex-direction: column; gap: 2px; height: auto; }
 .history { margin-top: 12px; }

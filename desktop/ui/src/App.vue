@@ -352,7 +352,7 @@ async function navigate(d:Destination,back=false) {
    }
    switch(page){
      case "tasks":case "ticket-review":case "external-index":
-       await showTasks();
+       await showTasks(undefined, page === "tasks" && !back && !d.request ? 0 : undefined);
        if(d.request)return historyPanel.value?.locate(d.request);
        break;
      case "files":section.value="files";break;
