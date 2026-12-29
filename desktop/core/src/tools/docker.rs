@@ -70,6 +70,8 @@ pub struct Item {
     size: String,
     state: String,
     eligible: bool,
+    // Snapshot evidence only. None means unverified, never "no references".
+    references: Option<Vec<String>>,
     pub protected: bool,
     #[serde(skip)]
     stamp: Option<String>,
@@ -154,20 +156,23 @@ fn inspect(q: &Query) -> Result<Inventory> {
             }
             let [id, name, size, state] = fields(line)?;
             let hash = id.strip_prefix("sha256:").unwrap_or(&id);
-            let stamp = if kind == "volume" && state == "local" && safe(&id) && rows.len() < 128 {
-                volume(q, &id).ok()
+            let references = match kind {
+                "image" if safe(&id) && hash.len() == 64 && hash.bytes().all(|x| x.is_ascii_hexdigit()) =>
+                    container_ids(q, "ancestor", &id).ok(),
+                "volume" if state == "local" && safe(&id) && rows.len() < 128 =>
+                    container_ids(q, "volume", &id).ok(),
+                _ => None,
+            };
+            let unreferenced = references.as_ref().is_some_and(Vec::is_empty);
+            let stamp = if kind == "volume" && unreferenced {
+                volume_stamp(q, &id).ok()
             } else {
                 None
             };
             let eligible = safe(&id)
                 && match kind {
                     "volume" => stamp.is_some(),
-                    "image" => {
-                        hash.len() == 64
-                            && hash.bytes().all(|x| x.is_ascii_hexdigit())
-                            && q(&["ps", "-aq", "--filter", &format!("ancestor={id}")])
-                                .is_ok_and(|s| s.trim().is_empty())
-                    }
+                    "image" => unreferenced,
                     _ => {
                         hash.len() == 64
                             && hash.bytes().all(|x| x.is_ascii_hexdigit())
@@ -182,6 +187,7 @@ fn inspect(q: &Query) -> Result<Inventory> {
                 size,
                 state,
                 eligible,
+                references,
                 protected: false,
                 stamp,
             })
@@ -201,13 +207,24 @@ fn inspect(q: &Query) -> Result<Inventory> {
 pub fn inventory(active: impl Fn() -> bool) -> Result<Inventory> {
     cli(&active, inspect)
 }
+fn container_ids(q: &Query, filter: &str, id: &str) -> Result<Vec<String>> {
+    let output = q(&["ps", "-aq", "--filter", &format!("{filter}={id}")])?;
+    if output.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let ids: Vec<_> = output.lines().take(129).map(str::to_owned).collect();
+    if ids.len() > 128 || ids.iter().any(|id| !(12..=64).contains(&id.len()) || !id.bytes().all(|c| c.is_ascii_hexdigit())) {
+        return Err("unverified container list".into());
+    }
+    Ok(ids)
+}
 fn volume(q: &Query, id: &str) -> Result<String> {
-    if !q(&["ps", "-aq", "--filter", &format!("volume={id}")])?
-        .trim()
-        .is_empty()
-    {
+    if !container_ids(q, "volume", id)?.is_empty() {
         return Err("referenced".into());
     }
+    volume_stamp(q, id)
+}
+fn volume_stamp(q: &Query, id: &str) -> Result<String> {
     let created = q(&["volume", "inspect", "--format", "{{.CreatedAt}}", id])?;
     if !created.trim().starts_with("20") || created.len() > 80 {
         return Err("missing volume identity".into());
@@ -344,14 +361,14 @@ impl Inventory {
         let (label, args) = match row {
             Some(r) => (
                 format!(
-                    "永久移除本机 Docker {} {}？\n{}\n数据可能无法恢复。不强制删除。",
+                    "永久移除本机 Docker {} {}？\n{}\n数据可能无法恢复。不强制删除。\n不会进入隔离区。",
                     r.kind, r.name, r.id
                 ),
                 vec![r.kind, "rm", r.id.as_str()],
             ),
             None => (
                 format!(
-                    "永久清除本机 Docker 超过 {days} 天未使用的可回收构建缓存？不清理卷、容器或镜像。"
+                    "永久清除本机 Docker 超过 {days} 天未使用的可回收构建缓存？不清理卷、容器或镜像。\n不会进入隔离区。"
                 ),
                 vec!["builder", "prune", "--filter", &age, "--force"],
             ),

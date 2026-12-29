@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
+import DockerResource from "./DockerResource.vue";
 import {cacheError,cacheResult} from "./cacheFeedback";
 import CleanupResult, {
   fileReceipt,
@@ -1361,6 +1362,9 @@ async function execute() {
                         >{{ i.label }}<small>{{ displayMessage(i.note) }}</small></span
                       ></label
                     >
+                    <DockerResource v-if="docker && (g.id === 'images' || g.id === 'build')"
+                      :report="docker" :index="i.index" :days="recent || !days ? 30 : days"
+                      :source="tr('清理 · 核对清单')" :stale="expired" />
                     <input
                       v-if="i.tree && selectedKeys.has(i.key)"
                       class="ticket"
