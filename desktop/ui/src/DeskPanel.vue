@@ -2,7 +2,8 @@
 import { tr, displayMessage } from "./messages";
 import {useDevelopment} from "./development";
 const development=useDevelopment();
-import { taskSnapshot, useTaskClock } from "./taskSnapshot";
+import { useTaskCounts } from "./taskCounts";
+import { useTaskClock } from "./taskSnapshot";
 import BindingStatus from "./BindingStatus.vue";
 import DecisionPanel from "./DecisionPanel.vue";
 
@@ -18,13 +19,14 @@ const titles = {
 };
 type Page = keyof typeof titles;
 const page = ref<Page>("inbox");
-const emit = defineEmits<{ tasks: [request?: string] }>();
+const emit = defineEmits<{ tasks: [request?: string, view?: 0 | 1] }>();
 const showing = ref(false);
 const now = useTaskClock(500, showing);
+const { hubConfigured, current, label: sourceLabel, last } = useTaskCounts(now);
 const summary = computed(() => {
-  const byRequest = taskSnapshot(inventory, Math.max(Date.now(), now.value));
+  const byRequest = current.value;
   if (!byRequest) return null;
-  const phases = [...byRequest.values()];
+  const phases = byRequest.map(([, p]) => p);
   return {
     entries: [...byRequest].filter(([, p]) =>
       ["review", "change_review", "unknown", "stopped_pending"].includes(p),
@@ -50,7 +52,7 @@ function open(next: Page) {
       ? document.activeElement
       : null;
   page.value = next;
-  if(next==="inbox") void development.refresh(false, true);
+  if(next==="inbox" && hubConfigured.value) void development.refresh(false, true);
   showing.value = true;
   dialog.value.showModal();
 }
@@ -59,10 +61,10 @@ function restore() {
   if (origin?.isConnected) origin.focus();
   origin = null;
 }
-function tasks(request?: string) {
+function tasks(request?: string, view?: 0 | 1) {
   origin = null;
   dialog.value?.close();
-  emit("tasks", request);
+  emit("tasks", request, view);
 }
 defineExpose({ open });
 </script>
@@ -95,9 +97,13 @@ defineExpose({ open });
     </template>
     <template v-else>
       <WorkspaceQueue v-if="showing" />
-      <p v-if="development.error">{{ tr('Hub 开发 · 尚未核对') }}</p>
-      <p v-else-if="development.busy">{{ tr('Hub 开发 · 正在核对…') }}</p>
-      <p v-else>{{ tr('Hub 开发 · 需处理 {0} · 进行中 {1}', development.pending.length, development.active.length) }}</p>
+      <div class="task-counts">
+        <button v-for="i in [0,1] as const" :key="i" class="wu-link" @click="tasks(undefined,i)">
+          {{ i ? tr('进行中') : tr('需处理') }} · {{ sourceLabel(i === 0) }}
+        </button>
+        <span v-if="last">{{ last }}</span>
+        <button v-if="hubConfigured && development.error" class="wu-link" :disabled="development.busy" @click="development.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
+      </div>
       <p v-if="inventory.state.failure || !summary" role="status">{{ tr(' 当前状态待核对 · {0}', inventory.state.failure ? tr('读取失败，请重试') : inventory.lastSnapshotAt ? tr('记录已过期或不一致') : tr('正在读取本机记录')) }}
       </p>
       <template v-else>
@@ -137,6 +143,7 @@ defineExpose({ open });
   </dialog>
 </template>
 <style scoped>
+.task-counts { display: grid; justify-items: start; gap: 6px; margin-block: 10px; font-size: 13px; }
 dialog {
   width: min(490px, 90vw);
   border: 0;

@@ -1,4 +1,11 @@
 {
+  "该目录已受保护或排除。必须先移除原规则，不能直接改为允许。": "This directory is protected or excluded. Remove that rule before allowing it.",
+  "保护范围内，跳过清理。": "Protected by a directory rule. Skipped during cleanup.",
+  "排除范围内，跳过清理。": "Excluded by a directory rule. Skipped during cleanup.",
+  "保护该目录及子目录，跳过清理。": "Protect this folder and its descendants. Skip during cleanup.",
+  "排除该目录及子目录，跳过清理。": "Exclude this folder and its descendants. Skip during cleanup.",
+  "允许列为清理候选。仍需核验具体文件，本次不清理。": "Allow cleanup candidates. Individual files still require verification. Nothing is cleaned now.",
+  "命中路径": "Matching path",
   "预览通过 · {name}": "Preview verified · {name}",
   "无需更改 · {name}": "No changes needed · {name}",
   "未配置 · {name}": "Not configured · {name}",

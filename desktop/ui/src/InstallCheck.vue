@@ -1,5 +1,5 @@
 <script lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import { ref, computed } from "vue";
 import { windowSession } from "./scanSession";
 import { invoke } from "@tauri-apps/api/core";
@@ -82,6 +82,7 @@ defineExpose({
         )
       }}
     </p>
+    <p>{{ language() === "en-US" ? "Sign in through the CLI. A verified installation does not grant task execution. Select the tool and authorize each task separately." : "请在对应命令行工具登录。安装核验通过后仍需为任务选择工具并单独授权执行。" }}</p>
     <div class="actions">
       <select
         v-model="tool"
