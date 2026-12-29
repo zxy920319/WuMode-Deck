@@ -69,10 +69,49 @@ pub fn antigravity(live: impl Fn() -> bool) -> Result<Value> {
     }
     let package = Package::verify(Tool::Agy)?;
     let out = Workspace::new()?.run(&package, ARGS, true, &[], |_| Ok(()), &live)?;
-    if out.code != 0 || !live() {
+    if !live() {
+        return Err("cancelled".into());
+    }
+    usage_result(out.code, out.diagnostic, &out.stdout)
+}
+
+// Expose only an actionable category, never provider text or an account identifier.
+#[derive(Debug)]
+pub struct SignInRequired;
+impl std::fmt::Display for SignInRequired {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("sign in required")
+    }
+}
+impl std::error::Error for SignInRequired {}
+
+fn usage_result(code: u32, diagnostic: super::Diagnostic, bytes: &[u8]) -> Result<Value> {
+    if code != 0 {
+        if diagnostic == super::Diagnostic::Authentication {
+            return Err(SignInRequired.into());
+        }
         return Err("usage unavailable".into());
     }
-    project(&out.stdout)
+    project(bytes)
+}
+
+#[test]
+fn usage_separates_authentication_from_unavailable_without_returning_account_details() {
+    for (message, auth) in [
+        ("not logged in", true),
+        ("login required", true),
+        ("token expired", true),
+        ("network unreachable", false),
+        ("deadline exceeded", false),
+        ("", false),
+    ] {
+        let diagnostic = super::super::process::classify(message.as_bytes());
+        let err = usage_result(1, diagnostic, b"private").unwrap_err();
+        assert_eq!(err.is::<SignInRequired>(), auth);
+        assert!(!err.to_string().contains("private"));
+    }
+    let invalid = usage_result(0, super::Diagnostic::None, b"bad data").unwrap_err();
+    assert!(!invalid.is::<SignInRequired>());
 }
 
 #[test]
