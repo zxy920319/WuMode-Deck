@@ -221,7 +221,7 @@ const modelLibrary=ref<InstanceType<typeof ModelLibrary>>();
 const processesPanel=ref<InstanceType<typeof Processes>>();
 const finder=ref<InstanceType<typeof FunctionSearch>>();
 const directoryPanel=ref<InstanceType<typeof FeatureDirectory>>();
-const mobile=ref(false),mini=ref(false),more=ref(false);
+const navOpen=ref(false),mini=ref(false),more=ref(false);
 const navigation=ref<HTMLElement>(),content=ref<HTMLElement>(),opener=ref<HTMLButtonElement>();
 const overlays=["storage","scan","dupes","scanHistory","policies","restore"];
 const homeVisited=ref(section.value==="home"); watch(section,value=>{if(value==="home")homeVisited.value=true});
@@ -243,13 +243,13 @@ const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
 });
 const altOpener=ref<HTMLButtonElement>();
 function hideNav(){
- if(!mobile.value)return;
- mobile.value=false;
+ if(!navOpen.value)return;
+ navOpen.value=false;
  nextTick(()=>(onBase.value?opener:altOpener).value?.focus());
 }
 // Secondary views live next to the workbench, outside discovery-main.
 // Disable their controls only for the lifetime of the narrow drawer.
-watch(mobile, (open, _, cleanup) => {
+watch(navOpen, (open, _, cleanup) => {
   const shell = navigation.value?.closest(".discovery-skin");
   if (!open || !shell?.parentElement) return;
   const siblings = Array.from(shell.parentElement.children).filter(
@@ -261,16 +261,16 @@ watch(mobile, (open, _, cleanup) => {
 function toggleMenu(){
  more.value=false;
  if(innerWidth>760){mini.value=!mini.value;return}
- mobile.value=true;
+ navOpen.value=true;
  nextTick(()=>{
   const nav=navigation.value;
   (nav?.querySelector<HTMLElement>("[aria-current=page]") ?? nav?.querySelector("button"))?.focus();
  });
 }
 function sizeRail(){
- if(innerWidth>760 && mobile.value){
+ if(innerWidth>760 && navOpen.value){
    const onClose = document.activeElement?.matches(".desk > nav .brand button");
-   mobile.value=false;
+   navOpen.value=false;
    if(onClose) nextTick(()=>navigation.value?.querySelector<HTMLElement>("[aria-current=page]")?.focus());
  }
 }
@@ -889,10 +889,10 @@ function keys(e: KeyboardEvent) {
   )
     return;
   const plain = !e.altKey && !e.ctrlKey && !e.shiftKey;
-  if(plain && e.key==="Escape" && (mobile.value||more.value)){
+  if(plain && e.key==="Escape" && (navOpen.value||more.value)){
     e.preventDefault();more.value=false;hideNav();return;
   }
-  if(mobile.value && e.key==="Tab" && navigation.value){
+  if(navOpen.value && e.key==="Tab" && navigation.value){
     const choices=Array.from(navigation.value.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(el=>el.getClientRects().length);
     if(choices.length){
       e.preventDefault();
@@ -922,7 +922,7 @@ function keys(e: KeyboardEvent) {
     if (plain && !e.repeat && e.key === "Escape") void goBack();
     return;
   }
-  const filter = !mobile.value && (section.value === "files" || historyView.value) ? document.querySelector<HTMLInputElement>(
+  const filter = !navOpen.value && (section.value === "files" || historyView.value) ? document.querySelector<HTMLInputElement>(
     "main input[data-filter]",
   ) : null;
   if (
@@ -1063,11 +1063,11 @@ onUnmounted(() => {
 <template>
   <button class="skip-main" @click="skipToContent">{{ ui.skip }}</button>
   <div class="discovery-skin" :class="{secondaryView: !onBase,collapsed: mini,configuring: settings}">
-   <div class="desk dk-surface" :class="{mini,mobile}">
-    <div v-if="mobile" class="scrim" @click="hideNav"></div>
+   <div class="desk dk-surface" :class="{mini,navOpen}">
+    <div v-if="navOpen" class="scrim" @click="hideNav"></div>
     <nav id="deck-navigation" ref="navigation" :aria-label="ui.nav">
      <div class="brand"><img :src="logo" alt="WuMode"/><span>WuMode <b>Deck</b></span>
-       <button v-if="mobile" :aria-label="en?'Close navigation':'关闭导航'" @click="hideNav"><X/></button>
+       <button v-if="navOpen" :aria-label="en?'Close navigation':'关闭导航'" @click="hideNav"><X/></button>
      </div>
      <template v-if="grouped && !mini">
     <div class="rail-pages" :aria-label="ui.nav" @focusin="revealShortcut">
@@ -1167,7 +1167,7 @@ onUnmounted(() => {
      </button>
      </template>
     </nav>
-    <main ref="content" class="discovery-main" :inert="mobile" v-show="onBase">
+    <main ref="content" class="discovery-main" :inert="navOpen" v-show="onBase">
      <div class="wrap">
       <div class="top">
        <div class="inline"><button class="icon" ref="opener" aria-controls="deck-navigation" :aria-label="en?'Toggle navigation':'切换导航'" :title="en?'Toggle navigation':'切换导航'" @click="toggleMenu"><PanelLeft class="wide"/><Menu class="narrow"/></button>
@@ -1179,7 +1179,7 @@ onUnmounted(() => {
       <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" @go="goFeature"/></div>
      </div>
     </main>
-    <div class="subnav" v-if="!onBase" :inert="mobile">
+    <div class="subnav" v-if="!onBase" :inert="navOpen">
       <button ref="altOpener" aria-controls="deck-navigation" class="icon" @click="toggleMenu" :aria-label="en?'Toggle navigation':'切换导航'"><Menu/></button>
       <button class="text" @click="goBack"><ArrowLeft/>{{en?'Back':'返回'}}</button>
       <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
@@ -1194,7 +1194,7 @@ onUnmounted(() => {
       <ProjectStar/>
       <button @click="invoke('quit_desktop')"><Power/>{{ui.quit}}</button>
     </div>
-    <div v-if="localNotice||workspaceError" class="route-alert" :inert="mobile" role="alert">{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}<button @click="workspaceError=false;localNotice=false"><X/></button></div>
+    <div v-if="localNotice||workspaceError" class="route-alert" :inert="navOpen" role="alert">{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}<button @click="workspaceError=false;localNotice=false"><X/></button></div>
     <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted"
       @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
     <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>

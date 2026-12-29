@@ -464,17 +464,4 @@ meter {
 .removal strong {
   color: #322a40;
 }
-@media (max-width: 640px) {
-  .patrol-row {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: start;
-  }
-  .disk-icon {
-    display: none;
-  }
-  .tree-list {
-    margin-left: 0;
-  }
-}
 </style>

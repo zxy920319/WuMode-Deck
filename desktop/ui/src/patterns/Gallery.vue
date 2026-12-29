@@ -25,7 +25,7 @@ const panel = ref<HTMLElement>(),
   rail = ref<HTMLElement>(),
   menu = ref<HTMLButtonElement>();
 const compact = ref(false),
-  mobile = ref(false),
+  navOpen = ref(false),
   guide = ref(false),
   reset = ref(false),
   version = ref(0);
@@ -35,11 +35,11 @@ const mode = ref(1),
 const task = ref<InstanceType<typeof Feedback>>();
 const form = ref<InstanceType<typeof Forms>>();
 function closeMenu() {
-  mobile.value = false;
+  navOpen.value = false;
   menu.value?.focus();
 }
 function navigate(key: Page) {
-  mobile.value = false;
+  navOpen.value = false;
   if (page.value !== key) location.hash = key;
   else focusPage();
 }
@@ -53,7 +53,7 @@ function sync() {
   page.value = read();
   guide.value = false;
   reset.value = false;
-  mobile.value = false;
+  navOpen.value = false;
   focusPage();
 }
 function restart() {
@@ -67,7 +67,7 @@ function restart() {
 }
 function toggle() {
   if (matchMedia("(max-width:760px)").matches) {
-    mobile.value = !mobile.value;
+    navOpen.value = !navOpen.value;
     nextTick(() =>
       rail.value?.querySelector<HTMLElement>("[aria-current]")?.focus(),
     );
@@ -82,7 +82,7 @@ function setup() {
   navigate("setup");
 }
 function resize() {
-  if (innerWidth > 760) mobile.value = false;
+  if (innerWidth > 760) navOpen.value = false;
 }
 watch(
   page,
@@ -103,14 +103,14 @@ onUnmounted(() => {
 <template>
   <div
     class="gallery dk-surface"
-    :class="{ compact, mobile }"
-    @keydown.esc="mobile && closeMenu()"
+    :class="{ compact, navOpen }"
+    @keydown.esc="navOpen && closeMenu()"
   >
-    <div v-if="mobile" class="scrim" @click="closeMenu"></div>
+    <div v-if="navOpen" class="scrim" @click="closeMenu"></div>
     <nav ref="rail" aria-label="范例导航">
       <div class="brand">
         <img :src="logo" alt="" /><span>WuMode <b>Deck</b></span
-        ><button v-if="mobile" aria-label="关闭导航" @click="closeMenu">
+        ><button v-if="navOpen" aria-label="关闭导航" @click="closeMenu">
           <X />
         </button>
       </div>
@@ -131,7 +131,7 @@ onUnmounted(() => {
         <Monitor /><span>本地预览<small>仅使用示例数据</small></span>
       </div>
     </nav>
-    <div class="stage" :inert="mobile">
+    <div class="stage" :inert="navOpen">
       <header class="bar">
         <button ref="menu" class="icon" aria-label="切换导航" @click="toggle">
           <Menu class="narrow-only" /><PanelLeft class="wide-only" />

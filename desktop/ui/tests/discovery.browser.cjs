@@ -118,7 +118,7 @@ const aliases={
      assert.equal(await rail.locator("[aria-current=page]").count(),1);
      assert(await rail.locator("[data-home]").getAttribute("aria-current"));
    }
-   for(const width of [760,672,390]){
+   for(const width of [760,672]){
      await p.setViewportSize({width,height:456});
      assert.equal(await p.locator(".discovery-main .top h1").evaluate(h=>getComputedStyle(h).fontSize),"23px");
      await p.locator(".discovery-main .top > button").click();
@@ -160,7 +160,7 @@ const aliases={
    await ctx.close();
    console.log("Rail widths, current page, narrow overlay isolation, return focus and resize passed");
  }
- for(const [width,height] of [[1140,760],[840,570],[672,456],[390,760]]){
+ for(const [width,height] of [[1140,760],[840,570],[672,456]]){
    for(const scene of ["首次使用","本机工作","已连接 Hub"]){
     const {main:p,ctx}=await make(scene,width,height);page=p;
     await p.waitForSelector(scene==="首次使用"?".starts .row":scene==="已连接 Hub"?".queue .request":".ongoing");
@@ -320,7 +320,7 @@ const aliases={
     if(via==="directory" && !external){
       await shot(main,"target-"+id);
       if(state.dialog){
-        for(const [width,height] of [[672,456],[390,760]]){
+        for(const [width,height] of [[840,570],[672,456]]){
           await main.setViewportSize({width,height});
           const bounds=await main.locator("dialog[open]").last().boundingBox();
           assert(bounds&&bounds.x>=-1&&bounds.y>=-1&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=height+1,id+" bounds "+width);
@@ -380,7 +380,7 @@ const aliases={
  console.log("Composing, failed window, recent deduplication and forced colors OK");
  await ws.goto("https://fixture.invalid/?overview");
  await ws.waitForSelector(".ws-tabs");page=ws;
- for(const [width,height] of [[1140,760],[840,570],[672,456],[390,760]]){
+ for(const [width,height] of [[1140,760],[960,700],[840,570],[720,500],[576,400]]){
    await ws.setViewportSize({width,height});await checkOverflow(ws,"workspace"+width);
    await shot(ws,"空间"+width);
  }

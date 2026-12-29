@@ -744,7 +744,7 @@ footer {
   .desk > nav {
     display: none;
   }
-  .mobile > nav {
+  .navOpen > nav {
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
@@ -771,95 +771,6 @@ footer {
   }
   :scope .desk > main .top h1 {
     font-size: 23px;
-  }
-}
-@media (max-width: 590px) {
-  .top {
-    gap: 14px;
-  }
-  .switcher {
-    width: 100%;
-    justify-content: space-between;
-    gap: 2px;
-  }
-  .switcher button {
-    padding-inline: 9px;
-  }
-  .switcher .icon {
-    padding: 0;
-  }
-  .desk {
-    --pad: 20px;
-  }
-  .welcome,
-  .ongoing,
-  .queue {
-    display: block;
-    padding: 20px;
-  }
-  .folder-art {
-    display: none;
-  }
-  .milestones {
-    margin-top: 18px;
-    padding: 16px 0 0;
-    border: 0;
-    border-top: 1px solid var(--wu-divider);
-  }
-  .milestones ol {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .milestones li:not(:last-child):after {
-    display: none;
-  }
-  .milestones li {
-    font-size: 12px;
-    gap: 5px;
-  }
-  .queue {
-    padding: 0;
-  }
-  .requests {
-    border: none;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
-    padding: 10px 12px;
-  }
-  .requests button {
-    padding: 9px;
-    font-size: 13px;
-  }
-  .requests small {
-    font-size: 12px;
-  }
-  .request {
-    padding-top: 8px;
-  }
-  .subhead {
-    margin-top: 14px;
-  }
-  .row {
-    padding: 14px 12px;
-    gap: 9px;
-  }
-  .row-branch,
-  .time {
-    display: none;
-  }
-  .name small {
-    white-space: normal;
-  }
-  .tabs button {
-    font-size: 15px;
-  }
-  .dk-dialog > .dk-actions {
-    padding: 12px;
-  }
-  .dk-dialog > .dk-actions .dk-button {
-    padding-inline: 10px;
   }
 }
 @media (forced-colors: active) {
@@ -1472,46 +1383,6 @@ footer {
     display: block;
   }
 }
-@media (max-width: 590px) {
-  .opening {
-    padding: 16px;
-  }
-  .opening h2 {
-    font-size: 20px;
-  }
-  .opening .folder-art,
-  .where,
-  .location {
-    display: none;
-  }
-  .starts .row {
-    padding: 14px 12px;
-    gap: 10px;
-  }
-  .catalog-list {
-    grid-template-columns: 1fr;
-  }
-  .results .name small {
-    white-space: normal;
-  }
-  .feature-body {
-    padding-inline: 16px;
-  }
-  .find-input {
-    padding: 14px;
-    gap: 8px;
-  }
-  .find-input input {
-    font-size: 14px;
-  }
-  .workspace-tabs {
-    padding: 8px;
-    gap: 2px;
-  }
-  .more .inline {
-    gap: 2px;
-  }
-}
 @media (forced-colors: active) {
   .results [aria-selected="true"] {
     outline: 2px solid Highlight;
@@ -1541,25 +1412,13 @@ footer {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-@media (max-width: 400px) {
-  .desk .dk-dialog > .dk-actions .dk-button {
-    padding-inline: 8px;
-  }
-  .desk .switcher .dk-choice button {
-    font-size: 12px;
-    padding-inline: 7px;
-  }
-  .feature header .previous {
-    max-width: 60%;
-  }
-}
 
 }
 
 .discovery-skin {--sidebar:210px}
-html:has(.discovery-skin .desk.mobile){overflow:hidden}
-.discovery-skin .desk.mobile > nav{overscroll-behavior:contain}
-.discovery-skin .desk.mobile > nav .brand button{width:auto;margin-left:auto;flex:none}
+html:has(.discovery-skin .desk.navOpen){overflow:hidden}
+.discovery-skin .desk.navOpen > nav{overscroll-behavior:contain}
+.discovery-skin .desk.navOpen > nav .brand button{width:auto;margin-left:auto;flex:none}
 .discovery-skin .home-host{display:contents}
 .discovery-skin.secondaryView {position:sticky;top:0;z-index:6}
 .discovery-skin.secondaryView .desk {height:auto}
