@@ -2362,6 +2362,7 @@ fn main() {
             local_models,
             project_browser::project_browser,
             assistant_boards, assistant_pause, assistant_connection, mobile_development, development_history, project_merge_policy,
+            project_link::deck_pairing,
             project_link::disconnect_deck_hub,
             project_link::pair_hub,
             project_link::cancel_pairing,

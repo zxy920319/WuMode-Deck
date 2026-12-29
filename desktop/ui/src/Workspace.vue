@@ -3,6 +3,8 @@ import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import Worktrees from "./Worktrees.vue";
 import WorkspaceOverview from "./WorkspaceOverview.vue";
 
+import { provideHub } from "./hubPresence";
+provideHub();
 const overview = ref(new URLSearchParams(location.search).has("overview"));
 const home = ref<InstanceType<typeof WorkspaceOverview>>();
 const manager = ref<InstanceType<typeof Worktrees>>();

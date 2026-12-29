@@ -43,13 +43,45 @@ fn visible(w: &tauri::WebviewWindow) -> bool {
     product_enabled() && w.label() == "worktrees" && w.is_visible().unwrap_or(false)
 }
 
+fn home_visible(w: &tauri::WebviewWindow) -> bool {
+    visible(w) || (product_enabled() && require_main(w).is_ok())
+}
+
+// The landing page only needs a compact journal. Leave detailed session
+// records, paths, prompts, and usage attribution in the workspace window.
+fn home_summary(mut data: Value) -> Value {
+    if let Some(obj) = data.as_object_mut() {
+        obj.retain(|key, _| matches!(key.as_str(),
+            "scope" | "events" | "fetchedAt" | "items" | "partial" | "decisions" |
+            "decisionsUnavailable" | "markersUnavailable" | "hub" | "notice" | "login" | "shared"));
+    }
+    if let Some(rows) = data["items"].as_array_mut() {
+        for row in rows {
+            if let Some(fields) = row.as_object_mut() {
+                fields.retain(|k, _| matches!(k.as_str(),
+                    "id" | "ref" | "project" | "repo" | "branch" | "agent" | "state" |
+                    "time" | "contact" | "key" | "title" | "number" | "requested" | "bot"));
+            }
+        }
+    }
+    data
+}
+
+#[test]
+fn home_omits_raw_task_and_file_details() {
+    let v = home_summary(serde_json::json!({"scope":"local","private":"hidden","items":[
+        {"ref":"abc","path":"private","usage":{"meter":"private"},"state":"running"}
+    ]}));
+    assert_eq!(v, serde_json::json!({"scope":"local","items":[{"ref":"abc","state":"running"}]}));
+}
+
 #[tauri::command]
 pub fn workspace_layout(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
     update: Option<sources::layout::Update>,
 ) -> Result<Value, String> {
-    if !visible(&window) || !active(&state) {
+    if !home_visible(&window) || !active(&state) {
         return Err("工作区窗口不可用".into());
     }
     sources::layout::access(&state.dir, update).map_err(|e| e.to_string())
@@ -61,15 +93,15 @@ pub async fn workspace_read(
     window: tauri::WebviewWindow,
     source: String,
 ) -> Result<Value, String> {
-    if !visible(&window) {
+    if !home_visible(&window) {
         return Err("工作区窗口不可用".into());
     }
     let d = state.inner().clone();
     let data = tauri::async_runtime::spawn_blocking(move || read(&d, &source))
         .await
         .map_err(|_| "查询中断")??;
-    visible(&window)
-        .then_some(data)
+    home_visible(&window)
+        .then(|| if window.label() == "main" { home_summary(data) } else { data })
         .ok_or_else(|| "窗口已关闭".into())
 }
 
@@ -80,12 +112,12 @@ pub async fn workspace_viewed(
     mask: u8,
     tokens: Vec<String>,
 ) -> Result<(), ()> {
-    if !visible(&window) || !window.is_focused().unwrap_or(false) {
+    if !home_visible(&window) || !window.is_focused().unwrap_or(false) {
         return Err(());
     }
     let d = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if !active(&d) || !visible(&window) || !window.is_focused().unwrap_or(false) {
+        if !active(&d) || !home_visible(&window) || !window.is_focused().unwrap_or(false) {
             return Err(());
         }
         sources::viewed(&d.dir, mask, &tokens).map_err(|_| ())

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import WorkspaceOverview from "./WorkspaceOverview.vue";
+import { initialPage } from "./startPage";
+import { House } from "@lucide/vue";
 import { ui } from "./i18n";
 import Feedback from "./Feedback.vue";
 import ProjectStar from "./ProjectStar.vue";
@@ -56,6 +59,8 @@ import SpaceDetails from "./SpaceDetails.vue";
 import type { SpaceSelection } from "./space";
 import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
+import { provideHub } from "./hubPresence";
+const { configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
 const connected = ref<boolean>();
 const canReceive = ref(false);
 const receiverVerified = ref(false);
@@ -81,10 +86,10 @@ async function checkDevice() {
       open: false,
     });
     if (current !== deviceRead) return;
-    connected.value = !!link?.projects;
+    connected.value = !!link?.projects && !restricted.value;
     receiverVerified.value = link?.receiverCheck === "verified";
     canReceive.value = receptionReady(link?.receiverCheck, link?.model);
-    if (connected.value) void development.refresh();
+    if (connected.value && !offline.value) void development.refresh();
     monitorLink.value = !link
       ? "unbound"
       : link.projects
@@ -122,6 +127,12 @@ async function checkDevice() {
   }
   connectionTimer = window.setTimeout(checkDevice, 8000);
 }
+watch(hubConfigured, enabled => {
+  if (!enabled) {
+    connected.value = false;
+    development.clear();
+  }
+});
 function navigateRail(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest("button");
   // Help, inbox, saved answers and tray controls are auxiliary to the current page.
@@ -153,6 +164,7 @@ const saved = ref<InstanceType<typeof SavedAnswer>>();
 import FileReview from "./FileReview.vue";
 import Cleanup from "./Cleanup.vue";
 type Section =
+  | "home"
   | "files"
   | "history"
   | "monitor"
@@ -162,7 +174,17 @@ type Section =
   | "edits"
   | "report"
   | "processes";
-const section = ref<Section>("files");
+const section = ref<Section>(initialPage());
+const homeVisited = ref(section.value === "home");
+watch(section, page => { if (page === "home") homeVisited.value = true; });
+function homeOpen(page: string, id = "", project = "") {
+  if (page === "files") { section.value = "files"; pane.value = "disk"; }
+  else if (page === "monitor") openMonitor();
+  else if (page === "tools") configure(1);
+  else if (page === "new-task") void showTasks();
+  else if (page === "projects") {section.value = "files"; void scopePanel();}
+  else void openWorkspace();
+}
 const ranking = ref(true);
 const selection = ref<SpaceSelection>();
 const modelSettings = ref(false);
@@ -422,7 +444,7 @@ const visibleRanges = computed(() =>
 );
 const rangeDialog = ref<HTMLDialogElement>();
 const cleanupPanel = ref<InstanceType<typeof Cleanup>>();
-const cleanupVisited = ref(false);
+const cleanupVisited = ref(section.value === "cleanup");
 const processesVisited = ref(false);
 let cleanupTop = 0;
 function openScopedCleanup() {
@@ -637,10 +659,11 @@ async function workspaceTask(event: Event) {
   await showTasks();
   if (request) historyPanel.value?.locate(request);
 }
-async function showTasks(request?: string) {
+async function showTasks(request?: string, view?: 0 | 1) {
   settings.value = false;
   section.value = "tasks";
   await nextTick();
+  if (view !== undefined) historyPanel.value?.showView(view);
   if (request) {
     const target = Array.from(
       document.querySelectorAll<HTMLElement>("[data-proposal-request]"),
@@ -781,7 +804,11 @@ function openPatrol() {
   nextTick(()=>document.querySelector<HTMLElement>(".patrol-growth, [data-patrol-title]")?.scrollIntoView?.({block:"start"}));
 }
 function trayScan() {
-  if (!document.querySelector("dialog[open]")) void store.start(false, false);
+  if (!document.querySelector("dialog[open]")) {
+    settings.value = false;
+    section.value = "files";
+    void store.start(false, false);
+  }
 }
 onMounted(() => {
   window.addEventListener("wumode-show-task", workspaceTask);
@@ -820,6 +847,10 @@ onUnmounted(() => {
     @click.capture="navigateRail"
   >
     <div class="brand"><span>WuMode <span>Deck</span></span></div>
+    <button data-home :aria-current="!settings && section === 'home' ? 'page' : undefined"
+      :class="{ selected: !settings && section === 'home' }" @click="settings = false; section = 'home'">
+      <House />{{ language() === 'en-US' ? 'Home' : '工作台' }}
+    </button>
     <p>{{ ui.storage }}</p>
     <button
       data-files
@@ -913,8 +944,10 @@ onUnmounted(() => {
     </button>
     <button data-access class="device-foot" @click="configure(2)">
       <HardDrive /><span
-        >{{ ui.computer }}<small
-          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : ui.offline }}</small
+        >{{ !hubConfigured && paired === false ? (language() === 'en-US' ? 'Local device' : '本机可用') : ui.computer }}<small v-if="!hubConfigured">
+          {{ restricted ? (language() === 'en-US' ? 'Access restricted' : '授权受限') : paired === false ? (language() === 'en-US' ? 'Local mode' : '独立使用') : ui.pending }}
+        </small><small v-else
+          ><i :class="{ online: connected && canReceive && !store.state.paused }" />{{ offline ? (language() === 'en-US' ? 'Hub offline' : 'Hub 离线') : store.state.paused ? ui.paused : connected === undefined ? ui.pending : connected ? canReceive ? ui.ready : receiverVerified ? ui.selectReviewAI : ui.notReady : pendingDevice ? ui[pendingDevice] : (language() === 'en-US' ? 'Hub · check access' : 'Hub · 待核对') }}</small
         ></span
       >
     </button>
@@ -932,6 +965,9 @@ onUnmounted(() => {
       </button>
     </div>
   </aside>
+  <WorkspaceOverview v-if="homeVisited" v-show="section === 'home'" embedded
+    :active="section === 'home' && !settings" @open="homeOpen"
+    @manage="homeOpen('workspaces')" />
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"
     :project-label="projectScope"
@@ -945,7 +981,7 @@ onUnmounted(() => {
       showTasks();
     "
     @close="settings = false"
-    @refresh="store.refresh"
+    @refresh="store.refresh(); refreshPairing(); checkDevice()"
   />
   <Proposal
     v-if="store.state.proposal"

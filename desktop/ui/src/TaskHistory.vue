@@ -10,7 +10,8 @@ import CheckoutRemoval from "./CheckoutRemoval.vue";
 import ExecutionContext from "./ExecutionContext.vue";
 import DelegationReview from "./DelegationReview.vue";
 import type { Review } from "./delegationReview";
-import { taskSnapshot, useTaskClock } from "./taskSnapshot";
+import { needs, useTaskCounts } from "./taskCounts";
+import { useTaskClock } from "./taskSnapshot";
 import { restoreFocus } from "./focus";
 import InstallCheck from "./InstallCheck.vue";
 import Batch from "./Batch.vue";
@@ -98,7 +99,7 @@ const tasks = shallowRef<Task[]>([]),
   page = ref(0);
 const loading = ref(false),
   failed = ref(false);
-const mobile = computed(() => (view.value === 0 ? dev.pending : dev.active));
+const mobile = computed(() => !hubConfigured.value ? [] : view.value === 0 ? dev.pending : dev.active);
 const historySearch = ref<HTMLInputElement>();
 const previous = ref<HTMLButtonElement>();
 const next = ref<HTMLButtonElement>();
@@ -118,7 +119,7 @@ function resetHistory() {
   historySearch.value?.focus();
 }
 const matches = computed(() =>
-  dev.rows.filter(
+  (hubConfigured.value ? dev.rows : []).filter(
     (r) =>
       (!tool.value || tool.value === runTool(r)) &&
       (!filter.value ||
@@ -180,7 +181,7 @@ watch(
   () => void refresh(),
 );
 onMounted(refresh);
-onMounted(() => void dev.refresh());
+onMounted(() => { if (hubConfigured.value) void dev.refresh(); });
 const view = ref(0);
 const historyHidden = () => view.value !== 2;
 watch(view, (next) => {
@@ -189,11 +190,12 @@ watch(view, (next) => {
 function refreshPage() {
   if (view.value !== 3) {
     inventory.refresh(true);
-    dev.refresh(true);
+    if (hubConfigured.value) dev.refresh(true);
   }
   void refresh();
 }
 defineExpose({
+  showView(index: 0 | 1) { view.value = index; },
   locate(request: string) {
     view.value = 2;
     tool.value = filter.value = "";
@@ -215,21 +217,10 @@ watch(
 );
 let ticks = 0;
 const clock = useTaskClock(1000, undefined, () => {
-  if (++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
+  if (hubConfigured.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
-const current = computed(() => {
-  const cards = taskSnapshot(inventory, Math.max(Date.now(), clock.value));
-  if (!cards) return null;
-  return [...cards].filter(
-    ([, p]) =>
-      !["declined", "withdrawn", "stopped", "proposed", "applied"].includes(p),
-  );
-});
-const needs = (phase: string) =>
-  ["review", "change_review", "unknown", "stopped_pending"].includes(phase);
-const visible = computed(() =>
-  current.value?.filter(([, p]) => needs(p) === (view.value === 0)),
-);
+const { hubConfigured, current, localRows, label: sourceLabel, last, known } = useTaskCounts(clock);
+const visible = computed(() => localRows(view.value === 0));
 function locate(id: string) {
   const target = Array.from(
     document.querySelectorAll<HTMLElement>("[data-proposal-request]"),
@@ -264,17 +255,22 @@ function locate(id: string) {
           @click="view = i"
         >
           {{ displayMessage(label) }}
-          {{ i >= 2 ? "" : (current?.filter(([, p]) => needs(p) === (i === 0)).length ?? 0) + (i === 0 ? dev.pending.length : dev.active.length) }}
+          <span v-if="i < 2" class="source-count">{{ sourceLabel(i === 0) }}</span>
         </button>
       </div>
+      <div v-if="last || (view < 2 && !current) || (hubConfigured && dev.error)" class="source-retry" role="status">
+        <span>{{ last }}</span>
+        <button v-if="view < 2 && !current" class="wu-link" @click="inventory.refresh(true)">{{ tr('重新读取本机记录') }}</button>
+        <button v-if="hubConfigured && dev.error" class="wu-link" :disabled="dev.busy" @click="dev.refresh(true)">{{ tr('仅重试 Hub 任务') }}</button>
+      </div>
       <DelegationReview v-if="view===3" :rows="tasks" :labels="phases" :loading="loading" :failed="failed" />
-      <Feedback v-else-if="view !== 2 && (!connected || inventory.state.paused)"
+      <Feedback v-else-if="hubConfigured && view !== 2 && (!connected || inventory.state.paused)"
         class="task-feedback" tone="warning"
         :title="inventory.state.paused ? tr('已暂停接收新任务') : tr('尚未确认 Hub 连接')"
         :detail="dev.error ? developmentError : tr('这里只显示本机任务。请在设备连接页核对接收状态。')">
         <button @click="emit('settings')">{{ tr('检查设备连接') }}</button>
       </Feedback>
-      <Feedback v-else-if="dev.error" class="task-feedback" tone="info"
+      <Feedback v-else-if="hubConfigured && dev.error" class="task-feedback" tone="info"
         :title="developmentError" />
       <div v-if="view < 2" class="wu-panel task-list">
         <DevelopmentRun v-for="r in mobile" :key="r.request" :run="r" />
@@ -282,13 +278,13 @@ function locate(id: string) {
           <button class="wu-link" @click="view = 1">{{ tr(' 查看正在执行的 {0} 项开发任务 → ', dev.active.length) }}</button>
         </div>
 
-        <div v-if="!current && !mobile.length" class="wu-row">{{ tr(' 本机任务记录暂时无法核对，请点击「刷新」。 ') }}</div>
+        <div v-if="!current" class="wu-row">{{ tr(' 本机任务记录暂时无法核对，请点击「刷新」。 ') }}</div>
         <div
           v-else-if="
             !visible?.length &&
             !mobile.length &&
             !dev.active.length &&
-            !dev.error
+            (!hubConfigured || known)
           "
           class="wu-row"
         >
@@ -350,12 +346,12 @@ function locate(id: string) {
             <option value="unknown">{{ tr('状态待核实') }}</option>
           </select>
           <button v-if="hasFilters" data-reset-history class="wu-link" @click="resetHistory">{{ tr('清除筛选') }}</button>
-          <span v-if="!loading && !failed && !dev.error" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
+          <span v-if="!loading && !failed && (!hubConfigured || known)" role="status">{{ tr('共 {0} 条', filtered.length + matches.length) }}</span>
         </div>
         <p
           class="meta"
           role="status"
-          v-if="loading || failed || (!dev.error && !filtered.length && !matches.length)"
+          v-if="loading || failed || ((!hubConfigured || known) && !filtered.length && !matches.length)"
         >
           {{ loading ? tr('正在读取本机记录…') : failed ? tr('无法读取受托任务，请刷新重试。') : hasFilters ? tr('没有匹配的记录') : tr('暂无本机任务记录') }}
         </p>
@@ -433,6 +429,9 @@ function locate(id: string) {
   </main>
 </template>
 <style scoped>
+.source-count { display: block; font-size: 12px; font-weight: 400; }
+.source-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; font-size: 13px; }
+.wu-tabs button:has(.source-count) { flex-direction: column; gap: 2px; height: auto; }
 .history { margin-top: 12px; }
 .history .tools { padding: 0 0 16px; justify-content: flex-start; }
 .history .tools > span { margin-left: auto; }

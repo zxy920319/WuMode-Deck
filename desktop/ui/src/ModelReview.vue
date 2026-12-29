@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
 import Activity from "./Activity.vue";
 import Publishers from "./Publishers.vue";
 import WeightActions from "./WeightActions.vue";
 import { ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   id: number;
+  contentCheck?: boolean | null;
+  shortcuts?: boolean;
   files: { entry: number; path: string; category: string }[];
-}>();
+}>(), { contentCheck: null });
 type Card = { alternative: string; note: string; source: string };
 type Detail = {
   precision: string | null;
@@ -30,6 +32,14 @@ const kind = ref("workflow"),
   detail = ref<Detail>(),
   links = ref<Link[]>([]),
   busy = ref(false);
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
+const panel = ref<HTMLDetailsElement>();
+function choose(value: string) {
+  if (busy.value) return;
+  if (kind.value !== value) reset();
+  kind.value = value;
+  if (panel.value) panel.value.open = true;
+}
 let turn = 0;
 function reset() {
   ++turn;
@@ -135,7 +145,12 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <details @toggle="!($event.target as HTMLDetailsElement).open && reset()">
+  <div v-if="shortcuts" class="shortcuts">
+    <button v-for="(label, value) in {workflow: tr('核对工作流依赖'), weight: tr('独立权重'), read: tr('查看建议与记录实测'), publishers: tr('公开发布者目录')}"
+      :key="value" class="outline" :disabled="busy" :data-review-kind="value"
+      @click="choose(value)">{{ label }}</button>
+  </div>
+  <details ref="panel" :data-ux="shortcuts ? 'workflow' : undefined" @toggle="!($event.target as HTMLDetailsElement).open && reset()">
     <summary>{{ tr('模型依赖、建议和实测') }}</summary>
     <p>{{ tr('仅在本机处理。请勿粘贴密钥或私人提示词。') }}</p>
     <select
@@ -153,8 +168,10 @@ onBeforeUnmount(() => {
     </select>
     <Activity v-if="kind === 'activity'" :files="files" :id="id" />
     <Publishers v-else-if="kind === 'publishers'" />
+    <p v-else-if="kind === 'weight' && contentCheck === false">{{ t('本次扫描没有启用内容检测。请对独立权重目录启用内容检测后重新扫描。', 'Content checks were off. Rescan the standalone weight folder with content checks enabled.') }}</p>
     <WeightActions v-else-if="kind === 'weight'" :id="id" :files="files" />
     <template v-else-if="kind === 'read'">
+      <p v-if="!files.some(f => f.category === 'model')">{{ t('本页没有完整模型候选，请换页或调整搜索。', 'No complete model candidates on this page. Change pages or adjust your search.') }}</p>
       <select
         data-model
         :aria-label="tr('本页模型')"
@@ -210,6 +227,7 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <p role="status" v-if="busy || info">{{ busy ? tr('正在核对…') : displayMessage(info) }}</p>
+    <p v-if="links.some(row => !row.matches.length)">{{ t('请按下列节点核对工作流中的权重名称，再扫描包含该权重的目录。', 'Check the weight name at each missing node, then scan the folder containing that weight.') }}</p>
     <ul v-if="links.length">
       <li v-for="(row, i) in links" :key="i">{{ tr(' 第 {0} 份 · 图 {1} · 节点 {2} · {3} {4} · 下游 {5}', row.document, row.graph, row.node, row.matches.length > 1 ? tr('同名多路径，待确认') : row.matches.length ? tr('文件名候选') : tr('缺少模型'), row.matches.join("、"), row.downstream.join("、") || tr('无')) }}
       </li>
@@ -217,6 +235,7 @@ onBeforeUnmount(() => {
   </details>
 </template>
 <style scoped>
+.shortcuts {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 details {
   padding: 12px;
   background: #f7f6fb;
