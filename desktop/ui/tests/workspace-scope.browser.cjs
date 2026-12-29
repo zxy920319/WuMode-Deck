@@ -168,6 +168,30 @@ const assert = require("node:assert/strict");
     await p.evaluate(() => window.release());
     await p.waitForTimeout(70);
     assert.equal(await scope.inputValue(), "local:Beta");
+    // Three levels, a repeated deep link, and a return must not jump to the journal early.
+    const activeTab = () => p.locator(".ws-tabs button").evaluateAll(nodes =>
+      nodes.findIndex(n => n.getAttribute("aria-pressed") === "true"));
+    const previous = p.locator(".ws-discovery-bar .ws-link");
+    for (const key of ["trees", "sessions", "pulls", "pulls"]) await go(key);
+    assert.equal(await activeTab(), 2);
+    for (const expected of [3, 1, 0]) {
+      await previous.click();
+      assert.equal(await activeTab(), expected);
+      assert.equal(await scope.inputValue(), "local:Beta");
+    }
+    await go("sessions");
+    await go("pulls");
+    await go("overview");
+    await go("trees");
+    await p.keyboard.press("Escape");
+    assert.equal(await activeTab(), 0);
+    await go("trees");
+    await go("pulls");
+    await scope.selectOption("local:Alpha");
+    await previous.click();
+    assert.equal(await activeTab(), 0);
+    assert.equal(await scope.inputValue(), "local:Alpha");
+    console.log("Repeated destinations, multi-level return, project change and explicit reset passed");
     for (const name of ["Alpha", "Beta"]) {
       await scope.selectOption("local:" + name);
       await go("cache");

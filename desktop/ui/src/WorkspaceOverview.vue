@@ -289,7 +289,8 @@ const heading = computed(() =>
     : findingRepeats.value ? t("检查重复动作", "Review repeated activity")
     : displayMessage(labels.value[view.value]));
 const hero = computed(() => meterSession.value === null && view.value === "journal" && !props.embedded);
-const pastTab = ref<"journal" | Source>("journal");
+type Visit = { tab: Source; id: string; top: number };
+const visits: Visit[] = [];
 function goBack() {
   if (editing.value) { suspendLayout(); return true; }
   if (meterSession.value !== null) { void closeMeter(); return true; }
@@ -299,10 +300,14 @@ function goBack() {
     return true;
   }
   if (view.value === "journal") return false;
-  const previous = pastTab.value;
-  jump(previous);
-  pastTab.value = "journal";
-  nextTick(() => restoreFocus());
+  const previous = visits.pop();
+  jump(previous?.tab ?? "journal", previous?.id, previous?.top ?? scroll);
+  nextTick(() => {
+    const origin = view.value === "journal" && journalOrigin?.isConnected ? journalOrigin : null;
+    const tab = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
+    if (origin || !previous?.id || !root.value?.querySelector(".ws-detail :focus"))
+      (origin ?? tab)?.focus({ preventScroll: true });
+  });
   return true;
 }
 function openRegistration() {
@@ -320,6 +325,11 @@ watch(repository, value => {
 }, {flush:"sync"});
 watch(project, () => {
   missingRegistration.value = false;
+  // Saved row identifiers and offsets belong to the previous project only.
+  visits.length = 0;
+  scroll = 0;
+  journalOrigin = null;
+  focusRef.value = "";
   // An old reply must never populate the newly selected project's PR list.
   if (busy.value.pulls || data.value.pulls || errors.value.pulls) reset("pulls");
   meterRow.value = "";
@@ -520,14 +530,18 @@ function refreshDecisions(source: Source | "hub" | "pulls_shared") {
   else if (source === "pulls_shared") void load("pulls", false, true);
   else void load(source);
 }
-function jump(target: Source | "journal", id = "") {
+function jump(target: Source | "journal", id = "", restoreTop?: number) {
   findingRepeats.value=false;
   suspendLayout();
   if (props.embedded && target !== "journal") return emit("open", target, id, project.value);
   meterSession.value = null;
   if (target !== "journal" && !sources.includes(target)) return;
   const returning = view.value !== "journal" && target === "journal";
-  if (target !== view.value) pastTab.value = view.value;
+  if (target === "journal") visits.length = 0;
+  else if (restoreTop === undefined && view.value !== "journal" && target !== view.value) {
+    visits.push({tab:view.value, id:focusRef.value, top:root.value?.scrollTop ?? 0});
+    if (visits.length > 32) visits.shift();
+  }
   const fromGrid = document.activeElement?.closest(".ws-grid");
   if (view.value === "journal" && target !== "journal") {
     scroll = root.value?.scrollTop || 0;
@@ -538,7 +552,8 @@ function jump(target: Source | "journal", id = "") {
   view.value = target;
   message.value = "";
   nextTick(() => {
-    if (root.value) root.value.scrollTop = target === "journal" ? scroll : 0;
+    if (view.value !== target) return;
+    if (root.value) root.value.scrollTop = restoreTop ?? (target === "journal" ? scroll : 0);
     if (returning && document.activeElement === document.body) {
       const fallback = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
       (journalOrigin?.isConnected ? journalOrigin : fallback)?.focus({ preventScroll: true });
@@ -576,6 +591,7 @@ function sync() {
     if (props.embedded && !props.active && !document.hidden) return;
     meterSession.value = null;
     if (document.hidden) {
+      visits.length = 0;
       manageOrigin = null;
       returnTree = "";
     }
