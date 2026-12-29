@@ -29,10 +29,11 @@ function close(id?:string){
  const owner=identity;
  origin=null;
  nextTick(()=>{
+   if(!props.active || owner!==identity)return;
    if(el?.isConnected && el.getClientRects().length)el.focus({preventScroll:true});
    else Array.from(document.querySelectorAll<HTMLElement>(".priority,[data-find-feature],main h1,.subnav button"))
      .find(node=>node.getClientRects().length)?.focus({preventScroll:true});
-   if(owner!==identity||!id||!allowed(id))return;
+   if(!id||!allowed(id))return;
    window.dispatchEvent(Object.assign(new CustomEvent("deck-go",{detail:id}),{
      onOpened(){
        if(owner===identity&&allowed(id)&&!["home","all"].includes(id))recent.value=[id,...recent.value.filter(x=>x!==id)].slice(0,4);
@@ -40,7 +41,7 @@ function close(id?:string){
    }));
  });
 }
-watch(()=>props.active,v=>{if(!v&&openState.value)close()});
+watch(()=>props.active,v=>{if(!v){identity++; if(openState.value)close()}});
 function key(e:KeyboardEvent){
  if(!props.active||e.defaultPrevented||e.isComposing||e.altKey||e.shiftKey||!e.ctrlKey||e.key.toLowerCase()!=="k")return;
  e.preventDefault();
@@ -48,7 +49,7 @@ function key(e:KeyboardEvent){
 }
 defineExpose({open});
 onMounted(()=>{window.addEventListener("keydown",key);window.addEventListener("deck-search",open)});
-onUnmounted(()=>{window.removeEventListener("keydown",key);window.removeEventListener("deck-search",open)});
+onUnmounted(()=>{identity++; window.removeEventListener("keydown",key);window.removeEventListener("deck-search",open)});
 </script>
 <template>
  <button v-if="!hiddenTrigger" data-find-feature :class="full?'find-start':'compact-find'" :aria-label="label" aria-keyshortcuts="Control+k" @click="open">
