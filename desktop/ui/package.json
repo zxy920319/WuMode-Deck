@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "patterns": "vite --host 127.0.0.1 --port 1421 --strictPort --open /patterns.html",
+    "patterns:build": "vue-tsc --noEmit && node build-patterns.mjs",
+    "patterns:check": "node tests/patterns.browser.cjs",
     "test": "vitest run",
     "build": "vue-tsc --noEmit && vite build",
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort"

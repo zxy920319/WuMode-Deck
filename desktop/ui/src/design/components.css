@@ -1,0 +1,269 @@
+@import "./tokens.css";
+.dk-surface {
+  font: 14px/1.55 var(--deck-font);
+  color: var(--wu-ink);
+  background: var(--deck-canvas);
+  overflow-wrap: anywhere;
+}
+.dk-surface :where(h1, h2, h3, p) {
+  margin: 0;
+}
+.dk-surface h1 {
+  font-size: 26px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.dk-surface h2 {
+  font-size: 18px;
+  line-height: 1.45;
+}
+.dk-surface h3 {
+  font-size: 15px;
+  line-height: 1.5;
+}
+.dk-surface :where(svg) {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  stroke-width: 1.8;
+}
+.dk-surface :where(button, select, input) {
+  font: inherit;
+  color: inherit;
+}
+.dk-surface :where(button) {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+.dk-surface :focus-visible {
+  outline: 3px solid var(--deck-focus);
+  outline-offset: 2px;
+}
+.dk-surface .dk-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--deck-space-sm);
+  min-height: var(--deck-action-height);
+  padding: 8px 16px;
+  font: 600 14px/1.45 var(--deck-font);
+  background: var(--deck-paper);
+  color: var(--wu-ink);
+  border: 1px solid var(--wu-divider);
+  border-radius: var(--wu-control);
+  cursor: pointer;
+}
+.dk-surface .dk-quiet,
+.dk-surface .dk-danger {
+  background: transparent;
+  color: var(--wu-accent);
+  border-color: transparent;
+  padding-inline: 8px;
+}
+.dk-surface .dk-button:hover:enabled {
+  background: var(--deck-selected);
+  color: var(--deck-primary-hover);
+}
+.dk-surface .dk-primary {
+  background: var(--wu-accent);
+  color: white;
+  border-color: transparent;
+}
+.dk-surface .dk-primary:hover:enabled {
+  background: var(--deck-primary-hover);
+  color: white;
+}
+.dk-surface .dk-danger {
+  color: var(--deck-danger);
+}
+.dk-surface .dk-danger:hover:enabled {
+  background: var(--deck-danger-bg);
+  color: var(--deck-danger);
+}
+.dk-surface .dk-destructive {
+  color: white;
+  background: var(--deck-danger);
+  border-color: transparent;
+}
+.dk-surface .dk-destructive:hover:enabled {
+  background: #86152a;
+  color: white;
+}
+.dk-surface .dk-button:disabled {
+  background: var(--deck-canvas);
+  border-color: var(--wu-divider);
+  color: var(--wu-muted);
+  cursor: not-allowed;
+  opacity: 1;
+}
+.dk-choice {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: #ebe8f1;
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+.dk-choice button {
+  flex: auto;
+  font: 500 13px/1.5 var(--deck-font);
+  padding: 6px 13px;
+  border-radius: 7px;
+  color: var(--wu-muted);
+  background: transparent;
+  border: none;
+}
+.dk-choice button:hover {
+  color: var(--deck-primary-hover);
+  background: var(--deck-canvas);
+}
+.dk-choice button[aria-pressed="true"] {
+  background: white;
+  color: var(--deck-primary-hover);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #2118341a;
+}
+.dk-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--deck-space-sm);
+  flex-wrap: wrap;
+}
+.dk-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-radius: var(--deck-nav-radius);
+  padding: 12px var(--deck-space-md);
+  color: var(--deck-primary-hover);
+  background: var(--deck-selected);
+}
+.dk-notice svg {
+  margin-top: 2px;
+}
+.dk-success {
+  color: var(--deck-success);
+  background: var(--deck-success-bg);
+}
+.dk-warning {
+  color: var(--deck-warning);
+  background: var(--deck-warning-bg);
+}
+.dk-error {
+  color: var(--deck-danger);
+  background: var(--deck-danger-bg);
+}
+.dk-dialog {
+  border: 0;
+  padding: 0;
+  width: min(460px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  border-radius: var(--deck-panel-radius);
+  color: var(--wu-ink);
+  background: white;
+  box-shadow: 0 16px 54px #21183429;
+}
+.dk-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dk-dialog::backdrop {
+  background: #19122e69;
+}
+.dk-dialog-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px 8px 24px;
+  gap: 12px;
+}
+.dk-dialog-body {
+  padding: 8px var(--deck-space-lg) 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dk-dialog > .dk-actions {
+  border-top: 1px solid var(--wu-divider);
+  padding: 16px 24px;
+}
+.dk-drawer {
+  margin: 0 0 0 auto;
+  max-height: 100dvh;
+  height: 100dvh;
+  border-radius: 0;
+}
+.dk-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: clamp(28px, 6vh, 60px) 20px;
+  gap: 12px;
+}
+.dk-empty p {
+  max-width: 40ch;
+  color: var(--wu-muted);
+  margin-bottom: 8px;
+}
+.dk-empty > svg {
+  width: 38px;
+  height: 38px;
+  color: var(--wu-accent);
+  stroke-width: 1.5;
+}
+.dk-field {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+.dk-field :is(input:not([type="checkbox"]), select) {
+  border: 1px solid var(--deck-field-line);
+  background: white;
+  color: var(--wu-ink);
+  border-radius: var(--deck-nav-radius);
+  min-height: 42px;
+  width: 100%;
+  padding: 8px 12px;
+  font: 400 14px/1.5 var(--deck-font);
+}
+.dk-field input[aria-invalid="true"] {
+  border-color: var(--deck-danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dk-spin {
+    animation: dk-turn 1s linear infinite;
+  }
+  .dk-drawer[open] {
+    animation: dk-in 0.18s ease-out;
+  }
+  @keyframes dk-turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes dk-in {
+    from {
+      transform: translateX(20px);
+      opacity: 0.5;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .dk-surface button,
+  .dk-notice {
+    border: 1px solid ButtonText;
+  }
+  .dk-surface :is([aria-pressed="true"], [aria-current="page"], .dk-primary) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  .dk-surface :focus-visible {
+    outline: 3px dashed Highlight;
+    outline-offset: 1px;
+  }
+}
