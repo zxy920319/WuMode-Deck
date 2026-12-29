@@ -80,6 +80,7 @@ async function repository(root?: number[]) {
   d.selection = reply.id;
 }
 async function destination() {
+  once.value = false;
   if (!d.selection) await repository(d.root);
   field.value = "parent";
   const reply = await localTask({
