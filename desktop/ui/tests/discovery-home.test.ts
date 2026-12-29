@@ -25,6 +25,8 @@ afterEach(() => {
 it("migrates a prior default tab without overwriting other settings or treating corrupt data as a preference", () => {
   localStorage.setItem(pref, JSON.stringify({ tab: 1, compact: true }));
   expect(preferences()).toEqual({ first: 1, compact: true });
+  localStorage.setItem(pref, JSON.stringify({ first: 0, tab: 1 }));
+  expect(preferences().first).toBe(0);
   localStorage.setItem(pref, "bad");
   expect(preferences()).toEqual({ first: 0, compact: false });
   localStorage.setItem(pref, JSON.stringify({ first: 9, compact: "yes" }));
@@ -76,8 +78,7 @@ it("offers only a read-only route for an observed local session", async () => {
   window.removeEventListener("deck-go", navigate);
   rows.unmount();
 });
-it("invalidates the active approval on expiry, stale binding or a changed proof, with no background decision", async () => {
-  vi.useFakeTimers();
+function mountReview(seconds: number) {
   const inv = useInventory();
   inv.state.sequence = 1;
   inv.state.proposal = {
@@ -93,7 +94,7 @@ it("invalidates the active approval on expiry, stale binding or a changed proof,
     prompt: "check me",
     preview: {
       proof: "one",
-      expires: Math.floor(Date.now() / 1000) + 2,
+      expires: Math.floor(Date.now() / 1000) + seconds,
       device: "test",
       epoch: "2",
       version: "pinned",
@@ -109,6 +110,11 @@ it("invalidates the active approval on expiry, stale binding or a changed proof,
       },
     },
   });
+  return { inv, q };
+}
+it("invalidates the active approval on expiry, stale binding or a changed proof, with no background decision", async () => {
+  vi.useFakeTimers();
+  const { inv, q } = mountReview(2);
   await q.get(".priority").trigger("click");
   expect(q.find("aside").exists()).toBe(true);
   await q.setProps({ stale: true });
@@ -125,5 +131,50 @@ it("invalidates the active approval on expiry, stale binding or a changed proof,
   expect(q.find("aside").exists()).toBe(false);
   expect(q.get(".priority").attributes("disabled")).toBeDefined();
   expect(call).not.toHaveBeenCalled();
+  q.unmount();
+});
+
+it("discards a late decision receipt after disconnect and reconnect", async () => {
+  const { inv, q } = mountReview(120);
+  const refresh = vi.spyOn(inv, "refresh").mockResolvedValue(undefined);
+  let reply!: (ok: boolean) => void;
+  call.mockResolvedValueOnce(inv.state).mockImplementationOnce(
+    () => new Promise<boolean>(resolve => { reply = resolve; }),
+  );
+  await q.get(".priority").trigger("click");
+  const decline = q.findAll("aside button").find(b => b.text() === "拒绝")!;
+  await decline.trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["snapshot", "stop_proposal"]);
+  await q.setProps({ online: false });
+  inv.state.proposal = { ...inv.state.proposal!, request: "two", ticket: "W-2" };
+  await q.setProps({ online: true });
+  await flushPromises();
+  const refreshes = refresh.mock.calls.length;
+  reply(true);
+  await flushPromises();
+  const state = (q.vm as unknown as { s: { decisions: unknown[]; receipt: string } }).s;
+  expect(state.decisions).toEqual([]);
+  expect(state.receipt).toBe("");
+  expect(refresh.mock.calls.length).toBe(refreshes);
+  expect(q.text()).toContain("W-2");
+  q.unmount();
+});
+
+it("does not submit an old review when the same request reappears after reconnect", async () => {
+  const { inv, q } = mountReview(120);
+  vi.spyOn(inv, "refresh").mockResolvedValue(undefined);
+  let reply!: (snapshot: typeof inv.state) => void;
+  call.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+  await q.get(".priority").trigger("click");
+  await q.findAll("aside button").find(b => b.text() === "拒绝")!.trigger("click");
+  await q.setProps({ online: false });
+  await q.setProps({ online: true });
+  await q.get(".priority").trigger("click");
+  expect(q.find("aside").exists()).toBe(true);
+  reply(inv.state);
+  await flushPromises();
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["snapshot"]);
+  expect(q.find("aside").exists()).toBe(true);
   q.unmount();
 });

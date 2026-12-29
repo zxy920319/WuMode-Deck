@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from "vue";
+import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import {
   CheckCheck,
   History,
@@ -202,10 +202,15 @@ watch(
   },
   { immediate: true },
 );
+// A late response from a previous connection must not affect a new queue.
+let connection = 0;
+onBeforeUnmount(() => { connection++; });
 watch(
   () => props.online,
   (online) => {
     if (!online) {
+      connection++;
+      waiting.value = false;
       error.value = "";
       review.value = "";
       details.value = false;
@@ -251,6 +256,7 @@ async function decide(approved: boolean) {
   )
     return;
   const c = row.card;
+  const start = connection;
   error.value = "";
   waiting.value = true;
   const record = {
@@ -263,6 +269,7 @@ async function decide(approved: boolean) {
   try {
     const snapshot = await invoke<typeof inventory.state>("snapshot");
     if (
+      start !== connection ||
       !props.online ||
       unavailable.value ||
       document.hidden ||
@@ -285,6 +292,7 @@ async function decide(approved: boolean) {
       row.batch ? "batch_action" : action,
       row.batch ? { ...payload, action } : payload,
     );
+    if (start !== connection) return;
     if (ok !== true || !props.online) throw Error();
     review.value = "";
     s.decisions = [record, ...s.decisions.filter((r) => r.id !== record.id)];
@@ -294,17 +302,21 @@ async function decide(approved: boolean) {
       record.title;
     s.remoteReceipt = true;
   } catch {
+    if (start !== connection) return;
     review.value = "";
     error.value = invalid();
   } finally {
-    await inventory.refresh(true);
-    waiting.value = false;
-    await nextTick();
-    (
-      queue.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-      history.value
-    )?.focus();
+    if (start === connection) await refreshAfterDecision(start);
   }
+}
+async function refreshAfterDecision(start: number) {
+  await inventory.refresh(true);
+  if (start !== connection) return;
+  waiting.value = false;
+  await nextTick();
+  if (start !== connection) return;
+  const next = queue.value?.querySelector<HTMLElement>('[aria-pressed="true"]');
+  (next ?? history.value)?.focus();
 }
 </script>
 <template>

@@ -100,7 +100,7 @@ export function preferences() {
   try {
     const v = JSON.parse(localStorage.getItem(prefKey) ?? "null");
     return {
-      first: v?.first === 1 || v?.tab === 1 ? 1 : 0,
+      first: (v?.first ?? v?.tab) === 1 ? 1 : 0,
       compact: v?.compact === true,
     };
   } catch {
@@ -179,8 +179,9 @@ export const useDiscovery = windowSession(() => {
   ]);
   function prefer(first: number, compact: boolean) {
     state.storageError = false;
+    // Density is independent of the temporary tab currently being viewed.
+    if (first !== state.layout.first) state.tab = first;
     state.layout = { first, compact };
-    state.tab = first;
     try {
       localStorage.setItem(
         prefKey,
