@@ -33,9 +33,13 @@ async function check() {
       request: "snapshot",
       cancel: null,
     });
+    if (!info.value?.reply || !("last" in info.value) || !("job" in info.value)) {
+      info.value = undefined;
+      throw new Error(tr("记录尚未读完，请重新查询。"));
+    }
     feedback.value = "查询完成 · " + new Date().toLocaleTimeString(language());
   } catch (e) {
-    error.value = String(e);
+    error.value = e instanceof Error ? e.message : String(e);
   } finally {
     busy.value = false;
   }
@@ -47,7 +51,7 @@ async function check() {
     <div class="wu-grow">
       <b>{{ tr('本次扫描与上次完整盘点') }}</b>
       <p role="status">
-        {{ busy ? tr('查询中…') : info ? displayMessage(feedback) : tr('只读取这台电脑上的记录，不会开始扫描。') }}
+        {{ busy ? tr('查询中…') : error ? tr('记录读取失败，可重新查询。') : info ? displayMessage(feedback) : tr('只读取这台电脑上的记录，不会开始扫描。') }}
       </p>
     </div>
     <button class="wu-link" data-health :disabled="busy" @click="check">
@@ -65,5 +69,6 @@ async function check() {
     </div>
   </div>
   <p class="wu-row" v-if="info && !info.last && !info.job">{{ tr(' 当前没有扫描，也没有完整盘点记录。 ') }}</p>
+  <p class="wu-row" v-if="info?.job && !info.last">{{ tr('尚无完整盘点记录。') }}</p>
   <p class="wu-row" role="alert" v-if="error">{{ displayMessage(error) }}</p>
 </template>

@@ -4,8 +4,9 @@ import Feedback from "./Feedback.vue";
 import { Search, HardDrive, Box, ScanLine, Plus, Lock } from "@lucide/vue";
 const emit = defineEmits<{ rules: [] }>();
 
-import Publishers from "./Publishers.vue";
-import ExternalIndex from "./ExternalIndex.vue";
+function locateTool(page: "external-index" | "library") {
+  window.dispatchEvent(new CustomEvent("deck-go", { detail: page }));
+}
 import { watch, computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useInventory } from "./inventory";
@@ -45,7 +46,9 @@ const selected = computed(() =>
 let timer = 0,
   ended = false,
   initialized = false;
+watch(chosen, (value) => { store.draftDrives = [...value]; }, { deep: true });
 function initial() {
+  if (store.draftDrives) return [...store.draftDrives];
   try {
     const x = JSON.parse(localStorage.getItem(key) ?? "null");
     if (Array.isArray(x) && x.every((s) => typeof s === "string"))
@@ -84,9 +87,7 @@ type Mode = "files" | "models" | "flows";
 type Choice = { label: string | null; id: number[] };
 const mode = ref<Mode>("files"),
   choices = ref<Choice[]>([]),
-  editing = ref(false),
-  catalog = ref(false),
-  sessions = ref(false);
+  editing = ref(false);
 const folders = ref<Record<Mode, string[]>>({
   files: [],
   models: [],
@@ -105,12 +106,10 @@ try {
   ) {
     if (config.mode === "models" || config.mode === "flows") mode.value = config.mode;
     folders.value = config.folders;
-    catalog.value = config.catalog === true;
-    sessions.value = config.sessions === true;
   }
 } catch {}
 watch(
-  [mode, folders, sessions, catalog],
+  [mode, folders],
   () => {
     try {
       localStorage.setItem(
@@ -118,8 +117,6 @@ watch(
         JSON.stringify({
           mode: mode.value,
           folders: folders.value,
-          sessions: sessions.value,
-          catalog: catalog.value,
         }),
       );
     } catch {
@@ -131,7 +128,12 @@ watch(
 const folderError = ref("");
 const readingFolders = ref(false);
 const preset = computed(() => ({files:"磁盘与额外目录", models:"跨盘模型库", flows:"工作流 JSON 清单"})[mode.value]);
-defineExpose({ reconcileChoices, mode, preset });
+const target = ref<HTMLSelectElement>();
+function focusScope() {
+  target.value?.focus();
+  target.value?.scrollIntoView?.({ block: "nearest" });
+}
+defineExpose({ reconcileChoices, mode, preset, focusScope });
 async function directories(kind: "add" | "list") {
   if (readingFolders.value || locked.value) return;
   readingFolders.value = true;
@@ -150,9 +152,21 @@ async function directories(kind: "add" | "list") {
   }
 }
 const extra = computed(() => folders.value[mode.value]);
+const mftReset = ref(false);
+const mftReason = computed(() => mode.value !== "files" || extra.value.length
+  ? tr('MFT 仅限单盘，不能包含额外目录或使用专用预设。')
+  : selected.value.length !== 1 ? tr('MFT 需要只选择一个磁盘。')
+    : !selected.value[0]?.mft ? tr('当前磁盘不支持 MFT 盘点。') : "");
+watch(mode, (value) => {
+  if (value !== "files") {
+    if (!editing.value || folderError.value) void directories("list");
+    editing.value = true;
+  }
+});
 watch(
-  () => [mode.value, chosen.value.join(","), extra.value.length],
+  () => [mode.value, chosen.value.join(","), extra.value.length, mftReason.value],
   () => {
+    if (mft.value) mftReset.value = true;
     mft.value = false;
     scanMessage.value = "";
   },
@@ -226,7 +240,10 @@ onMounted(() => {
 });
 watch(()=>props.inactive,(inactive)=>{
   clearInterval(timer);
-  if(!inactive) timer=window.setInterval(refresh,30000);
+  if(!inactive) {
+    void refresh();
+    timer=window.setInterval(refresh,30000);
+  }
 });
 onBeforeUnmount(() => {
   ended = true;
@@ -237,10 +254,19 @@ onBeforeUnmount(() => {
 <template>
   <section class="disk-scan" :aria-label="tr('按磁盘扫描')" :aria-busy="loading && !disks.length">
     <div class="disk-actions">
+      <label class="scan-target">{{ tr('扫描目标') }}
+        <select ref="target" v-model="mode" :disabled="locked || readingFolders">
+          <option value="files">{{ tr('磁盘与额外目录') }}</option>
+          <option value="models">{{ tr('跨盘模型库') }}</option>
+          <option value="flows">{{ tr('工作流 JSON 清单') }}</option>
+        </select>
+      </label>
+      <small>{{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}</small>
+      <button class="inv-link" @click="emit('rules')"><Search />{{ tr('AI 目录发现范围 ') }}</button>
+    </div>
+    <div class="disk-actions">
       <h2 style="margin-right: auto">{{ mode === "files" ? tr('选择磁盘') : displayMessage(preset) }}</h2>
       <button v-if="mode !== 'files'" class="outline" :disabled="locked" @click="mode = 'files'">{{ tr('返回磁盘扫描') }}</button>
-      <button class="inv-link" @click="emit('rules')">
-        <Search />{{ tr('AI 目录发现范围 ') }}</button>
 
       <button
         v-if="mode === 'files'"
@@ -297,7 +323,10 @@ onBeforeUnmount(() => {
     <Feedback v-if="folderError" tone="error" urgent :title="folderError">
       <button :disabled="locked || readingFolders" @click="directories('list')">{{ tr('重新读取目录') }}</button>
     </Feedback>
+    <small v-if="!editing">{{ tr('保存只加入常用目录。勾选目录后加入本次组合，不会立即扫描。') }}</small>
     <div v-if="editing">
+      <p v-if="mode === 'flows'">{{ tr('选择存放工作流 JSON 的目录，仅列出 JSON 文件。') }}</p>
+      <p v-else-if="mode === 'models'">{{ tr('选择模型库所在的目录，可跨盘勾选。') }}</p>
       <p>{{ tr('添加会保存到常用目录。勾选后加入扫描预设，取消勾选后仍保留在常用目录。') }}</p>
       <label v-for="c in choices" :key="c.id.join()"
         ><input
@@ -310,42 +339,27 @@ onBeforeUnmount(() => {
       >
       <button :disabled="locked" @click="folders[mode] = []">{{ tr(' 清空本预设目录 ') }}</button>
       <button @click="editing = false">{{ tr('收起') }}</button>
-      <label
-        ><input type="checkbox" v-model="sessions" />{{ tr('核对 Codex 会话索引（手动提供）') }}</label
-      >
-      <ExternalIndex v-if="sessions && !inactive" /><label
-        ><input
-          type="checkbox"
-          v-model="catalog"
-        />{{ tr('公开模型目录（更新前另行确认）') }}</label
-      ><Publishers v-if="catalog" />
+      <p class="disk-actions">
+        <button type="button" class="wu-link" @click="locateTool('external-index')">{{ tr('核对外部会话索引') }} →</button>
+        <button type="button" class="wu-link" @click="locateTool('library')">{{ tr('公开模型目录（更新前另行确认）') }} →</button>
+      </p>
       <p>{{ tr('工作流仅列出 JSON 文件。依赖核对需在模型明细中单独发起。') }}</p>
     </div>
     <details class="inv-options">
       <summary>{{ tr('扫描预设与高级选项 · {0}', displayMessage(preset)) }}</summary>
       <div class="disk-actions">
-        <label
-          >{{ tr('扫描预设 ') }}<select v-model="mode" :disabled="locked">
-            <option value="files">{{ tr('磁盘与额外目录') }}</option>
-            <option value="models">{{ tr('跨盘模型库') }}</option>
-            <option value="flows">{{ tr('工作流 JSON 清单') }}</option>
-          </select></label
-        >
         <button :disabled="loading || starting" @click="refresh">{{ tr('刷新') }}</button>
       </div>
-      <label
-        v-if="
-          mode === 'files' &&
-          selected.length === 1 &&
-          !extra.length &&
-          selected[0]?.mft
-        "
-      >
-        <input type="checkbox" data-mft v-model="mft" :disabled="locked" />{{ tr('MFT 盘点（按需请求管理员权限） ') }}<span
+      <p v-if="mftReason">{{ mftReason }}</p>
+      <label v-else>
+        <input type="checkbox" data-mft v-model="mft" @change="mftReset = false" :disabled="locked" />{{ tr('MFT 盘点（按需请求管理员权限） ') }}<span
           >{{ tr('优先用 USN 变更日志更新本地索引。重建时会在内存处理整卷文件名和大小，包含私密目录。仅保存授权范围内的结果和编号。') }}</span
         >
       </label>
     </details>
+    <p v-if="mftReset" role="status" data-mft-reset>
+      {{ tr('扫描范围已改变，已取消 MFT。') }} {{ mftReason || tr('如需使用，请重新勾选。') }}
+    </p>
     <div
       class="inv-foot scan-command"
       :class="{ inactive: store.state.paused || !store.state.ready }"
@@ -403,6 +417,8 @@ onBeforeUnmount(() => {
   padding: 0;
   margin: 0;
 }
+.scan-target { font-weight: 600; margin-right: auto; }
+.scan-target select { font: inherit; margin: 6px; max-width: 100%; }
 .disk-actions {
   display: flex;
   align-items: center;

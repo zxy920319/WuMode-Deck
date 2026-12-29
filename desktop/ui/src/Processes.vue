@@ -521,6 +521,7 @@ onBeforeUnmount(() => {
       :name="asking.name" :target="target(asking)" @close="asking = undefined" />
     <Resident v-show="tab === 'resident'" :size="size" /><Docker
       v-show="tab === 'docker'"
+      :source="tr('进程 · Docker 资源')"
     />
   </main>
 </template>

@@ -18,7 +18,7 @@ const kinds = [
 const labels = [
   "项目与工作树",
   "模型与绘画",
-  "Agent 与会话",
+  "AI 工具目录占用",
   "Skills",
   "MCP",
   "插件",
@@ -191,7 +191,7 @@ it("keeps Agent statistics and cache checks only on their own tabs",async()=>{
   try{
     await open("Skills");
     expect(v.find(".live-agent").exists()).toBe(false);
-    await open("Agent 与会话");
+    await open("AI 工具目录占用");
     call.mockResolvedValueOnce([{name:"agent-only",files:1,sessions:1,skills:0,plugins:0,configs:0,bytes:13}]);
     await v.get(".live-agent button").trigger("click");
     await flushPromises();
@@ -207,10 +207,32 @@ it("keeps Agent statistics and cache checks only on their own tabs",async()=>{
       expect(v.find(".tools-list").exists()).toBe(false);
       expect(v.text()).not.toContain("agent-only");
     }
-    await open("Agent 与会话");
+    await open("AI 工具目录占用");
     expect(v.text()).toContain("agent-only");
     await open("开发工具缓存");
     expect(v.text()).toContain("37 个文件");
     for(const cmd of ["agent_usage","cache_preview"]) expect(call.mock.calls.filter(([op])=>op===cmd)).toHaveLength(1);
   }finally{v.unmount();}
+});
+
+it("retries classification alone, preserves the folder and opens authorized sessions", async () => {
+  call.mockRejectedValueOnce("index unavailable");
+  const { useInventory } = await import("../src/inventory");
+  useInventory().mapDirs = ["Models"];
+  const v = mount(Catalog, {props:{ id:4, size:String }});
+  await flushPromises();
+  expect(v.text()).toContain("目录分类未读出");
+  await v.get(".category-warning button").trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["discover", "discover"]);
+  expect(v.find(".category-warning").exists()).toBe(false);
+  const event = vi.fn();
+  window.addEventListener("deck-go",event,{once:true});
+  await v.get(".categories summary").trigger("click");
+  await v.findAll(".categories button").find(b=>b.text()==="AI 工具目录占用")!.trigger("click");
+  expect(v.get(".categories").attributes("open")).toBeUndefined();
+  await v.get(".live-agent .inv-link").trigger("click");
+  expect(event.mock.calls[0][0].detail).toBe("sessions");
+  expect(useInventory().mapDirs).toEqual(["Models"]);
+  v.unmount();
 });

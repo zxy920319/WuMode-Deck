@@ -344,10 +344,10 @@ function locate(id: string) {
         <summary>{{ tr('更多任务工具') }}</summary>
         <InstallCheck />
         <Schedule v-if="!inventory.state.batch?.length" />
-        <ExplainScan review />
-        <TicketReview />
-        <ExternalIndex />
       </details>
+      <ExternalIndex />
+      <ExplainScan data-review-settings review />
+      <TicketReview />
       <section v-show="view === 2" ref="historyPanel" class="history">
         <button class="wu-link" @click="showSessions">{{ tr('查看本机执行与外部观察') }}</button>
         <div class="tools">

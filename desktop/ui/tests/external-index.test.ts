@@ -16,6 +16,19 @@ async function start(scope = "11", tool = "Codex") {
 }
 const a = "Codex,11,31,41,101,1700000000",
   b = "Codex,22,32,41,102,1700000001";
+it("shows six columns before granting, reports the invalid column without the data",async()=>{
+  const v=mount(ExternalIndex);
+  await v.get("select").setValue("DSH");
+  expect(v.text()).toContain("DSH,11,31,41,101,1700000000");
+  expect(v.text()).toContain("Unix");
+  await v.get("input").setValue("11");
+  await v.get("button").trigger("click");
+  await v.get("textarea").setValue("DSH,11,31,41,private-item,1700000000");
+  await v.findAll("button")[1].trigger("click");
+  expect(v.text()).toContain("第 5 列");
+  expect(v.text()).not.toContain("private-item");
+  v.unmount();
+});
 it("shows only explicitly supplied aliases and discards all state on revocation", async () => {
   for (const [scope, line, id] of [
     ["11", a, "101"],

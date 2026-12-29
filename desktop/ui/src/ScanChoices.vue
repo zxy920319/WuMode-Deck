@@ -573,6 +573,7 @@ onBeforeUnmount(() => {
 <template>
   <details ref="panel" data-scan-choices @toggle="toggle">
     <summary>{{ tr('常用目录') }}</summary>
+    <small>{{ tr('添加或导入仅保存到常用目录，不立即扫描。勾选并确认后才开始。') }}</small>
     <div class="inv-bar">
       <h2>{{ tr(' 我的常用目录 ') }}<span class="folder-count" v-if="rows.length">{{ rows.length }}</span>
       </h2>
@@ -811,7 +812,7 @@ onBeforeUnmount(() => {
           </p>
         </details>
         <button v-if="canSkip && missingRows.length" data-remove-missing class="primary" @click="run('removemissing')">
-          {{ tr('从常用目录移除（{0}）', missingRows.length) }}
+          {{ tr('从常用目录移除（{0}）', missingRows.length) }} · {{ tr('仅移除登记，保留文件') }}
         </button>
         <button v-if="failed.length && canSkip && failed.length > missingRows.length" class="inv-link" @click="skipFailed">{{ tr(' 跳过这些目录 ') }}</button>
       </Feedback>

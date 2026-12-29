@@ -71,7 +71,7 @@ function preview() {
   const lines = raw.value.trim().split(/\r?\n/);
   raw.value = "";
   if (lines.length > 100) return revoke("一次最多核对 100 行。");
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const fields = line.split(",");
     const [tool, scope, tree, ticket, session, stamp] = fields;
     if (
@@ -82,7 +82,13 @@ function preview() {
       !/^\d{10}$/.test(stamp) ||
       Number(stamp) > Math.floor(Date.now() / 1000)
     ) {
-      return revoke("范围或格式不符，已丢弃整份索引。");
+      const column = fields.length !== 6 ? 0 : tool !== source.value ? 1 :
+        scope !== project.value ? 2 : !alias.test(tree) ? 3 : !alias.test(ticket) ? 4 : !alias.test(session) ? 5 : 6;
+      const hint = language() === "en-US"
+        ? (column ? "invalid column " + column : "expected six columns")
+        : (column ? "第 " + column + " 列不符" : "应为六列");
+      return revoke(language() === "en-US" ? "Row " + (index + 1) + ", " + hint + ". Index cleared."
+        : "第 " + (index + 1) + " 行" + hint + "，已丢弃整份索引。");
     }
     const prior = links.get(session);
     if (prior && (tree !== prior.tree || ticket !== prior.ticket))
@@ -100,7 +106,7 @@ function preview() {
 }
 </script>
 <template>
-  <details @toggle="!($event.target as HTMLDetailsElement).open && revoke('')">
+  <details data-ux="external-index" @toggle="!($event.target as HTMLDetailsElement).open && revoke('')">
     <summary>{{ tr('核对外部会话索引') }}</summary>
     <p>{{ tr(' 只核对你提供的脱敏清单。不会查找会话、读取正文、上传或接管任务。切走页面、收起或到期会清除本次数据。 ') }}</p>
     <label
@@ -118,11 +124,14 @@ function preview() {
         :disabled="active"
         :placeholder="tr('例如 11')"
     /></label>
+    <p>{{ tr(' 每行按顺序填写来源、项目、工作树、任务、会话和更新时间（Unix 秒），用英文逗号分隔。四个代号请使用各自唯一的 1 至 9 位正整数，勿粘贴真实路径、密钥或对话。 ') }}</p>
+    <p>{{ language() === 'en-US' ? 'Redacted example · up to 100 rows, no future dates' : '脱敏示例 · 最多 100 行，时间不能晚于当前时间' }}
+      <code>{{ [source, alias.test(project) ? project : 11, 31, 41, 101, 1700000000].join(',') }}</code>
+    </p>
     <button v-if="!active" :disabled="!alias.test(project)" @click="grant">{{ tr(' 仅授权本窗口核对两分钟 ') }}</button>
     <template v-else>
       <button @click="revoke()">{{ tr('撤销并清除') }}</button>
       <template v-if="!rows.length">
-        <p>{{ tr(' 每行按顺序填写来源、项目、工作树、任务、会话和更新时间（Unix 秒），用英文逗号分隔。四个代号请使用各自唯一的 1 至 9 位正整数，勿粘贴真实路径、密钥或对话。 ') }}</p>
         <textarea
           v-model="raw"
           maxlength="8192"

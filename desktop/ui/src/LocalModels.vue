@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
-import { ref, computed, watch } from "vue";
+import { tr, displayMessage, language } from "./messages";
+import { ref, computed, watch, onBeforeUnmount } from "vue";
 import { useOllamaNames } from "./ollamaSession";
 import { invoke } from "@tauri-apps/api/core";
 import ModelStatus from "./ModelStatus.vue";
+const emit = defineEmits<{locate:[]}>();
+let active = true;
+onBeforeUnmount(() => active = false);
 const props = defineProps<{ generation: number; now: number }>();
 type Result = { names: string[]; at_ms: number };
 const result = useOllamaNames();
@@ -33,6 +36,7 @@ async function query() {
     const r = await invoke<Result>("local_residents", {
       generation: props.generation,
     });
+    if (!active || (result.value && result.value.at_ms > r.at_ms)) return;
     const left = r.at_ms + 15000 - Date.now();
     if (left <= 0 || left > 15000) throw Error();
     result.value = r;
@@ -68,6 +72,7 @@ const readings = computed(() => {
       result ? tr("重新读取本机 Ollama 状态") : tr("读取一次本机 Ollama 状态")
     }}
   </button>
+  <button v-if="result" class="wu-link" @click="emit('locate')">{{ language() === 'en-US' ? 'Open local Ollama card' : '定位到本机 Ollama 卡片' }}</button>
   <p v-if="result && message && message !== '未连接模型服务'" role="status">
     {{ displayMessage(message) }}
   </p>

@@ -170,3 +170,33 @@ it("shares in-flight reads across remounts and retains previous rows and expiry 
     expect(v.text()).toContain("persist");
   }finally{v.unmount();vi.useRealTimers();}
 });
+
+it("shares identity and container links across sources without actions or filter loss", async () => {
+  const id = "a".repeat(64), parent = "b".repeat(64);
+  const call = vi.mocked(invoke).mockReset().mockResolvedValueOnce([7, { totals:[], rows:[
+    { kind:"image", id, name:"linked", references:[parent.slice(0,12)], eligible:false },
+    { kind:"container", id:parent, name:"owner", state:"running", protected:true, eligible:false },
+    { kind:"image", id:"c".repeat(64), name:"free", references:[], eligible:true },
+  ] }]);
+  const v=mount({components:{Docker},template:'<div><Docker source="processes"/><Docker source="inventory"/><Docker source="cleanup" :initial-days="7"/></div>'});
+  await v.get("[data-docker]").trigger("click");
+  await flushPromises();
+  for (const [i, panel] of v.findAllComponents(Docker).entries()) {
+    const details=panel.findAll("td [data-docker-detail]");
+    await details[0].get("summary").trigger("click");
+    expect(details[0].text()).toContain(id);
+    expect(details[0].text()).toContain("owner · " + parent);
+    expect(details[0].text()).toContain("不可移除");
+    expect(details[2].text()).toContain("未发现容器引用");
+    expect(details[2].text()).toContain("不会进入隔离区");
+    await details[0].get("summary").trigger("click");
+    expect(panel.get("select").element.value).toBe(i===2 ? "7" : "30");
+  }
+  expect(call.mock.calls.map(([op])=>op)).toEqual(["read_docker"]);
+  call.mockRejectedValueOnce("changed");
+  await v.findAll("[data-remove]")[2].trigger("click");
+  await flushPromises();
+  expect(v.text()).toContain("重新读取后核对");
+  expect(v.findAll("[data-remove]")[2].attributes("disabled")).toBeDefined();
+  v.unmount();
+});

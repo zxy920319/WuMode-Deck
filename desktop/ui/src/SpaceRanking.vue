@@ -68,7 +68,7 @@ defineEmits<{
               >
                 <Info />
               </button>
-              <AskIcon v-if="!archived" @click="$emit('ask', r)" />
+              <AskIcon :label="r.folder ? undefined : tr('问这个文件')" v-if="!archived" @click="$emit('ask', r)" />
               <FolderButton
                 :id="id"
                 :path="[...dirs, r.name].join('\\')"
