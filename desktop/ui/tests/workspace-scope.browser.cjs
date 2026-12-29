@@ -125,11 +125,11 @@ const assert = require("node:assert/strict");
                 present: true,
                 bytes: 2048,
                 free: 999999,
-                trial: [1024, 512, 256],
+                trial: [1024, 512, r.name === "Alpha" ? 256 : 128],
                 limits: {
                   automatic: false,
                   hours: 24,
-                  cap: 102400,
+                  cap: r.name === "Alpha" ? 102400 : 1024,
                   reserve: 0,
                 },
               })),
@@ -237,7 +237,12 @@ const assert = require("node:assert/strict");
       );
       assert.equal(await p.locator("[data-ux=cache] [role=status]").count(), 0);
       await trial.click();
-      await p.locator("[data-ux=cache] [role=status]").waitFor();
+      const estimate = p.locator("[data-ux=cache] [role=status]");
+      await estimate.waitFor();
+      const last = await estimate.locator("b").last().innerText();
+      assert.equal(parseInt(last, 10), name === "Alpha" ? 256 : 128);
+      const remaining = await p.locator("[data-ux=cache] p").filter({hasText:"预算剩余"}).innerText();
+      assert.equal(/预算剩余\s*0(?:\.0+)?\s*\D/.test(remaining), name === "Beta");
       await back();
       await p
         .locator(".ws-tabs button")
