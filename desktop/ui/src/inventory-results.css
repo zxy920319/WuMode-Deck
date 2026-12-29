@@ -290,5 +290,4 @@
     reading-flow: flex-visual;
   }
   .inventory-view .inventory-results > div > .chart { order: -1; margin-bottom: 3px; }
-  .inventory-view .inventory-results .canvas { height: 170px; }
 }
