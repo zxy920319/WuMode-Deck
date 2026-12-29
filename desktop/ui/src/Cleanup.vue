@@ -32,9 +32,21 @@ const detail = ref<
   "files" | "images" | "cache" | "work" | "history" | null
 >(props.mapPreview?"files":null);
 const cacheHint = ref(false);
+const restoring = ref<"tree" | "deps" | null>(null);
+const restoreTarget = ref<HTMLButtonElement>();
+let restoreOrigin: HTMLElement | null = null;
+async function showRestore(kind: "tree" | "deps" | null, event?: Event) {
+  if (busy.value || locked.value) return;
+  if (event) restoreOrigin = event.currentTarget as HTMLElement;
+  restoring.value = kind;
+  treeResult.value = dependencyMessage.value = "";
+  await nextTick();
+  (kind ? restoreTarget.value : restoreOrigin)?.focus();
+}
 // A deferred inventory preview emits "prepare" and would close the newly opened panel.
 watch(detail, (panel) => {
   if (panel) quick.value?.cancelScheduledPreview();
+  if (panel !== "history") restoring.value = null;
 });
 function toggleCacheHint() {
   quick.value?.cancelScheduledPreview();
@@ -649,7 +661,8 @@ async function act(action: string, id = 0) {
         action,
         id,
       });
-      if (props.protectionOnly) emit("changed");
+      if (props.protectionOnly && result) emit("changed");
+      if (props.protectionOnly && !result) message.value = tr("已取消，规则未改变。");
       if (result && action === "preview") {
         if (!active || inventory.last?.id !== id) discard(result);
         else preview.value = result;
@@ -669,7 +682,9 @@ async function act(action: string, id = 0) {
     }
   } catch (error) {
     discard();
-    message.value = error==="busy" ? "另一个文件任务正在运行，请稍后重试。" :
+    message.value = props.protectionOnly && error === "rule changed" ? tr("规则已变化，请重新核对。") :
+      props.protectionOnly && ["invalid rule","rejected"].includes(String(error)) ? tr("规则未保存。请检查目录限制和已有保护或排除规则。") :
+      error==="busy" ? "另一个文件任务正在运行，请稍后重试。" :
       ["changed","expired","invalid preview"].includes(String(error)) ? "文件清单已变化，请更新预览。" :
       action==="restore" ? "未能恢复，请检查原位置是否有同名文件。" :
       action==="preview" ? "无法读取文件清单，请重新盘点该目录。" :
@@ -709,6 +724,7 @@ async function act(action: string, id = 0) {
         @click="setMode(true)"
       >{{ tr(' 最近产生 ') }}</button>
       <button
+        data-ux="restore"
         :aria-pressed="detail === 'history'"
         @click="detail = 'history'"
       >
@@ -899,7 +915,30 @@ async function act(action: string, id = 0) {
     <template v-if="!protectionOnly">
     <section v-show="detail === 'history'">
       <p>{{ tr('隔离文件可核对后恢复。永久清除无法撤销，操作记录仅供核对。') }}</p>
-      <button class="inv-link" :disabled="busy || locked" @click="togglePanel('work')">{{ tr('恢复暂存的工作树与依赖 →') }}</button>
+      <div class="tools">
+        <button data-restore-tree class="inv-link" :disabled="busy || locked" @click="showRestore('tree', $event)">{{ tr('恢复工作树') }}</button>
+        <button data-restore-deps class="inv-link" :disabled="busy || locked" @click="showRestore('deps', $event)">{{ tr('恢复依赖') }}</button>
+      </div>
+      <section v-if="restoring" data-restore-panel @keydown.esc.stop="showRestore(null)">
+        <p>{{ tr('暂存释放 0 字节。直接选择本地暂存目录或原目录，无需联网核对。') }}</p>
+        <template v-if="restoring === 'tree'">
+          <button ref="restoreTarget" :disabled="busy || inventory.busy" @click="holdTree(true)">{{ tr(' 恢复工作树或处理暂存中断… ') }}</button>
+          <p v-if="treeResult" role="status">{{ displayMessage(treeResult) }}</p>
+        </template>
+        <template v-else>
+          <p>{{ tr('仅恢复原件。缺少原件时需另行安装依赖，安装可能需要联网。') }}</p>
+          <div class="tools">
+            <select v-model="dependencyTool" :disabled="busy" @change="dependencyMessage = ''" :aria-label="tr('依赖目录')">
+              <option value="uv">uv · .venv</option>
+              <option value="pnpm">pnpm · node_modules</option>
+            </select>
+            <label><input v-model="useStore" type="checkbox" :disabled="busy" @change="dependencyMessage = ''" />{{ tr('另选包缓存核对双硬链接') }}</label>
+            <button ref="restoreTarget" :disabled="busy || inventory.busy" @click="moveDependencies(true)">{{ tr(' 核对并恢复依赖… ') }}</button>
+          </div>
+          <p v-if="dependencyMessage" role="status">{{ displayMessage(dependencyMessage) }}</p>
+        </template>
+        <button class="inv-link" :disabled="busy" @click="showRestore(null)">{{ tr('返回恢复记录') }}</button>
+      </section>
       <div class="tools">
         <h2>{{ tr('隔离区 · {0}', records.holds.length) }}</h2>
         <button data-refresh-holds @click="load" :disabled="busy">{{ tr('刷新') }}</button>
@@ -968,7 +1007,7 @@ async function act(action: string, id = 0) {
           :key="kind"
           :disabled="busy || locked"
           @click="act(String(kind))"
-        >{{ tr(' 添加{0}', displayMessage(label)) }}
+        >{{ kind === 'allow' ? tr('允许列为清理候选') : tr(' 添加{0}', displayMessage(label)) }}
         </button>
       </div>
       <p>{{ tr('排除目录会跳过清理。白名单只允许目录进入候选范围，保护和排除优先。') }}</p>
