@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { language, tr, displayMessage } from "./messages";
 import ModelChange from "./ModelChange.vue";
 const change = ref<InstanceType<typeof ModelChange>>();
 import { invoke } from "@tauri-apps/api/core";
@@ -261,7 +261,53 @@ const showModelPicker = computed(
       draft.value.model !== available.value[0]),
 );
 
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
+const dirty = computed(() => {
+  if (!saved.value || managed.value) return false;
+  const before = saved.value.preference ?? blank();
+  return (Object.keys(blank()) as (keyof Preference)[]).some(key => before[key] !== draft.value[key]);
+});
+const discard = ref<HTMLDialogElement>();
+let leave: (() => void) | undefined;
+function beforeLeave(action: () => void) {
+  if (busy.value) return;
+  if (!dirty.value) return action();
+  if (discard.value?.open) return;
+  leave = action;
+  discard.value?.showModal();
+}
+function resolveLeave(accept: boolean) {
+  const action = leave;
+  leave = undefined;
+  discard.value?.close();
+  if (accept) action?.();
+}
+defineExpose({ beforeLeave });
+const selectedPreset = computed(() => presets.find(item => isPresetActive(item.port)));
+async function testSaved() {
+  const current = saved.value?.preference;
+  if (!current || dirty.value || busy.value || managed.value) return;
+  const token = ++attempt;
+  busy.value = true;
+  messageKind.value = "info";
+  message.value = t("正在测试连接…", "Testing connection…");
+  try {
+    await invoke("test_ai_connection", { purpose: purpose.value, preference: { ...current } });
+    if (token !== attempt) return;
+    messageKind.value = "success";
+    message.value = t("此版本连接测试成功", "Connection verified for this version");
+  } catch (e) {
+    if (token !== attempt) return;
+    messageKind.value = e === "denied" ? "info" : "error";
+    message.value = e === "denied" ? t("已取消测试", "Test cancelled")
+      : e === "settings" ? t("配置已变化，请重新读取。", "Settings changed. Reload this profile.")
+      : t("测试失败，请核对服务地址、模型和凭据后重试。", "Check the endpoint, model and credentials, then retry.");
+  } finally {
+    if (token === attempt) busy.value = false;
+  }
+}
 function onEdit() {
+  if (messageKind.value === "success") message.value = "";
   if (!submitAttempted.value) return;
   submitAttempted.value = false;
   if (messageKind.value === "error") message.value = "";
@@ -269,6 +315,16 @@ function onEdit() {
 
 function onAdvancedToggle(event: Event) {
   advancedOpen.value = (event.currentTarget as HTMLDetailsElement).open;
+}
+
+function selectPurpose(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const next = select.value as Purpose;
+  select.value = purpose.value;
+  beforeLeave(() => {
+    purpose.value = next;
+    void changePurpose();
+  });
 }
 
 async function changePurpose() {
@@ -295,7 +351,7 @@ async function preset(port: number) {
   const connection = own.protocol + "\n" + own.endpoint;
   const sequence = ++probeAttempt;
   submitAttempted.value = false;
-  draft.value = own;
+  if (!isPresetActive(port)) draft.value = own;
   const current = draft.value;
   available.value = [];
   probingPort.value = port;
@@ -535,9 +591,9 @@ async function sync(action: "read" | "save" | "clear") {
                     :id="ids.purpose"
                     class="model-select"
                     data-purpose
-                    v-model="purpose"
+                    :value="purpose"
                     :disabled="busy"
-                    @change="changePurpose"
+                    @change="selectPurpose"
                   >
                     <option
                       v-for="item in purposes"
@@ -596,9 +652,9 @@ async function sync(action: "read" | "save" | "clear") {
                         :id="ids.purpose"
                         class="model-select"
                         data-purpose
-                        v-model="purpose"
+                        :value="purpose"
                         :disabled="busy"
-                        @change="changePurpose"
+                        @change="selectPurpose"
                       >
                         <option
                           v-for="item in purposes"
@@ -673,6 +729,10 @@ async function sync(action: "read" | "save" | "clear") {
                             />
                           </button>
                         </div>
+                        <button v-if="selectedPreset" type="button" class="wu-link" data-refresh-models
+                          :disabled="probingPort !== null" @click="preset(selectedPreset.port)">
+                          {{ t("重新获取模型列表", "Refresh model list") }}
+                        </button>
                         <p
                           v-if="probeMessage"
                           class="model-probe"
@@ -844,6 +904,9 @@ async function sync(action: "read" | "save" | "clear") {
                           </p>
                         </div>
                       </div>
+                      <p v-if="supportedEndpoint(draft.endpoint)" class="model-hint">
+                        {{ t('请求目标', 'Requests go to') }} · {{ draft.endpoint }}
+                      </p>
                       <p class="model-hint" :id="ids.endpointHint">{{ tr(' 支持 HTTPS，或本机回环 HTTP；路径仅支持 /、/v1 或 /api。不要在这里填写密钥；回环地址仍可能代理外发。 ') }}</p>
                       <p
                         v-if="endpointInvalid"
@@ -939,7 +1002,13 @@ async function sync(action: "read" | "save" | "clear") {
           </fieldset>
         </div>
         <div class="model-actions">
+          <p v-if="dirty" class="model-hint" role="status">{{ t("尚未保存，保存后可单独测试连接。", "Unsaved. Save this profile to test it separately.") }}</p>
+          <p v-else-if="saved?.preference && !managed" class="model-hint">
+            {{ t("测试只发送固定请求，不含项目或文件，可能消耗额度。", "Testing sends a fixed request without project or file data. Charges may apply.") }}
+          </p>
           <div class="model-action-row">
+            <button type="button" v-if="saved && !managed" class="ms-button ms-secondary" data-test-profile
+              :disabled="busy || dirty || !saved.preference" @click="testSaved">{{ tr('测试连接') }}</button>
             <button
               v-if="managed"
               type="button"
@@ -970,7 +1039,7 @@ async function sync(action: "read" | "save" | "clear") {
               class="ms-button ms-secondary"
               data-read-profile
               :disabled="busy"
-              @click="sync('read')"
+              @click="beforeLeave(() => sync('read'))"
             >
               <LoaderCircle
                 v-if="busyAction === 'read'"
@@ -979,7 +1048,7 @@ async function sync(action: "read" | "save" | "clear") {
                 :size="16"
               />
               <RefreshCw v-else aria-hidden="true" :size="16" />
-              {{ busyAction === "read" ? tr('正在读取…') : tr('重新读取') }}
+              {{ busyAction === "read" ? tr('正在读取…') : t('重新读取配置', 'Reload settings') }}
             </button>
             <button
               v-if="saved && (saved.preference || saved.invalid)"
@@ -1028,11 +1097,20 @@ async function sync(action: "read" | "save" | "clear") {
         </div>
       </form>
     </div>
-    <ModelChange ref="change" />
+    <dialog class="discard-model" ref="discard" :aria-labelledby="id('discard')" @cancel.prevent="resolveLeave(false)">
+    <h3 :id="id('discard')">{{ t('放弃未保存的模型配置？','Discard unsaved model settings?') }}</h3>
+    <button class="outline" type="button" autofocus data-keep @click="resolveLeave(false)">{{ t('继续编辑','Keep editing') }}</button>
+    <button class="primary" type="button" data-discard @click="resolveLeave(true)">{{ t('放弃更改','Discard changes') }}</button>
+  </dialog>
+  <ModelChange ref="change" />
   </section>
 </template>
 
 <style scoped>
+.discard-model { border:0; border-radius:16px; padding:24px; color:#211934; }
+.discard-model::backdrop { background:#21183466; }
+.discard-model button + button { margin-inline-start:12px; }
+.model-actions .model-hint { margin:0 0 6px; color:#564967; }
 .model-settings {
   --ms-accent: #6142b8;
   --ms-accent-strong: #4b2f9b;
