@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { nextTick } from "vue";
 import { useInventory } from "../src/inventory";
 import { preferences } from "../src/discoveryState";
+import DiscoveryRegister from "../src/DiscoveryRegister.vue";
 import DiscoveryHome from "../src/DiscoveryHome.vue";
 import DiscoveryObservers from "../src/DiscoveryObservers.vue";
 import Queue from "../src/DiscoveryQueue.vue";
@@ -237,4 +238,25 @@ it("blocks blank authority and scope fields without sending a decision", async (
   expect(q.get(".priority").attributes("disabled")).toBeDefined();
   expect(call).not.toHaveBeenCalled();
   q.unmount();
+});
+
+it("never suggests a partial character when changing registration folders", async () => {
+  const names = ["a".repeat(59) + "📂", "b".repeat(58) + "📂"];
+  call.mockResolvedValueOnce({
+    items: [],
+    choices: names.map((name, i) => ({ id: [i], label: "D:/" + name })),
+    tasks: [],
+  });
+  const form = mount(DiscoveryRegister, {
+    global: { stubs: { DeckDialog: { template: "<div><slot/></div>" } } },
+  });
+  await flushPromises();
+  expect(form.find("input").exists()).toBe(false);
+  const folders = form.findAll(".entry");
+  await folders[0].trigger("click");
+  expect(form.get("input").element.value).toBe("a".repeat(59));
+  await folders[1].trigger("click");
+  expect(form.get("input").element.value).toBe(names[1]);
+  expect(call.mock.calls.map(([op]) => op)).toEqual(["project_index"]);
+  form.unmount();
 });
