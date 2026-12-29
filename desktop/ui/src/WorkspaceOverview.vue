@@ -20,6 +20,7 @@ import {
 import OverviewPulls from "./OverviewPulls.vue";
 import ProjectOverview from "./ProjectOverview.vue";
 import OverviewSessions from "./OverviewSessions.vue";
+import UsageCompare from "./UsageCompare.vue";
 import TokenMeter from "./TokenMeter.vue";
 import OverviewTrees from "./OverviewTrees.vue";
 import DecisionPanel from "./DecisionPanel.vue";
@@ -53,12 +54,15 @@ const last = ref<Partial<Record<Source, number>>>({});
 const view = ref<Source | "journal">("journal");
 const meterSession = ref<string | null>(null);
 const meterRow = ref("");
+const meterIds=ref<string[]>();
+const visibleSessions=ref<string[]>();
 const meterBack = ref<HTMLButtonElement>();
 const detailBack = ref<HTMLButtonElement>();
 let meterOrigin: HTMLElement | null = null;
 let journalOrigin: HTMLElement | null = null;
 let meterScroll = 0;
-function showMeter(id = "", row = "") {
+function showMeter(id = "", row = "", ids?:string[]) {
+  meterIds.value=ids;
   if (meterSession.value === null) {
     meterScroll = root.value?.scrollTop ?? 0;
     meterOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -568,7 +572,9 @@ onUnmounted(() => {
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
-        <TokenMeter :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
+        <UsageCompare v-if="data.sessions" executions :data="data.sessions as any" :project="project"
+          :visible-refs="view==='sessions' ? visibleSessions : undefined" @select="id=>jump('sessions',id)" />
+        <TokenMeter :focus-ids="meterIds" :issue-turn="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession)?.usage?.issueTurn" :run="data.sessions?.items.find(r=>r.ref===meterRow && r.usage?.meter===meterSession && r.tickets?.length===1 && r.request)" :session="meterSession || undefined" @changed="load('sessions')" />
       </div>
       <div v-show="meterSession === null && view === 'journal'" class="ws-grid">
         <p v-if="!shown.length" class="ws-blank">{{ tr('可在自定义布局中显示组件') }}</p>
@@ -758,6 +764,7 @@ onUnmounted(() => {
           :related="data"
           @jump="jump"
           @meter="showMeter"
+          @visible-refs="visibleSessions=$event"
           @refresh-handoff="refreshDecisions(data.sessions?.hub ? 'hub' : 'sessions')"
           @board="openBoard"
           @manage="manage"

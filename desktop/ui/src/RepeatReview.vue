@@ -41,7 +41,7 @@ const visible = computed(() =>
 );
 </script>
 <template>
-  <details class="repeat-review">
+  <details class="repeat-review" data-ux="repeat">
     <summary>{{ tr("重复操作核对") }} · {{ visible.length }}</summary>
     <p>
       {{
@@ -84,9 +84,11 @@ const visible = computed(() =>
       <p v-if="s.kind === 'full' && policy === 'local' && s.afterChange && !restricted">
         {{ tr("可先运行相关测试，交付前再做完整验证。") }}
       </p>
+      <p v-if="s.events.some(e=>!e.id || !e.turn)">{{ tr('缺少可核实的轮次，无法定位或分摊单次费用。') }}</p>
       <button
         v-for="(e, j) in s.events"
         :key="j"
+        :disabled="!e.id || !e.turn"
         @click="$emit('focus', [e.id])"
       >
         {{ tr("第 {0} 轮", e.turn) }} · {{ tr(labels[e.result]) }}
