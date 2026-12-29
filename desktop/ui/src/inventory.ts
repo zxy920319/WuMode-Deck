@@ -150,6 +150,7 @@ export const useInventory = defineStore("inventory", () => {
   let generation = 0;
   let retryPage = false;
   let retryHistory = false;
+  const historyUnavailable = ref(false);
   let refreshError = "";
   const stale = ref(false);
   let freshness = 0,
@@ -292,6 +293,7 @@ export const useInventory = defineStore("inventory", () => {
         const response = await read(invoke<Scan[]>("scans"), "盘点历史");
         const rows=response.filter(r=>r.id>=0);
         if (state.value.sequence !== next.sequence) {
+          historyUnavailable.value = true;
           retryHistory = true;
           return;
         }
@@ -299,6 +301,7 @@ export const useInventory = defineStore("inventory", () => {
         if (!next.busy && !["complete", "partial"].includes(rows[0]?.status ?? "")) dockerPending.value = false;
         combined.value=response.find(r=>r.id<0);
         history.value = rows;
+        historyUnavailable.value = false;
         if (id !== last.value?.id) {
           await load();
           return;
@@ -308,7 +311,10 @@ export const useInventory = defineStore("inventory", () => {
       refreshError = "";
       if (retryPage) await load(offset.value);
     } catch (e) {
-      if (fetchHistory) retryHistory = true;
+      if (fetchHistory) {
+        historyUnavailable.value = true;
+        retryHistory = true;
+      }
       refreshError = String(e);
       error.value = refreshError;
     } finally {
@@ -354,6 +360,7 @@ export const useInventory = defineStore("inventory", () => {
     lastSnapshotAt,
     state,
     stale,
+    historyUnavailable,
     history,combined,
     latest,
     archived,

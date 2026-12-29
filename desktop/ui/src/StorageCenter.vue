@@ -28,7 +28,13 @@ const props = defineProps<{
 const emit = defineEmits<{ navigate: [id: string]; back: [] }>();
 type Disk = { letter: string; free: number; total: number };
 type Choice = { label: string; id?: number[]; receipt?: number };
-type Selected = { id: number; label: string; remembered?: boolean };
+type Selected = {
+  id: number;
+  label: string;
+  remembered?: boolean;
+  started?: number;
+  ranges?: string[];
+};
 const store = useInventory(),
   dialog = ref<HTMLDialogElement>(),
   body = ref<HTMLElement>(),
@@ -67,13 +73,21 @@ function complete(s: Scan) {
     !!s.ranges?.every((p) => !!p)
   );
 }
-const indexes = computed(() => store.history.filter(complete));
+const unverified = computed(() => store.stale || store.historyUnavailable);
+const indexes = computed(() => unverified.value ? [] : store.history.filter(complete));
 const identity = (s: Scan): Selected => ({
   id: s.id,
   label: s.ranges!.join(" · "),
+  started: s.started,
+  ranges: [...s.ranges!],
 });
 const matches = (s: Scan, r: Selected) =>
-  s.id === r.id && s.ranges?.join(" · ") === r.label;
+  s.id === r.id &&
+  (r.started === undefined || s.started === r.started) &&
+  (r.ranges
+    ? s.ranges?.length === r.ranges.length &&
+      r.ranges.every((path, i) => path === s.ranges?.[i])
+    : s.ranges?.length === 1 && s.ranges[0] === r.label);
 const selected = computed(() =>
   props.page === "scanHistory" ? archived.value : scanned.value,
 );
@@ -252,13 +266,13 @@ watch(
   () => [
     store.history,
     store.state.failure,
-    store.stale,
+    unverified.value,
     store.state.busy,
     progress.value,
   ],
   () => {
     const run = progress.value;
-    if (!run || store.stale) return;
+    if (!run || unverified.value) return;
     const row = store.history.find((s) => s.id === run.id);
     if (row?.status === "running") return;
     if (!row && !store.state.failure) return;
@@ -271,8 +285,8 @@ watch(
       if (props.page === "scan") void readChoices();
       return;
     }
-    scanned.value = run;
-    scope.value = run;
+    scanned.value = { ...identity(row), remembered: run.remembered };
+    scope.value = scanned.value;
     if (props.page === "scan") void restorePosition("scan");
   },
 );
@@ -392,6 +406,15 @@ watch(indexes, (rows) => {
             {{ disks ? tr("磁盘容量未知") : tr("正在读取磁盘…") }}
           </p>
         </template>
+        <div
+          v-else-if="unverified && (hasMap || page === 'scanHistory' || page === 'dupes')"
+          role="alert"
+        >
+          <p>{{ tr("扫描状态未核对，请重试。") }}</p>
+          <button class="link" data-retry-history @click="store.refresh()">
+            {{ tr("重试") }}
+          </button>
+        </div>
         <template v-else-if="hasMap">
           <template v-if="result">
             <InventoryMap
