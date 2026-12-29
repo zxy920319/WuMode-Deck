@@ -914,6 +914,37 @@ it("keeps polling during confirmation and stops only the current batch", async (
   } finally { vi.useRealTimers(); }
 });
 
+it("separates saved project authorization, inspection readiness, global deletion and actual history", async () => {
+  call.mockResolvedValueOnce({
+    ...data, scheduled: false, enabled: false,
+    history: [{ ...data.history[0], failed: true, manual: true }],
+    projects: [{ id: "p", repo: "repo", trees: [], policy: { automatic: true, hours: 72, keep: 3, types: ["Go"] } }],
+    budgets: [{ id: "b", repo: "cache", limits: {automatic: true, hours: 24, cap: 1024, reserve: 0} }],
+  });
+  const { w } = await screen();
+  const panel = w.get("[data-ux=policies]");
+  expect(panel.text()).toContain("全局删除 已关闭 · 2 项独立授权");
+  expect(panel.text()).toContain("当前不执行");
+  expect(panel.text()).toContain("72 小时");
+  expect(panel.text()).toContain("手动 · 失败");
+  expect(panel.text()).toContain("暂无项目回收记录");
+  const nav = vi.fn();
+  window.addEventListener("deck-go", nav, { once: true });
+  await panel.get("button").trigger("click");
+  expect(nav.mock.calls[0][0].detail).toBe("report");
+});
+
+it("warns before resuming existing grants and never applies a global grant", async () => {
+  const panel = mount(Report, { props: { compact:true, folders:[{label:"demo"}], enabled:false, size:String } });
+  expect(panel.text()).toContain("按原条件恢复");
+  call.mockResolvedValueOnce({ result: "已取消", rows: [] });
+  await panel.find('[role=switch]').trigger("click");
+  await flushPromises();
+  expect(panel.emitted("refresh")).toHaveLength(1);
+  expect(panel.find('[role=switch]').attributes("aria-checked")).toBe("false");
+  expect(call).toHaveBeenLastCalledWith("patrol", expect.objectContaining({ action: {kind:"enable"} }));
+});
+
 it("separates AppData selection from twelve worktrees and lists retained branches", async () => {
   const items = Array.from({length:12},(_,i)=>({...item,path:'D:/'+i,token:String(i),eligible:true,pending:false}))
   call.mockResolvedValueOnce({...data,items})
