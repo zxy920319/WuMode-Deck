@@ -175,3 +175,19 @@ it("switches 70 project scopes without rescanning or inferring Hub links from a 
   expect(call).toHaveBeenCalledTimes(calls);
   w.unmount();
 });
+
+it("opens only an exact current request and clears the previous session when authorization changes",async()=>{
+  const items=["req-1","req-10"].map(request=>({request,ref:"local/"+request,agent:"codex",device:"local",project:"app",tickets:[],state:"unknown",contact:time,time,source:"本机",title:request}));
+  call.mockImplementation(async(_,args:any)=>args?.source==="sessions"?{...snapshot(0),items}:snapshot(0));
+  const w=mount(WorkspaceOverview,{props:{active:true}});
+  await flushPromises();
+  await w.vm.locateSession("req-1");
+  await flushPromises();
+  expect(w.get(".session.expanded").text()).toContain("req-1");
+  expect(w.get(".session.expanded").text()).not.toContain("req-10");
+  call.mockRejectedValue(Error());
+  await w.vm.locateSession("req-1");
+  expect(w.find(".session.expanded").exists()).toBe(false);
+  expect(w.text()).not.toContain("req-1");
+  w.unmount();
+});

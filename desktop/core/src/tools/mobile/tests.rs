@@ -214,7 +214,12 @@ fn run_flow(ask: bool, clarify: bool, pause_only: bool) -> Result<()> {
             assert_eq!(pause["dispatch"], request);
             assert!(next.sequence > 0);
             b.resend(&state, |_| panic!("duplicate receipt"))?;
-            assert_eq!(history(&state, None)?[0]["phase"], "paused");
+            let reopened = history(&state, None)?;
+            assert_eq!(reopened[0]["phase"], "paused");
+            assert_eq!(reopened[0]["request"], request);
+            assert_eq!(reopened[0]["execution"], execution);
+            assert_eq!(reopened[0]["receiptRecovered"], true);
+            assert_eq!(reopened[0]["sequence"], next.sequence);
             assert_eq!(phases.borrow().len(), 1);
             return Ok(());
         }
