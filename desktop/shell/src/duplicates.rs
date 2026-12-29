@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use wumode_core::duplicates::{Filter, Page, Stats, check};
+use wumode_core::duplicates::{Filter, Page, Stats, check_scope};
 
 pub(super) struct Run {
     token: String,
@@ -34,6 +34,7 @@ pub async fn check_duplicates(
     window: tauri::WebviewWindow,
     token: String,
     filter: Filter,
+    recorded: Option<bool>,
 ) -> Result<Option<Page>, &'static str> {
     let d = state.inner().clone();
     if !visible(&window) || token.is_empty() || token.len() > 64 {
@@ -56,10 +57,11 @@ pub async fn check_duplicates(
         let _guard = guard;
         let _gate = d.candidates.try_lock().map_err(|_| "busy")?;
         let image = worker_image().map_err(|_| "worker")?;
-        let result = check(
+        let result = check_scope(
             &d.dir,
             &image,
             &filter,
+            recorded.unwrap_or(false),
             stop.clone(),
             |text| {
                 visible(&window)

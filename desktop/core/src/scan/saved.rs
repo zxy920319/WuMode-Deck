@@ -44,7 +44,7 @@ fn decode(id: [u8; 16], bytes: &[u8]) -> Result<Record> {
     label(&item.path)?;
     Ok(item)
 }
-fn label(path: &Path) -> Result<String> {
+pub(super) fn label(path: &Path) -> Result<String> {
     let s = path.to_str().ok_or("unsupported path")?;
     if s.chars()
         .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))

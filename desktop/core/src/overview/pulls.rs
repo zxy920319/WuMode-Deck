@@ -40,6 +40,12 @@ const REVIEWS: &str = r#"query($after:String){viewer{id login}
  search(type:ISSUE,query:"is:pr is:open review-requested:@me",first:50,after:$after){
  totalCount:issueCount pageInfo{hasNextPage endCursor} nodes{...Item}}}"#;
 const VERIFY: &str = "query{viewer{id login}}";
+const PROJECT: &str = r#"query($owner:String!,$name:String!,$after:String){
+ viewer{id login}
+ repository(owner:$owner,name:$name){
+ id nameWithOwner pullRequests(states:OPEN,first:50,after:$after){
+ totalCount pageInfo{hasNextPage endCursor}
+ nodes{...Item reviewRequests(first:50){pageInfo{hasNextPage} nodes{requestedReviewer{... on User{id}}}}}}}}"#;
 
 const REPOSITORY_ID: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){databaseId nameWithOwner}}";
 
@@ -136,6 +142,86 @@ pub fn query(_dir: &Path, pin: Option<[u8; 32]>) -> Result<Value, String> {
 /// access as a collaborator or organization member.
 pub fn query_shared(_dir: &Path, pin: Option<[u8; 32]>) -> Result<Value, String> {
     load(pin, true)
+}
+
+/// Never submit a webview-provided string as a repository to gh. Re-read
+/// the locally authorized trees and use only their validated GitHub origin.
+pub fn query_project(dir: &Path, pin: Option<[u8; 32]>, key: &str) -> Result<Value, String> {
+    let trees = super::trees::query(dir)?;
+    let repo = trees["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["project"] == key && row["error"].is_null())
+        .and_then(|row| row["github"].as_str())
+        .filter(|repo| *repo == key)
+        .ok_or("当前项目没有可核实的 GitHub 来源，请核对项目或选择全部项目")?;
+    let _pins = verified_cli(pin)?;
+    let until = Instant::now() + Duration::from_secs(40);
+    scoped(repo, |q, v| {
+        call(q, v, until.min(Instant::now() + Duration::from_secs(15)))
+    })
+}
+
+fn scoped(
+    repo: &str,
+    mut fetch: impl FnMut(&str, Value) -> Option<Value>,
+) -> Result<Value, String> {
+    let (owner, name) = repo.split_once('/').ok_or(UNAVAILABLE)?;
+    let mut snapshot = Snapshot::default();
+    let mut cursor = Value::Null;
+    for page in 0..100 {
+        let data =
+            fetch(PROJECT, json!({"owner":owner,"name":name,"after":cursor})).ok_or(UNAVAILABLE)?;
+        snapshot.verify(&data)?;
+        let r = &data["repository"];
+        let id = r["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(UNAVAILABLE)?;
+        if !r["nameWithOwner"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(repo))
+            || (page > 0 && !snapshot.repositories.contains(id))
+        {
+            return Err("仓库身份已变化，请重新核对".into());
+        }
+        snapshot.repositories.insert(id.to_owned());
+        let pr = &r["pullRequests"];
+        let before = snapshot.rows.len();
+        for row in pr["nodes"].as_array().ok_or(UNAVAILABLE)? {
+            if row["repository"]["nameWithOwner"] != r["nameWithOwner"] {
+                return Err("仓库身份已变化，请重新核对".into());
+            }
+            let reviews = &row["reviewRequests"];
+            let requested = reviews["nodes"].as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|r| r["requestedReviewer"]["id"] == snapshot.viewer["id"])
+            });
+            snapshot.partial |= reviews["pageInfo"]["hasNextPage"] == true;
+            if snapshot.add(row, requested, Some(id)).is_none() {
+                snapshot.partial = true;
+            }
+        }
+        let info = &pr["pageInfo"];
+        if info["hasNextPage"] != true {
+            snapshot.partial |= info["hasNextPage"] != false
+                || pr["totalCount"].as_u64() != Some(snapshot.rows.len() as u64);
+            break;
+        }
+        let next = &info["endCursor"];
+        if page == 99
+            || before == snapshot.rows.len()
+            || *next == cursor
+            || next.as_str().is_none_or(|v| v.is_empty() || v.len() > 1024)
+        {
+            snapshot.partial = true;
+            break;
+        }
+        cursor = next.clone();
+    }
+    snapshot.verify(&fetch(VERIFY, json!({})).ok_or(UNAVAILABLE)?)?;
+    Ok(snapshot.finish())
 }
 
 fn verified_cli(pin: Option<[u8; 32]>) -> Result<(Vec<std::fs::File>, std::fs::File), String> {
@@ -402,6 +488,65 @@ mod tests {
     fn pull(id: &str, repo: &str, n: u64) -> Value {
         json!({"repository":{"id":id,"nameWithOwner":repo},"number":n,"state":"OPEN","title":"Test PR","isDraft":false,
           "mergeable":"UNKNOWN","updatedAt":"2026-01-02T03:04:05Z","author":{"login":"me","__typename":"User"}})
+    }
+    #[test]
+    fn scoped_reads_never_fan_out_or_accept_other_repositories() {
+        for mismatch in [false, true] {
+            let result = scoped("me/new", |q, vars| {
+                let mut data = viewer();
+                if q == VERIFY {
+                    return Some(data);
+                }
+                assert_eq!(q, PROJECT);
+                assert_eq!(vars["owner"], "me");
+                assert_eq!(vars["name"], "new");
+                let name = if mismatch { "me/other" } else { "me/new" };
+                let first = vars["after"].is_null();
+                let mut row = pull("1", name, if first { 1 } else { 2 });
+                if first {
+                    row["reviewRequests"] =
+                        json!({"nodes":[{"requestedReviewer":{"id":"subject"}}]});
+                }
+                let mut connection = page(vec![row], first);
+                connection["totalCount"] = json!(2);
+                data["repository"] =
+                    json!({"id":"1","nameWithOwner":"me/new","pullRequests":connection});
+                Some(data)
+            });
+            if mismatch {
+                assert!(result.is_err());
+            } else {
+                let data = result.unwrap();
+                assert_eq!(data["items"].as_array().unwrap().len(), 2);
+                assert_eq!(
+                    data["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|p| p["requested"] == true)
+                        .count(),
+                    1
+                );
+                assert_eq!(data["partial"], false);
+            }
+        }
+    }
+    #[test]
+    fn scoped_reads_discard_results_if_the_account_changes_after_the_page() {
+        let result = scoped("me/new", |query, _| {
+            let mut data = viewer();
+            if query == VERIFY {
+                data["viewer"]["id"] = json!("different");
+            } else {
+                assert_eq!(query, PROJECT);
+                data["repository"] = json!({
+                    "id":"1","nameWithOwner":"me/new",
+                    "pullRequests":{"nodes":[],"totalCount":0,"pageInfo":{"hasNextPage":false}}
+                });
+            }
+            Some(data)
+        });
+        assert!(result.unwrap_err().contains("账号已切换"));
     }
     #[test]
     fn stable_ids_roles_overflow_and_partial_failure() {

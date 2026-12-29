@@ -361,7 +361,7 @@ mod tests {
 pub async fn agy_usage(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
-) -> Result<serde_json::Value, ()> {
+) -> Result<serde_json::Value, &'static str> {
     let desktop = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let active = || {
@@ -370,8 +370,15 @@ pub async fn agy_usage(
                 && window.is_visible().unwrap_or(false)
                 && desktop.job.lock().is_ok_and(|j| !j.quitting && !j.paused)
         };
-        wumode_core::tools::harness::usage::antigravity(active).map_err(|_| ())
+        use wumode_core::tools::harness::usage;
+        usage::antigravity(active).map_err(|error| {
+            if error.is::<usage::SignInRequired>() {
+                "sign_in_required"
+            } else {
+                "unavailable"
+            }
+        })
     })
     .await
-    .map_err(|_| ())?
+    .map_err(|_| "unavailable")?
 }

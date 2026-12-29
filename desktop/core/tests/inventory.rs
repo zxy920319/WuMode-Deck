@@ -595,3 +595,89 @@ fn registered_project_scans_queries_reopens_and_rejects_replaced_root() -> Resul
     assert!(update(dir, Some(current), None, |_, _| true)?.archived);
     Ok(())
 }
+
+#[test]
+fn recorded_folder_checks_and_map_never_cross_scopes() -> Result<()> {
+    use wumode_core::{
+        discovery::inventory_map,
+        duplicates::{Filter, check_scope},
+        saved,
+    };
+    let db = tempfile::tempdir()?;
+    let dir = db.path();
+    recover(dir)?;
+    let a = tempfile::tempdir()?;
+    let b = tempfile::tempdir()?;
+    let image = image();
+    for (root, prefix) in [(a.path(), "alpha"), (b.path(), "beta")] {
+        fs::create_dir(root.join("tests"))?;
+        fs::write(root.join("package.json"), b"{}")?;
+        fs::write(root.join("tests").join(format!("{prefix}.txt")), b"matches")?;
+        fs::write(root.join(format!("{prefix}.rs")), b"matches")?;
+        fs::write(root.join("sample.gguf"), b"model")?;
+    }
+    let snapshot = |root: &std::path::Path| -> Result<_> {
+        let mut rows = vec![];
+        for base in [root.to_owned(), root.join("tests")] {
+            for p in fs::read_dir(base)? {
+                let p = p?.path();
+                if p.is_file() {
+                    rows.push((p.clone(), fs::read(p)?));
+                }
+            }
+        }
+        rows.sort();
+        Ok(rows)
+    };
+    let before = (snapshot(a.path())?, snapshot(b.path())?);
+    let candidate = wumode_core::projects::inspect(dir, a.path())?;
+    wumode_core::projects::register(dir, &candidate, "registered", |_, _| true)?;
+    assert!(history(dir)?.is_empty());
+    assert!(saved::list(dir)?.is_empty());
+    let first = scan(
+        dir,
+        &image,
+        &Grant::inventory(a.path(), dir, &[], false)?.quick()?,
+        |_| {},
+    )?;
+    assert!(saved::list(dir)?.is_empty());
+    let saved_id = saved::remember(dir, b.path())?;
+    let second = scan(
+        dir,
+        &image,
+        &saved::authorize(dir, saved_id, false, |_| true)?.quick()?,
+        |_| {},
+    )?;
+    assert_eq!(saved::list(dir)?.len(), 1);
+    for (s, key) in [(first, "alpha"), (second, "beta")] {
+        let q = Filter {
+            id: s.id,
+            models: false,
+            minimum: 0,
+            folder: String::new(),
+        };
+        let result = check_scope(dir, &image, &q, true, Default::default(), |_| true, |_| {})?
+            .unwrap()
+            .page(dir, 0)?;
+        assert_eq!((result.stats.groups, result.stats.matched), (1, 2));
+        assert!(result.rows.iter().all(|r| r.path.contains(key)));
+        let map = inventory_map(dir, s.id, "all", Some("projects"), 0)?;
+        assert_eq!(map["rows"][0]["bytes"], 7);
+        assert!(map["rows"][0]["path"].as_str().unwrap().contains(key));
+        assert_eq!(map["rows"][2]["bytes"], 2);
+        assert_eq!(
+            inventory_map(dir, s.id, "models", None, 0)?["groups"][0]["key"],
+            "gguf"
+        );
+        assert_eq!(
+            inventory_map(dir, s.id, "projects", Some("tests"), 0)?["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    assert_eq!(wumode_core::projects::list(dir)?.len(), 1);
+    assert_eq!(before, (snapshot(a.path())?, snapshot(b.path())?));
+    Ok(())
+}

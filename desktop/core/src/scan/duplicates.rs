@@ -147,13 +147,14 @@ pub struct Page {
     pub rows: Vec<Member>,
 }
 pub struct Report {
+    recorded: bool,
     db: Connection,
     id: i64,
     stats: Stats,
 }
 impl Report {
     pub fn page(&self, dir: &Path, offset: u64) -> Result<Page> {
-        store::browse(dir, self.id, false, |_| Ok(()))?;
+        store::browse(dir, self.id, self.recorded, |_| Ok(()))?;
         let mut stmt = self.db.prepare(
             "SELECT entry,path,bytes,grp,copies FROM matches WHERE rowid>? ORDER BY rowid LIMIT 50",
         )?;
@@ -185,7 +186,7 @@ impl Report {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let roots = Roots::load(dir, self.id)?;
-        store::browse(dir, self.id, false, |tx| {
+        store::browse(dir, self.id, self.recorded, |tx| {
             tx.query_row(
                 "SELECT 1 FROM entries WHERE run=? AND path=? AND bytes=?",
                 params![self.id, path, bytes],
@@ -215,8 +216,37 @@ pub fn check(
     q: &Filter,
     stop: Arc<AtomicBool>,
     confirm: impl FnOnce(&str) -> bool,
+    progress: impl FnMut(Stats),
+) -> Result<Option<Report>> {
+    check_scope(dir, image, q, false, stop, confirm, progress)
+}
+
+/// Explicitly selected history only. A complete, retained, named
+/// checkpoint is mandatory. The ordinary current-index API stays fail-closed.
+pub fn check_scope(
+    dir: &Path,
+    image: &Image,
+    q: &Filter,
+    recorded: bool,
+    stop: Arc<AtomicBool>,
+    confirm: impl FnOnce(&str) -> bool,
     mut progress: impl FnMut(Stats),
 ) -> Result<Option<Report>> {
+    if recorded
+        && (q.id <= 0
+            || !q.folder.is_empty()
+            || !store::history(dir)?.iter().any(|s| {
+                s.id == q.id
+                    && s.available
+                    && s.status == "complete"
+                    && s.errors == 0
+                    && s.offline == 0
+                    && !s.ranges.is_empty()
+                    && s.ranges.iter().all(|v| !v.is_empty())
+            }))
+    {
+        return Err("expired index".into());
+    }
     if ![0, 1, 4, 16, 64, 100, 512].contains(&q.minimum)
         || q.folder.len() > 131072
         || (!q.folder.is_empty()
@@ -262,7 +292,7 @@ pub fn check(
     db.execute_batch("CREATE TABLE verified(path TEXT,bytes INTEGER,stamp BLOB,digest BLOB)")?;
     let write = db.transaction()?;
     let mut stats = Stats::default();
-    store::browse(dir, id, false, |tx| {
+    store::browse(dir, id, recorded, |tx| {
         let cancelled = stop.clone();
         tx.progress_handler(10000, Some(move || cancelled.load(Ordering::Acquire)));
         let mut stmt = tx.prepare(
@@ -345,5 +375,10 @@ pub fn check(
     if !live() {
         return Ok(None);
     }
-    Ok(Some(Report { db, id, stats }))
+    Ok(Some(Report {
+        db,
+        id,
+        stats,
+        recorded,
+    }))
 }

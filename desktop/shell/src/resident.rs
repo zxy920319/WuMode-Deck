@@ -21,6 +21,45 @@ impl Session {
             && d.job.lock().is_ok_and(|j| !j.paused && !j.quitting)
     }
 }
+// Do not publish a late snapshot after hiding, pausing, or leaving the view.
+fn current_read<T>(
+    valid: impl Fn() -> bool,
+    read: impl FnOnce() -> Result<T, ()>,
+) -> Result<Option<T>, ()> {
+    if !valid() {
+        return Ok(None);
+    }
+    let result = read();
+    if !valid() {
+        return Ok(None);
+    }
+    result.map(Some)
+}
+
+#[test]
+fn resident_snapshot_skips_inactive_and_drops_late_replies() {
+    use std::cell::Cell;
+    let active = Cell::new(false);
+    let valid = || active.get();
+    assert_eq!(
+        current_read::<usize>(valid, || panic!("inactive read")),
+        Ok(None)
+    );
+    active.set(true);
+    assert_eq!(
+        current_read(valid, || Ok(Vec::<String>::new())),
+        Ok(Some(vec![]))
+    );
+    assert_eq!(current_read::<usize>(valid, || Err(())), Err(()));
+    assert_eq!(
+        current_read(valid, || {
+            active.set(false);
+            Ok(42)
+        }),
+        Ok(None)
+    );
+}
+
 #[tauri::command]
 pub fn close_models(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow) {
     if window.label() == "main" {
@@ -52,7 +91,9 @@ pub async fn read_models(
         {
             return Ok(None);
         }
-        let view = loaded().map_err(|_| ())?;
+        let Some(view) = current_read(valid, || loaded().map_err(|_| ()))? else {
+            return Ok(None);
+        };
         let rows = view.models.clone();
         let mut slot = s.loaded.lock().map_err(|_| ())?;
         if s.next.load(Ordering::Acquire) != id {

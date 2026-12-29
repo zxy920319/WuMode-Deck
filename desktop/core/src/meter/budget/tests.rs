@@ -112,3 +112,35 @@ fn sealed_policies_dedupe_replay_and_resume_after_top_up() -> Result<()> {
     assert!(empty["items"][0]["tokens"].is_null());
     Ok(())
 }
+
+#[test]
+fn missing_receipt_is_not_zero_and_remote_pause_cannot_be_disabled_locally() -> Result<()> {
+    let c = Connection::open_in_memory()?;
+    let mut run = json!({
+        "binding":{"project":"demo","device":"desktop","grant":"one","github":7},
+        "ticket":"test","tokenBudget":2000
+    });
+    let before = run.clone();
+    assert_eq!(check(&c, "demo", &run)?, ("normal", false));
+    assert_eq!(run, before);
+    start(&mut run, "review")?;
+    assert_eq!(check(&c, "demo", &run)?, ("incomplete", true));
+    run["budgetTurns"]["review"]["usage"] = metered();
+    assert_eq!(check(&c, "demo", &run)?, ("normal", false));
+    start(&mut run, "execution")?;
+    assert_eq!(check(&c, "demo", &run)?, ("incomplete", true));
+    let scope = keys(&run["binding"], &run["ticket"], "demo");
+    let advisory = Policy {
+        tokens: 1000,
+        pause: false,
+        ..Default::default()
+    };
+    save(&c, &scope[2], 0, &advisory)?;
+    assert_eq!(check(&c, "demo", &run)?, ("reached", true));
+    run["tokenBudget"] = json!(0);
+    assert_eq!(check(&c, "demo", &run)?, ("reached", false));
+    run["tokenBudget"] = json!(2000);
+    run["budgetTurns"]["execution"]["usage"] = metered();
+    assert_eq!(check(&c, "demo", &run)?, ("reached", true));
+    Ok(())
+}

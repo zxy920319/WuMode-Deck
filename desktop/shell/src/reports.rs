@@ -28,6 +28,8 @@ pub(super) struct Plan {
     pub(super) growth: BTreeMap<Id, reports::Growth>,
     #[serde(skip)]
     pub(super) running: bool,
+    #[serde(skip)]
+    pub(super) restore_unverified: bool,
     next: i64,
     #[serde(skip)]
     due: Option<i64>,
@@ -185,7 +187,10 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
                 j.patrol.message = Some("已恢复持续授权，等待空闲。".into());
             }
             Ok(None) => {}
-            Err(_) => j.patrol.message = Some("已暂停巡检，无法核对上次授权。请重新设置。".into()),
+            Err(_) => {
+                j.patrol.restore_unverified = true;
+                j.patrol.message = Some("已暂停巡检，无法核对上次授权。请重新设置。".into());
+            }
         }
         j.sequence += 1;
     }

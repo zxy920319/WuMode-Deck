@@ -10,12 +10,19 @@ fn active(d: &Desktop) -> bool {
 }
 
 pub(super) fn read(d: &Desktop, source: &str) -> Result<Value, String> {
+    read_scope(d, source, None)
+}
+
+fn read_scope(d: &Desktop, source: &str, project: Option<&str>) -> Result<Value, String> {
     if !active(d) {
         return Err("应用已暂停".into());
     }
     let mut data = match source {
         "trees" => sources::trees::query(&d.dir)?,
-        "pulls" => sources::pulls::query(&d.dir, GH_PIN)?,
+        "pulls" => match project {
+            Some(key) => sources::pulls::query_project(&d.dir, GH_PIN, key)?,
+            None => sources::pulls::query(&d.dir, GH_PIN)?,
+        },
         "pulls_shared" => sources::pulls::query_shared(&d.dir, GH_PIN)?,
         "sessions" | "hub" => sources::sessions::query(&d.dir, source == "hub")?,
         _ => return Err("未知来源".into()),
@@ -103,12 +110,18 @@ pub async fn workspace_read(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
     source: String,
+    project: Option<String>,
 ) -> Result<Value, String> {
     if !home_visible(&window) {
         return Err("工作区窗口不可用".into());
     }
     let d = state.inner().clone();
-    let data = tauri::async_runtime::spawn_blocking(move || read(&d, &source))
+    if project.as_ref().is_some_and(|key| {
+        source != "pulls" || key.len() > 512 || key.is_empty() || !visible(&window)
+    }) {
+        return Err("请核对工作区项目".into());
+    }
+    let data = tauri::async_runtime::spawn_blocking(move || read_scope(&d, &source, project.as_deref()))
         .await
         .map_err(|_| "查询中断")??;
     home_visible(&window)
@@ -215,6 +228,12 @@ pub fn deck_destination(window: tauri::WebviewWindow) -> Result<Option<serde_jso
 
 #[tauri::command]
 pub fn deck_main(window: tauri::WebviewWindow, target: serde_json::Value) -> Result<(), ()> {
+    if visible(&window) && target["page"] == "return" {
+        // Only resume the source window. A fresh route would erase its scroll,
+        // directory filter and currently focused project.
+        show(window.app_handle());
+        return Ok(());
+    }
     if !visible(&window) || !matches!(target["page"].as_str(),
         Some("home"|"all"|"register"|"layout"|"model"|"check"|"update"|"waza"|"docker"|"storage"|"scan"|"dupes"|"scanHistory"|"projects"|"new-task"|"tasks"|"tools"|"library"|"workflow"|"terminal"|"quota"|
              "monitor"|"processes"|"resident"|"files"|"cleanup"|"history"|"report"|"policies"|
