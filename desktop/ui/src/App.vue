@@ -237,7 +237,7 @@ const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
 let currentDestination:Destination={page:section.value as Destination["page"]};
 const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
  const feature=info(featureId(d.page));
- if(!feature || accessible(feature,grants.value))return true;
+ if(d.page!=="terminal" && (!feature || accessible(feature,grants.value)))return true;
  localNotice.value=true;
  return false;
 });
@@ -310,7 +310,7 @@ async function navigate(d:Destination,back=false) {
  hideNav();
  more.value=false;
  localNotice.value=false;
- if(f&&!accessible(f,grants.value)){localNotice.value=true;return}
+ if(page==="terminal" || (f&&!accessible(f,grants.value))){localNotice.value=true;return}
  if(page==="device" && d.id!=="details"){
    deviceDrawer.value=true;
    return;
@@ -339,9 +339,9 @@ async function navigate(d:Destination,back=false) {
    }
    return;
  }
- if(["tools","quota","settings","device","terminal","hub","check","model","update","waza"].includes(page)){
+ if(["tools","quota","settings","device","hub","check","model","update","waza"].includes(page)){
    if(overlays.includes(section.value))section.value=base.value;
-   configure(page==="terminal"||page==="update"?3:page==="device"||page==="hub"?2:page==="settings"||page==="waza"?0:1);
+   configure(page==="update"?3:page==="device"||page==="hub"?2:page==="settings"||page==="waza"?0:1);
    await nextTick();
  }else{
    settings.value=false;

@@ -192,7 +192,24 @@ const aliases={
      const ids=()=>p.locator(".catalog-list button").evaluateAll(nodes=>nodes.map(el=>el.dataset.id));
      await p.waitForSelector('[data-id="budget"]');
      assert.equal((await ids()).length,42);
-     assert(!(await ids()).includes("terminal"));
+     const denyRemoteTerminal = async () => {
+       assert(!(await ids()).includes("terminal"));
+       await open(p);
+       await fill(p, "远程终端");
+       assert.equal(await p.locator('.finder [data-id="terminal"]').count(), 0);
+       await key(p, "Escape");
+       await p.evaluate(() => {
+         const event = new CustomEvent("deck-go", {detail: {page: "terminal"}});
+         event.onOpened = () => { window.remoteOpened = true; };
+         dispatchEvent(event);
+       });
+       await p.locator(".route-alert").filter({hasText:"当前没有访问权限"}).waitFor();
+       assert.equal(await p.locator('[data-ux="terminal"][open]').count(), 0);
+       assert(await p.evaluate(() => !window.remoteOpened &&
+         !window.calls.some(([op]) => /terminal|shell_connect/.test(op))));
+       await p.locator(".route-alert button").click();
+     };
+     await denyRemoteTerminal();
      for(const via of ["directory","search"]){
       if(via==="directory")await p.locator('.catalog-list [data-id="budget"]').click();
       else await find(p,"执行预算","budget");
@@ -208,6 +225,7 @@ const aliases={
      await p.locator('.finder [data-id="budget"]').waitFor({state:"detached"});
      await key(p,"Escape");
      assert.equal((await ids()).length,40);
+     await denyRemoteTerminal();
      await ctx.setOffline(false);
      await p.waitForSelector('.catalog-list [data-id="budget"]');
      const filters=p.locator(".directory .filters button");
