@@ -94,6 +94,10 @@ function select(item?: Project) {
   filter.value = "";
   reset();
 }
+function startTask() {
+  if (!unchanged.value || !root.value || !hasRoot.value) return;
+  window.dispatchEvent(new CustomEvent("deck-go", {detail:{page:"new-task",projectRoot:[...root.value]}}));
+}
 function reset() {
   offset.value = 0;
   if (data.value) data.value.page = null;
@@ -245,6 +249,7 @@ onBeforeUnmount(() => {
       <p v-if="rev && !hasRoot" role="alert">{{ tr(' 登记目录已失效，请选择其他目录改绑并保存，或归档项目。 ') }}</p>
       <p v-if="rev && unchanged && hasRoot && scan">{{ tr(' 当前快照 #{0}{1}，仅可查询匹配的单项目范围。 ', scan, partial ? tr(' · 部分完成') : "") }}</p>
       <div v-if="rev && unchanged && hasRoot" class="tools">
+        <button type="button" @click="startTask">{{ tr('新建本机任务') }}</button>
         <button :disabled="scanning" @click="run('scan')">{{ tr('扫描此项目') }}</button>
         <select
           v-model="mode"

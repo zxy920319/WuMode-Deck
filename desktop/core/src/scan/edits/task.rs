@@ -608,6 +608,9 @@ fn task_tree_roundtrip() -> Result<()> {
     )?;
     assert!(TaskTree::prepare(&state, &repo, &parent, |_| false, || true).is_err());
     assert_eq!(fs::read_dir(&parent)?.count(), 0);
+    assert_eq!(git(&repo, &["branch", "--list", "codex/task-*"])?, "");
+    assert!(TaskTree::prepare(&state, &repo, &parent, |_| true, || false).is_err());
+    assert_eq!(fs::read_dir(&parent)?.count(), 0);
     let mut t = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
     let path = t.root.join("src/demo.rs");
     let audit_count = || -> Result<i64> {
@@ -645,6 +648,8 @@ fn task_tree_roundtrip() -> Result<()> {
             }
         };
         assert_eq!(invoke(false)?, "已取消调用");
+        assert!(t.path().is_dir());
+        assert_eq!(fs::read_to_string(&path)?, "before");
         authorized.set(true);
         assert!(invoke(true).is_err());
         assert!(!authorized.get());
