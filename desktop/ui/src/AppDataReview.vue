@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import RelatedFeatures from "./RelatedFeatures.vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
 type Row = {
@@ -27,10 +27,11 @@ type Temp = { path: string; status: string; bytes: number | null; delta: number 
 type Preview = { temp?: Temp[]; profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
 type Outcome = { done: { bytes: number }[]; failed: Issue[] };
 defineProps<{ disabled: boolean; format: (bytes: number) => string }>();
-const emit = defineEmits<{ refreshed: [] }>();
+const emit = defineEmits<{ refreshed: []; lock: [value:boolean] }>();
 const scan = ref<Preview>();
 const result = ref<Outcome>();
 const pending = ref("");
+watch(pending, value => emit("lock",!!value));
 const error = ref("");
 const selected = ref<string[]>([]);
 const rows = computed(() => scan.value?.rows ?? []);
@@ -66,11 +67,11 @@ async function run(clean: boolean) {
   error.value = "";
   try {
     if (!clean) {
-      selected.value = [];
+      const next = await invoke<Preview>("worktree_manager", { action: "appdata_scan", values: [] });
+      selected.value = selected.value.filter(token=>next.rows.some(r=>r.token===token));
       edit.value = undefined;
       result.value = undefined;
-      scan.value = undefined;
-      scan.value = await invoke<Preview>("worktree_manager", { action: "appdata_scan", values: [] });
+      scan.value = next;
       return;
     }
     const response = await invoke<Outcome | null>("worktree_manager", {

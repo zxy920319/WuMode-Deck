@@ -18,6 +18,25 @@ import type {Preview,Row} from './space'
 const props=defineProps<{mapPreview?:Preview; protectionOnly?:boolean; fromCleanup?:boolean}>()
 import Docker from "./Docker.vue";
 import QuickPlan from "./QuickPlan.vue";
+import { cleanupSize as size } from "./cleanupPaths";
+import Worktrees from "./Worktrees.vue";
+import AppDataReview from "./AppDataReview.vue";
+const workspaceVisited = ref(false);
+const appDataVisited = ref(false);
+const workspaceProject = ref("");
+const queue = ref<InstanceType<typeof Worktrees>>();
+function openWorkspace(id="") {
+  if (locked.value) return;
+  quick.value?.cancelScheduledPreview();
+  workspaceProject.value=id;
+  workspaceVisited.value=true;
+  detail.value="workspace";
+  void nextTick(() => queue.value?.selectScope(id));
+}
+function afterWorkspaceCleanup() {
+  quick.value?.invalidate();
+  void load();
+}
 const locked = ref(false);
 const quick = ref<InstanceType<typeof QuickPlan>>();
 function resetPlan() {
@@ -30,7 +49,7 @@ function prepareQuick() {
 }
 
 const detail = ref<
-  "files" | "images" | "cache" | "work" | "history" | null
+  "files" | "images" | "cache" | "work" | "history" | "workspace" | "appdata" | null
 >(props.mapPreview?"files":null);
 const cacheHint = ref(false);
 const restoring = ref<"tree" | "deps" | null>(null);
@@ -606,13 +625,14 @@ async function load() {
 function scopeChanged() {
   discard();
   resetPlan();
-  detail.value = null;
+  if (detail.value !== "workspace" && detail.value !== "appdata" && detail.value !== "history") detail.value = null;
 }
 watch(() => inventory.latest?.id, (id, previous) => {
   if (id !== previous && inventory.cleanDraft.wanted.some(k => ["artifacts", "trees"].includes(k)))
     scopeChanged();
 });
 defineExpose({
+  openWorkspace,
   scopeChanged,
   rulesChanged() {
     discard();
@@ -702,7 +722,7 @@ async function act(action: string, id = 0) {
     <header>
       <div>
         <h1>{{ tr('清理与恢复') }}</h1>
-        <span>{{ tr('只整理这次勾选的内容。扫描过的目录不会整体删除。') }}</span>
+        <span>{{ tr('选择要释放的空间。暂存和隔离可恢复，永久删除无法撤销。') }}</span>
       </div>
       <button class="outline" data-tool-cache :disabled="busy || locked"
         @click="quick?.cancelScheduledPreview(); inventory.last ? $emit('tools') : toggleCacheHint()">
@@ -715,25 +735,31 @@ async function act(action: string, id = 0) {
       :title="tr('查看工具缓存需要先完成文件盘点。')" reveal>
       <button :disabled="busy || locked" @click="$emit('inventory')">{{ tr('去文件盘点选择范围') }}</button>
     </Feedback>
-    <nav class="inv-tabs" :aria-label="tr('清理时间依据')" :inert="locked">
+    <nav class="inv-tabs clean-tabs" :aria-label="tr('清理范围')" :inert="locked">
+      <button data-clean-projects :aria-pressed="detail === 'workspace'" :disabled="busy" @click="openWorkspace(queue?.currentScope() ?? workspaceProject)">{{ tr('工作区清单') }}</button>
+      <button data-clean-apps :aria-pressed="detail === 'appdata'" :disabled="busy" @click="quick?.cancelScheduledPreview();appDataVisited=true; detail='appdata'">{{ tr('应用缓存') }}</button>
       <button
         :disabled="busy"
-        :aria-pressed="!recent && detail !== 'history'"
+        :aria-pressed="!recent && detail !== 'history' && detail !== 'workspace' && detail !== 'appdata' "
         @click="setMode(false)"
       >{{ tr(' 长期未用 ') }}</button>
       <button
         :disabled="busy"
-        :aria-pressed="recent && detail !== 'history'"
-        @click="setMode(true)"
+        :aria-pressed="recent && detail !== 'history' && detail !== 'workspace' && detail !== 'appdata' "
+        data-clean-recent @click="setMode(true)"
       >{{ tr(' 最近产生 ') }}</button>
       <button
         data-ux="restore"
         :aria-pressed="detail === 'history'"
-        @click="detail = 'history'"
+        @click="quick?.cancelScheduledPreview();detail = 'history'"
       >
         <History />{{ tr('恢复与记录 ') }}</button>
     </nav>
-    <section class="quick" v-show="detail !== 'history'">
+    <Worktrees v-if="workspaceVisited" ref="queue" center :scope="workspaceProject" :active="detail === 'workspace'"
+      v-show="detail === 'workspace'" @lock="locked=$event" @finished="afterWorkspaceCleanup"/>
+    <AppDataReview v-if="appDataVisited" v-show="detail === 'appdata'" :format="size"
+      :disabled="busy" @lock="locked=$event" @refreshed="afterWorkspaceCleanup"/>
+    <section class="quick" v-show="detail !== 'history' && detail !== 'workspace' && detail !== 'appdata' ">
       <div class="inv-bar time">
         <div>
           <b>{{ tr('时间范围') }}</b>
@@ -774,7 +800,7 @@ async function act(action: string, id = 0) {
     </section>
     <details
       class="advanced-clean"
-      v-show="detail !== 'history'"
+      v-show="detail !== 'history' && detail !== 'workspace' && detail !== 'appdata' "
       :inert="locked"
       @toggle="if (($event.target as HTMLDetailsElement).open) resetPlan();"
     >
@@ -841,7 +867,7 @@ async function act(action: string, id = 0) {
         :focus-kind="detail"
       />
     </details>
-    <div v-if="detail !== 'history'" class="inv-bar protect" :inert="locked">
+    <div v-if="detail !== 'history' && detail !== 'workspace' && detail !== 'appdata' " class="inv-bar protect" :inert="locked">
       <i class="inv-symbol"><ShieldCheck /></i>
       <div>
         <b>{{ tr('保护清单') }}</b
@@ -1218,6 +1244,12 @@ async function act(action: string, id = 0) {
   </component>
 </template>
 <style scoped>
+.clean-view .clean-tabs {flex-wrap:wrap;gap:4px 16px;align-items:center;margin-bottom:16px}
+.clean-view .clean-tabs button{min-height:42px;padding:8px 4px;white-space:nowrap}
+.clean-view .clean-tabs button:last-child{margin-inline-start:auto}
+.clean-view .app-data{background:white;border:1px solid var(--wu-divider);border-radius:12px;padding:20px}
+@media(max-width:980px){.clean-view .clean-tabs button:last-child{margin-inline-start:0}}
+
 .rule-list { overflow-wrap: anywhere; }
 .rule-list h1 { outline-offset: 4px; }
 .rule-list h2 { margin: 24px 0 8px; }

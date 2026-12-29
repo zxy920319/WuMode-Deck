@@ -652,10 +652,7 @@ fn batch(
     tokens: &[String],
     pending: bool,
 ) -> Result<Value, String> {
-    let _lock = d
-        .candidates
-        .try_lock()
-        .map_err(|_| "巡检正在运行，完成后再试")?;
+    let _lock = manual_selection(d)?;
     let visible = || product_enabled() && w.is_visible().unwrap_or(false);
     let panel = review::panel(&d.dir).map_err(|e| e.to_string())?;
     let rows = selected_rows(&panel, tokens, pending)?;
@@ -970,7 +967,7 @@ pub async fn worktree_patrol(
         .map_err(|_| "工作树检查中断")?
 }
 fn run(d: &Desktop, w: &tauri::WebviewWindow, action: &str) -> Result<Value, String> {
-    let visible = || product_enabled() && w.label() == "main" && w.is_visible().unwrap_or(false);
+    let visible = || product_enabled() && matches!(w.label(), "main" | "worktrees") && w.is_visible().unwrap_or(false);
     if !visible() {
         return Err("窗口不可用".into());
     }
@@ -992,7 +989,7 @@ fn run(d: &Desktop, w: &tauri::WebviewWindow, action: &str) -> Result<Value, Str
                 || !cleanup::confirm_action(
                     w,
                     "每小时巡检全部常用目录（包括新增目录）。永久删除已确认合并满 24 小时、没有后续工作的工作树及其中的任务产物，清理符合条件的本地分支，保留远端。还会清理闲置超过 24 小时的可核实临时副本和开发缓存、超过 7 天的临时浏览器环境。请先保护仍有用途的目录。AI 不参与自动决定。",
-                    "开启 Workspace 自动删除？",
+                    "开启工作区自动清理？",
                 )
             {
                 return Err("已取消".into());
@@ -1014,19 +1011,22 @@ fn run(d: &Desktop, w: &tauri::WebviewWindow, action: &str) -> Result<Value, Str
         j.patrol.restore_unverified = false;
         j.sequence += 1;
     }
-    let mut out = json!({"enabled":cfg.recycle});
-    if action == "read" {
-        let v = review::panel(&d.dir).map_err(|e| e.to_string())?;
-        let eligible = v["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|r| selectable(r, false) && r["manualOnly"] != true)
-            .collect::<Vec<_>>();
-        out["tokens"] = json!(eligible.iter().map(|r| &r["token"]).collect::<Vec<_>>());
-        out["bytes"] = json!(eligible.iter().map(|r| row_bytes(r)).sum::<u64>());
+    if cfg != original && w.label() == "worktrees" {
+        if let Some(main) = w.app_handle().get_webview_window("main") {
+            let _ = main.eval("window.dispatchEvent(new Event('wumode-policy-changed'))");
+        }
     }
-    Ok(out)
+    Ok(json!({"enabled":cfg.recycle}))
+}
+
+// Both windows consume the same persisted snapshot. Reloading it does
+// not start a walk, enable a policy or implicitly approve any selection.
+fn workspace_panel(state: &Path) -> Result<Value, String> {
+    let mut panel = review::panel(state).map_err(|e| e.to_string())?;
+    panel["projects"] = json!(projects::list(state).map_err(|e| e.to_string())?);
+    panel["history"] = json!([]);
+    panel["notes"] = json!([]);
+    Ok(panel)
 }
 
 fn pending_count(panel: &Value) -> Result<usize, String> {
@@ -1103,10 +1103,21 @@ pub async fn worktree_manager(
             }
             return Ok(Value::Null);
         }
-        if window.label()=="main" && action=="clean" && d.job.lock().unwrap().patrol.config.recycle {
-            return batch(&d,&window,&values,false)
+        // The main cleanup surface can only run the same token-based manual
+        // batch with a native confirmation. No blanket access to management.
+        if window.label() == "main" && action == "cleanup_selection" {
+            let result = batch(&d, &window, &values, false);
+            if !matches!(&result, Ok(v) if v.is_null()) {
+                if let Some(manager) = window.app_handle().get_webview_window("worktrees") {
+                    let _ = manager.eval("window.dispatchEvent(new Event('wumode-workspace-changed'))");
+                }
+            }
+            return result;
         }
-        if window.label() != "worktrees" {
+        let shared = window.label() == "main" && matches!(action.as_str(),
+            "cleanup_list" | "appdata_scan" | "appdata_clean" | "appdata_budget" |
+            "open" | "progress" | "stop_batch");
+        if window.label() != "worktrees" && !shared {
             return Err("请打开管理窗口".into());
         }
         let state = &d.dir;
@@ -1116,7 +1127,7 @@ pub async fn worktree_manager(
         let mut outcome=Value::Null;
         match action.as_str() {
             "appdata_scan" | "appdata_clean" | "appdata_budget" => {
-                let _lock = d.candidates.try_lock().map_err(|_| "巡检正在运行，完成后再试")?;
+                let _lock = manual_selection(&d)?;
                 let live = || workspace_live(&d, &visible);
                 if !live() {
                     return Err("巡检暂停或本机任务正在运行".into());
@@ -1137,6 +1148,29 @@ pub async fn worktree_manager(
                 }
                 APPDATA_PREVIEW.lock().unwrap().clear();
                 return review::workspace::appdata::clean(state, &values, &live).map_err(err);
+            }
+            "cleanup_list" => {
+                let mut panel = workspace_panel(state)?;
+                panel["paused"] = json!(d.job.lock().unwrap().paused);
+                return Ok(panel);
+            }
+            "show_patrol" => {
+                let app = window.app_handle();
+                super::show(app);
+                app.get_webview_window("main").ok_or("请先打开主窗口")?
+                    .eval("window.dispatchEvent(new Event('wumode-patrol'))")
+                    .map_err(|_| "无法打开自动巡检")?;
+                return Ok(Value::Null);
+            }
+            "show_cleanup" => {
+                let project = values.first().map(String::as_str).unwrap_or("");
+                let id = serde_json::to_string(project).map_err(|_| "无法定位项目")?;
+                let app = window.app_handle();
+                super::show(app);
+                app.get_webview_window("main").ok_or("请先打开主窗口")?
+                    .eval(format!("window.dispatchEvent(new CustomEvent('wumode-cleanup',{{detail:{id}}}))"))
+                    .map_err(|_| "无法打开清理与恢复")?;
+                return Ok(Value::Null);
             }
             "project_processes"=>{
                 let app=window.app_handle();
@@ -1334,8 +1368,7 @@ pub async fn worktree_manager(
             }
             _ => return Err("未知操作".into()),
         }
-        let mut panel = review::panel(state).map_err(err)?;
-        panel["projects"]=json!(projects::list(state).map_err(err)?);
+        let mut panel = workspace_panel(state)?;
         panel["budgets"]=json!(review::workspace::budget::summary(state,&panel).map_err(err)?);
         panel["scheduled"]=json!(!d.job.lock().unwrap().patrol.config.roots.is_empty());
         panel["folders"] = json!(
@@ -1704,6 +1737,9 @@ fn workspace_preview_manual_scan_and_two_patrols() -> wumode_core::Result<()> {
     };
     assert!(schedule(&d, &mut None));
     check("preview", (4096, 0, 0, true))?;
+    let list = workspace_panel(&state)?;
+    assert_eq!(list["items"], review::panel(&state)?["items"]);
+    assert!(list["history"].is_array() && list["notes"].is_array());
     cfg.recycle = true;
     d.job.lock().unwrap().patrol.config = cfg.clone();
     check("enabled", (4096, 0, 0, true))?;
@@ -1781,6 +1817,58 @@ fn manual_cleanup_revalidates_and_never_widens_selection() -> wumode_core::Resul
             && v["manual"] == true)
     );
     assert_eq!(patrol::history(&state)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn shared_inventory_deletes_only_confirmed_compiler_outputs() -> wumode_core::Result<()> {
+    use std::fs;
+    let tmp = tempfile::tempdir()?;
+    let state = tmp.path().join("data");
+    let repo = tmp.path().join("repo");
+    let dir = repo.join("target/debug/deps");
+    fs::create_dir_all(&dir)?;
+    fs::create_dir(&state)?;
+    for args in [
+        vec!["init", "-b", "main"],
+        vec!["-c", "user.name=test", "-c", "user.email=test@example.invalid",
+             "commit", "--allow-empty", "-m", "base"],
+    ] {
+        assert!(std::process::Command::new("git").current_dir(&repo).args(args).output()?.status.success());
+    }
+    for marker in ["Cargo.toml", "Cargo.lock", "target/.rustc_info.json"] {
+        fs::write(repo.join(marker), b"test")?;
+    }
+    let file = dir.join("libwidget-0123456789abcdef.rlib");
+    let script = dir.join("generate.ps1");
+    fs::write(&file, vec![1u8; 8192])?;
+    fs::write(&script, b"keep")?;
+    let unit = repo.join("target/debug/build/widget/0123456789abcdef");
+    fs::create_dir_all(unit.join("fingerprint"))?;
+    fs::create_dir_all(unit.join("out"))?;
+    for f in ["fingerprint/lib-widget", "fingerprint/lib-widget.json", "fingerprint/invoked.timestamp",
+        "out/widget.d", "out/widget.exe", "out/notes.md", "out/widget.pdb", "out/libwidget.rmeta"] {
+        fs::write(unit.join(f), vec![1u8; 4096])?;
+    }
+    fs::hard_link(unit.join("out/libwidget.rmeta"), repo.join("shared"))?;
+    fs::write(dir.join("widget-0123456789abcdef.d"), b"libwidget-0123456789abcdef.rlib: src/lib.rs\n")?;
+    saved::remember(&state, &repo)?;
+    let d = Desktop::local(state.clone());
+    review::workspace::scan(&state, std::slice::from_ref(&repo), false, || true)?;
+    let panel = workspace_panel(&state)?;
+    let candidates: Vec<_> = panel["items"].as_array().unwrap().iter().filter(|r| r["cache"]==true).collect();
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates.iter().all(|r| r["manualOnly"] == true && r["facts"]["selectedFiles"] == 1));
+    let tokens = candidates.iter().map(|r| r["token"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let rows = selected_rows(&panel, &tokens, false)?;
+    let result = patrol::cleanup_task(true, || run_selection(&d, &rows, false, &|| true))?;
+    assert_eq!(result["removed"], 2, "{result}");
+    assert!(!file.exists() && script.exists() && repo.join("Cargo.toml").exists());
+    assert!(!unit.join("out/widget.pdb").exists());
+    for keep in ["out/libwidget.rmeta", "out/notes.md", "out/widget.exe", "out/widget.d", "fingerprint/lib-widget"] {
+        assert!(unit.join(keep).exists());
+    }
+    assert!(workspace_panel(&state)?["items"].as_array().unwrap().iter().all(|r| r["eligible"]!=true));
     Ok(())
 }
 

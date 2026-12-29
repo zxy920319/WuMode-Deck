@@ -1590,7 +1590,7 @@ footer {
 .discovery-skin .desk > nav:has(.rail-pages) .brand{margin-bottom:6px}
 .discovery-skin .desk > nav .rail-pages{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .discovery-skin .desk > nav .rail-pages p{font-size:12px;color:#c5bcd9;margin:6px 9px 2px}
-.discovery-skin .desk > nav:has(.rail-pages) button{width:100%;min-height:32px;padding:5px 8px;gap:7px;line-height:1.26;font-size:14px;overflow-wrap:anywhere}
+.discovery-skin .desk > nav:has(.rail-pages) button{width:100%;min-height:30px;padding:4px 7px;gap:6px;line-height:1.26;font-size:14px;overflow-wrap:anywhere}
 .discovery-skin .desk > nav .rail-pages button svg{width:17px;height:17px;flex-shrink:0}
 .discovery-skin .desk > nav .rail-pages .workspace-link svg:last-child{margin-left:auto;width:13px}
 .discovery-skin .desk > nav .rail-pages button[aria-current]{background:var(--deck-selected-rail,#453260)}

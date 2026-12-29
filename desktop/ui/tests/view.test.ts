@@ -2240,7 +2240,7 @@ it("filters both cleanup modes at three days without carrying a selection across
  await range.setValue("3");
  expect(v.findAll("[data-cleanup-entry]")).toHaveLength(2);
  await v.get("[data-cleanup-entry]").setValue(true);
- await v.findAll('nav[aria-label="清理时间依据"] button')[1].trigger("click");
+ await v.get("[data-clean-recent]").trigger("click");
  expect(v.text()).toContain("已选 0 项");
  await range.setValue("3");
  expect(v.findAll("[data-cleanup-entry]")).toHaveLength(1);
@@ -2518,7 +2518,7 @@ it("restores recent files, selections and scroll without a second inventory requ
     expect(mock.mock.calls.filter(([name])=>name==="quick_inventory")).toHaveLength(0);
     await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
     await flushPromises();
-    await v.findAll(".clean-view .inv-tabs button")[1].trigger("click");
+    await v.get("[data-clean-recent]").trigger("click");
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     const item = v.get(".clean-view [data-item]");
@@ -2571,4 +2571,27 @@ it("shares Docker snapshots across inventory and processes in both directions",a
     expect(reads).toBe(2);
     expect(mock.mock.calls.some(([op])=>op==="close_docker")).toBe(false);
   }finally{v.unmount();}
+});
+
+it("opens a workspace project directly in Cleanup without starting the default inventory timer",async()=>{
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+  const scroll=vi.spyOn(window,"scrollTo").mockImplementation(()=>{});
+  mock.mockImplementation(async (op,args:any)=>{
+    if (op==="snapshot") return init;
+    if (op==="scans") return [summary];
+    if (op==="results") return [row];
+    if (op==="cleanup_records") return {rules:[],holds:[]};
+    if (op==="worktree_manager" && args?.action==="cleanup_list")
+      return {rules:[],history:[],notes:[],items:[],projects:[{id:"p",repo:"D:/Project",trees:[]}]};
+  });
+  const w=mount(App);
+  try {
+    await flushPromises();
+    window.dispatchEvent(new CustomEvent("wumode-cleanup",{detail:"p"}));
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(500);
+    expect((w.get(".scope-row select").element as HTMLSelectElement).value).toBe("p");
+    expect(w.get("[data-clean-projects]").attributes("aria-pressed")).toBe("true");
+    expect(mock.mock.calls.some(([op,args]:any)=>op==="quick_inventory"||args?.action==="scan")).toBe(false);
+  } finally { w.unmount();scroll.mockRestore();vi.useRealTimers(); }
 });

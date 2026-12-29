@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { computed, ref, watch, onMounted } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import VolumeSnapshot from "./VolumeSnapshot.vue";
 import StorageRelated from "./StorageRelated.vue";
 import WorkspaceQueue from "./WorkspaceQueue.vue";
@@ -90,43 +90,12 @@ async function load(
 onMounted(() => {
   if (!props.compact) void load();
 });
-type TreeState = { enabled: boolean; tokens?: string[]; bytes?: number };
-const enablePreview = ref<TreeState>();
-const cleanNow = ref(false);
-const cleanMessage = ref("");
-async function requestEnable() {
-  cleanNow.value = false;
-  await manageTrees("read");
-  if (!treeError.value && trees.value && !trees.value.enabled) {
-    if (trees.value.tokens?.length) enablePreview.value = trees.value;
-    else await manageTrees("enable");
-  }
+type TreeState = { enabled: boolean };
+function syncPolicy() {
+  if (props.compact && running.value) void manageTrees("read");
 }
-async function acceptEnable() {
-  const tokens = enablePreview.value?.tokens || [];
-  enablePreview.value = undefined;
-  await manageTrees("enable");
-  if (!trees.value?.enabled || !cleanNow.value || !tokens.length) return;
-  checking.value = true;
-  cleanMessage.value = "自动删除已开启，正在复核清理清单…";
-  try {
-    const result = await invoke<{ removed: number; skips: unknown[] } | null>(
-      "worktree_manager",
-      { action: "clean", values: tokens },
-    );
-    cleanMessage.value = result
-      ? "已清理 " +
-        result.removed +
-        " 个目录，跳过 " +
-        result.skips.length +
-        " 个。"
-      : "已取消本次清理，自动删除仍处于开启状态。";
-  } catch (e) {
-    cleanMessage.value = "自动删除已开启。此次清理未完成，" + String(e);
-  } finally {
-    checking.value = false;
-  }
-}
+onMounted(() => window.addEventListener("wumode-policy-changed",syncPolicy));
+onUnmounted(() => window.removeEventListener("wumode-policy-changed",syncPolicy));
 const trees = ref<TreeState>();
 const checking = ref(false);
 const treeError = ref("");
@@ -143,7 +112,6 @@ async function manageTrees(action: "read" | "enable" | "disable") {
   checking.value = true;
   treeError.value = "";
   try {
-    cleanMessage.value = "";
     const next = await invoke<TreeState>("worktree_patrol", { action });
     if (running.value) trees.value = next;
   } catch (e) {
@@ -158,7 +126,6 @@ watch(
     if (!props.compact) return;
     if (on) void manageTrees("read");
     else {
-      enablePreview.value = undefined;
       trees.value = undefined;
       treeError.value = "";
     }
@@ -175,7 +142,7 @@ watch(
     <header v-if="!compact">
       <div>
         <h1 data-patrol-title>{{ tr('自动巡检与空间异常提醒') }}</h1>
-        <span>{{ tr('空间巡检只读。Workspace 自动删除需单独授权。') }}</span>
+        <span>{{ tr('空间巡检只读。工作区自动清理需单独授权。') }}</span>
       </div>
       <button class="outline" :disabled="busy" @click="load()">
         <RefreshCw aria-hidden="true" />{{ busy ? tr('核对中…') : tr('刷新') }}
@@ -229,8 +196,8 @@ watch(
       <div class="patrol-row worktree-row">
         <div class="disk-icon"><GitBranch :size="21" aria-hidden="true" /></div>
         <div class="patrol-copy">
-          <h2>{{ tr('Workspace 自动删除') }}</h2>
-          <p id="tree-hint">{{ tr(' 每小时巡检所有常用目录，回收已合并满 24 小时且没有后续工作的工作树和符合条件的本地分支。也会清理已核实的临时副本与开发缓存。受保护的目录和远端分支始终保留。{0}', !running ? tr('请先开启自动巡检。') : "") }}
+          <h2>{{ tr('工作区自动清理') }}</h2>
+          <p id="tree-hint">{{ tr(' 电脑空闲时检查所有常用目录，按规则永久删除已合并的工作树、本地分支、临时副本和缓存。受保护的目录和远端分支始终保留。手动清理请到「清理与恢复」。{0}', !running ? tr('请先开启自动巡检。') : "") }}
           </p>
           <button
             type="button"
@@ -243,7 +210,7 @@ watch(
           type="button"
           class="patrol-switch"
           role="switch"
-          :aria-label="tr('Workspace 自动删除')"
+          :aria-label="tr('工作区自动清理')"
           :aria-checked="!!running && !!trees?.enabled"
           aria-describedby="tree-hint"
           :disabled="
@@ -258,25 +225,13 @@ watch(
               ? manageTrees('read')
               : trees.enabled
                 ? manageTrees('disable')
-                : requestEnable()
+                : manageTrees('enable')
           "
         >
           {{ stale ? tr('待确认') : !running ? tr('已关闭') : !trees && treeError ? tr('重试') : !trees ? tr('核对中…') : trees?.enabled ? paused ? tr('已暂停') : tr('已开启') : tr('已关闭') }}
           <i aria-hidden="true"></i>
         </button>
       </div>
-      <div v-if="enablePreview && running" class="enable-preview">
-        <b>{{ tr('开启 Workspace 自动删除？') }}</b>
-        <p>{{ tr(' 上次扫描有 {0} 个可清理目录，约 {1}。默认从下次巡检开始处理。 ', enablePreview.tokens?.length || 0, size(enablePreview.bytes || 0)) }}</p>
-        <label
-          ><input type="checkbox" v-model="cleanNow" />{{ tr(' 现在同时清理这些目录') }}</label
-        >
-        <div>
-          <button @click="enablePreview = undefined">{{ tr('取消') }}</button>
-          <button :disabled="checking" @click="acceptEnable">{{ tr('继续开启') }}</button>
-        </div>
-      </div>
-      <p v-if="cleanMessage" role="status">{{ displayMessage(cleanMessage) }}</p>
       <p v-if="treeError" role="alert">{{ displayMessage(treeError) }}</p>
     </template>
     <template v-if="!snoozed">
@@ -356,17 +311,6 @@ watch(
 <style scoped>
 .patrol-manage { color: var(--wu-accent); padding-inline: 0; }
 .page-empty { margin-top: 16px; }
-.enable-preview {
-  padding: 16px;
-  background: #f6f3fc;
-  border-radius: 10px;
-  font-size: 14px;
-}
-.enable-preview div {
-  margin-top: 12px;
-  display: flex;
-  gap: 12px;
-}
 .ops {
   display: flex;
   align-items: center;

@@ -111,7 +111,7 @@ onUnmounted(() => {
     @manage="manage"
     @scope-change="navigation++"
   />
-  <Worktrees
+  <Worktrees management
     v-if="opened && !overview"
     :project-path="home?.projectPath" :scope-unavailable="home?.scopeUnavailable"
     ref="manager" :search-active="!overview"

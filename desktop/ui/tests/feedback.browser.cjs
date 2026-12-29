@@ -45,7 +45,7 @@ const { pathToFileURL } = require("node:url");
       let tree = location.search.includes("tree"),
         multi = location.search.includes("many");
       const items = Array.from({ length: 12 }, (_, i) => ({
-        repo: "Project",
+        repo: "D:/Projects/demo", cache: true, kind:"Rust 构建缓存",
         branch: "feature-" + i,
         target: "develop",
         head: "abc",
@@ -174,7 +174,11 @@ const { pathToFileURL } = require("node:url");
               };
             if (a.action == "confirm_commit")
               throw "确认已过期，请关闭后重新核对。";
-            return { items, rules: [], notes: [], history: [] };
+            return { items, rules: [], notes: [], history: [], projects: [{
+              id:"demo",repo:"D:/Projects/demo",time:111,common:"D:/Projects/demo/.git",
+              trees:[{path:"D:/Projects/demo",verified:true,state:"主仓库",aliases:[]}],
+              types:{},versions:0,bytes:1024,estimate:512,sharedTotal:0,
+            }] };
           }
           throw "暂时无法读取，请重试。";
         },
@@ -277,7 +281,8 @@ const { pathToFileURL } = require("node:url");
           return r;
         };
       }, n);
-      // The shortest Workspace must expose selection without scrolling past the overview.
+      // Review the project before selecting any of its cache candidates.
+      await click('button:has-text("核对本项目缓存")');
       await visible(".head-actions button:has-text('重新扫描')", ".cleanbar input", ".cleanbar button");
       await p.locator(".category summary").first().focus();
       await visible(".category summary");
@@ -319,8 +324,11 @@ const { pathToFileURL } = require("node:url");
       await p.evaluate(l => localStorage.setItem("wumode.deck.language", l), lang);
       await resize(720, 500);
       await load("tree");
+      await click(lang === "en-US" ? 'button:has-text("Review project caches")' : 'button:has-text("核对本项目缓存")');
       await p.locator(".category summary").first().scrollIntoViewIfNeeded();
       await visible(".category summary");
+      await click(lang === "en-US" ? 'button:has-text("Back to project")' : 'button:has-text("返回原项目")');
+      await click(lang === "en-US" ? '.tabs button:has-text("Automation and budgets")' : '.tabs button:has-text("自动清理与预算")');
       await p.locator(".app-data .outline").first().scrollIntoViewIfNeeded();
       await visible(".app-data .outline");
       await click(".app-data .outline");
@@ -353,6 +361,25 @@ const { pathToFileURL } = require("node:url");
       await p.locator(".project-instruction").waitFor();
       assert.equal(await p.locator(".project-content h3").count(), 0);
     }
+    await load();
+    await p.evaluate(() => {
+      const ipc = window.__TAURI_INTERNALS__, base = ipc.invoke;
+      window.actions = [];
+      ipc.invoke = async (op, args = {}) => {
+        if (op === "worktree_manager" || op === "quick_sources") window.actions.push(args.action || op);
+        return base(op, args);
+      };
+      window.dispatchEvent(new CustomEvent("wumode-cleanup",{detail:"demo"}));
+    });
+    await p.locator("[data-caches-only]").waitFor();
+    assert.equal(await p.locator(".scope-row select").inputValue(), "demo");
+    await click("[data-caches-only]");
+    assert.equal(await p.locator(".candidate input:checked").count(), 12);
+    await click("[data-clean-apps]");
+    await click("[data-clean-projects]");
+    await p.waitForTimeout(450);
+    assert.deepEqual(await p.evaluate(() => window.actions.filter(a=>a!=="summary")), ["cleanup_list","cleanup_list"]);
+    console.log("Project cleanup uses saved candidates, no scans or policy writes");
     // Pair once, then retry only the project list while the new device syncs.
     await load("paired");
     await p.evaluate(() => {
@@ -480,7 +507,7 @@ const { pathToFileURL } = require("node:url");
       await click(".clean-view .inv-tabs button:last-child");
       await p.waitForTimeout(400);
       assert.equal(await p.locator(".clean-view .inv-tabs button:last-child").getAttribute("aria-pressed"), "true");
-      await click(".clean-view .inv-tabs button:first-child");
+      await click(".clean-view .inv-tabs button:has-text('长期未用')");
       await click("[data-quick-preview]");
       await visible(".actions .plan-result", "[data-quick-preview]");
       await click("[data-monitor]");

@@ -2,6 +2,7 @@
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
 import DockerResource from "./DockerResource.vue";
+import { intersects } from "./cleanupPaths";
 import {cacheError,cacheResult} from "./cacheFeedback";
 import CleanupResult, {
   fileReceipt,
@@ -90,6 +91,7 @@ type Batch = {
   targets?: {
     path: string;
     bytes: number;
+    allocated?: number | null;
     partial: boolean;
     selectable: boolean;
     reason?: string;
@@ -138,7 +140,7 @@ const groups = [
   },
   {
     id: "ai",
-    name: "AI 遗留文件",
+    name: "AI 临时文件与日志",
     help: "本机 AI 工具临时与缓存目录中的日志和临时文件 · 不含会话和配置",
   },
   {
@@ -149,12 +151,12 @@ const groups = [
   {
     id: "trees",
     name: "Git 工作树",
-    help: "汇总已扫描仓库的当前登记 · 按占用排序，可永久删除或暂存",
+    help: "默认暂存整个本地副本，不释放空间；永久删除需单独选择",
   },
   {
     id: "tools",
     name: "开发工具缓存",
-    help: "uv、pip、npm、pnpm · 按工具维护整个默认缓存，不限时间",
+    help: "uv、pip、npm、pnpm · 清理后可能需要重新下载依赖",
   },
   {
     id: "images",
@@ -406,6 +408,11 @@ const targetProjects = computed(() => {
   return [...projects.values()].sort((a, b) => b.bytes - a.bytes);
 });
 const excludedTargets = computed(() => targets.value.filter((row) => !row.selectable));
+const targetExclusive = computed(() => {
+  const valid = targets.value.filter(row=>row.selectable);
+  if (!valid.length || valid.some(row=>row.allocated == null)) return null;
+  return valid.reduce((n,row)=>n+(row.allocated ?? 0),0);
+});
 const targetSize = computed(() =>
   targetProjects.value.reduce((sum, project) => sum + project.bytes, 0),
 );
@@ -501,6 +508,7 @@ function clear() {
   issues.value = [];
 }
 defineExpose({
+  invalidate() { if (review.value && !running.value) expired.value=true; },
   reset: () => {
     if (running.value) return;
     if (pending.value) cancelRead();
@@ -519,7 +527,14 @@ function hide() {
     return;
   }
   if (document.hidden && !running.value) {
-    const interrupted = pending.value || review.value;
+    if (review.value && !pending.value) {
+      // The visible selection survives minimization, the old execution
+      // permission does not. Revalidate before asking for confirmation.
+      expired.value = true;
+      permanent.value = eraseTrees.value = allowUnmerged.value = false;
+      return;
+    }
+    const interrupted = pending.value;
     const previous = issues.value;
     clear();
     issues.value = interrupted ? ["已取消预览。返回窗口后请重新检查。"] : previous;
@@ -557,14 +572,17 @@ function pick(items: Item[], on: boolean) {
   if (items[0]?.key.startsWith("f:")) touchedFiles = true;
   let count = 0;
   for (const i of items)
-    if (!i.blocked)
-      draft.choices[i.key] =
-        on &&
-        (i.key.startsWith("f:") ||
-          count++ < 20 - (i.tree ? targetIds.value.length : 0));
+    if (!i.blocked) {
+      const overlaps = (i.tree || i.key.startsWith("o:")) &&
+        (targetIds.value.some(id => intersects(targets.value[id].path,i.label)) ||
+         [...trees.value,...outputs.value].some(row=>row.key !== i.key && intersects(row.label,i.label)));
+      draft.choices[i.key] = on && !overlaps &&
+        (i.key.startsWith("f:") || count++ < 20 - (i.tree ? targetIds.value.length : 0));
+    }
   restoreSelection();
 }
 function toggleItem(i: Item, on: boolean) {
+  if (on && (i.tree || i.key.startsWith("o:"))) replaceOverlap(i.label);
   if (i.key.startsWith("f:") && !touchedFiles) {
     touchedFiles = true;
     for (const key of selected.value)
@@ -587,9 +605,21 @@ function toggleGroups() {
   wanted.value = allGroups.value ? [] : [...availableGroups.value];
   restoreSelection();
 }
-const normalized = (s: string) => s.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase() + "\\";
-function intersects(a: string, b: string) {
-  return normalized(a).startsWith(normalized(b)) || normalized(b).startsWith(normalized(a));
+// A deliberate new selection takes precedence. Selecting a child never
+// implicitly opts the user into deleting its entire parent.
+function replaceOverlap(path:string) {
+  targetIds.value=targetIds.value.filter(id=>!intersects(targets.value[id].path,path));
+  for (const item of [...trees.value,...outputs.value]) {
+    if (!intersects(item.label,path)) continue;
+    draft.choices[item.key]=false;
+    selected.value=selected.value.filter(key=>key!==item.key);
+  }
+}
+function toggleTarget(id:number,on:boolean){
+  if (on) {
+    replaceOverlap(targets.value[id].path);
+    targetIds.value=[...targetIds.value,id];
+  } else targetIds.value=targetIds.value.filter(value=>value!==id);
 }
 const bulkTargets = computed(() => {
   const ids = [...targetIds.value];
@@ -670,6 +700,12 @@ function changeGroup(id: string, on: boolean) {
       targetSelection.value = targetSelection.value.slice(0, Math.max(0, 20 - trees.value.length));
     restoreSelection();
   }
+}
+function inspectBuilds() {
+  clearTimeout(debounce);
+  wanted.value = ["artifacts"];
+  restoreSelection();
+  if (!review.value || expired.value || !inspected.value.includes("artifacts")) void preview();
 }
 async function preview(pickRepo = false) {
   clearTimeout(debounce);
@@ -839,6 +875,30 @@ async function preview(pickRepo = false) {
       emit("lock", false);
     }
   }
+}
+const onlyBuilds = computed(() => targetIds.value.length > 0 && !chosen.value.length);
+const actionLabel = computed(() => {
+  if (running.value) return displayMessage(progress.value) || tr("处理中…");
+  if (onlyBuilds.value) return expired.value ? tr("重新核对并确认永久删除…") : tr("永久删除构建目录…");
+  if (eraseTrees.value && trees.value.length === chosen.value.length && !trees.value.some(t => draft.tickets[t.key]?.trim()))
+    return tr("永久删除所选…");
+  if (permanent.value && files.value.length === countSelected.value) return tr("永久删除所选…");
+  return tr("继续确认");
+});
+async function confirmSelection() {
+  if (!expired.value) return execute();
+  const previous = onlyBuilds.value
+    ? new Map(targetIds.value.map(id => [targets.value[id].path, targets.value[id].bytes] as const))
+    : null;
+  await preview();
+  // Only continue to the native confirmation for exactly the same build selection.
+  // Limits on unrelated loose files do not invalidate fully checked folders.
+  if (previous && onlyBuilds.value && targetIds.value.length === previous.size &&
+      targetIds.value.every(id => {
+        const row = targets.value[id];
+        return row.selectable && !row.partial && previous.get(row.path) === row.bytes;
+      }))
+    await execute();
 }
 async function execute() {
   if (
@@ -1120,6 +1180,8 @@ async function execute() {
     </p>
     <div class="summary category-toggle">
       <b>{{ tr('清理类别') }}</b>
+      <button class="inv-link" data-build-only :disabled="running || pending || disabled || !!scanStatus"
+        @click="inspectBuilds">{{ tr('只检查构建目录') }}</button>
       <button class="inv-link" data-all-groups :disabled="running || pending || disabled" @click="toggleGroups">
         {{ allGroups ? tr('取消全选类别') : tr('全选类别') }}
       </button>
@@ -1132,7 +1194,8 @@ async function execute() {
       >
     </p>
     <template v-for="group in groups" :key="group.id">
-      <p v-if="group.id === 'trees'" class="separate">{{ tr(' 单独维护 · 以下操作不受时间范围限制，需手动选择具体项目 ') }}</p>
+      <p v-if="group.id === 'files'" class="separate">{{ tr('临时文件与构建缓存') }}</p>
+      <p v-if="group.id === 'trees'" class="separate">{{ tr('整项处理 · 请核对项目副本和下载成本') }}</p>
       <div
         class="part"
         :class="{ muted: group.id === 'build' && (recent || !days) }"
@@ -1211,7 +1274,8 @@ async function execute() {
               <div class="summary">
                 <strong
                   >{{ tr('可清理构建目录 {0} 个 · {1}', targets.length - excludedTargets.length, size(targetSize)) }}</strong
-                ><span>{{ tr('整目录永久删除 · 不限时间') }}</span>
+                ><span v-if="targetExclusive != null">{{ tr('独占空间 {0}，共享文件未计入', size(targetExclusive)) }}</span>
+                <span>{{ tr('整目录永久删除 · 不限时间') }}</span>
                 <button v-if="targetProjects.length" class="inv-link" data-all-targets
                   :disabled="running || pending || !bulkTargets.length"
                   @click="targetIds = targetIds.length === bulkTargets.length ? [] : [...bulkTargets]">
@@ -1230,7 +1294,8 @@ async function execute() {
                   <label v-for="{ row, id } in project.items" :key="row.path">
                     <input
                       type="checkbox"
-                      v-model="targetIds"
+                      :checked="targetIds.includes(id)"
+                      @change="toggleTarget(id, ($event.target as HTMLInputElement).checked)"
                       :value="id"
                       :data-target="id"
                       :disabled="
@@ -1241,7 +1306,7 @@ async function execute() {
                       "
                     />
                     <span style="overflow-wrap: anywhere"
-                      >{{ size(row.bytes) }} ·
+                      >{{ row.allocated == null ? size(row.bytes) : tr('目录大小 {0} · 独占 {1}',size(row.bytes),size(row.allocated)) }} ·
                       {{ row.path.replace(/^\\\\\?\\/, "")
                       }}</span>
                   </label>
@@ -1491,13 +1556,13 @@ async function execute() {
         <RefreshCw v-if="expired" />{{ expired && countSelected ? tr('重新核对') : review ? tr('更新预览') : previewFailed ? tr('重新预览') : tr('预览清理') }}
       </button>
       <button
-        v-if="review && !expired && !pending"
+        v-if="review && (!expired || onlyBuilds) && !pending"
         class="primary"
         data-quick-run
         :disabled="overlap || running || actionBlocked || !countSelected"
-        @click="execute"
+        @click="confirmSelection"
       >
-        {{ running ? displayMessage(progress) || tr('处理中…') : tr('继续确认') }}
+        {{ actionLabel }}
       </button>
     </div>
   </div>

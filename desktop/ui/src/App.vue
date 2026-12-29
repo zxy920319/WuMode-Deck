@@ -184,7 +184,7 @@ const grouped = ref(false);
 try { grouped.value = localStorage.getItem("wumode.deck.grouped") === "1" } catch { /* optional preference */ }
 function revealShortcut(event: FocusEvent) {
   const button = event.target;
-  if (button instanceof HTMLElement) button.scrollIntoView({block:"nearest", inline:"nearest"});
+  if (button instanceof HTMLElement) button.scrollIntoView?.({block:"nearest", inline:"nearest",behavior:"instant"});
 }
 function switchRail(){
   grouped.value = !grouped.value;
@@ -228,6 +228,9 @@ const homeVisited=ref(section.value==="home"); watch(section,value=>{if(value===
 const base=ref<"home"|"all">("home");
 const onBase=computed(()=>!settings.value && (["home","all",...overlays].includes(section.value)));
 const currentPage=ref<string>(section.value);
+watch(currentPage, () => {
+  navigation.value?.querySelector<HTMLElement>(".rail-pages [aria-current=page]")?.scrollIntoView?.({block:"center", behavior:"instant"});
+}, {flush:"post"});
 const localNotice=ref(false);
 const online=computed(()=>grants.value.hub&&!offline.value);
 const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
@@ -621,6 +624,14 @@ const visibleRanges = computed(() =>
 const rangeDialog = ref<HTMLDialogElement>();
 const cleanupPanel = ref<InstanceType<typeof Cleanup>>();
 const cleanupVisited = ref(section.value === "cleanup");
+async function openWorkspaceCleanup(event: Event) {
+  const id = (event as CustomEvent).detail;
+  if (typeof id !== "string") return;
+  await navigate({page:"cleanup"});
+  if (section.value !== "cleanup") return;
+  await nextTick();
+  cleanupPanel.value?.openWorkspace(id);
+}
 const processesVisited = ref(false);
 let cleanupTop = 0;
 function openScopedCleanup() {
@@ -1001,6 +1012,7 @@ function trayScan() {
   }
 }
 onMounted(() => {
+  window.addEventListener("wumode-cleanup", openWorkspaceCleanup);
   window.addEventListener("wumode-show-task", workspaceTask);
   window.addEventListener("offline", connectionChanged);
   window.addEventListener("online", connectionChanged);
@@ -1013,6 +1025,7 @@ onMounted(() => {
   window.addEventListener("keydown", keys);
 });
 onUnmounted(() => {
+  window.removeEventListener("wumode-cleanup", openWorkspaceCleanup);
   window.removeEventListener("wumode-show-task", workspaceTask);
   document.removeEventListener("visibilitychange", visibilityChanged);
   active = false;

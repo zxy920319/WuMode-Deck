@@ -698,7 +698,7 @@ fn scan_inner(
             project = Some(dir.clone());
         }
         if let Some(repo) = &project
-            && matches!(name(&dir), "incremental" | "build")
+            && matches!(name(&dir), "incremental" | "build" | "deps")
             && dir.parent().is_some_and(|p| {
                 matches!(name(p), "debug" | "release")
                     && p.parent().is_some_and(|t| name(t) == "target")
