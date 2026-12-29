@@ -913,3 +913,18 @@ it("keeps polling during confirmation and stops only the current batch", async (
     w.unmount();
   } finally { vi.useRealTimers(); }
 });
+
+it("restricts cache review to verified trees in the chosen project and returns to it",async()=>{
+  const projects=["one","two"].map(id=>({id,repo:"D:/"+id,time:111,common:id+"/.git",trees:[{path:"D:/"+id,verified:true,state:"主仓库",aliases:[]}],types:{},versions:0,bytes:1024,estimate:512,sharedTotal:0}));
+  const items=projects.map(p=>({...item,pending:false,eligible:true,cache:true,repo:p.repo,path:p.repo+"/target",kind:"Rust",token:p.id}));
+  call.mockResolvedValueOnce({...data,items,projects});
+  const {w,click}=await screen();
+  await click("项目与资源");
+  await w.get('[aria-label="查看项目"]').setValue("two");
+  await click("核对本项目缓存");
+  expect(w.text()).toContain("D:/two/target");
+  expect(w.text()).not.toContain("D:/one/target");
+  await click("返回原项目");
+  expect((w.get('[aria-label="查看项目"]').element as HTMLSelectElement).value).toBe("two");
+  expect(call.mock.calls.map(([,args]:any)=>args.action)).toEqual(["read"]);
+});

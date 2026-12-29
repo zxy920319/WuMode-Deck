@@ -20,6 +20,7 @@ import {
 } from "@lucide/vue";
 import HomeActions from "./HomeActions.vue";
 import OverviewPulls from "./OverviewPulls.vue";
+import ProjectOverview from "./ProjectOverview.vue";
 import OverviewSessions from "./OverviewSessions.vue";
 import TokenMeter from "./TokenMeter.vue";
 import OverviewTrees from "./OverviewTrees.vue";
@@ -194,14 +195,18 @@ const mask = computed(() => maskFor(project.value, device.value));
 const projects = computed(() =>
   [
     ...new Set(
-      sources.flatMap((s) =>
+      [...(data.value.trees?.registrations ?? []).map(r=>r.key), ...sources.flatMap((s) =>
         [...(data.value[s]?.items || []), ...(data.value[s]?.events || [])]
           .map((row) => row.project || ("repo" in row && row.repo))
           .filter(Boolean),
-      ),
+      )],
     ),
   ].sort(),
 );
+function projectLabel(key:string) {
+  const reg = data.value.trees?.registrations?.find(r=>r.key===key);
+  return reg ? reg.name + " · " + (key.startsWith("local:") ? key.slice(6,14) : key) : key;
+}
 const recentProjects = computed(() => [...new Set(
   sources.flatMap(s => data.value[s]?.items ?? [])
     .sort((a,b) => (b.contact || b.time || 0) - (a.contact || a.time || 0))
@@ -310,6 +315,24 @@ async function load(
       !Array.isArray(result.events)
     )
       throw new Error();
+    if (s==="trees") {
+      // A folder label is not a project identity. Keep local-only repositories
+      // separated even when two unrelated folders share a basename.
+      for (const registration of result.registrations ?? []) {
+        if (!registration.tree || !registration.key.startsWith("local:")) continue;
+        const tree = result.items.find(t=>t.id===registration.tree);
+        if (!tree) continue;
+        const ids = new Set<string>();
+        for (const row of result.items) {
+          if (row.id===tree.id || (tree.repoId && tree.repoId===row.repoId)) {
+            row.localName = registration.name;
+            row.project = registration.key;
+            ids.add(row.id);
+          }
+        }
+        for (const event of result.events) if (ids.has(event.ref)) event.project=registration.key;
+      }
+    }
     data.value[s] = result;
     if (s === "sessions") loadedHub.value = hub;
     last.value[s] = result.fetchedAt;
@@ -413,7 +436,8 @@ function sync() {
       returnTree = "";
     }
     for (const s of sources) if(s!=="trees") reset(s);
-    project.value = device.value = focusRef.value = message.value = "";
+    if (document.hidden) project.value = "";
+    device.value = focusRef.value = message.value = "";
     last.value = {};
   } else {
     if (!data.value.sessions || !props.embedded) void load("sessions");
@@ -534,7 +558,7 @@ onUnmounted(() => {
           <FunctionSearch v-if="!embedded" :active="active" />
           <select :aria-label="ui.scope" v-model="project">
             <option value="">{{ ui.allProjects }}</option>
-            <option v-for="p in projects" :key="p">{{ p }}</option>
+            <option v-for="p in projects" :key="p" :value="p">{{ projectLabel(p) }}</option>
           </select>
           <button
             class="ws-icon"
@@ -587,6 +611,8 @@ onUnmounted(() => {
         </button>
         <button :aria-pressed="meterSession !== null" @click="showMeter()">{{ ui.tokenUsage }}</button>
       </nav>
+      <ProjectOverview v-if="project && meterSession===null && view==='journal'" :data="data" :project="project"
+        @jump="jump" @manage="manage" @board="openBoard" @open="go('workspace_open_pr', {url:$event})" />
       <p v-if="message" role="alert" class="ws-error">{{ displayMessage(message) }}</p>
       <div v-if="meterSession !== null" class="ws-box ws-detail">
         <button ref="meterBack" class="ws-link" @click="closeMeter"><ArrowLeft :size="15" />{{ ui.back.replace('{page}', view === 'journal' ? ui.journal : displayMessage(labels[view])) }}</button>
@@ -652,7 +678,7 @@ onUnmounted(() => {
                 ><strong>{{ row.title }}</strong>
                 <span>{{
                   [
-                    row.project,
+                    projectLabel(row.project),
                     row.actor === "未知" ? tr("操作人未知") : row.actor,
                     row.detail,
                     row.origins.length > 1

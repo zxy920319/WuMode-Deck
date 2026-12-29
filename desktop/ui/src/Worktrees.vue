@@ -319,9 +319,28 @@ const breakdown = computed(() =>
     };
   }),
 );
+const cacheScope = ref<{ id:string; repo:string; tokens:Set<string> }>();
+const cacheBack = ref<HTMLButtonElement>();
+async function projectCaches(project: Project) {
+  const paths = new Set(project.trees.filter(t=>t.verified).map(t=>t.path.toLowerCase()));
+  const tokens = new Set(data.value.items.filter(r=>r.cache && paths.has(r.repo.toLowerCase())).map(r=>r.token));
+  changeTab("可以清理");
+  checked.value = [];
+  cacheScope.value = { id:project.id, repo:project.repo, tokens };
+  await nextTick();
+  cacheBack.value?.focus();
+}
+async function returnProject() {
+  const id = cacheScope.value?.id;
+  changeTab("项目与资源");
+  await nextTick();
+  if (id && data.value.projects?.some(p=>p.id===id)) await insights.value?.selectProject(id);
+  else notice.value = "原项目已变化，请重新选择。";
+}
 const eligible = computed(() =>
   data.value.items.filter(
     (r) =>
+      (!cacheScope.value || cacheScope.value.tokens.has(r.token)) &&
       r.eligible &&
       !r.pending &&
       !r.protected &&
@@ -426,6 +445,8 @@ function checkRows(rows: Item[], on: boolean) {
 }
 function changeTab(name: string) {
   if (tab.value === name) return;
+  if (cacheScope.value) checked.value = [];
+  cacheScope.value = undefined;
   tab.value = name;
   selected.value = [];
   activeToken.value = "";
@@ -1096,7 +1117,7 @@ onMounted(() => {
     <fieldset class="panel-body" :disabled="!!busy && busy !== 'scan'">
       <ProjectInsights ref="insights" v-if="tab === '项目与资源'"
         :projects="data.projects ?? []" :scheduled="data.scheduled && !data.paused"
-        :format="format" @run="run" @history="openHistory" @processes="run('project_processes')" />
+        :format="format" @cleanup="projectCaches" @run="run" @history="openHistory" @processes="run('project_processes')" />
       <!-- 需要你确认：原因队列 + 单条决定区 -->
       <template v-else-if="tab === '需要你确认'">
         <details v-if="pending.length" class="model-picker">
@@ -1467,19 +1488,23 @@ onMounted(() => {
 
       <!-- 可以清理 -->
       <template v-else-if="tab === '可以清理'">
-        <details v-if="stale.length" class="cache-budget">
+        <p v-if="cacheScope" class="section-hint">
+          <button type="button" ref="cacheBack" @click="returnProject">{{ tr('返回原项目') }}</button>
+          {{ cacheScope.repo }} · {{ tr('仅核对本批项目缓存，新增项需返回项目重新选择。') }}
+        </p>
+        <details v-if="!cacheScope && stale.length" class="cache-budget">
           <summary>{{ tr('失效登记预览 · {0} 条', stale.length) }}</summary>
           <p>{{ tr('原检出目录缺失，可能已迁移。下列登记不参与文件删除，不修剪分支。') }}</p>
           <p v-for="r in stale" :key="r.token">{{ r.repo }} · {{ r.branch }} → {{ r.path }}</p>
         </details>
-        <details v-if="helpers.length" class="cache-budget">
+        <details v-if="!cacheScope && helpers.length" class="cache-budget">
           <summary>{{ tr('未登记辅助目录 · {0} 个', helpers.length) }}</summary>
           <p>{{ tr('没有 Git 检出登记。只单列能核实的缓存或临时副本，不整目录删除。') }}</p>
           <p v-for="path in helpers" :key="path">{{ path }}</p>
         </details>
         <AppDataReview :format="format" :disabled="!!busy || !!progress || !!data.paused" @refreshed="run('read')" />
         <StorageReview v-if="data.storage" :report="data.storage" :format="format" />
-        <details v-if="budget" class="cache-budget">
+        <details v-if="!cacheScope && budget" class="cache-budget">
           <summary>{{ tr('缓存预算与试算') }}<span v-if="alerts">{{ tr(' · {0} 个项目触发提醒', displayMessage(alerts)) }}</span></summary>
           <form @submit.prevent="saveBudget">
             <select :aria-label="tr('预算项目')" :value="budget.id"

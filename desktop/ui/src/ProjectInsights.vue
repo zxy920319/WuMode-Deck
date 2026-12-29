@@ -81,6 +81,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   run: [action: string, values: string[]];
   history: [];
+  cleanup: [project: Project];
   processes: [];
 }>();
 const selected = ref("");
@@ -213,6 +214,7 @@ const types = computed(() => [
         >{{ tr('盘点于 {0} {1} {2}', displayMessage(when(current.time)), clock - current.time > 3600 ? tr(' · 已过期') : "", current.partial ? tr(' · 部分数据不可用') : "") }}</small
       >
       <template v-if="current.common">
+        <button class="outline" type="button" @click="emit('cleanup',current)">{{ tr('核对本项目缓存') }}</button>
         <div class="totals">
           <div>{{ tr(' 缓存独占') }}<b>{{ size(current.bytes) }}</b>
           </div>
