@@ -267,10 +267,20 @@ const assert = require("node:assert/strict");
       await p.locator(".ws-detail .ws-discovery-actions button").filter({hasText:"重新读取"}).waitFor();
     }
     await p.evaluate(()=>window.pullCondition="pending");
-    await manualRead();
+    const beforePending = (await remoteReads()).length;
+    await p.locator(".ws-detail .ws-discovery-actions button").evaluate(button => {
+      button.click();
+      button.click();
+    });
     await p.waitForFunction(()=>!!window.releasePull);
+    assert.equal((await remoteReads()).length, beforePending + 1);
     await projectSelect.selectOption("studio/api");
+    await projectSelect.selectOption("studio/deck");
     await p.evaluate(()=>window.releasePull());
+    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await p.getByText("尚未读取 GitHub",{exact:true}).waitFor();
+    assert.equal(await p.locator(".pr-title").count(),0);
+    await projectSelect.selectOption("studio/api");
     await p.getByText("尚未读取 GitHub",{exact:true}).waitFor();
     assert.equal(await p.locator(".pr-title").count(),0);
     await p.evaluate(()=>window.pullCondition="empty");
