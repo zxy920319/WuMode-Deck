@@ -532,6 +532,23 @@ mod tests {
         }
     }
     #[test]
+    fn scoped_reads_discard_results_if_the_account_changes_after_the_page() {
+        let result = scoped("me/new", |query, _| {
+            let mut data = viewer();
+            if query == VERIFY {
+                data["viewer"]["id"] = json!("different");
+            } else {
+                assert_eq!(query, PROJECT);
+                data["repository"] = json!({
+                    "id":"1","nameWithOwner":"me/new",
+                    "pullRequests":{"nodes":[],"totalCount":0,"pageInfo":{"hasNextPage":false}}
+                });
+            }
+            Some(data)
+        });
+        assert!(result.unwrap_err().contains("账号已切换"));
+    }
+    #[test]
     fn stable_ids_roles_overflow_and_partial_failure() {
         let row = pull("1", "me/new", 1);
         let run = |fail: bool| {
