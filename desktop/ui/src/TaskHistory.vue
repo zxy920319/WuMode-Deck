@@ -317,10 +317,10 @@ function locate(id: string) {
         <summary>{{ tr('更多任务工具') }}</summary>
         <InstallCheck />
         <Schedule v-if="!inventory.state.batch?.length" />
-        <ExplainScan review />
-        <TicketReview />
-        <ExternalIndex />
       </details>
+      <ExternalIndex />
+      <ExplainScan data-review-settings review />
+      <TicketReview />
       <section v-show="view === 2" class="history">
         <div class="tools">
           <div class="search">

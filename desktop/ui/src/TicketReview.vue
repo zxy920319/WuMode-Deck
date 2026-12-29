@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { ref, onBeforeUnmount } from "vue";
+import { computed, ref, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import LocalSource from "./LocalSource.vue";
 const once = ref(""), expanded = ref(false);
@@ -23,6 +23,34 @@ const input = ref(""),
   items = ref<Review[]>([]),
   busy = ref(false),
   error = ref("");
+const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
+const example = '{"reviewId":"demo_1","version":"v1","snapshot":{"Ticket":{"Title":"Preview export","Definition":{"Description":"Show a preview","Acceptance":[{"ID":"AC1","Text":"Preview opens","Required":true}]}}}}';
+const inputHint = computed(() => {
+  if (!input.value.trim()) return "";
+  try {
+    const job = JSON.parse(input.value);
+    const ticket = job?.snapshot?.Ticket;
+    const validID = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
+    const missing = [
+      !validID(job?.reviewId) && "reviewId",
+      !validID(job?.version) && "version",
+      !ticket && "snapshot.Ticket",
+      ticket && !ticket.Title?.trim() && "Ticket.Title",
+      ticket && typeof ticket.Definition?.Description !== "string" && "Definition.Description",
+      ticket && !(Array.isArray(ticket.Definition?.Acceptance) && ticket.Definition.Acceptance.length) && "Definition.Acceptance",
+    ].filter(Boolean);
+    return missing.length ? t("请核对字段", "Check fields") + " · " + missing.join(", ") : "";
+  } catch {
+    return t("请检查 JSON 格式及标题类型。", "Check JSON syntax and title type.");
+  }
+});
+function setupModel() {
+  const panel = document.querySelector<HTMLDetailsElement>("[data-review-settings]");
+  if (!panel) return;
+  panel.open = true;
+  panel.querySelector("summary")?.focus();
+  panel.scrollIntoView?.({ block: "nearest" });
+}
 let generation = 0,
   opened = false;
 function stop() {
@@ -36,7 +64,7 @@ function stop() {
   opened = false;
 }
 async function run(history = false) {
-  if (busy.value) return;
+  if (busy.value || (!history && (!ready.value || !input.value.trim() || inputHint.value))) return;
   opened = true;
   busy.value = true;
   items.value = [];
@@ -84,12 +112,17 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <details
-    data-ticket-review
+    data-ticket-review data-ux="ticket-review"
     @toggle="toggle"
   >
     <summary>{{ tr('本机工单审核') }}</summary>
     <p>{{ tr(' 粘贴含 reviewId、version 和 snapshot.Ticket 的审核任务。开始审核时只发送标题、说明、范围和验收条件。结果保存在本机。 ') }}</p>
     <LocalSource v-if="expanded" :key="reload" purpose="review" v-model="once" :busy="busy" @ready="ready = $event" />
+    <details>
+      <summary>{{ t("查看脱敏 JSON 示例","View redacted JSON example") }}</summary>
+      <code>{{ example }}</code>
+    </details>
+    <button v-if="!ready" type="button" class="wu-link" @click="setupModel">{{ tr('本机审核模型设置') }} →</button>
     <textarea
       v-model="input"
       :disabled="busy"
@@ -97,8 +130,10 @@ onBeforeUnmount(() => {
       maxlength="65536"
       spellcheck="false"
     />
+    <p v-if="inputHint" role="status">{{ inputHint }}</p>
+    <p>{{ t("仅点击开始审核才向上方模型发送。清空将丢弃本次输入并停止接收本次结果，已保存报告不受影响。","Only Start review submits data to the selected model. Clear removes this input and stops listening for this result. Saved reports are unchanged.") }}</p>
     <div class="tools">
-      <button data-review :disabled="busy || !input.trim() || !ready" @click="run()">{{ tr(' 开始审核 ') }}</button>
+      <button data-review :disabled="busy || !input.trim() || !ready || !!inputHint" @click="run()">{{ tr(' 开始审核 ') }}</button>
       <button data-review-history :disabled="busy" @click="run(true)">{{ tr(' 读取本机历史 ') }}</button>
       <button data-stop-review @click="stop()">{{ tr('清空并停止接收') }}</button>
     </div>

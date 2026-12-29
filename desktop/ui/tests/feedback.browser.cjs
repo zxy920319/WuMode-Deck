@@ -39,6 +39,7 @@ const { pathToFileURL } = require("node:url");
       });
     });
     await p.addInitScript(() => {
+      localStorage.setItem("wumode.deck.startPage","files");
       const inventory = location.search.includes("inventory-review");
       if (inventory) localStorage.setItem("wumode.deck.language", "en-US");
       let tree = location.search.includes("tree"),
@@ -61,6 +62,7 @@ const { pathToFileURL } = require("node:url");
           currentWebview: { label: "main" },
         },
         invoke: async (c, a = {}) => {
+          if(c==="deck_pairing") return location.search.includes("paired");
           if (inventory) {
             const name = "model-" + "verylong".repeat(12) + ".gguf";
             if (c === "scans") return [{
