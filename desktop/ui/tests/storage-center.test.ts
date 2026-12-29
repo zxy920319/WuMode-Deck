@@ -226,3 +226,37 @@ it("separates global deletion from patrol, project grants, unknown and recovery"
   );
   w.unmount();
 });
+
+it("blocks stale history after a failed refresh and retries without switching scopes", async () => {
+  const store = useInventory();
+  store.history = [sample];
+  const w = await open("dupes");
+  expect(w.find("[data-start-check]").exists()).toBe(true);
+  invoke.mockResolvedValueOnce({ ...store.state, sequence: 2 })
+    .mockRejectedValueOnce(new Error("offline"));
+  await store.refresh();
+  await flushPromises();
+  expect(w.find("[data-start-check]").exists()).toBe(false);
+  expect(w.text()).not.toContain(choice.label);
+  invoke.mockResolvedValueOnce({ ...store.state })
+    .mockResolvedValueOnce([{ ...sample, id: 8, ranges: ["D:\\Other"] }]);
+  await w.get("[data-retry-history]").trigger("click");
+  await flushPromises();
+  expect(w.get('[role="alert"]').text()).toContain("索引已失效");
+  expect(w.find("[data-start-check]").exists()).toBe(false);
+  await w.get("select").setValue("8");
+  expect(w.find("[data-start-check]").exists()).toBe(true);
+  expect(invoke.mock.calls.some(([op]) => op === "check_duplicates")).toBe(false);
+  w.unmount();
+});
+
+it("requires a fresh selection when the same index number is reused", async () => {
+  const store = useInventory();
+  store.history = [sample];
+  const w = await open("dupes");
+  store.history = [{ ...sample, started: sample.started + 1 }];
+  await flushPromises();
+  expect(w.find("[data-start-check]").exists()).toBe(false);
+  expect(w.get('[role="alert"]').text()).toContain("索引已失效");
+  w.unmount();
+});
