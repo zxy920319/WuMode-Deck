@@ -2324,6 +2324,33 @@ it("only queries directory changes on demand and keeps a removed directory visib
   }
 });
 
+it("localizes partial scans and per-drive warnings when switching language", async () => {
+  const scans = [
+    { ...summary, id: -2, ranges: ["C盘 · C:\\", "D盘 · D:\\"], status: "partial", available: true },
+    { ...summary, id: 2, ranges: ["C:\\"], status: "partial", available: true, errors: 1, offline: 3 },
+    { ...summary, id: 1, ranges: ["D:\\"], available: true },
+  ];
+  mock.mockResolvedValueOnce(init).mockResolvedValueOnce(scans).mockResolvedValueOnce([row]);
+  const view = mount(App);
+  const warning = () => view.get(".scan-warning summary").text();
+  try {
+    await flushPromises();
+    expect(warning()).toContain("扫描部分完成");
+    useInventory().mapDirs = ["C盘"];
+    await flushPromises();
+    expect(warning()).toContain("来源扫描 · 1 项无法读取，3 项离线");
+    setLanguage("en-US");
+    await flushPromises();
+    expect(warning()).toBe("Source scan · 1 unreadable, 3 offline · View details");
+    useInventory().mapDirs = [];
+    await flushPromises();
+    expect(warning()).toBe("Scan partially completed · View details");
+  } finally {
+    view.unmount();
+    setLanguage("zh-CN");
+  }
+});
+
 it("never substitutes a combined or partial scan as a per-drive baseline",async()=>{
  const change={added:1,removed:0,resized:1,delta:300};
  const rows=[

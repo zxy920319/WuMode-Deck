@@ -439,9 +439,12 @@ const scanCaption = computed(() => {
 const resultIssue=computed(()=>{
   const scan=shownScan.value;
   if (!scan || store.archived) return "";
-  if (scan.available===false)return "明细已失效";
-  const issue=[scan.errors?scan.errors+" 项无法读取":"",scan.offline?scan.offline+" 项离线":""].filter(Boolean).join("，") || (scan.status==="partial"?"扫描部分完成":"");
-  return issue && currentDrive.value ? "来源扫描 · "+issue : issue;
+  if (scan.available === false) return tr("明细已失效");
+  const issue = [
+    scan.errors ? tr("{0} 项无法读取", scan.errors) : "",
+    scan.offline ? tr("{0} 项离线", scan.offline) : "",
+  ].filter(Boolean).join(en.value ? ", " : "，") || (scan.status === "partial" ? tr("扫描部分完成") : "");
+  return issue && currentDrive.value ? tr("来源扫描 · {0}", issue) : issue;
 });
 const combinedSources = computed(() => {
   const sources = new Map<number, { scan: (typeof store.history)[number]; roots: string[] }>();
