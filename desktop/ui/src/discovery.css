@@ -1557,6 +1557,9 @@ footer {
 }
 
 .discovery-skin {--sidebar:210px}
+html:has(.discovery-skin .desk.mobile){overflow:hidden}
+.discovery-skin .desk.mobile > nav{overscroll-behavior:contain}
+.discovery-skin .desk.mobile > nav .brand button{width:auto;margin-left:auto;flex:none}
 .discovery-skin .home-host{display:contents}
 .discovery-skin.secondaryView {position:sticky;top:0;z-index:6}
 .discovery-skin.secondaryView .desk {height:auto}

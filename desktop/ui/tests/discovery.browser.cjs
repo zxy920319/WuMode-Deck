@@ -99,6 +99,66 @@ const aliases={
    if(id)assert.equal(await p.locator(".finder [role=option]").first().getAttribute("data-id"),id,q);
  };
  const find=async(p,q,id)=>{await open(p);await fill(p,q,id);await key(p,"Enter");await p.locator(".finder").waitFor({state:"detached"})};
+ {
+   const {main:p,ctx}=await make("首次使用",1600,900);
+   const rail=p.locator(".desk > nav"), toggle=p.locator(".top .inline button");
+   const focused=target=>target.evaluate(el=>document.activeElement===el);
+   assert.equal(await p.locator(".discovery-main > .wrap").evaluate(el=>el.offsetWidth),1180);
+   assert.deepEqual(await rail.locator(":scope > button").evaluateAll(nodes=>nodes.slice(0,8).map(n=>n.title)),
+     ["工作台","全部功能","项目与工作区","会话与任务","工具与模型","AI 用量与费用","系统监控","存储与清理"]);
+   assert.deepEqual(await rail.locator("button:has(.window-icon)").evaluateAll(ns=>ns.map(n=>n.title)),["项目与工作区","AI 用量与费用"]);
+   assert.match(await p.locator(".find-start").innerText(),/显存不足.*重复文件.*PR/s);
+   for(const width of [1140,1061,1060,840,761]){
+     await p.setViewportSize({width,height:570});
+     assert.equal(await rail.evaluate(el=>el.offsetWidth),width>1060?210:177);
+     await toggle.click();
+     assert.equal(await rail.evaluate(el=>el.offsetWidth),72);
+     assert(await rail.locator("button").evaluateAll(ns=>ns.every(n=>n.title&&n.getAttribute("aria-label"))));
+     await toggle.click();
+     assert.equal(await rail.locator("[aria-current=page]").count(),1);
+     assert(await rail.locator("[data-home]").getAttribute("aria-current"));
+   }
+   for(const width of [760,672,390]){
+     await p.setViewportSize({width,height:456});
+     await p.locator(".discovery-main .top > button").click();
+     await toggle.click();
+     assert(!await p.locator(".extras").isVisible(),"More must close before opening the drawer");
+     assert(await focused(rail.locator("[data-home]")));
+     assert(await p.locator(".discovery-main").evaluate(el=>el.inert));
+     await rail.locator(".device").focus();
+     await p.keyboard.press("Tab");
+     assert(await focused(rail.locator(".brand button")));
+     await rail.locator(".brand button").click();
+     assert(await focused(toggle));
+     await toggle.click();
+     await p.mouse.click(width-10,230);
+     assert(await focused(toggle));
+     await toggle.click();
+     await rail.locator("[data-all]").click();
+     assert(await focused(p.locator(".discovery-main .top h1")));
+     await p.locator(".directory .filters button").nth(2).click();
+     await toggle.click();
+     await p.locator(".discovery-main").evaluate(el=>el.scrollTop=500);
+     assert(await focused(rail.locator("[data-all]")));
+     await rail.locator("[data-all]").click();
+     assert.equal(await p.locator(".catalog-list button").count(),40);
+     assert.equal(await p.locator(".discovery-main").evaluate(el=>el.scrollTop),0);
+     await toggle.click();
+     await p.setViewportSize({width:840,height:570});
+     await p.locator(".scrim").waitFor({state:"detached"});
+     await rail.locator("[data-home]").click();
+   }
+   await rail.locator("[data-tasks]").click();
+   await p.setViewportSize({width:672,height:456});
+   const alternate=p.locator(".subnav .icon").first();
+   await alternate.click();
+   assert(await p.locator("#app > main:visible").evaluateAll(els=>els.length>0&&els.every(el=>el.inert)));
+   await key(p,"Escape");
+   assert(await focused(alternate));
+   assert.equal(await p.locator("#app > main:visible[inert]").count(),0);
+   await ctx.close();
+   console.log("Rail widths, current page, narrow overlay isolation, return focus and resize passed");
+ }
  for(const [width,height] of [[1140,760],[840,570],[672,456],[390,760]]){
    for(const scene of ["首次使用","本机工作","已连接 Hub"]){
     const {main:p,ctx}=await make(scene,width,height);page=p;
