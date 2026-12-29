@@ -1,4 +1,6 @@
 <script setup lang="ts">
+defineProps<{searchActive?:boolean}>();
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
@@ -989,6 +991,7 @@ onMounted(() => {
         </p>
       </div>
       <div class="head-actions">
+        <FunctionSearch :active="searchActive" />
         <button type="button" class="outline" :disabled="!!busy || !!progress" @click="emit('overview')">{{ ui.overview }}</button>
         <span v-if="busy && busy !== 'scan'" role="status" class="busy-chip">
           {{ busy === "ask" ? ui.preparingAI : ui.processing }}

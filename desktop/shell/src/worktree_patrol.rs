@@ -1068,6 +1068,7 @@ pub async fn worktree_manager(
             let pending = action == "window" && values.first().is_some_and(|s| s == "pending");
             let app = window.app_handle();
             let overview = action == "overview";
+            crate::overview::set_destination(if overview { values.first() } else { None })?;
             if let Some(w) = app.get_webview_window("worktrees") {
                 w.show()
                     .and_then(|_| w.unminimize())
