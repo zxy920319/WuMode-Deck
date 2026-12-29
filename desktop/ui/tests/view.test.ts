@@ -1109,7 +1109,7 @@ it("keeps cleanup during rail navigation and releases it on unmount", async () =
   await flushPromises();
   await v.get("[data-preview]").trigger("click");
   await flushPromises();
-  await v.get("aside button").trigger("click");
+  await v.get("[data-files]").trigger("click");
   expect(mock).not.toHaveBeenCalledWith("cleanup_discard", { number: 7 });
   v.unmount();
   expect(mock).toHaveBeenCalledWith("cleanup_discard", { number: 7 });
@@ -2087,7 +2087,7 @@ it("refreshes the inbox between groups without duplicate requests or stale quota
     for (seq = 0; seq < 3; seq++) {
       await v.get("[data-history]").trigger("click");
       await useInventory().refresh();
-      await v.findAll("aside button")[0].trigger("click");
+      await v.get("[data-files]").trigger("click");
       await v
         .findAll("aside button")
         .find((b) => b.text().includes("需处理"))!

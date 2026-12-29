@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage } from "./messages";
 import { ui, locale } from "./i18n";
 import { inject, computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
@@ -530,6 +531,7 @@ onUnmounted(() => {
           </p>
         </div>
         <div class="ws-actions">
+          <FunctionSearch v-if="!embedded" :active="active" />
           <select :aria-label="ui.scope" v-model="project">
             <option value="">{{ ui.allProjects }}</option>
             <option v-for="p in projects" :key="p">{{ p }}</option>

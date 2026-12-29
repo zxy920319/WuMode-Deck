@@ -11,7 +11,7 @@ provideHub();
 const unavailable = ref(false);
 const go = useNavigation(true, async (d:Destination) => {
   unavailable.value = false;
-  if (d.page === "workspaces") return manage();
+  if (d.page === "workspaces" || d.page==="trees" && d.path) return manage(d.path);
   await showOverview();
   if (overview.value) home.value?.navigate(d);
   else unavailable.value=true;
@@ -71,7 +71,7 @@ onUnmounted(() => {
   />
   <Worktrees
     v-if="opened"
-    ref="manager"
+    ref="manager" :search-active="!overview"
     v-show="!overview"
     @overview="showOverview"
   />
