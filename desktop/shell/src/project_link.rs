@@ -147,6 +147,56 @@ pub struct View {
     access: Option<Report>,
 }
 
+// Local display only. Do not query the Hub, refresh a credential or infer an
+// identity from the first catalogue item when the user has not selected one.
+#[derive(Serialize)]
+pub struct DisplayRoute {
+    workspace: String,
+    device: String,
+    agent: &'static str,
+    pending: bool,
+    workspace_access: bool,
+}
+
+impl Catalog {
+    fn display_route(&self, origin: &str) -> Option<DisplayRoute> {
+        let selected = self.selected.as_ref()?;
+        let current = self.projects.iter().find(|row| row.same(selected))?;
+        if origin.is_empty() || current.origin != origin || current.name.is_none() {
+            return None;
+        }
+        let target = Target::from(current);
+        if !target.valid() {
+            return None;
+        }
+        Some(DisplayRoute {
+            workspace: current.workspace_id.clone(),
+            device: current.device_id.clone(),
+            agent: "codex", // The same fixed agent as Target::from.
+            pending: current.access_pending,
+            workspace_access: current.business_access,
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn deck_device_summary(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> onboarding::Result<Option<DisplayRoute>> {
+    let d = state.inner().clone();
+    ready(&d, &window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(origin) = deck_hub(&d.dir).map_err(|_| "unavailable")? else {
+            return Ok(None);
+        };
+        let job = active_job(&d, &window)?;
+        Ok(job.project_catalog.display_route(&origin))
+    })
+    .await
+    .map_err(|_| "unavailable")?
+}
+
 impl Catalog {
     pub(super) fn known_hub(&self, origin: &str) -> bool {
         self.projects.iter().any(|r| r.origin == origin)
@@ -548,6 +598,30 @@ mod tests {
         assert_eq!(c.get(rev, 1), Err("changed"));
         c.publish(None);
         assert_eq!(c.get(rev, 0), Err("changed"));
+    }
+    #[test]
+    fn display_identity_never_guesses_or_follows_stale_selections() {
+        let mut c = Catalog::default();
+        let origin = "https://hub.example";
+        let project = Project {
+            project_id: "aa7952c0-2bdc-46c0-a993-6112b18c4ef7".into(),
+            workspace_id: "3a80c125-01fe-4544-a830-83a72b52b9da".into(),
+            device_id: "2f9f1244-8db7-44b2-8e93-730e4a449367".into(),
+            origin: origin.into(),
+            use_device_flag: true,
+            business_access: true,
+            access_pending: false,
+            name: Some("example".into()),
+        };
+        c.projects.push(project.clone());
+        assert!(c.display_route(origin).is_none());
+        c.selected = Some(project);
+        assert!(c.display_route("https://unrelated.example").is_none());
+        assert_eq!(c.display_route(origin).unwrap().agent, "codex");
+        c.projects[0].access_pending = true;
+        assert!(c.display_route(origin).unwrap().pending);
+        c.projects[0].device_id.clear();
+        assert!(c.display_route(origin).is_none());
     }
     #[test]
     fn webview_cannot_supply_a_path_or_route() {
