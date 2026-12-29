@@ -30,6 +30,7 @@ fn uuid(s: &str) -> bool {
 }
 fn turn(
     agent: &str,
+    mode_bound: bool,
     root: &Path,
     thread: Option<&str>,
     prompt: &str,
@@ -51,6 +52,9 @@ fn turn(
             .map(unmetered);
     }
     let pkg = Package::verify(Tool::Codex)?;
+    if mode_bound && !pkg.baseline() {
+        return Err("Codex context adapter changed".into());
+    }
     let mut args = harness::write_args()?;
     if let Some(i) = args
         .windows(2)
@@ -158,6 +162,12 @@ impl Binding {
                 && risk(agent).ok() == Some(g.permissions.as_str())
                 && profile().ok().as_ref() == Some(&g.local_profile)
         })
+    }
+    pub(crate) fn context_version(&self) -> Option<&'static str> {
+        let grant = self.authorization.as_ref()?;
+        let version = super::context_mode::codex_version()?;
+        (grant.agent == "codex" && grant.version == version && self.advertised() == Some("codex"))
+            .then_some(version)
     }
     pub(crate) fn advertised(&self) -> Option<&str> {
         self.permits(self.approved(), false)
@@ -377,6 +387,8 @@ fn hub_thread(session: &str) -> Option<String> {
 
 #[derive(Deserialize)]
 pub(crate) struct Offer {
+    context_binding: Option<super::context_mode::Binding>,
+    material: Option<String>,
     #[serde(default, rename = "tokenBudget")]
     token_budget: Option<u64>,
     transfer: Option<transfer::Incoming>,
@@ -395,6 +407,36 @@ pub(crate) struct Offer {
     agent: String,
 }
 impl Offer {
+    fn check_mode(&self, b: &Binding) -> Result<()> {
+        match (&self.context_binding, &self.material) {
+            (None, None) => Ok(()),
+            (Some(binding), Some(material)) if self.transfer.is_none() => binding.check(
+                "develop",
+                self.agent()?,
+                b.context_version().ok_or("adapter changed")?,
+                material,
+            ),
+            _ => Err("incomplete context".into()),
+        }
+    }
+
+    fn prompt(&self, b: &Binding, context: &Value) -> Result<String> {
+        self.check_mode(b)?;
+        let Some(binding) = &self.context_binding else {
+            return prompt(context);
+        };
+        let material = self.material.as_deref().ok_or("missing material")?;
+        let mut instructions = development_instructions(binding.mode == "native");
+        if binding.mode == "native" {
+            instructions.push_str(&format!(r#"
+目标 {material}
+项目 {}，工单 {}，快照 {}。按需查阅源码。需要背景时可直接回复 {{"state":"read","read":["ticket","instruction"]}}，自行选择 ticket、instruction、specs、ancestors、dependencies 中的字段。先核对适用的必要规则。若已授权且工具可用，允许用 wumode --device {} --project {} 只读查询本票 context、memory search 或主动请求 compile-context。不得扩大数据出口。工单与交付由 Deck 负责。"#,b.project,self.ticket,self.snapshot,b.device,b.project));
+        } else {
+            instructions.push_str("\n按以下已编译要求执行，工单操作和交付由 Deck 负责。\n");
+            instructions.push_str(material);
+        }
+        Ok(instructions)
+    }
     fn agent(&self) -> Result<&str> {
         risk(&self.agent)?;
         Ok(&self.agent)
@@ -458,7 +500,8 @@ impl Offer {
 fn checkpoint(db: &rusqlite::Connection, o: &Offer) -> Result<Value> {
     let (blob,phase):(Vec<u8>,String)=db.query_row("SELECT result,phase FROM mobile_runs WHERE request=? AND ticket=? AND snapshot=? AND phase IN ('needs_input','waiting','paused','retryable')", [&o.request,&o.ticket,&o.snapshot], |r|Ok((r.get(0)?,r.get(1)?)))?;
     let info = history::read(&o.request, &blob)?;
-    if o.sequence <= 0
+    if info["context_binding"] != json!(o.context_binding)
+        || o.sequence <= 0
         || info["sequence"] != o.sequence
         || (phase == "needs_input") != o.reply.is_some()
         || o.reply
@@ -639,17 +682,28 @@ fn rubric_result(text: &str) -> Result<Option<Value>> {
         _ => Err("invalid rubric decision".into()),
     }
 }
+fn development_instructions(native: bool) -> String {
+    let access = if native {
+        "仅可按需读取 WuMode，禁止写入、认领、启动、上报或完成工单"
+    } else {
+        "不调用 WuMode"
+    };
+    format!(
+        r#"只在当前工作树开发，不提交、不推送、不派工、{access}。完成任务并验证。仅回复一行 JSON {{"state":"done","summary":"结果和测试"}}。state 可为 done（已完成）、continue（还可以继续）、waiting（外部条件暂时未满足，30 秒后重试）或 needs_input（必须由用户决定）。遵循已知约定并自行解决可逆细节、测试和编译问题。先完成不受影响的工作。只有关键选择无法推断、涉及不可逆操作、缺权限或已尝试仍无法解决时才请求用户。此时加 question（一次列全当前必须确认的决定，尽量合并提问）、options（至多五个简短字符串，可空）、recommended（推荐选项原文），summary 说明原因。任何字段禁止泄露隐私或密钥。完成时补充 passed 布尔值表示实际测试结果，未运行则省略。summary 用中文简述结果、测试、如何试用或阻碍，会显示在工单上，禁止包含代码、路径或隐私。"#
+    )
+}
 fn prompt(context: &Value) -> Result<String> {
     let ticket = &context["ticket"];
     let d = &ticket["definition"];
     let mut s = format!(
-        r#"只在当前工作树开发，不提交、不推送、不派工、不调用 WuMode。完成任务并验证。仅回复一行 JSON {{"state":"done","summary":"结果和测试"}}。state 可为 done（已完成）、continue（还可以继续）、waiting（外部条件暂时未满足，30 秒后重试）或 needs_input（必须由用户决定）。遵循已知约定并自行解决可逆细节、测试和编译问题。先完成不受影响的工作。只有关键选择无法推断、涉及不可逆操作、缺权限或已尝试仍无法解决时才请求用户。此时加 question（一次列全当前必须确认的决定，尽量合并提问）、options（至多五个简短字符串，可空）、recommended（推荐选项原文），summary 说明原因。任何字段禁止泄露隐私或密钥。完成时补充 passed 布尔值表示实际测试结果，未运行则省略。summary 用中文简述结果、测试、如何试用或阻碍，会显示在工单上，禁止包含代码、路径或隐私。
+        r#"{}
 任务 {}
 目标 {}
 说明 {}
 验收 {}
 范围 {}
 排除 {}"#,
+        development_instructions(false),
         ticket["title"],
         d["goal"],
         d["description"],
@@ -706,6 +760,9 @@ impl Binding {
             let Some(sequence) = status["sequence"].as_i64() else {
                 continue;
             };
+            if status["context_binding"] != info["context_binding"] {
+                continue;
+            }
             if status["phase"] == "reserved"
                 && sequence == 0
                 && status["execution"].as_str().is_some_and(uuid)
@@ -878,6 +935,7 @@ impl Binding {
         {
             return Err("invalid transfer".into());
         }
+        o.check_mode(self)?;
         let agent = o.agent()?;
         if !self.permits(agent, o.delivery) {
             return Err("tool not authorized for development".into());
@@ -911,6 +969,8 @@ impl Binding {
             return Err("cannot switch tools on resume".into());
         }
         info["agent"] = json!(agent);
+        info["context_binding"] = json!(o.context_binding);
+        let mode_used = Cell::new(info["context_effective"] == true);
         let cap = o.token_budget.unwrap_or_default();
         let previous_cap = info["tokenBudget"].as_u64().unwrap_or(0);
         if cap > 1_000_000_000_000
@@ -929,11 +989,21 @@ impl Binding {
             notes.push(json!({"question":info["summary"],"reply":reply}));
             info["clarifications"] = json!(notes);
         }
+        let mode_reads = std::cell::RefCell::new(
+            serde_json::from_value::<Vec<String>>(info["context_reads"].clone())
+                .unwrap_or_default(),
+        );
         let seq = Cell::new(o.sequence);
         let control = std::cell::RefCell::new(Value::Null);
         let stage = Cell::new("正在核对任务");
         let body_for = |phase: &str, execution: Option<&str>, seq: i64| {
             let mut body = json!({"dispatch":o.request,"phase":phase,"sequence":seq,"tests":"unverified","result":{"stage":stage.get()}});
+            if mode_used.get() && o.context_binding.is_some() {
+                body["context_receipt"] = json!(o.context_binding);
+                if !mode_reads.borrow().is_empty() {
+                    body["context_reads"] = json!(*mode_reads.borrow());
+                }
+            }
             if let Some(e) = execution {
                 body["execution"] = json!(e)
             }
@@ -1030,7 +1100,7 @@ impl Binding {
                 }
                 input = match &o.reply {
                     None if session.is_none() && info["rubricPassed"] == true => {
-                        let mut first = prompt(&current["context"])?;
+                        let mut first = o.prompt(self, &current["context"])?;
                         if info["delivery"] == true {
                             first.push_str(delivery::INSTRUCTIONS);
                         }
@@ -1068,7 +1138,7 @@ impl Binding {
                     rusqlite::params![history::seal(request, &info)?, request],
                 )?;
                 fail = "任务说明过长或项目指令不完整。";
-                input = prompt(&current["context"])?;
+                input = o.prompt(self, &current["context"])?;
                 if o.delivery {
                     if !self.allow_delivery || ticket["type"] != "code" {
                         fail = "请核对本机交付授权和代码票类型";
@@ -1218,6 +1288,12 @@ impl Binding {
                 Ok(())
             };
             let mut park = |info: &mut Value, phase: &str, mut data: Value| -> Result<()> {
+                if mode_used.get() && o.context_binding.is_some() {
+                    data["context_receipt"] = json!(o.context_binding);
+                    if !mode_reads.borrow().is_empty() {
+                        data["context_reads"] = json!(*mode_reads.borrow());
+                    }
+                }
                 if matches!(phase, "needs_input" | "paused") {
                     transfer::attach(&tree, &active, &mut data);
                 }
@@ -1339,7 +1415,7 @@ impl Binding {
                             info["clarifications"]
                         );
                         rubric.push_str(&extra);
-                        input = prompt(&started["context"])?;
+                        input = o.prompt(self, &started["context"])?;
                         if info["delivery"] == true {
                             input.push_str(delivery::INSTRUCTIONS)
                         }
@@ -1367,6 +1443,9 @@ impl Binding {
                         "grok" => (harness::grok_json(&rubric, rubric_live)?, Value::Null),
                         "codebuddy" => {
                             (harness::codebuddy_json(&rubric, rubric_live)?, Value::Null)
+                        }
+                        _ if o.context_binding.is_some() => {
+                            harness::context_codex(&rubric, rubric_live)?
                         }
                         _ => harness::codex_json_metered(&rubric, rubric_live)?,
                     };
@@ -1450,9 +1529,14 @@ impl Binding {
                 let Some(invocation) = allow_turn(&mut info)? else {
                     return Ok(());
                 };
+                o.check_mode(self)?;
+                if o.context_binding.is_some() && input.len() > 65536 {
+                    return Err("context budget".into());
+                }
                 info["turn"] = json!(n);
                 let (native, text, usage) = turn(
                     agent,
+                    o.context_binding.is_some(),
                     tree.path(),
                     session.as_deref(),
                     &input,
@@ -1476,11 +1560,38 @@ impl Binding {
                         fail = "Codex 输出超出限制，结果未确认。请核对工作树和测试，不要重复派发。";
                     }
                 })?;
+                if o.context_binding.is_some() {
+                    mode_used.set(true);
+                    info["context_effective"] = json!(true);
+                }
                 info["budgetTurns"][&invocation]["usage"] = usage;
                 save_meter(&info)?;
                 fail = "已收到开发输出，工作树或 Hub 执行状态未能核实。";
                 tree.check(&active)?;
                 verify()?;
+                if o.context_binding
+                    .as_ref()
+                    .is_some_and(|b| b.mode == "native")
+                    && let Some((next, fields)) =
+                        super::context_mode::development_read(&started["context"], &text)?
+                {
+                    if round == 6 {
+                        return Err("context turn limit".into());
+                    }
+                    for field in fields {
+                        if !mode_reads.borrow().contains(&field) {
+                            mode_reads.borrow_mut().push(field)
+                        }
+                    }
+                    info["context_reads"] = json!(*mode_reads.borrow());
+                    info["session"] = json!(native);
+                    *codex_thread.borrow_mut() =
+                        hub_thread(&native).map_or(Value::Null, |t| json!(t));
+                    save_meter(&info)?;
+                    session = Some(native);
+                    input = next;
+                    continue;
+                }
                 let status = git(
                     tree.path(),
                     &["status", "--porcelain=v1", "--untracked-files=all"],

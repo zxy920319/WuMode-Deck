@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { invoke } from "@tauri-apps/api/core";
+import { setLanguage } from "../src/i18n";
 import ToolInstances from "../src/ToolInstances.vue";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -247,7 +248,17 @@ it("replays redacted Codex rate windows without implying a live account source",
   );
   const failed = await show([{ ...primary, refreshFailed: true }]);
   expect(failed).toContain("刷新失败");
-  expect(failed).toContain(new Date(recordedAt * 1000).toLocaleString());
+  const recorded = new Date(recordedAt * 1000);
+  expect(failed).toContain(recorded.toLocaleString("zh-CN"));
+  try {
+    setLanguage("en-US");
+    await flushPromises();
+    const translated = v.find("article").text();
+    expect(translated).toContain("Refresh failed");
+    expect(translated).toContain(recorded.toLocaleString("en-US"));
+  } finally {
+    setLanguage("zh-CN");
+  }
   expect(await show([{ ...primary, resetsAt: now - 1 }])).toContain(
     "恢复待确认",
   );
