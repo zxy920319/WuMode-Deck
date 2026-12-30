@@ -55,7 +55,11 @@ it("queries the current CLI account on demand without Hub or a filter and separa
   (panel.element as HTMLDetailsElement).open = true;
   await panel.trigger("toggle");
   await flushPromises();
+  expect(panel.get("[data-default-route]").text()).toContain("默认 AI");
   expect(panel.text()).toContain("CPU · OverrideCLI");
+  expect(panel.text()).toContain("整次盘点使用独立服务");
+  expect(panel.text()).toContain("不附加文件正文");
+  expect(panel.text()).toContain("inventory · 127.0.0.1:1000");
   expect(panel.text()).toContain("空间地图 · BaseCLI");
   expect(panel.text()).toContain("review · 127.0.0.1:1000");
   expect(panel.text()).toContain("inventory · 127.0.0.1:1000");
