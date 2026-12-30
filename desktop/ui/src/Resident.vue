@@ -2,7 +2,9 @@
 import { tr, displayMessage, language } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
 import { nextTick, ref, onBeforeUnmount, watch } from "vue";
-import {useOllamaNames} from "./ollamaSession";
+import {useOllamaNames,useUnloadMeasurement} from "./ollamaSession";
+const measurement=useUnloadMeasurement();
+const residentBytes=(v:View)=>v[1].reduce((n,r)=>n+r.size_vram,0);
 const names=useOllamaNames();
 const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
 defineProps<{ monitor?: boolean; size: (n: number | null) => string }>();
@@ -91,6 +93,9 @@ async function run(index?: number) {
       if (!Array.isArray(next[1])) throw Error();
       stale.value = failed.value = false;
       checkedAt.value = Date.now();
+      if(measurement.value && measurement.value.after===undefined) {
+        measurement.value={...measurement.value,after:residentBytes(next),checked:checkedAt.value};
+      }
       target.value = "";
       view.value = next;
       share(next);
@@ -106,6 +111,7 @@ async function run(index?: number) {
         index,
       });
       if (turn !== id) return;
+      if(result==="released") measurement.value={before:residentBytes(before),started:checkedAt.value ?? Date.now()};
       if (next) {view.value = next;if(result==="released") share(next);}
       else stale.value = true;
       if(result!=="cancelled") followUps.resident=result;
@@ -139,6 +145,16 @@ onBeforeUnmount(() => {
     <h2>{{ tr('本机 Ollama') }}</h2>
     <p v-if="!monitor && !busy && !view && !info">{{ t("尚未读取当前状态。快照只列出已加载的模型及占用，不会启动 Ollama。","Current status not read. A snapshot lists loaded models and their memory without starting Ollama.") }}</p>
     <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
+    <p>{{ t("卸载只释放运行实例，保留磁盘权重。共享服务的其他任务可能需要重新加载模型。","Unloading keeps the weights on disk. Other users of the service may need to reload the model.") }}</p>
+    <p v-if="measurement" data-unload-effect role="status">
+      {{ t("驻留显存合计","Resident VRAM") }} · {{ new Date(measurement.started).toLocaleTimeString(language()) }} {{ size(measurement.before) }}
+      <template v-if="measurement.after!==undefined && measurement.checked">
+        → {{ new Date(measurement.checked).toLocaleTimeString(language()) }} {{ size(measurement.after) }}
+        · {{ t("实测变化","Net change") }} {{ measurement.after<measurement.before ? "−" : "+" }}{{ size(Math.abs(measurement.after-measurement.before)) }}
+        · {{ t("含其他模型变化","Includes changes to other models") }}
+      </template>
+      <template v-else> · {{ t("等待重新查询后比较","Refresh to compare") }}</template>
+    </p>
     <dl class="signals">
       <div><dt>{{ tr('服务健康') }}</dt><dd>{{ failed ? t('查询失败，请检查服务并重试','Query failed. Check service and retry.') : stale && view ? tr('已过期') : view ? t('查询时可达','Reachable at last check') : tr('未连接模型服务') }}</dd></div>
       <div><dt>{{ tr('模型驻留') }}</dt><dd>{{ !view ? t('未采样','Not sampled') : stale ? tr('已过期') : view[1].length || tr('无驻留模型') }}</dd></div>
@@ -147,7 +163,7 @@ onBeforeUnmount(() => {
     </dl>
     <div class="model-actions">
       <button ref="queryButton" data-resident :class="view || monitor ? 'outline' : 'primary'" :disabled="busy" @click="run()">{{ view ? tr('重新查询') : monitor ? tr('查询驻留模型') : t("读取本机状态","Read local status") }}</button>
-      <button v-if="view" :disabled="busy" class="outline" @click="clear(); names=undefined; returnToQuery()">{{ tr('清空模型列表') }}</button>
+      <button v-if="view" :disabled="busy" class="outline" @click="clear(); names=undefined; measurement=undefined; returnToQuery()">{{ tr('清空模型列表') }}</button>
     </div>
     <p v-if="names && (!view || stale)" data-model-summary>{{ tr('上次查询 {0}',new Date(names.at_ms).toLocaleTimeString()) }} · {{ names.names.join('、') || tr('无驻留模型') }} · {{ tr('重新查询可查看内存和卸载选项。') }}</p>
     <p v-if="busy || info" :role="info === outcomes.busy ? 'alert' : 'status'">
