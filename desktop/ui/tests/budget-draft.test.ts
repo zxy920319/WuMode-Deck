@@ -40,9 +40,22 @@ it("restores only unsaved drafts in the same scope and checks the native saved v
 it("routes the exact request, never selects unrelated runs and hides the panel without Hub",async()=>{
   const go = vi.fn();
   window.addEventListener("deck-go",go,{once:true});
-  const v=mount(Run,{props:{run:{ticket:"task",request:"a",phase:"waiting",turn:1}}});
+  const props={run:{ticket:"task",request:"a",execution:"exec",phase:"waiting",turn:1,budget:[{level:"run",limit:1800,cents:0,remote:2000,missing:true,stop:true,status:"incomplete",paused:true}]}};
+  const grants=ref({hub:true,budget:false,terminal:false});
+  const v=mount(Run,{props,global:{provide:{deckGrants:grants}}});
+  expect(v.find("[data-open-budget]").exists()).toBe(false);
+  expect(v.find("[data-run-limits]").exists()).toBe(false);
+  grants.value.budget=true;
+  await flushPromises();
+  expect(v.get("[data-run-limits]").text()).toContain("计量不完整");
+  expect(v.text()).toContain("1,800");
+  expect(v.text()).toContain("单轮可能超限");
+  expect(v.text()).toContain("下一轮暂停");
   await v.get("[data-open-budget]").trigger("click");
   expect(go.mock.calls[0][0].detail).toEqual({page:"budget",request:"a"});
+  await v.setProps({run:{...props.run,budget:undefined}});
+  expect(v.find("[data-open-budget]").exists()).toBe(false);
+  v.unmount();
   invoke.mockResolvedValue({items});
   const missing=await open({request:"missing"});
   expect(missing.find("form").exists()).toBe(false);
