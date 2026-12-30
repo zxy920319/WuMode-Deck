@@ -2,6 +2,7 @@
 import { tr, displayMessage, language } from "./messages";
 import AskIcon from "./AskIcon.vue";
 import DockerResource from "./DockerResource.vue";
+import DockerScope from "./DockerScope.vue";
 
 import { onMounted, ref } from "vue";
 import { kinds,useDockerSession } from "./dockerSession";
@@ -84,6 +85,7 @@ const days=ref(props.initialDays || 30);
           <option v-for="d in [1, 3, 7, 30, 90, 180]" :value="d" :key="d">{{ tr(' 超过 {0} 天未用 ', d) }}</option>
         </select></label
       >
+      <DockerScope :report="view" :days="days" :source="source || tr('本机 Docker')" :page="explain?'files':focusKind || initialDays?'cleanup':'docker'" :stale="stale"/>
       <DockerResource :report="view" :key="view[0]" :source="source || tr('本机 Docker')" :days="days" :stale="stale" />
       <button
         data-prune
