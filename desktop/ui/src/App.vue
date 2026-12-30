@@ -2,6 +2,7 @@
 import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import DiscoveryHome from "./DiscoveryHome.vue";
+import type { FollowUp } from "./followUps";
 import DiscoveryPanels from "./DiscoveryPanels.vue";
 import FeatureDirectory from "./FeatureDirectory.vue";
 import logo from "./logo.svg";
@@ -312,6 +313,12 @@ function sizeRail(){
 }
 onMounted(()=>window.addEventListener("resize",sizeRail));
 onUnmounted(()=>window.removeEventListener("resize",sizeRail));
+async function followNotice(item:FollowUp) {
+ if (item.page!=="tasks") return goFeature(item.page);
+ if (!item.proposal) return go({page:"tasks",request:item.request});
+ await go({page:"tasks"});
+ if (section.value==="tasks") await showTasks(item.request,0);
+}
 function goFeature(id:string,projectRoot?:number[]){
  workspaceError.value=false;
  more.value=false;
@@ -1216,7 +1223,7 @@ onUnmounted(() => {
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
       <div v-show="base==='home'" class="home-host">
-        <DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing"
+        <DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @follow="followNotice"
           :resources="monitorActive ? monitor?.overview : undefined" @folders="openHomeFolders" @go="goFeature"/>
       </div>
      </div>

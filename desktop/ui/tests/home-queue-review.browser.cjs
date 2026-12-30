@@ -214,6 +214,18 @@ const assert = require("node:assert/strict");
       const rows = home.locator(".requests button");
       await rows.last().click();
       await check("queue");
+      const follow = home.locator("[data-follow-ups]");
+      await follow.locator("summary").click();
+      await follow.locator("select").selectOption("Hub");
+      const notice = follow.locator("button").filter({hasText:"T-2"});
+      await notice.click();
+      await p.locator("[data-ux=tasks] h1").waitFor();
+      await p.locator(".subnav button").filter({hasText:"返回"}).first().click();
+      await notice.waitFor();
+      assert.equal(await follow.locator("select").inputValue(),"Hub");
+      assert.equal(await notice.getAttribute("aria-pressed"),"true");
+      assert(await notice.evaluate(el=>document.activeElement===el));
+      await follow.locator("summary").click();
       await p.evaluate(() => {
         window.snap.batch.reverse();
         window.snap.sequence++;

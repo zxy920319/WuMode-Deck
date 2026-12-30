@@ -45,6 +45,8 @@ const checkNames = {
   unit: "单元测试",
   integration: "集成测试",
 };
+import { useFollowUps } from "./followUps";
+const followUps = useFollowUps();
 type Task = {
   review?: Review;
   completion?: Choice;
@@ -203,7 +205,12 @@ async function refresh() {
   page.value = 0;
   try {
     const rows = await invoke<Task[]>("recent_tasks");
-    if (generation === turn) tasks.value = rows;
+    if (generation === turn) {
+      tasks.value = rows;
+      followUps.receipts = rows.filter(r=>r.request && r.events?.length).slice(0,10).map(r=>({
+        request:r.request,tool:r.tool,delivered:!uncertain(r) && receiptTrail(r).delivered
+      }));
+    }
   } catch {
     if (generation === turn) failed.value = true;
   } finally {
