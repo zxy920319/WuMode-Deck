@@ -2564,6 +2564,7 @@ fn main() {
             proposal::selected_answer,
             pick_scan,
             reports::patrol,
+            reports::followup_notice,
             worktree_patrol::worktree_patrol,
             worktree_patrol::worktree_manager,
             startup::login_target, startup::login_entry,
