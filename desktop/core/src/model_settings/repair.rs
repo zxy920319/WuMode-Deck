@@ -1,5 +1,6 @@
 //! Device-local purpose binding. A model selection never conveys tool rights.
 //! A permit is tied to this OS account, pinned adapter and chosen route.
+pub mod agent;
 use super::{Protocol, Use, read};
 use crate::{
     Result,
