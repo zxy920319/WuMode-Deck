@@ -17,6 +17,16 @@ const unknown = computed(()=>t("未知","Unknown"));
 const days=ref(1), agent=ref("");
 const tools=computed(()=>[...new Set(props.items.map(r=>r.agent).filter(Boolean))].sort());
 const period=computed(()=>usagePeriod(props.items,days.value,agent.value));
+const toolGroups=computed(()=>{
+  const {current,prior}=period.value;
+  return [...new Set([...current,...prior].map(row=>row.agent))].map(name=>{
+    const rows=current.filter(row=>row.agent===name);
+    const previous=prior.filter(row=>row.agent===name);
+    const sum=(records:typeof rows)=>records.reduce((n,r)=>n+r.usage.input+r.usage.output,0);
+    const delta=rows.length && previous.length && ![...rows,...previous].some(r=>r.usage.partial) ? sum(rows)-sum(previous) : null;
+    return {name,rows,delta,total:sum(rows),base:sum(previous),hasBase:!!previous.length};
+  }).sort((a,b)=>(b.delta??-Infinity)-(a.delta??-Infinity));
+});
 watch(()=>props.project,()=>{agent.value="";});
 const measured = computed(()=>props.items.filter(row=>row.usage));
 const selected = ref("");
@@ -69,9 +79,24 @@ watch([()=>props.selected,()=>props.project],()=>selected.value=props.selected??
           {{ period.delta===null ? t("暂无可比记录","No comparable records") : (period.delta>0?"+":"")+period.delta.toLocaleString(locale)+" Token" }}
           <span v-if="period.percent!==null"> ({{ period.percent }}%)</span>
         </p>
+        <div v-if="toolGroups.length" data-tools-period>
+          <p>{{days===1?t("今天与昨天同期","Today vs yesterday to this time"):t("近七天与上个七天同期","Last seven days vs previous seven days")}}</p>
+          <p>{{t("相似步骤可能是正常复测。没有单条命令计量，不能把增量或费用归到某一步。","Similar actions may be necessary retests. No command-level metering links the increase or cost to a step.")}}</p>
+          <details v-for="group in toolGroups" :key="days+'-'+group.name" data-tool-usage>
+            <summary>{{group.name || unknown}} · {{group.hasBase ? group.base.toLocaleString(locale) : unknown}} → {{group.rows.length ? group.total.toLocaleString(locale) : unknown}} Token · {{group.delta===null? t("不可比","Not comparable"):(group.delta>0?"+":"")+group.delta.toLocaleString(locale)}}</summary>
+            <article v-for="row in group.rows" :key="row.ref">
+              <strong>{{ row.key || row.title || stamp(row.time) }} · {{stamp(row.usage.start)}} · {{(row.usage.input+row.usage.output).toLocaleString(locale)}} Token</strong>
+              <button v-if="row.usage.meter" type="button" class="ws-link" data-period-meter @click="emit('meter',row.usage.meter,row.ref,[])">{{t("定位会话计量","View session meter")}}</button>
+              <RepeatReview v-if="row.usage.meter && row.usage.evidence?.repeats?.sequences?.length"
+                evidence restricted :review="row.usage.evidence.repeats" @focus="ids=>emit('meter',row.usage.meter,row.ref,ids)"/>
+              <p v-else>{{t("缺少可核对的步骤序列。","No verifiable sequence of steps.")}}</p>
+            </article>
+          </details>
+        </div>
         <p v-if="period.partial">{{ t("覆盖不完整，仅列已记录部分。","Partial coverage. Recorded usage only.") }}</p>
         <p>{{ t("费用未知，缺少适用时段的单价和币种。","Cost unknown. No valid rate and currency for this period.") }}</p>
       </section>
+      <p v-if="current">{{ t("单次会话记录 · 独立于周期统计","Single session · separate from period totals") }} · {{current.agent}} · {{stamp(usage.start)}}</p>
       <p v-if="!current">{{ t("当前范围没有已核对的用量记录。","No verified usage in this scope.") }}</p>
       <dl>
         <div><dt>{{ t("输入 Token","Input tokens") }}</dt><dd>{{ usage?.input?.toLocaleString(locale) ?? unknown }}</dd></div>
@@ -83,6 +108,10 @@ watch([()=>props.selected,()=>props.project],()=>selected.value=props.selected??
   </div>
 </template>
 <style scoped>
+[data-tool-usage]{border-top:1px solid var(--wu-divider);padding:10px 0}
+[data-tool-usage] summary{font-weight:600;cursor:pointer}
+[data-tool-usage] article{margin:8px 0;padding-inline-start:12px}
+[data-period-meter]{margin-inline:8px}
 .scope-summary {margin:16px 0; padding:16px 18px; border-radius:10px; background:var(--deck-canvas); font-size:13px; overflow-wrap:anywhere;}
 .scope-head,dl {display:flex; align-items:center; flex-wrap:wrap; gap:10px 24px;}
 .scope-head {justify-content:space-between}

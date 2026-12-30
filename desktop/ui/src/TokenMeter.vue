@@ -423,6 +423,9 @@ async function load(action: string, params: object = {}) {
     }
   }
 }
+watch(()=>props.focusIds,ids=>{
+  if(ids?.length && props.session && data.value?.session===props.session)focusResponses(ids);
+});
 watch(
   () => props.session,
   (s) => {
