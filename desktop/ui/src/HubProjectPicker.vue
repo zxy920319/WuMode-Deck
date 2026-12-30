@@ -151,8 +151,14 @@ async function request(
 async function refresh() {
   return request("list");
 }
+let opener: HTMLElement | null = null;
+function restorePickerFocus() {
+  if (opener?.isConnected) opener.focus({preventScroll:true});
+  opener = null;
+}
 function show(manage: boolean) {
   if (!props.enabled || busy.value) return;
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   index.value = current.value;
   if (!failed.value) message.value = "";
   binding.value = manage;
@@ -257,6 +263,7 @@ defineExpose({
       ref="dialog"
       class="wu-dialog"
       aria-labelledby="hub-pick-title"
+      @close="restorePickerFocus"
       @keydown.esc.stop
       @cancel="busy && $event.preventDefault()"
     >

@@ -34,6 +34,21 @@ beforeEach(() => {
 afterEach(() => {
   for (const v of mounted.splice(0)) v.unmount();
 });
+it("restores keyboard focus after dismissing the picker without sending a project change", async () => {
+  invoke.mockResolvedValue(list);
+  const v=mount(HubProjectPicker,{props:{enabled:true},attachTo:document.body});
+  mounted.push(v);
+  await flushPromises();
+  const opener=v.get<HTMLButtonElement>(".project-actions button");
+  opener.element.focus();
+  await opener.trigger("click");
+  const dialog=v.get<HTMLDialogElement>("dialog");
+  dialog.element.focus();
+  dialog.element.close();
+  await dialog.trigger("close");
+  expect(document.activeElement).toBe(opener.element);
+  expect(invoke.mock.calls.every(([op])=>op==="hub_projects")).toBe(true);
+});
 async function page() {
   const v = mount(HubProjectPicker, { props: { enabled: true } });
   mounted.push(v);
