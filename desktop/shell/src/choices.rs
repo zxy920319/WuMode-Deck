@@ -591,6 +591,7 @@ pub async fn use_groups(
     id: i64,
     indices: Vec<usize>,
     save: bool,
+    classifications: Option<Vec<String>>,
 ) -> Result<(), String> {
     let d = state.inner().clone();
     let cache = index.inner().clone();
@@ -659,7 +660,7 @@ pub async fn use_groups(
             .map(std::path::PathBuf::from)
             .collect::<Vec<_>>();
         if save {
-            let categories: Vec<_> = indices
+            let mut categories: Vec<_> = indices
                 .iter()
                 .map(|&i| match snapshot.groups[i].kind {
                     "projects" => "开发项目",
@@ -669,6 +670,14 @@ pub async fn use_groups(
                     _ => "",
                 })
                 .collect();
+            if let Some(labels) = classifications.as_ref() {
+                if labels.len() != categories.len() { return Err("分类与目录数量不符".into()); }
+                for (category, label) in categories.iter_mut().zip(labels) {
+                    if matches!(label.as_str(), "开发项目" | "模型与绘画" | "AI 工具目录" | "开发工具" | "其他") {
+                        *category = label;
+                    }
+                }
+            }
             saved::remember_typed(&d.dir, &paths, &categories)
                 .map_err(|_| "未保存。请检查目录可用性、受保护范围和 512 项上限")?;
         } else {

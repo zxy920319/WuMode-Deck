@@ -245,6 +245,21 @@ it("deduplicates children and lets users drop unavailable paths without deleting
   v.unmount();
 });
 
+it("keeps cross-drive selections, ignoring a row clears only its path",async()=>{
+ const items=["C","D"].map((letter,index)=>({path:letter+":\\models",marker:"GGUF",bytes:80,kind:"models",index,title:"模型"}));
+ const v=mount(ScanChoices,{props:{hash:false,reconcile:false,catalog:{recommendations:()=>items,loadingSuggestions:()=>false} as never,scanId:8}});
+ const drive=v.get("[data-suggestion-drive]");
+ expect(v.findAll(".recommend-list input:checked")).toHaveLength(0);
+ for(const d of ["C:","D:"]) {
+   await drive.setValue(d);
+   await v.get(".recommend-list input").setValue(true);
+ }
+ expect(v.get("[data-save-selected]").text()).toContain("2");
+ await v.get(".review-tags select").setValue("模型与绘画");
+ await v.get("[data-ignore-folder]").trigger("click");
+ expect(v.get("[data-save-selected]").text()).toContain("1");
+ v.unmount();
+});
 it("selects a workspace, supports exceptions and excludes worktrees from group selection", async () => {
   const items = ["one", "two", "linked"].map((name, index) => ({
     path: "D:\\Personal Projects\\" + name,

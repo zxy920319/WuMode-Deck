@@ -35,12 +35,27 @@ const rows = ref<Choice[]>([]),
   busy = ref(false),
   error = ref("");
 const message = ref("");
-const suggested = computed(() =>
+const ignored = ref<string[]>([]);
+const drive = ref("");
+const classifications = ref<Record<string,string>>({});
+const allSuggestions = computed(() =>
   [
     ...(props.catalog?.recommendations(rows.value.map((r) => r.label)) ?? []),
   ].sort((a, b) => b.bytes - a.bytes),
 );
+const suggested = computed(() => allSuggestions.value.filter(r => !ignored.value.includes(r.path)));
+const drives = computed(() => [...new Set(suggested.value.map(r=>r.path.slice(0,2).toUpperCase()))].sort());
 type Recommendation = (typeof suggested.value)[number];
+const reviewText = (zh:string,en:string) => language()==="en-US" ? en : zh;
+function scopeMatches(r:Recommendation) {
+  return (!drive.value || r.path.slice(0,2).toUpperCase()===drive.value) &&
+    matches(r.path + " " + (r.marker ?? ""), tag(r));
+}
+function ignoreFolder(path:string) {
+  chosen.value = chosen.value.filter(p=>p!==path);
+  ignored.value.push(path);
+  if (!drives.value.includes(drive.value)) drive.value="";
+}
 const workspaces = computed(() => {
   const groups = new Map<string, Recommendation[]>();
   for (const r of suggested.value) {
@@ -110,12 +125,12 @@ const {
   matches: savedMatches,
 } = filters();
 function tag(r: Recommendation) {
-  return r.kind === "projects" ? r.marker : r.title;
+  return classifications.value[r.path] || (r.kind === "projects" ? r.marker : r.title);
 }
 const types = computed(() => [...new Set(suggested.value.map(tag))]);
 const matched = computed(() =>
   [...workspaces.value.flatMap((g) => g.items), ...others.value].filter((r) =>
-    matches(r.path + " " + (r.marker ?? ""), tag(r)),
+    scopeMatches(r),
   ),
 );
 const visibleItems = computed(() =>
@@ -127,7 +142,7 @@ const visibleWorkspaces = computed(() => {
     .map((group) => ({
       path: group.path,
       items: group.items.filter((r) =>
-        matches(r.path + " " + (r.marker ?? ""), tag(r)),
+        scopeMatches(r),
       ),
       visible: group.items.filter((r) => visible.has(r)),
     }))
@@ -138,6 +153,7 @@ const visibleOthers = computed(() => {
   return others.value.filter((r) => visible.has(r));
 });
 const workspaceOpen = ref<Record<string, boolean>>({});
+watch(drive, () => { page.value = 0; });
 watch([page, query, category], () => {
   workspaceOpen.value = {};
 });
@@ -171,6 +187,9 @@ const total = computed(() => selected.value.length + accepted.value.length);
 watch(
   () => props.scanId,
   () => {
+    drive.value = "";
+    ignored.value = [];
+    classifications.value = {};
     chosen.value = [];
     page.value = 0;
     workspaceOpen.value = {};
@@ -374,6 +393,9 @@ async function run(
         await invoke("use_groups", {
           id: props.scanId,
           indices: accepted.value,
+          ...(Object.keys(classifications.value).length ? {
+            classifications: suggested.value.filter(r=>chosen.value.includes(r.path)).map(r=>classifications.value[r.path] || "")
+          } : {}),
           save: true,
         });
         if (seq !== version) return;
@@ -725,6 +747,29 @@ onBeforeUnmount(() => {
         :count="matched.length"
         :size="pageSize"
       />
+      <div class="inv-buttons" v-if="drives.length > 1 || drive">
+        <select data-suggestion-drive v-model="drive" :aria-label="reviewText('按盘筛选','Filter drives')">
+          <option value="">{{ reviewText("所有盘", "All drives") }}</option>
+          <option v-for="letter in drives" :key="letter">{{ letter }}</option>
+        </select>
+        <button v-if="drive" class="inv-link" :disabled="busy || inventory.busy || !matched.length"
+          @click="toggleWorkspace(matched,!matched.every(r=>chosen.includes(r.path)))">
+          {{ matched.length && matched.every(r=>chosen.includes(r.path)) ? reviewText("取消本盘匹配项","Clear matches") : reviewText("选中本盘匹配项","Select matches") }} · {{ matched.length }}
+        </button>
+      </div>
+      <details class="review-tags">
+        <summary>{{ reviewText("查看推荐依据、用途和分类","Review reasons, use and categories") }}</summary>
+        <div v-for="r in visibleItems" :key="r.path">
+          <bdi>{{ r.path }}</bdi>
+          <small>{{ displayMessage(r.marker || r.title) }} · {{ size?.(r.bytes) }} ·
+            {{ r.kind==="cache" ? reviewText("可能仍在使用，先查占用","Cache may be in use") : reviewText("可能包含作品或共享文件，建议保留","May contain original or shared files. Keep them.") }}</small>
+          <select v-model="classifications[r.path]" :aria-label="r.path">
+            <option :value="undefined">{{ displayMessage(r.title) }}</option>
+            <option v-for="name in ['开发项目','模型与绘画','AI 工具目录','开发工具','其他']" :key="name" :value="name">{{ displayMessage(name) }}</option>
+          </select>
+          <button data-ignore-folder class="inv-link" :disabled="busy || inventory.busy" @click="ignoreFolder(r.path)">{{ reviewText("本次忽略","Ignore for now") }}</button>
+        </div>
+      </details>
       <div class="recommend-list">
         <details
           v-for="(group, i) in visibleWorkspaces"
@@ -796,6 +841,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <p v-else-if="catalog?.loadingSuggestions()" role="status">{{ tr(' 正在整理推荐目录… ') }}</p>
+    <button v-if="ignored.length" class="inv-link" @click="ignored=[]">{{ reviewText("重新显示忽略项","Show ignored") }} · {{ ignored.length }}</button>
     <label class="scope-docker"
       ><input
         type="checkbox"
@@ -895,6 +941,9 @@ onBeforeUnmount(() => {
   </details>
 </template>
 <style scoped>
+.review-tags {margin:8px 0}
+.review-tags > div {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--wu-divider)}
+.review-tags bdi,.review-tags small {flex-basis:100%;overflow-wrap:anywhere}
 details {
   font-size: 14px;
   padding: 12px 0;
