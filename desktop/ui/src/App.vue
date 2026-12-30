@@ -24,6 +24,8 @@ import FolderButton from "./FolderButton.vue";
 import { Brush, Package, FileText, ScanLine, PanelsTopLeft } from "@lucide/vue";
 import "./inventory-view.css";
 import StorageCenter from "./StorageCenter.vue";
+import CancelScan from "./CancelScan.vue";
+import ScanStatus from "./ScanStatus.vue";
 import "./inventory-results.css";
 import { Info, ListFilter, X } from "@lucide/vue";
 
@@ -1338,14 +1340,7 @@ onUnmounted(() => {
         <h1>{{ historyView ? tr('扫描历史') : tr('文件盘点') }}</h1>
         <span :title="!historyView && shownScan ? date(shownScan.started) : undefined">{{ displayMessage(scanCaption) }}</span>
       </div>
-      <button
-        v-if="store.state.busy"
-        class="outline"
-        :disabled="!store.state.scan_generation"
-        @click="store.cancel"
-      >
-        <Square />{{ store.state.scan_generation ? tr('取消扫描') : tr('正在取消') }}
-      </button>
+      <CancelScan v-if="store.state.busy" />
       <button
         v-else-if="historyView"
         class="primary"
@@ -1404,6 +1399,7 @@ onUnmounted(() => {
     <div class="notice" v-else-if="store.state.busy" role="status">
       <progress :aria-label="tr('扫描进度')" />{{ tr('正在扫描 · ') }}{{ store.state.progress?.files || 0 }}{{ tr(' 个文件 · ') }}{{ size(store.state.progress?.bytes || 0) }}
     </div>
+    <ScanStatus v-if="!historyView" />
     <nav class="inv-tabs" v-if="!historyView" :aria-label="tr('文件盘点')">
       <button
         v-if="store.last"

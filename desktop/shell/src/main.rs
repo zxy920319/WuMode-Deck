@@ -123,6 +123,7 @@ struct Job {
     service: wumode_core::service::Service,
     tracking: Arc<Mutex<meter::Watch>>,
     scan_job: service::Ticket,
+    disk_retry: Option<(i64, Vec<(char, String)>)>,
     patrol: reports::Plan,
     binding_event: Option<proposal::BindingEvent>,
     schedule_error: bool,
@@ -1170,6 +1171,7 @@ struct View {
     patrol_persistent: bool,
     patrol_snoozed: bool,
     remaining_roots: usize,
+    disk_retry: Option<(i64, Vec<(char, String)>)>,
     model_batch: Option<u64>,
     batch: Vec<proposal::batch::Row>,
     handoff_check: Option<Observation>,
@@ -1205,6 +1207,7 @@ fn snapshot(state: State<Arc<Desktop>>) -> View {
         maintenance_batches: job.maintenance_batches,
         scan_generation: job.active_scan(),
         remaining_roots: job.pending_roots.len(),
+        disk_retry: job.disk_retry.clone(),
         model_batch: (job.grant.is_none() && job.model_lists.len() > 1).then_some(job.scan_job.id),
         capacity_notice: job.patrol.notice.clone(),
         patrol_enabled: job.patrol.config.enabled(),
@@ -1488,6 +1491,7 @@ fn run_selected(
         }
         j.admit_scan(grant.clone())?;
         j.scan_job.begin();
+        j.disk_retry = None;
         j.model_lists.clear();
         j.saved_root = choice;
         j.patrol.running = patrolling;
@@ -1554,6 +1558,9 @@ fn run_selected(
             j.sequence += 1;
             if let Ok(summary) = &res {
                 partial |= summary.status != "complete";
+                if grant.active() && summary.status == "partial" && !summary.retry_drives.is_empty() {
+                    j.disk_retry = Some((summary.id, summary.retry_drives.clone()));
+                }
                 if grant.active()
                     && !j.quitting
                     && !j.paused
