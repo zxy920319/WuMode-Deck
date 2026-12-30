@@ -10,6 +10,7 @@ import CleanupResult, {
   type Receipt,
 } from "./CleanupResult.vue";
 const receipt = ref<Receipt>();
+const needsLookup = ref(false);
 import {
   computed,
   ref,
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   lock: [boolean];
   unfocus: [];
   finished: [];
+  records: [];
   prepare: [];
 }>();
 type FileRow = {
@@ -727,6 +729,7 @@ async function preview(pickRepo = false) {
   clear();
   results.value = [];
   receipt.value = undefined;
+  needsLookup.value = false;
   emit("prepare");
   emit("lock", true);
   pending.value = true;
@@ -948,6 +951,7 @@ async function execute() {
         ...(channel ? { progress: channel } : {}),
         ...(permanent.value ? { permanent: true } : {}),
       }).catch((e)=> {
+        if (e!=="busy") needsLookup.value = true;
         log(e==="busy"?"临时文件未处理，另一个任务正在运行。":"临时文件未收到执行结果，请查看清理记录。");
         return undefined;
       });
@@ -1017,6 +1021,7 @@ async function execute() {
       ).catch(()=>undefined);
       if(outcome===undefined){
         partial.value=true;
+        needsLookup.value = true;
         log("所选目录未收到执行结果，请查看清理记录。");
       }else if (!outcome) {
         log("已取消目录操作");
@@ -1151,6 +1156,7 @@ async function execute() {
       );
     }
   } catch {
+    needsLookup.value = true;
     log("未收到完整结果，已完成的操作不会撤销。请查看清理记录。");
   } finally {
     progress.value = "";
@@ -1503,9 +1509,12 @@ async function execute() {
       </div>
       <Feedback v-if="!pending && !running && results.length" class="plan-result"
         :tone="completed ? 'success' : 'warning'"
-        :title="completed ? tr('已处理选中内容') : partial ? tr('部分项目未完成') : tr('操作已停止')"
+        :title="needsLookup ? (language()==='en-US' ? 'Result unconfirmed. Check the original record before retrying.' : '结果待核实，请先查原记录，勿重复执行。') : completed ? tr('已处理选中内容') : partial ? tr('部分项目未完成') : tr('操作已停止')"
         :detail="resultSummary">
         <button @click="showDetails">{{ tr('查看明细') }}</button>
+        <button v-if="needsLookup || receipt?.failed" data-check-original @click="emit('records')">
+          {{ language()==='en-US' ? 'Check cleanup history' : '核对清理记录' }}
+        </button>
       </Feedback>
       <Feedback v-else-if="!pending && !running && issues.length" class="plan-result"
         :tone="review ? 'warning' : issues[0].startsWith('已取消') ? 'info' : 'error'"

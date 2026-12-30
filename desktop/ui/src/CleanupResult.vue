@@ -63,8 +63,11 @@ const space = computed(() => {
     <span>{{ tr('跳过 {0} · 失败或未确认 {1}', value.skipped, value.failed) }}</span>
     <b
       :title="tr('操作前后各相关卷的可用空间净变化，可能受其他程序影响。目录按项统计。')"
-      >{{ space }}</b
+      >{{ language()==="en-US" ? "Disk reading" : "磁盘实测" }} · {{ space }}</b
     >
+    <small v-if="value.delta != null" data-space-measurement>
+      {{ language()==="en-US" ? "Net free space also reflects writes by other apps." : "净变化包含其他程序同时写入的影响，可能与操作报告不同。" }}
+    </small>
   </div>
 </template>
 <style scoped>
