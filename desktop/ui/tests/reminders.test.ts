@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import {afterEach,beforeEach,it,expect,vi} from "vitest";
+import {effectScope,ref} from "vue";
+import {flushPromises,mount} from "@vue/test-utils";
+import {createPinia,setActivePinia} from "pinia";
+import {invoke} from "@tauri-apps/api/core";
+import {useInventory} from "../src/inventory";
+import {useDevelopment,type Run} from "../src/development";
+import {budgetWarning, useReminders, watchReminders} from "../src/reminders";
+import ReminderSettings from "../src/ReminderSettings.vue";
+import FollowUps from "../src/FollowUps.vue";
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+const request="secret-project";
+const run:Run={ticket:"WI-1",request,execution:"run",turn:1,phase:"needs_input",title:"secret-body"};
+const rule={level:"run" as const,limit:100,remote:0,cents:0,missing:false,status:"near",stop:true,paused:false};
+const call=vi.mocked(invoke);
+let scope:ReturnType<typeof effectScope>;
+const active=ref(true),budget=ref(true),busy=ref(false);
+beforeEach(()=>{
+  localStorage.clear(); call.mockReset(); setActivePinia(createPinia());
+  active.value=budget.value=true; busy.value=false;
+  const s=useInventory();
+  s.lastSnapshotAt=Date.now();s.state.sequence=1;s.state.failure=false;
+  useDevelopment().checkedAt=Date.now();
+  scope=effectScope();
+  scope.run(()=>watchReminders(()=>active.value,()=>budget.value,()=>busy.value));
+});
+afterEach(()=>scope.stop());
+async function arrive(...rows:Run[]) {
+  useDevelopment().rows=rows;
+  await flushPromises();
+  await new Promise(resolve=>setTimeout(resolve,10));
+}
+it("keeps notices on the dashboard by default, merges repeats and never submits message content",async()=>{
+  await arrive(run);
+  expect(call).not.toHaveBeenCalled();
+  const p=useReminders();
+  p.save({...p.options,reply:true});
+  const other={...run,turn:2};
+  await arrive(other,other);
+  await arrive({...other,summary:"refresh"});
+  expect(call.mock.calls).toEqual([["followup_notice"]]);
+  expect(localStorage.getItem("wumode.deck.reminders.v1.seen")).not.toContain(request);
+  busy.value=true;
+  await arrive({...run,turn:3});
+  busy.value=false;
+  await arrive({...run,turn:3});
+  expect(call).toHaveBeenCalledTimes(1);
+});
+it("mutes without dropping dashboard failures or replaying them later",async()=>{
+  const v=mount(ReminderSettings);
+  expect(v.find("[data-remind=budget]").exists()).toBe(false);
+  await v.get("[data-remind=failure]").setValue(true);
+  await v.get("[data-mute='1']").trigger("click");
+  const failed={...run,phase:"failed"};
+  await arrive(failed);
+  const home=mount(FollowUps,{props:{online:true}});
+  expect(home.text()).toContain("委托失败");
+  await v.get("[data-unmute]").trigger("click");
+  await arrive(failed);
+  expect(call).not.toHaveBeenCalled();
+  await arrive({...failed,turn:2});
+  expect(call).toHaveBeenCalledTimes(1);
+  home.unmount();v.unmount();
+});
+it("requires a real saved budget signal, connection and a live grant",async()=>{
+  const p=useReminders();p.save({...p.options,budget:true});
+  const r={...run,phase:"running",budget:[rule]};
+  expect(budgetWarning(r,false)).toBe(false);
+  expect(budgetWarning({...r,budget:[{...rule,missing:true}]},true)).toBe(false);
+  expect(budgetWarning({...r,execution:undefined},true)).toBe(false);
+  budget.value=false;
+  await arrive(r);
+  active.value=false;budget.value=true;
+  await arrive(r);
+  expect(call).not.toHaveBeenCalled();
+  active.value=true;
+  await arrive(r);
+  await arrive({...r,budget:[{...rule,status:"reached"}]});
+  expect(call.mock.calls).toEqual([["followup_notice"]]);
+});
+it("does not resend after a Windows error or after quiet time expires",async()=>{
+  const p=useReminders();p.save({...p.options,reply:true});
+  call.mockRejectedValueOnce("unavailable");
+  await arrive(run);await arrive({...run});
+  expect(p.error).toBe("notify");
+  p.save({...p.options,quietUntil:Date.now()+3600000});
+  await arrive({...run,turn:2});
+  p.save({...p.options,quietUntil:Date.now()-1});
+  await arrive({...run,turn:2});
+  expect(call).toHaveBeenCalledTimes(1);
+});

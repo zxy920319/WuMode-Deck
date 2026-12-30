@@ -5,6 +5,9 @@ import { useInventory } from "./inventory";
 import { useDevelopment } from "./development";
 import { t,useDiscovery } from "./discoveryState";
 import { objectKey } from "./attention";
+import { useFeatureAccess } from "./catalogue";
+import { budgetWarning } from "./reminders";
+const {allowed}=useFeatureAccess();
 import { uniqueNotices,useFollowUps,type FollowUp } from "./followUps";
 const props=defineProps<{online:boolean; stale?:boolean}>();
 const emit=defineEmits<{open:[item:FollowUp]}>();
@@ -22,10 +25,13 @@ const notices=computed(()=>{
   }
   if(props.online && !props.stale && !dev.error && dev.checkedAt){
     for(const run of dev.rows){
-      if(run.phase!=="needs_input" && !run.lastAnswer) continue;
-      const done=run.phase!=="needs_input";
+      const failed=run.phase==="failed";
+      const limit=budgetWarning(run,allowed("budget"));
+      if(run.phase!=="needs_input" && !run.lastAnswer && !failed && !limit) continue;
+      const done=run.phase!=="needs_input" && !failed && !limit;
       list.push({key:objectKey(run),source:"Hub",done,request:run.request,page:"tasks",
-        title:[run.key,run.agent,done?t("已记录回答","Answer recorded"):t("等我回复","Awaiting my reply")].filter(Boolean).join(" · "),
+        title:[run.key,run.agent,done&&t("已记录回答","Answer recorded"),run.phase==="needs_input"&&t("等我回复","Awaiting my reply"),
+          failed&&t("委托失败","Delegation failed"),limit&&t("接近或达到上限","Near or at limit")].filter(Boolean).join(" · "),
         next:t("回看原委托","Review delegation")});
     }
   }

@@ -8,6 +8,16 @@ use wumode_core::{
     saved,
 };
 mod native;
+
+// The webview can request a generic signal, never supply lock-screen content.
+#[tauri::command]
+pub fn followup_notice(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), ()> {
+    require_main(&window)?;
+    if window.is_focused().unwrap_or(true) || native::quiet() {
+        return Ok(());
+    }
+    native::followup(&app).map(|_| ()).map_err(|_| ())
+}
 pub(super) fn open(app: &AppHandle) {
     native::show_report(app)
 }
