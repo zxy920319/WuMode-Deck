@@ -1,15 +1,39 @@
-# WuMode
+# WuMode Deck
 
-WuMode is a Windows desktop project for monitoring local services, understanding storage use and coordinating explicitly delegated tasks.
+Inspect local services, explore disk usage and review delegated work on Windows x64. You can investigate storage without connecting an AI provider.
 
-## Project status
+[Desktop guide](desktop/README.md) · [Local release candidate](desktop/local-release.md) · [Installer rehearsal](desktop/installer/README.md)
 
-The [Windows x64 desktop](desktop/README.md) has a signed, per-user [local release candidate](desktop/local-release.md). Public distribution is pending. The [validation suite](validation/README.md) contains isolated architecture experiments.
+**Release status** · A signed per-user candidate is available for local testing. Public distribution is pending.
 
-A [Windows installer rehearsal](desktop/installer/README.md) is available for testing.
+## What you can check
 
-## Design goals
+- **Storage** — Compare directory sizes and filter model weights, incomplete downloads and possible cache files.
+- **Service activity** — Review local observations. A listening port alone cannot confirm that a model is loaded or running inference.
+- **Optional model review** — Check the displayed scope before sending a question or ticket to a model. A local endpoint may forward requests.
 
-- Keep local monitoring and storage tools usable without an AI provider.
-- Distinguish observed activity from tasks the user asks WuMode to run.
-- Keep model configuration, execution permissions and local data under user control.
+## Build on Windows
+
+Install MSVC, the Windows SDK, WebView2, stable Rust with Cargo, Node.js and npm. Run these commands in PowerShell from the repository root.
+
+```powershell
+npm ci --prefix desktop/ui
+npm --prefix desktop/ui run build
+cargo build --locked -p wumode-file-worker
+cargo build --locked -p wumode-desktop
+```
+
+Build the worker first. The desktop host embeds its SHA-256 digest, so rebuild the host whenever the worker changes.
+
+## Verify the build
+
+```powershell
+npm --prefix desktop/ui test
+cargo test --locked --workspace --all-targets -- --test-threads=1
+```
+
+Copy tests need scratch space on two volumes. Read the [test setup](desktop/README.md) before running them. The [validation suite](validation/README.md) contains separate architecture experiments.
+
+## License
+
+First-party work in this version is available under the [MIT + No Capture License 1.1](LICENSE) (`LicenseRef-MITNC-1.1`), a source-available license. Third-party materials retain their own licenses. For earlier versions, see the license shipped with that version.
