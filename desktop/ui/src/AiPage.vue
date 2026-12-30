@@ -22,6 +22,7 @@ import ModelChange from "./ModelChange.vue";
 const change = ref<InstanceType<typeof ModelChange>>();
 const showRepair = ref(false);
 import ModelSettings from "./ModelSettings.vue";
+import DoctorPanel from "./DoctorPanel.vue";
 import RepairAgent from "./RepairAgent.vue";
 import InstallCheck from "./InstallCheck.vue";
 const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
@@ -556,7 +557,8 @@ async function choose(p: Use, source: string) {
       <button class="wu-link" @click="open('tool')">{{ tr('管理本机工具') }}</button>
     </div>
     <details class="repair-settings" @toggle="showRepair=($event.target as HTMLDetailsElement).open">
-      <summary>{{ t("自动修复 · 执行者与权限","Automatic repairs · Agent and permissions") }}</summary>
+      <summary>{{ t("WuMode Doctor · 自动修复与权限","WuMode Doctor · Automatic repairs and permissions") }}</summary>
+      <DoctorPanel v-if="showRepair" />
       <RepairAgent v-if="showRepair" :key="saved.default?.revision" />
     </details>
     <template v-for="r in rows" :key="r.id">

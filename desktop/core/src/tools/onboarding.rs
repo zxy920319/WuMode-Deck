@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 pub mod relocation;
+pub(crate) mod doctor;
 pub mod waza_catalog;
 mod project_brief;
 
