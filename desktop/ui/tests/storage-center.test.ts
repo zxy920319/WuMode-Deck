@@ -232,8 +232,8 @@ it("separates global deletion from patrol, project grants, unknown and recovery"
   await flushPromises();
   expect(w.text()).toContain("巡检暂停或关闭");
   expect(w.text()).toContain("远端离线");
-  await w.get("[data-storage-link=automation]").trigger("click");
-  expect(w.emitted("navigate")).toEqual([["automation"]]);
+  await w.get("[data-storage-link=restore]").trigger("click");
+  expect(w.emitted("navigate")).toEqual([["restore"]]);
   expect(invoke.mock.calls.map(([op]) => op)).toEqual(
     Array(3).fill("deletion_summary"),
   );

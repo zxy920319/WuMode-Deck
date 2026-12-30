@@ -281,10 +281,6 @@ onMounted(read);
       <p v-else-if="!links.length">{{ tr("没有可核对的项目授权记录。") }}</p>
     </div>
     <p>{{ text("手动永久删除只删所选工作树目录，保留分支。自动回收按授权和合并证据复核目录及本地分支，跳过受保护项，不删除远端分支。远端离线时合并状态未知，本机检查通过不能代替合并证据。","Manual permanent removal keeps branches. Authorized automation rechecks merge evidence for folders and local branches, skips protected items and never deletes remote branches. Local checks cannot prove a merge while offline.") }}</p>
-    <div>
-      <button v-for="[key,label] in [['automation',text('工作区自动回收','Workspace automation')],['report',text('巡检设置','Schedule')],['protection',text('保护设置','Protection')]]"
-        :key="key" class="outline" :data-storage-link="key" @click="emit('navigate',key)">{{label}}</button>
-    </div>
     <button
       class="entry"
       data-storage-link="restore"
