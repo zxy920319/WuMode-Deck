@@ -389,6 +389,7 @@ watch(indexes, (rows) => {
           <small v-if="page !== 'storage'">{{ info("storage").title }}</small>
         </div>
         <template v-if="page === 'storage'">
+          <p v-if="store.state.capacity_notice" role="status">{{ store.state.capacity_notice }}</p>
           <div v-for="disk of disks" :key="disk.letter" class="drive">
             <div class="title">
               <span>{{ tr("本机磁盘 · {0} 盘", disk.letter) }}</span
