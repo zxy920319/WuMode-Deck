@@ -8,8 +8,8 @@ path and this `-Thumbprint` to both `validation/local-rc.ps1` and
 `validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
 timestamps. Use the same reviewed signed Client file for the bundled and
 standalone copies. The Client from WuMode-Cli commit
-`f1860a15d97d3a2bc4f10c7645741ab83f583164` has the signed SHA-256
-`b56aeba1c8eece4e10759a7a4ab793c7676b5af57c59c0cae2eea4996f9ad96a`.
+`8ef6c61107dc8f3e80af0cb179e280ef1895a070` has the signed SHA-256
+`47114daaa13a1c4175eb3be846de2d7c78c4ecae7898ae0cc52a88befe913436`.
 Re-signing changes its digest. Review and register the replacement before
 building. Historical entries in the receiver policy only verify past pairs.
 
@@ -24,6 +24,11 @@ check registration, all three signed images, startup settings and `doctor`.
 The versioned MSI materializes `cli/wumode.exe` from the exact same
 cabinet entry as `wumode-client.exe`. Check their digests match and
 `--local-client-info` reports ready. The independent CLI stays untouched.
+After installation, run `./validation/test-installed-deck.ps1` with Deck
+closed, then repeat with `-ExpectedProcess running` after launching Deck.
+To enroll the host with `wumode deck trust`, use the signed **WuMode.exe**
+SHA-256 published separately in the release notes, distinct from the MSI
+and CLI digests. Repeat enrollment for each new signed build.
 
 New internal component transactions reject the old signer. Recovery of a
 previously started LocalPreview transaction still checks its original
