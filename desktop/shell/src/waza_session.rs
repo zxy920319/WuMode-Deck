@@ -617,10 +617,11 @@ pub fn smoke(mut context: tauri::Context<tauri::Wry>) {
     let app = tauri::Builder::default()
         .manage(Arc::new(Desktop::local(dir)))
         .manage(Session::default())
+        .manage(crate::waza_pair::Pairing::default())
         .manage(Panel::default())
         .manage(Player::default())
         .invoke_handler(tauri::generate_handler![
-            quick::quick_active,
+            quick::quick_active, crate::waza_pair::waza_pair,
             quick::quick_load,
             quick::quick_finish,
             quick::quick_search,

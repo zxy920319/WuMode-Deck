@@ -54,3 +54,38 @@ it("denies unavailable workspaces, recovers from clipboard contention and report
   expect(view.text()).not.toContain("Short preview");
   view.unmount();
 });
+it("issues a code only by explicit action and removes it on Escape", async () => {
+  invoke.mockClear();
+  invoke.mockImplementation(async (op: string, p: any) => {
+    if (op === "quick_active") return 7;
+    if (op === "quick_load") return "paired-space";
+    if (op === "quick_search") return [];
+    if (op === "quick_finish") return true;
+    if (op === "waza_pair")
+      return p.action === "start"
+        ? [1, "example-only", "https://hub.example"]
+        : [0, "", ""];
+    throw Error(op);
+  });
+  const view = mount(Quick);
+  await flushPromises();
+  await view.get("footer button").trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenLastCalledWith("waza_pair", {
+    epoch: 7,
+    action: "status",
+  });
+  await view.get("footer button").trigger("click");
+  await flushPromises();
+  expect(view.get("input").element.value).toBe("example-only");
+  await view.get("input").trigger("keydown", { key: "Escape" });
+  await flushPromises();
+  expect(invoke).toHaveBeenLastCalledWith("quick_finish", {
+    epoch: 7,
+    choice: null,
+    restore: true,
+  });
+  expect(view.find("input[readonly]").exists()).toBe(false);
+  expect(JSON.stringify(localStorage)).not.toContain("example-only");
+  view.unmount();
+});

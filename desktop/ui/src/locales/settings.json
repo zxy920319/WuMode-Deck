@@ -1041,5 +1041,15 @@
   "减少动态效果（静帧无声）": "Reduce motion (silent still)",
   "允许少量改写（80%）": "Allow edits (80%)",
   "桌面播放": "desktop playback",
-  "已绑定": "Bound"
+  "已绑定": "Bound",
+  "Hub 配对": "Pair Hub",
+  "生成一次性配对码": "Generate single-use code",
+  "仅在此电脑的 Hub 招式页输入。不要分享配对码。": "Enter only in Waza on this PC. Never share this code.",
+  "配对后 10 分钟内，网页复制会向本机登记招式编号和版本。": "For 10 minutes, Hub copies register the move ID and version on this PC.",
+  "已配对": "Paired",
+  "停止配对": "Stop pairing",
+  "60 秒内按 Ctrl+C 复制，按 Esc 返回。": "Within 60 seconds, press Ctrl+C to copy and Esc to return.",
+  "请检查工作区授权和本机端口后重试": "Check workspace access and the local port, then retry",
+  "等待 Hub 确认": "Waiting for Hub",
+  "一次性配对码": "Single-use code"
 }
