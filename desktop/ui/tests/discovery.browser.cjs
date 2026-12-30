@@ -404,13 +404,15 @@ const aliases={
     await main.evaluate(()=>new Promise(r=>setTimeout(r,25)));
     const state=await main.evaluate(()=>({
      window:window.calls.find(([op,a])=>op==="worktree_manager"&&a.action==="overview")?.[1],
-     dangerous:window.calls.filter(([op,a])=>/confirm_commit|run_task|start_task|cleanup_hold|start_scan|start_inventory_folder|agy_usage|model_test|approve_proposal|start_monitor/.test(op)||a.refresh===true),
+     dangerous:window.calls.filter(([op,a])=>/confirm_commit|run_task|start_task|cleanup_hold|start_scan|start_inventory_folder|agy_usage|model_test|approve_proposal|start_monitor|start_local|waza_(copy|media|hub|clear|play|connect|disconnect|cache_session)/.test(op)||a.refresh===true),
      dialog:document.querySelector("dialog[open] h2,dialog[open] h1")?.innerText,
      active:[...document.querySelectorAll("main h1,dialog[open] [role=heading]")].find(el=>el.getClientRects().length)?.innerText,
      target:document.activeElement?.closest("[data-ux]")?.dataset.ux
     }));
     results.push({id,title,via,...state});
-    assert.deepEqual(state.dangerous,[],id);
+    // Opening the library reads the authorized catalog once. It must not
+    // copy a submission, fetch media, start playback or refresh other data.
+    assert.deepEqual(state.dangerous,id==="waza"?[["waza_list",{query:"",refresh:true}]]:[],id);
     if(external){
       assert(state.window,"Missing workspace nav "+id);
       assert.equal(state.window.values.length?JSON.parse(state.window.values[0]).page:"overview",id);
