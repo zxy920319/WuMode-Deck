@@ -62,6 +62,10 @@
     {
       "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
       "sha256": "feb70f3a653d28ec359bf79a3183a051708226f481ecdae33a7a6bb8c276a74c"
+    },
+    {
+      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
+      "sha256": "00717ace83a574325f4b98c98fb78890453a523c40390aac442c0b3dff274eac"
     }
   ],
   "revoked": []
