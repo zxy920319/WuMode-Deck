@@ -63,6 +63,7 @@ mod waza;
 mod quick;
 mod waza_session;
 mod waza_library;
+mod waza_pair;
 mod worktree_patrol;
 
 // Keep the existing flat camelCase wire format. Decode only the declared
@@ -2136,6 +2137,7 @@ fn main() {
     let result = tauri::Builder::default()
         .manage(waza::Player::default())
         .manage(waza_session::Session::default())
+        .manage(crate::waza_pair::Pairing::default())
         .manage(quick::Panel::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|a| matches!(a.as_str(), "--headless-service" | "--workspace-cleanup")) { show(app) }
@@ -2407,7 +2409,7 @@ fn main() {
             waza_library::waza_preferences, waza_library::waza_list, waza_library::waza_copy,
             waza_library::waza_media, waza_library::waza_hub, waza_library::waza_clear, waza_library::waza_adapter,
             waza_session::waza_cache_session, waza_session::waza_connect, waza_session::waza_status, waza_session::waza_disconnect,
-            quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active,
+            quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active, crate::waza_pair::waza_pair,
             waza::waza_fire, waza::waza_stop, waza::waza_stage,
             waza::waza_bind, waza::waza_show, waza::waza_data, waza::waza_end, waza::waza_frame,
             language::set_deck_language,

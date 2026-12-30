@@ -105,6 +105,7 @@ impl State {
 }
 
 pub fn invalidate(window: &WebviewWindow) {
+    crate::waza_pair::shutdown(window.app_handle());
     crate::waza_session::evict(window.app_handle());
     if let Some(panel) = window.try_state::<Panel>() {
         panel.state.lock().unwrap().clear();
@@ -115,6 +116,7 @@ pub fn invalidate(window: &WebviewWindow) {
     }
 }
 pub fn shutdown(app: &AppHandle) {
+    crate::waza_pair::shutdown(app);
     if let Some(panel) = app.try_state::<Panel>() {
         if let Some(old) = panel.hotkey.lock().unwrap().take() {
             old.stop()

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import WazaPair from "./WazaPair.vue";
 import WazaPicker, { type Row } from "./WazaPicker.vue";
 import { tr } from "./messages";
 const picker = ref<InstanceType<typeof WazaPicker>>();
@@ -11,6 +12,7 @@ const query = ref(""),
 const busy = ref(false),
   retry = ref(false),
   note = ref("");
+const pairing = ref<number | null>(null);
 let epoch: number | null = null,
   space = "",
   request = 0,
@@ -49,6 +51,7 @@ function pin(row: Row) {
   save(".pins", pins.value);
 }
 function clear() {
+  pairing.value = null;
   clearTimeout(timer);
   request++;
   epoch = null;
@@ -159,7 +162,17 @@ onMounted(() => {
 });
 </script>
 <template>
+  <WazaPair
+    v-if="pairing !== null"
+    :epoch="pairing"
+    @cancel="finish()"
+    @back="
+      pairing = null;
+      nextTick(() => picker?.focus());
+    "
+  />
   <WazaPicker
+    v-else
     ref="picker"
     v-model="query"
     :rows="rows"
@@ -172,5 +185,11 @@ onMounted(() => {
     @pin="pin"
     @cancel="finish()"
     @retry="load"
-  />
+  >
+    <template #footer
+      ><button :disabled="busy || retry" @click="pairing = epoch">
+        {{ tr("Hub 配对") }}
+      </button></template
+    >
+  </WazaPicker>
 </template>
