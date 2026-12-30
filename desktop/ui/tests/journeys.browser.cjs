@@ -32,6 +32,10 @@ const assert=require("node:assert/strict");
      if(op==="list_disks")return [{letter:"D",token:"D",total:2**40,free:2**39,mft:true}];
      if(op==="access_status")return {sequence:1};
      if(op==="cleanup_records")return {rules:[],holds:[],operations:[]};
+     if(op==="repair_agent"){
+      const choice=args.change?.action==="codex"?"codex":"default";
+      return {choice,revision:1,executor:choice==="codex"?"Codex":null,version:"0.175.0",state:choice==="codex"?"permission_required":"analysis_only"};
+     }
      if(op==="model_settings_read")return {revision:1,preference:null,invalid:false};
      if(["scans","scan_choices","ai_catalog","results","recent_tasks","development_history"].includes(op))return [];
      if(["deck_destination","worktree_manager","assistant_connection","set_deck_language","deck_main"].includes(op))return null;
@@ -47,6 +51,13 @@ const assert=require("node:assert/strict");
    assert(await main.locator("[data-"+id+"]").first().isVisible(),id);
   if(process.env.DECK_CAPTURE)await main.screenshot({path:join(process.env.DECK_CAPTURE,lang+width+".png")});
   assert.equal(await main.locator("body").evaluate(b=>b.scrollWidth>innerWidth),false);
+  await main.locator("[data-tools]:visible").first().click();
+  await main.locator(".repair-settings summary").click();
+  await main.locator(".repair-agent select").selectOption("codex");
+  await main.locator(".repair-agent .details button").first().waitFor();
+  assert.equal(await main.locator(".repair-agent").evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
+  assert.deepEqual(await main.evaluate(()=>window.calls.filter(([op])=>op==="repair_agent").map(([,a])=>a.change?.action||"read")),["read","codex"]);
+  await main.keyboard.press("Escape");
   await main.locator("[data-home]").focus();
   await main.keyboard.press("Control+k");
   const input=main.locator(".feature-search input");

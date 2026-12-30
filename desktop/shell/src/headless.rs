@@ -14,6 +14,8 @@ const ACTIONS: &[&str] = &[
     "workspace_access",
     "instances",
     "usage",
+    "repair_agent",
+    "repair_select",
     "waza_preferences",
     "waza_configure",
     "storage_roots",
@@ -56,6 +58,7 @@ struct Query {
     cache: Option<wumode_core::cache::Kind>,
     entry: Option<i64>,
     hold: Option<i64>,
+    repair: Option<model_settings::repair::Change>,
     waza: Option<waza_library::Prefs>,
 }
 // A provider selection references a saved catalog row, never a URL or secret.
@@ -103,7 +106,7 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
             | "storage_verify"
             | "cleanup_hold"
     );
-    if (q.waza.is_some() != (q.action == "waza_configure"))
+    if (q.repair.is_some() != (q.action == "repair_select")) || (q.waza.is_some() != (q.action == "waza_configure"))
         || (q.choice.is_some()
             != matches!(
                 q.action.as_str(),
@@ -124,6 +127,13 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
         return Err("invalid_request".into());
     }
     match q.action.as_str() {
+        "repair_agent" => Ok(serde_json::to_value(model_settings::repair::status(dir)?)?),
+        "repair_select" => {
+            if !active() { return Err("denied".into()); }
+            let change = q.repair.ok_or("invalid_request")?;
+            // CLI can narrow the scope or select a route, never self-approve.
+            Ok(serde_json::to_value(model_settings::repair::update(dir, change, || false)?)?)
+        }
         "waza_preferences" | "waza_configure" => {
             if let Some(p) = q.waza {
                 if !confirmed(&format!(

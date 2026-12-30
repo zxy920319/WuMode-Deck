@@ -4,6 +4,7 @@ pub mod calls;
 pub mod connection;
 pub mod cpu;
 pub mod process;
+pub mod repair;
 pub mod space;
 pub mod workspace;
 use crate::{Result, explanation::Protocol, store};
