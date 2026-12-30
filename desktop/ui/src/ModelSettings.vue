@@ -633,7 +633,12 @@ async function sync(action: "read" | "save" | "clear") {
             <template v-else>
               <p v-if="!managed" class="model-notice">
                 <ShieldCheck aria-hidden="true" :size="18" />
-                <span>{{ displayMessage(scopeNotice) }}</span>
+                <span v-if="followers !== undefined" data-save-scope>
+                  {{ t("保存仅更新这台电脑上的配置。影响范围","Save on this computer only. Affected uses") }} ·
+                  {{ purpose === "default" ? displayMessage(followers) : displayMessage(purposeMeta.label) }}
+                  {{ t("。保存后需另行测试连接。"," · Test the connection separately after saving.") }}
+                </span>
+                <span v-else>{{ displayMessage(scopeNotice) }}</span>
               </p>
               <p v-if="saved.invalid" class="model-alert" role="alert">
                 <AlertTriangle aria-hidden="true" :size="17" />
@@ -906,6 +911,7 @@ async function sync(action: "read" | "save" | "clear") {
                       </div>
                       <p v-if="supportedEndpoint(draft.endpoint)" class="model-hint">
                         {{ t('请求目标', 'Requests go to') }} · {{ draft.endpoint }}
+                        <span v-if="followers !== undefined" data-forwarding>{{ t(" · 回环服务也可能转发请求，请核对服务的上游地址。"," · Loopback services may forward requests. Check the upstream address.") }}</span>
                       </p>
                       <p class="model-hint" :id="ids.endpointHint">{{ tr(' 支持 HTTPS，或本机回环 HTTP；路径仅支持 /、/v1 或 /api。不要在这里填写密钥；回环地址仍可能代理外发。 ') }}</p>
                       <p
@@ -1005,6 +1011,9 @@ async function sync(action: "read" | "save" | "clear") {
           <p v-if="dirty" class="model-hint" role="status">{{ t("尚未保存，保存后可单独测试连接。", "Unsaved. Save this profile to test it separately.") }}</p>
           <p v-else-if="saved?.preference && !managed" class="model-hint">
             {{ t("测试只发送固定请求，不含项目或文件，可能消耗额度。", "Testing sends a fixed request without project or file data. Charges may apply.") }}
+          </p>
+          <p v-if="followers !== undefined && saved && (saved.preference || saved.invalid)" class="model-hint" data-clear-scope>
+            {{ purpose==="default" ? t("清除默认配置后，跟随它的用途需重新选择默认 AI。单独配置保留。","Clearing the default leaves overrides in place. Followers need a new default.") : t("只清除此用途的单独配置，之后跟随默认 AI。","Clear only this override. This use will follow the default.") }}
           </p>
           <div class="model-action-row">
             <button type="button" v-if="saved && !managed" class="ms-button ms-secondary" data-test-profile
