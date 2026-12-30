@@ -19,6 +19,7 @@ import {
   Check,
   ChartPie,
   HardDrive,
+  FileText,
 } from "@lucide/vue";
 import {
   computed,
@@ -45,7 +46,7 @@ defineProps<{
   resources?: InstanceType<typeof LocalMonitor>["overview"];
 }>();
 const inventory = useInventory();
-const emit = defineEmits<{ go: [id: string]; folders: [] }>();
+const emit = defineEmits<{ go: [id: string]; folders: [target?: "drives" | "import"] }>();
 const configured = inject<Ref<boolean>>("hubConfigured", ref(false));
 const {
   state: s,
@@ -194,19 +195,36 @@ watch(
     <p v-if="!s.ready && s.loading" role="status">
       {{ t("正在读取本机项目…", "Loading local projects…") }}
     </p>
-    <section v-if="guide" class="opening paper first-folders">
-      <div>
+    <section v-if="guide" class="paper folder-guide">
+      <header>
+        <details>
+          <summary>{{ t("保存后会怎样？", "What happens when I save?") }}</summary>
+          <p>{{ t("保存的目录会留在本机，方便下次对比。已开启自动巡检时，新保存的目录也会加入巡检。自动清理仍按原有规则执行。",
+            "Saved folders stay on this device for comparison. If automatic checks are on, they include new folders. Existing cleanup rules still apply.") }}</p>
+        </details>
+        <button class="text" data-skip-folders @click="skip">{{ t("稍后设置", "Maybe later") }}</button>
+      </header>
+      <div class="opening first-folders">
+       <div>
         <h2>{{ t("从常用目录开始", "Start with your folders") }}</h2>
         <p>{{ t("先看看模型、作品和缓存各占多少空间。下次盘点，就能对比哪些目录变大了。",
           "See how much space models, artwork and caches use. Compare changes after your next scan.") }}</p>
         <div class="flow">
-          <Btn kind="primary" @click="emit('go', 'scan')">
-            <FolderSearch />{{ t("选择盘点范围", "Choose what to scan") }}
+          <Btn kind="primary" data-find-folders @click="emit('folders', 'drives')">
+            <FolderSearch />{{ t("帮我找常用目录", "Find my folders") }}
           </Btn>
-          <button class="text" data-skip-folders @click="skip">{{ t("稍后设置", "Maybe later") }}</button>
         </div>
+       </div>
+       <FolderArt />
       </div>
-      <FolderArt />
+      <div class="folder-options">
+        <button data-choose-folder @click="emit('go', 'scan')">
+          <FolderPlus />{{ t("自己选择文件夹", "Choose a folder") }}<ChevronRight />
+        </button>
+        <button data-import-folders @click="emit('folders', 'import')">
+          <FileText />{{ t("导入已有目录清单", "Import a folder list") }}<ChevronRight />
+        </button>
+      </div>
     </section>
     <div v-if="s.ready && !queue" class="home-links">
       <button v-if="!guide" data-home-folders class="text" @click="emit('folders')">
@@ -219,7 +237,7 @@ watch(
       <button class="text" @click="emit('go', 'usage')">
         <ChartPie />{{ t("查看用量", "View usage") }}
       </button>
-      <button v-if="!guide && (first || task)" class="text" @click="emit('go', 'monitor')">
+      <button v-if="guide || first || task" class="text" @click="emit('go', 'monitor')">
         <Activity />{{ t("系统资源", "Resources") }}
       </button>
     </div>
@@ -467,10 +485,31 @@ watch(
   </div>
 </template>
 <style scoped>
-.paper.opening.first-folders {
-  padding-block: 18px;
+.paper.folder-guide {
   background: linear-gradient(110deg, #f8f6ff, #eee9ff);
 }
+.folder-guide header, .folder-options button {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 var(--pad);
+  gap: 12px;
+}
+.folder-guide header { align-items: baseline; padding-top: 6px; }
+.folder-guide summary { cursor: pointer; color: var(--wu-muted); }
+.folder-guide header button { flex-shrink: 0; padding-right: 0; }
+.folder-guide header p { margin: 8px 0; line-height: 1.6; }
+.folder-options button {
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  background: white;
+  color: inherit;
+}
+.folder-options button + button { border-top: 1px solid var(--wu-divider); }
+.folder-options button:hover { background: #faf9ff; }
+.folder-options svg { width: 18px; color: var(--wu-muted); }
+.folder-options svg:last-child { margin-left: auto; }
+.opening.first-folders { background: transparent; padding-block: 6px 16px; }
 .first-folders .flow { margin-top: 12px; }
 .first-folders p { max-width: 32em; line-height: 1.6; }
 .home-links { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0 10px; }
