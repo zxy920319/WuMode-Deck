@@ -1,16 +1,20 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-use wumode_core::processes::{Outcome, Selection, Snapshot, snapshot};
+use wumode_core::processes::{Outcome, Selection, Snapshot, scoped_snapshot};
 
 #[derive(Default)]
 pub(super) struct Session {
     generation: AtomicU64,
     current: Mutex<Option<Arc<Snapshot>>>,
+    page: Mutex<Option<(u64,bool,bool)>>,
     operation: Mutex<()>,
 }
 impl Session {
     pub(super) fn clear(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut page) = self.page.lock() {
+            *page = None;
+        }
         if let Ok(mut current) = self.current.lock() {
             *current = None
         }
@@ -36,6 +40,10 @@ pub fn close_processes(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWin
 }
 #[tauri::command]
 pub async fn read_processes(
+    ports: Option<bool>,
+    chain: Option<bool>,
+    continuous: Option<bool>,
+    resume: Option<bool>,
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
 ) -> Result<Option<View>, ()> {
@@ -44,24 +52,26 @@ pub async fn read_processes(
     }
     let d = state.inner().clone();
     let generation = d.processes.generation.load(Ordering::Acquire);
-    tauri::async_runtime::spawn_blocking(move || read(&d, &window, generation))
+    tauri::async_runtime::spawn_blocking(move || read(&d, &window, generation,
+        ports.unwrap_or(false), chain.unwrap_or(false), continuous.unwrap_or(false), resume.unwrap_or(false)))
         .await
         .map_err(|_| ())?
 }
-fn read(d: &Desktop, w: &tauri::WebviewWindow, generation: u64) -> Result<Option<View>, ()> {
+fn read(d: &Desktop, w: &tauri::WebviewWindow, generation: u64, ports:bool, chain:bool, continuous:bool, resume:bool) -> Result<Option<View>, ()> {
     let _guard = d.processes.operation.try_lock().map_err(|_| ())?;
     let active = || live(d, w, generation);
-    if !active()
-        || !cleanup::confirm_action(
-            w,
-            "仅本次读取本机进程名称、进程号、启动身份、父进程、图标、CPU、内存、GPU、专用显存和本机 TCP 监听端口，并核对本机受托任务及最近 50 条停止记录？列表保留至清空、离开或隐藏窗口。程序路径仅用于本机核对，不采集命令行或会话。不会停止程序。",
-            "读取本机进程",
-        )
-        || !active()
-    {
-        return Ok(None);
+    let active = || active() && (!continuous || w.is_focused().unwrap_or(false));
+    if !active() { return Ok(None); }
+    let allowed = *d.processes.page.lock().map_err(|_| ())? == Some((generation, ports, chain));
+    if resume && !(continuous && allowed) { return Ok(None); }
+    if !continuous || !allowed {
+        let prompt = format!("{}读取本机进程名称、进程号、启动身份和 CPU、内存、GPU、显存占用{}{}？路径只用于本机核对，不读命令行或会话，不停止程序。",
+            if continuous { "本页在前台时每 10 秒" } else { "仅本次" },
+            if ports { "、TCP 监听端口" } else { "" },
+            if chain { "、父进程、图标、任务和最近 50 条停止记录" } else { "" });
+        if !cleanup::confirm_action(w, &prompt, "读取本机进程") || !active() { return Ok(None); }
     }
-    let report = Arc::new(snapshot(&d.dir, active).map_err(|_| ())?);
+    let report = Arc::new(scoped_snapshot(&d.dir, ports, chain, active).map_err(|_| ())?);
     if !active() {
         return Err(());
     }
@@ -81,6 +91,7 @@ fn read(d: &Desktop, w: &tauri::WebviewWindow, generation: u64) -> Result<Option
         .map_err(|_| ())?
         + 1;
     *slot = Some(report.clone());
+    *d.processes.page.lock().map_err(|_| ())? = continuous.then_some((generation, ports, chain));
     Ok(Some(View { generation, report }))
 }
 #[derive(serde::Deserialize)]

@@ -336,6 +336,10 @@ fn add_listeners(
 }
 
 pub fn snapshot(dir: &Path, live: impl Fn() -> bool) -> Result<Snapshot> {
+    scoped_snapshot(dir, true, true, live)
+}
+
+pub fn scoped_snapshot(dir: &Path, with_ports: bool, with_chain: bool, live: impl Fn() -> bool) -> Result<Snapshot> {
     if !live() {
         return Err("cancelled".into());
     }
@@ -348,7 +352,7 @@ pub fn snapshot(dir: &Path, live: impl Fn() -> bool) -> Result<Snapshot> {
     let guard = Guard::read(&map)?;
     let mut ports = BTreeMap::<u32, BTreeSet<u16>>::new();
     let mut ports_complete = true;
-    for family in [2, 23] {
+    for family in [2, 23].into_iter().filter(|_| with_ports) {
         match listeners(family) {
             Ok(items) => add_listeners(&mut ports, items),
             Err(_) => ports_complete = false,
@@ -383,7 +387,7 @@ pub fn snapshot(dir: &Path, live: impl Fn() -> bool) -> Result<Snapshot> {
             pid,
             name,
             birth: start.map(|s| s.to_string()).unwrap_or_default(),
-            parent: Some(parent),
+            parent: with_chain.then_some(parent),
             ports: ports.remove(&pid).unwrap_or_default().into_iter().collect(),
             memory: p.and_then(memory),
             resources: Default::default(),
@@ -393,11 +397,11 @@ pub fn snapshot(dir: &Path, live: impl Fn() -> bool) -> Result<Snapshot> {
         });
     }
     reconcile_parents(&mut rows, &births);
-    resources::populate(dir, &mut rows, live)?;
+    resources::populate(dir, &mut rows, with_chain, live)?;
     rows.sort_by_key(|r| std::cmp::Reverse(r.memory));
     Ok(Snapshot {
         created: std::time::Instant::now(),
-        history: action::history(dir, &rows)?,
+        history: if with_chain { action::history(dir, &rows)? } else { Vec::new() },
         rows,
         ports_complete,
     })

@@ -98,8 +98,8 @@ fn tasks(dir: &Path) -> BTreeMap<(u32, String), String> {
     .flatten()
     .collect()
 }
-pub(super) fn populate(dir: &Path, rows: &mut [Row], live: impl Fn() -> bool) -> Result<()> {
-    let task = tasks(dir);
+pub(super) fn populate(dir: &Path, rows: &mut [Row], with_chain: bool, live: impl Fn() -> bool) -> Result<()> {
+    let task = if with_chain { tasks(dir) } else { BTreeMap::new() };
     let mut q = null_mut();
     let query = (unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut q) } == 0).then(|| Query(q));
     let (engine, mem) = query
@@ -159,7 +159,7 @@ pub(super) fn populate(dir: &Path, rows: &mut [Row], live: impl Fn() -> bool) ->
         r.resources.gpu = gpu.get(&r.pid).copied();
         r.resources.vram = vram.get(&r.pid).map(|v| *v as u64);
         r.resources.task = task.get(&(r.pid, r.birth.clone())).cloned();
-        if let Some(path) = &r.path {
+        if with_chain && let Some(path) = &r.path {
             r.resources.icon = icons
                 .entry(path.clone())
                 .or_insert_with(|| icon::load(path))
