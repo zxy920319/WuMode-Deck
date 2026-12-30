@@ -1,4 +1,9 @@
 {
+  "暂时无法核对共享宪章。请检查权限、连接和客户端版本后重新核对。": "Cannot verify the shared charter. Check access, connection and client version, then retry.",
+  "共享宪章": "Shared charter",
+  "未配置共享宪章。": "No shared charter configured.",
+  "固定修订": "Pinned revision",
+  "跟随发布": "Follows publication",
   "复核并清理工作树": "Checking and cleaning worktree",
   "复核并清理缓存": "Checking and cleaning cache",
   "复核并清理目录": "Checking and cleaning folder",
