@@ -53,6 +53,7 @@ mod proposal;
 mod reports;
 mod resident;
 mod service;
+mod headless;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod startup;
@@ -2039,7 +2040,7 @@ fn main() {
                 let mut out = std::io::stdout().lock();
                 let _ = writeln!(
                     out,
-                    r#"{{"protocol":1,"ready":{ready},"reason":"{reason}","actions":["submit","status","cancel","recover"]}}"#
+                    r#"{{"protocol":1,"headless_protocol":1,"ready":{ready},"reason":"{reason}","actions":["submit","status","cancel","recover"]}}"#
                 );
                 let _ = out.flush();
                 std::process::exit(if ready { 0 } else { 45 });
@@ -2086,7 +2087,9 @@ fn main() {
     if std::env::args_os().skip(1).eq(["--waza-smoke"]) {
         return waza::smoke(context);
     }
-    if product_enabled() && std::env::args_os().skip(1).eq(["--workspace-cleanup"]) {
+    let headless = std::env::args_os().skip(1).eq(["--headless-service"]);
+    if headless && (!product_enabled() || !distribution_ready()) { std::process::exit(41); }
+    if headless || product_enabled() && std::env::args_os().skip(1).eq(["--workspace-cleanup"]) {
         context.config_mut().app.windows.clear();
     }
     #[cfg(feature = "smoke")]
@@ -2105,7 +2108,9 @@ fn main() {
     };
     let result = tauri::Builder::default()
         .manage(waza::Player::default())
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|a| matches!(a.as_str(), "--headless-service" | "--workspace-cleanup")) { show(app) }
+        }))
         .setup(move |app| {
             #[cfg(feature = "smoke")]
             let tmp = tempfile::tempdir()?;
@@ -2124,6 +2129,7 @@ fn main() {
                 let gate=std::fs::File::options().read(true).write(true).create(true)
                     .truncate(false).share_mode(3).open(dir.join("update.lock"));
                 if gate.is_err() || dir.join("update.pending").try_exists().unwrap_or(true) {
+                    if headless { return Err(std::io::Error::other("update pending").into()); }
                     rfd::MessageDialog::new()
                         .set_title(crate::language::text("WuMode · 更新尚未结束"))
                         .set_description(crate::language::text("请等待安装结束。若更新曾中断，请先使用原更新记录核对安装状态和待处理工作。"))
@@ -2139,6 +2145,15 @@ fn main() {
             app.manage(Arc::new(choices::Index::default()));
             app.manage(Arc::new(choices::DetailIndex::default()));
             app.manage(Arc::new(Desktop::local(dir)));
+            if headless {
+                let desktop = app.state::<Arc<Desktop>>().inner().clone();
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let result = headless::serve(desktop);
+                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                });
+                return Ok(());
+            }
             if product_enabled() && std::env::args_os().skip(1).eq(["--workspace-cleanup"]) {
                 let desktop = app.state::<Arc<Desktop>>().inner().clone();
                 let handle = app.handle().clone();
