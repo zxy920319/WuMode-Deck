@@ -2496,6 +2496,7 @@ fn main() {
             storage::pick_inventory_folder,
             storage::start_inventory_folder,
             storage::deletion_summary,
+            storage::folder_history,
             storage::inventory_map,
             choices::scan_choices,
             choices::discover,
