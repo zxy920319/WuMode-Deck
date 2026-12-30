@@ -27,6 +27,7 @@ use windows_sys::Win32::{
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Reading {
+    pub reduced_rate: bool,
     pub generation: u64,
     pub device: &'static str,
     pub source: &'static str,
@@ -75,6 +76,8 @@ impl Cpu {
 #[derive(Clone, Copy, Default, serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
+    #[serde(default)]
+    pub background: bool,
     pub services: bool,
     pub performance: bool,
 }
@@ -106,6 +109,7 @@ pub struct Local {
 impl Local {
     pub fn start(&mut self) -> u64 {
         self.start_with(Scope {
+            background: false,
             services: true,
             performance: true,
         })
@@ -352,6 +356,7 @@ impl Local {
             self.volume = Some((now, volume));
         }
         let reading = Reading {
+            reduced_rate: false,
             generation,
             performance,
             services,
@@ -406,6 +411,7 @@ mod tests {
         let mut local = Local::default();
         let first = local
             .reserve(Scope {
+                background: false,
                 services: true,
                 performance: true,
             })
