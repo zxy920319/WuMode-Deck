@@ -281,7 +281,7 @@ onUnmounted(() => {
         <h2 class="wu-title">{{ ui.startup }}</h2>
         <StartPage />
         <LoginEntry v-if="tab === 0" mode="general" />
-        <WazaSettings v-if="tab === 0" />
+        <WazaSettings managed v-if="tab === 0" />
         <ReminderSettings v-if="tab === 0" />
         <h2 class="wu-title">{{ ui.background }}</h2>
         <div class="wu-panel">

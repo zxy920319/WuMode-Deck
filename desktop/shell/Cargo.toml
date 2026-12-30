@@ -8,7 +8,7 @@ publish = false
 local-rc = ["wumode-core/local-rc"]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-smoke = ["dep:tempfile"]
+smoke = []
 
 [build-dependencies]
 tauri-build = "2"
@@ -19,8 +19,8 @@ sha2 = "0.10"
 time = {version="0.3",features=["parsing"]}
 winreg = { version = "0.56", features = ["transactions"] }
 windows = { version = "0.62", features = ["Data_Xml_Dom","UI_Notifications","Foundation","Win32_System_WinRT"] }
-windows-sys = {version="0.61",features=["Win32_System_DataExchange","Win32_System_Memory","Win32_Graphics_Gdi","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Performance","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_System_Registry","Win32_System_ProcessStatus","Win32_System_Threading","Win32_UI_Shell"]}
-tempfile = {version="3", optional=true}
+windows-sys = {version="0.61",features=["Win32_Storage_Packaging_Appx","Win32_System_DataExchange","Win32_System_Memory","Win32_Graphics_Gdi","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Performance","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_System_Registry","Win32_System_ProcessStatus","Win32_System_Threading","Win32_UI_Shell"]}
+tempfile = "3"
 wumode-core = {path="../core"}
 tauri = { version="2", features=["tray-icon"] }
 tauri-plugin-single-instance = "2"
@@ -32,6 +32,3 @@ serde_json = "1"
 [[bin]]
 name = "WuMode"
 path = "src/main.rs"
-
-[dev-dependencies]
-tempfile = "3"
