@@ -14,6 +14,8 @@ const ACTIONS: &[&str] = &[
     "workspace_access",
     "instances",
     "usage",
+    "waza_preferences",
+    "waza_configure",
     "storage_roots",
     "storage_scan",
     "storage_status",
@@ -54,6 +56,7 @@ struct Query {
     cache: Option<wumode_core::cache::Kind>,
     entry: Option<i64>,
     hold: Option<i64>,
+    waza: Option<waza_library::Prefs>,
 }
 // A provider selection references a saved catalog row, never a URL or secret.
 fn provider_id(p: &Preference) -> wumode_core::Result<String> {
@@ -100,11 +103,12 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
             | "storage_verify"
             | "cleanup_hold"
     );
-    if (q.choice.is_some()
-        != matches!(
-            q.action.as_str(),
-            "storage_scan" | "cleanup_hold" | "cleanup_restore"
-        ))
+    if (q.waza.is_some() != (q.action == "waza_configure"))
+        || (q.choice.is_some()
+            != matches!(
+                q.action.as_str(),
+                "storage_scan" | "cleanup_hold" | "cleanup_restore"
+            ))
         || (q.entry.is_some() != (q.action == "cleanup_hold"))
         || (q.hold.is_some() != (q.action == "cleanup_restore"))
         || (q.cache.is_some()
@@ -120,6 +124,19 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
         return Err("invalid_request".into());
     }
     match q.action.as_str() {
+        "waza_preferences" | "waza_configure" => {
+            if let Some(p) = q.waza {
+                if !confirmed(&format!(
+                    "Save local Waza preferences?\n{}",
+                    serde_json::to_string_pretty(&p)?
+                )) || !active()
+                {
+                    return Err("denied".into());
+                }
+                waza_library::write(dir, p)?;
+            }
+            Ok(serde_json::to_value(waza_library::read(dir))?)
+        }
         "usage" => Ok(meter::local(d, &json!({"action":"list"}))?),
         "cleanup_cache" | "cleanup_cache_apply" => {
             use wumode_core::{cache, cleanup};

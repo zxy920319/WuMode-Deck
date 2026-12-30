@@ -105,6 +105,7 @@ impl State {
 }
 
 pub fn invalidate(window: &WebviewWindow) {
+    crate::waza_session::evict(window.app_handle());
     if let Some(panel) = window.try_state::<Panel>() {
         panel.state.lock().unwrap().clear();
         if let Some(w) = window.get_webview_window(LABEL) {
@@ -227,52 +228,86 @@ pub fn quick_active(window: WebviewWindow) -> Option<u64> {
 #[tauri::command]
 pub async fn quick_load(window: WebviewWindow, epoch: u64) -> Result<String> {
     visible(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = window.state::<Panel>();
-        let _serial = p.loading.lock().unwrap();
-        let d = window.state::<Arc<Desktop>>();
-        let s = p.state.lock().unwrap();
-        s.check(epoch)?;
-        if s.refreshed
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
-            && s.data.snapshot.current(&d.dir)
-        {
-            return Ok(s.data.snapshot.workspace().to_owned());
-        }
-        let previous = s.data.snapshot.clone();
-        let generation = s.generation;
-        drop(s);
-        let result = previous.authorized(&d.dir);
+    tauri::async_runtime::spawn_blocking(move || sync(window.app_handle(), Some(epoch)))
+        .await
+        .map_err(|_| "unavailable")?
+}
+
+pub(super) fn sync(app: &AppHandle, epoch: Option<u64>) -> Result<String> {
+    let p = app.state::<Panel>();
+    let _serial = p.loading.lock().unwrap();
+    let d = app.state::<Arc<Desktop>>();
+    let s = p.state.lock().unwrap();
+    if let Some(e) = epoch {
+        s.check(e)?;
+    }
+    if s.refreshed
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+        && s.data.snapshot.current(&d.dir)
+    {
+        return Ok(s.data.snapshot.workspace().to_owned());
+    }
+    let previous = s.data.snapshot.clone();
+    let generation = s.generation;
+    drop(s);
+    let result = previous.authorized(&d.dir);
+    let mut s = p.state.lock().unwrap();
+    if s.generation != generation {
+        return Err("closed");
+    }
+    // Even when the panel has been dismissed, revoke a stale snapshot on error.
+    let fresh = result.inspect_err(|_| {
+        s.data = Catalog::default();
+        s.refreshed = None;
+        crate::waza_session::evict(app);
+    })?;
+    if !s.data.replace(fresh) || !crate::waza_session::refresh(app, &mut s.data) {
+        return Err("changed");
+    }
+    let at = Instant::now();
+    s.refreshed = Some(at);
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(300));
+        let p = app.state::<Panel>();
         let mut s = p.state.lock().unwrap();
-        if s.generation != generation {
-            return Err("closed");
-        }
-        // Even when the panel has been dismissed, revoke a stale snapshot on error.
-        let fresh = result.inspect_err(|_| {
+        if s.refreshed == Some(at) {
+            crate::waza_session::evict(&app);
             s.data = Catalog::default();
             s.refreshed = None;
-        })?;
-        if !s.data.replace(fresh) || !crate::waza_session::refresh(window.app_handle(), &mut s.data)
-        {
+        }
+    });
+    if let Some(e) = epoch {
+        s.check(e)?;
+    }
+    Ok(s.data.snapshot.workspace().to_owned())
+}
+pub(super) fn catalog<T>(app: &AppHandle, op: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
+    let d = app.state::<Arc<Desktop>>();
+    let panel = app.state::<Panel>();
+    let mut s = panel.state.lock().map_err(|_| "closed")?;
+    if s.refreshed
+        .is_none_or(|t| t.elapsed() > Duration::from_secs(60))
+        || !s.data.snapshot.current(&d.dir)
+    {
+        s.data = Catalog::default();
+        s.refreshed = None;
+        crate::waza_session::evict(app);
+        return Err("changed");
+    }
+    op(&mut s.data)
+}
+pub(super) fn main_copy(window: &WebviewWindow, space: &str, id: &str, version: u64) -> Result<()> {
+    let h = window.hwnd().map_err(|_| "window")?.0;
+    if unsafe { GetForegroundWindow() } != h {
+        return Err("focus");
+    }
+    catalog(window.app_handle(), |c| {
+        if c.snapshot.workspace() != space {
             return Err("changed");
         }
-        let at = Instant::now();
-        s.refreshed = Some(at);
-        let app = window.app_handle().clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_secs(300));
-            let p = app.state::<Panel>();
-            let mut s = p.state.lock().unwrap();
-            if s.refreshed == Some(at) {
-                s.data = Catalog::default();
-                s.refreshed = None;
-            }
-        });
-        s.check(epoch)?;
-        Ok(s.data.snapshot.workspace().to_owned())
+        c.copy(id, version, |text| clipboard(h, text))
     })
-    .await
-    .map_err(|_| "unavailable")?
 }
 
 #[tauri::command]
@@ -411,6 +446,7 @@ pub(super) fn resolve(
     app: &AppHandle,
     session: &str,
     text: &str,
+    edits: bool,
 ) -> Option<wumode_core::waza::Hit> {
     let d = app.state::<Arc<Desktop>>();
     let panel = app.state::<Panel>();
@@ -425,7 +461,7 @@ pub(super) fn resolve(
     match s
         .data
         .library
-        .resolve(&ws, session, text, true, Instant::now())
+        .resolve(&ws, session, text, edits, Instant::now())
     {
         wumode_core::waza::Resolution::Matched(hit) => Some(hit),
         _ => None,

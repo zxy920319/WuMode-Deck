@@ -158,7 +158,9 @@ import TaskHistory from "./TaskHistory.vue";
 const saved = ref<InstanceType<typeof SavedAnswer>>();
 import FileReview from "./FileReview.vue";
 import Cleanup from "./Cleanup.vue";
+import WazaPage from "./WazaPage.vue";
 type Section =
+  | "waza"
   | "all" | "storage" | "scan" | "dupes" | "scanHistory" | "policies" | "restore"
   | "home"
   | "library"
@@ -386,9 +388,9 @@ async function navigate(d:Destination,back=false) {
    }
    return;
  }
- if(["tools","quota","settings","device","hub","check","model","update","waza"].includes(page)){
+ if(["tools","quota","settings","device","hub","check","model","update"].includes(page)){
    if(overlays.includes(section.value))section.value=base.value;
-   configure(page==="update"?3:page==="device"||page==="hub"?2:page==="settings"||page==="waza"?0:1);
+   configure(page==="update"?3:page==="device"||page==="hub"?2:page==="settings"?0:1);
    await nextTick();
  }else{
    settings.value=false;
@@ -402,6 +404,7 @@ async function navigate(d:Destination,back=false) {
        await showTasks(undefined, page === "tasks" && !back && !d.request ? 0 : undefined);
        if(d.request)return historyPanel.value?.locate(d.request);
        break;
+     case "waza":section.value="waza";break;
      case "files":section.value="files";break;
      case "library":case "workflow":
        section.value="library";
@@ -1258,6 +1261,7 @@ onUnmounted(() => {
    </div>
   </div>
   <SavedAnswer ref="saved" />
+  <WazaPage v-if="section==='waza' && !settings" @back="goBack" />
   <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" /></main>
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"

@@ -419,8 +419,8 @@ const items: Entry[] = [
     7,
     "Waza 桌面特效",
     Sparkles,
-    "查看桌面效果与来源",
-    "桌面特效|Waza|桌面宠物",
+    "搜索招式、复制正文与管理本机特效",
+    "桌面特效|Waza|桌面宠物|招式|Alt+W",
   ],
 ];
 const legacy: Record<string,string[]> = {
@@ -928,7 +928,7 @@ const english:Record<string,string[]> = {
   ],
   "waza": [
     "Waza desktop effects",
-    "Effects and sources"
+    "Search and copy prompts, manage local effects"
   ]
 };
 export const features = items.map(

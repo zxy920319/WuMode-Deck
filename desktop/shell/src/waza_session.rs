@@ -3,6 +3,7 @@
 use crate::{
     quick,
     waza::{self, Window},
+    waza_library,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -114,6 +115,7 @@ struct State {
     gate: Gate,
     child: Option<Child>,
     assets: Vec<Asset>,
+    space: String,
     url: Option<String>,
     paused: bool,
     muted: bool,
@@ -173,15 +175,48 @@ pub(super) fn refresh(app: &AppHandle, catalog: &mut Catalog) -> bool {
         item.effect = Some(asset.effect.clone());
         return catalog.library.replace(catalog.snapshot.workspace(), rows);
     }
-    let _ = (app, catalog);
+    let session = app.state::<Session>();
+    let mut s = session.0.lock().unwrap();
+    if s.space != catalog.snapshot.workspace() {
+        s.assets.clear();
+        s.space = catalog.snapshot.workspace().into();
+    }
+    s.assets
+        .retain(|a| catalog.snapshot.effect(&a.item) == Some(&a.effect));
     true
+}
+pub(super) fn inventory(app: &AppHandle) -> (Vec<String>, usize) {
+    let state = app.state::<Session>();
+    let s = state.0.lock().unwrap();
+    (
+        s.assets.iter().map(|a| a.item.clone()).collect(),
+        s.assets.iter().map(|a| a.bytes.len()).sum(),
+    )
+}
+pub(super) fn bytes(app: &AppHandle, id: &str, effect: &Effect) -> Option<Vec<u8>> {
+    let state = app.state::<Session>();
+    let s = state.0.lock().ok()?;
+    Some(
+        s.assets
+            .iter()
+            .find(|a| a.item == id && a.effect == *effect)?
+            .bytes
+            .as_ref()
+            .clone(),
+    )
+}
+pub(super) fn evict(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Session>() {
+        let mut s = state.0.lock().unwrap();
+        s.assets.clear();
+        s.space.clear();
+    }
 }
 pub(super) fn shutdown(app: &AppHandle) {
     if let Some(state) = app.try_state::<Session>() {
         let mut s = state.0.lock().unwrap();
         s.generation = s.generation.wrapping_add(1);
         s.gate = Gate::default();
-        s.assets.clear();
         s.url = None;
         if let Some(mut child) = s.child.take() {
             drop(child.stdin.take());
@@ -242,7 +277,11 @@ fn receive(app: &AppHandle, generation: u64, frame: Frame) -> bool {
                 return true;
             }
             drop(s);
-            let Some(hit) = quick::resolve(app, &event.session_ref, &text) else {
+            let prefs = waza_library::prefs(app);
+            if !prefs.enabled || !prefs.codex {
+                return true;
+            }
+            let Some(hit) = quick::resolve(app, &event.session_ref, &text, prefs.edits) else {
                 note("no match");
                 return true;
             };
@@ -262,7 +301,7 @@ fn receive(app: &AppHandle, generation: u64, frame: Frame) -> bool {
                 return true;
             };
             let bytes = asset.bytes.clone();
-            let muted = s.muted;
+            let muted = s.muted || prefs.muted;
             drop(s);
             note(&format!(
                 "matched edits={} age_ms={}",
@@ -319,7 +358,7 @@ pub fn waza_cache_session(
         .filter(|a| a.item != id)
         .map(|a| a.bytes.len())
         .sum();
-    if s.child.is_none() || used + bytes.len() > 96 << 20 {
+    if s.space.is_empty() || used + bytes.len() > 96 << 20 {
         return Err(());
     }
     s.assets.retain(|a| a.item != id);
@@ -351,6 +390,7 @@ pub struct Launch {
     #[serde(default)]
     cli: Option<PathBuf>,
     root: PathBuf,
+    #[serde(default)]
     runtime: PathBuf,
     pipe: String,
     session: String,
@@ -361,12 +401,20 @@ fn allowed(window: &WebviewWindow) -> Result<(), ()> {
         .ok_or(())
 }
 #[tauri::command]
-pub async fn waza_connect(window: WebviewWindow, launch: Launch) -> Result<(), ()> {
+pub async fn waza_connect(window: WebviewWindow, mut launch: Launch) -> Result<(), ()> {
     allowed(&window)?;
     let a = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || connect(&a, launch, vec![], true))
-        .await
-        .map_err(|_| ())?
+    launch.runtime = waza_library::runtime().ok_or(())?;
+    let p = waza_library::prefs(&a);
+    if !p.codex || !p.enabled {
+        return Err(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        quick::sync(&a, None).map_err(|_| ())?;
+        connect(&a, launch, vec![], p.muted)
+    })
+    .await
+    .map_err(|_| ())?
 }
 #[tauri::command]
 pub fn waza_disconnect(window: WebviewWindow) -> Result<(), ()> {
@@ -442,10 +490,35 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
     }
     let generation = s.generation;
     s.child = Some(child);
-    s.assets = assets;
+    if !assets.is_empty() {
+        s.assets = assets;
+    }
     s.muted = muted;
     s.gate.session = c.session;
     drop(s);
+    let watcher = app.clone();
+    thread::spawn(move || {
+        loop {
+            thread::sleep(std::time::Duration::from_secs(35));
+            let state = watcher.state::<Session>();
+            {
+                let s = state.0.lock().unwrap();
+                if s.generation != generation || s.child.is_none() {
+                    break;
+                }
+            }
+            if quick::sync(&watcher, None).is_err() {
+                let mut s = state.0.lock().unwrap();
+                if s.generation == generation {
+                    s.gate = Gate::default();
+                    if let Some(child) = s.child.as_mut() {
+                        drop(child.stdin.take());
+                    }
+                }
+                break;
+            }
+        }
+    });
     let a = app.clone();
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -473,7 +546,6 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
         let mut s = state.0.lock().unwrap();
         if s.generation == generation {
             s.gate = Gate::default();
-            s.assets.clear();
             s.url = None;
             if let Some(mut child) = s.child.take() {
                 drop(child.stdin.take());

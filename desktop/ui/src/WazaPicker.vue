@@ -124,6 +124,7 @@ function key(e: KeyboardEvent) {
           >
           <Sparkles v-if="row.effect" :size="17" :aria-label="tr('带特效')" />
         </button>
+        <slot name="actions" :row="row" />
         <button
           class="pin"
           :aria-label="

@@ -1,13 +1,44 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { ref, onBeforeUnmount } from "vue";
-import {shortcut,problem,register} from "./quickKey";
-const [prefix,letter]=(shortcut.value||"Alt+W").split(/\+(?=[A-Z]$)/);
-const modifier=ref(prefix),key=ref(letter);
+import { ref, onBeforeUnmount, onMounted } from "vue";
+import { shortcut, problem, register } from "./quickKey";
+const [prefix, letter] = (shortcut.value || "Alt+W").split(/\+(?=[A-Z]$)/);
+const modifier = ref(prefix),
+  key = ref(letter);
 import { tr } from "./messages";
 import { restoreFocus } from "./focus";
 import { maxArchive, unpack } from "../../../waza/src/archive.ts";
 
+const props = defineProps<{ managed?: boolean }>();
+const prefs = ref({
+  enabled: true,
+  muted: true,
+  volume: 30,
+  scale: 100,
+  position: 0,
+  reduced: false,
+  edits: true,
+  codex: true,
+});
+const ready = ref(false);
+async function readPrefs() {
+  if (!props.managed) return;
+  try {
+    const p = await invoke<typeof prefs.value>("waza_preferences");
+    if (!p) throw Error();
+    prefs.value = p;
+    enabled.value = p.enabled;
+    muted.value = p.muted;
+    ready.value = true;
+  } catch {
+    note.value = tr("无法读取本机设置");
+  }
+}
+onMounted(() => {
+  void readPrefs();
+  if (props.managed) window.addEventListener("focus", readPrefs);
+});
+onBeforeUnmount(() => window.removeEventListener("focus", readPrefs));
 const enabled = ref(localStorage.getItem("waza.disabled") !== "yes");
 const muted = ref(localStorage.getItem("waza.muted") !== "no");
 const origin = ref("deck"),
@@ -37,8 +68,21 @@ function stop() {
   if (returnToPlay) void restoreFocus(() => playButton.value);
 }
 onBeforeUnmount(stop);
-function save() {
+async function save() {
   stop();
+  if (props.managed) {
+    if (!ready.value) return;
+    try {
+      prefs.value = await invoke<typeof prefs.value>("waza_preferences", {
+        changes: { ...prefs.value, enabled: enabled.value, muted: muted.value },
+      });
+      note.value = tr("已保存到本机");
+    } catch {
+      await readPrefs();
+      note.value = tr("无法保存偏好");
+    }
+    return;
+  }
   try {
     localStorage.setItem("waza.disabled", enabled.value ? "no" : "yes");
     localStorage.setItem("waza.muted", muted.value ? "yes" : "no");
@@ -124,17 +168,34 @@ async function launch(turn: number, anchor: number[]) {
 }
 </script>
 <template>
-  <h2 class="wu-title" data-ux="waza" tabindex="-1">{{ tr("Waza 桌面特效") }}</h2>
+  <h2 class="wu-title" data-ux="waza" tabindex="-1">
+    {{ tr("Waza 桌面特效") }}
+  </h2>
   <div class="wu-panel waza-settings">
     <div class="wu-row quick-key">
-      <strong>{{tr("全局快捷面板")}}</strong>
-      <select v-model="modifier" :aria-label="tr('修饰键')"><option>Alt</option><option>Ctrl+Alt</option><option>Ctrl+Shift</option></select>
-      <select v-model="key" :aria-label="tr('字母键')"><option v-for="letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'" :key="letter">{{letter}}</option></select>
-      <button @click="register(modifier+'+'+key)">{{shortcut?tr("更改快捷键"):tr("启用快捷键")}}</button>
-      <button v-if="shortcut" @click="register('')">{{tr("停用快捷键")}}</button>
+      <strong>{{ tr("全局快捷面板") }}</strong>
+      <select v-model="modifier" :aria-label="tr('修饰键')">
+        <option>Alt</option>
+        <option>Ctrl+Alt</option>
+        <option>Ctrl+Shift</option>
+      </select>
+      <select v-model="key" :aria-label="tr('字母键')">
+        <option v-for="letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'" :key="letter">
+          {{ letter }}
+        </option>
+      </select>
+      <button @click="register(modifier + '+' + key)">
+        {{ shortcut ? tr("更改快捷键") : tr("启用快捷键") }}
+      </button>
+      <button v-if="shortcut" @click="register('')">
+        {{ tr("停用快捷键") }}
+      </button>
     </div>
-    <p>{{shortcut||tr("快捷键已停用")}} · {{tr("也可从托盘打开 Waza。仅复制正文，由你粘贴和发送。")}}</p>
-    <p v-if="problem" role="status">{{tr(problem)}}</p>
+    <p>
+      {{ shortcut || tr("快捷键已停用") }} ·
+      {{ tr("也可从托盘打开 Waza。仅复制正文，由你粘贴和发送。") }}
+    </p>
+    <p v-if="problem" role="status">{{ tr(problem) }}</p>
     <div class="wu-row">
       <label
         ><input v-model="enabled" type="checkbox" @change="save" />
@@ -144,13 +205,67 @@ async function launch(turn: number, anchor: number[]) {
         ><input v-model="muted" type="checkbox" @change="save" />
         {{ tr("静音") }}</label
       >
-      <button ref="stopButton" v-if="busy" @click="stop">{{ tr("停止播放") }}</button>
+      <button ref="stopButton" v-if="busy" @click="stop">
+        {{ tr("停止播放") }}
+      </button>
     </div>
+    <fieldset class="options" v-if="managed" :disabled="!ready">
+      <legend>{{ tr("本机播放") }}</legend>
+      <label
+        >{{ tr("音量") }}
+        <input
+          type="range"
+          min="0"
+          max="100"
+          v-model.number="prefs.volume"
+          @change="save"
+        />
+        {{ prefs.volume }}%</label
+      >
+      <label
+        >{{ tr("尺寸") }}
+        <input
+          type="range"
+          min="50"
+          max="125"
+          step="5"
+          v-model.number="prefs.scale"
+          @change="save"
+        />
+        {{ prefs.scale }}%</label
+      >
+      <label
+        >{{ tr("位置") }}
+        <select v-model.number="prefs.position" @change="save">
+          <option :value="-1">{{ tr("偏上") }}</option>
+          <option :value="0">{{ tr("居中") }}</option>
+          <option :value="1">{{ tr("偏下") }}</option>
+        </select></label
+      >
+      <label
+        ><input type="checkbox" v-model="prefs.reduced" @change="save" />{{
+          tr("减少动态效果（静帧无声）")
+        }}</label
+      >
+      <label
+        ><input type="checkbox" v-model="prefs.edits" @change="save" />{{
+          tr("允许少量改写（80%）")
+        }}</label
+      >
+      <label
+        ><input type="checkbox" v-model="prefs.codex" @change="save" />Codex
+        {{ tr("桌面播放") }}</label
+      >
+    </fieldset>
     <template v-if="enabled">
       <div class="wu-row">
         <label class="preview-origin"
           >{{ tr("模拟来源") }}
-          <select v-model="origin" aria-describedby="preview-scope" :disabled="busy">
+          <select
+            v-model="origin"
+            aria-describedby="preview-scope"
+            :disabled="busy"
+          >
             <option value="hub">Hub</option>
             <option value="deck">Deck</option>
             <option value="harness">Harness</option>
@@ -181,7 +296,12 @@ async function launch(turn: number, anchor: number[]) {
         >
           {{ tr("恢复内置") }}
         </button>
-        <button ref="playButton" class="primary" :disabled="busy" @click="preview">
+        <button
+          ref="playButton"
+          class="primary"
+          :disabled="busy"
+          @click="preview"
+        >
           {{ tr("试播招式") }}
         </button>
       </div>
@@ -195,7 +315,33 @@ async function launch(turn: number, anchor: number[]) {
   </div>
 </template>
 <style scoped>
-.quick-key select { flex:none;width:auto;min-width:76px }
+.options {
+  min-width: 0;
+  border: none;
+  border-top: 1px solid var(--wu-divider);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+  gap: 14px;
+  padding: 16px 0;
+}
+.options legend {
+  color: var(--wu-muted);
+  padding-right: 10px;
+}
+.options input[type="range"] {
+  width: 105px;
+  accent-color: var(--wu-accent);
+}
+.options select {
+  width: auto;
+  min-width: 90px;
+}
+
+.quick-key select {
+  flex: none;
+  width: auto;
+  min-width: 76px;
+}
 .waza-settings .wu-row {
   flex-wrap: wrap;
   gap: 12px;
@@ -218,7 +364,7 @@ async function launch(turn: number, anchor: number[]) {
   padding-inline-end: 2rem;
   max-width: 100%;
 }
-.waza-settings :is(select,button):focus-visible {
+.waza-settings :is(select, button):focus-visible {
   outline: 2px solid var(--wu-accent);
   outline-offset: 3px;
 }
@@ -227,7 +373,9 @@ async function launch(turn: number, anchor: number[]) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.waza-settings .primary { margin-left: auto; }
+.waza-settings .primary {
+  margin-left: auto;
+}
 .waza-settings [role="status"] {
   padding: 8px 12px;
   border-left: 3px solid var(--wu-accent);
