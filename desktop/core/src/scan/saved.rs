@@ -93,6 +93,42 @@ pub fn list(dir: &Path) -> Result<Vec<Choice>> {
 }
 
 /// Called only after the native picker and a separate save confirmation.
+/// Review local paths only. No registration, grants or scans are persisted here.
+pub fn review_paths(dir: &Path, paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    let existing = list(dir)?.into_iter().filter_map(|r| r.label)
+        .map(|s| (PathBuf::from(s.to_lowercase()), s)).collect::<Vec<_>>();
+    let mut notes = Vec::new();
+    let mut accepted = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    // Prefer a narrower path on overlap. A parent needs its own explicit selection.
+    let mut paths = paths.iter().collect::<Vec<_>>();
+    paths.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for path in paths {
+        let Ok(grant) = skill_roots::grant(dir, path, false) else {
+            notes.push(format!("不可用，跳过 · {}", label(path)?));
+            continue;
+        };
+        let name = label(&grant.root)?;
+        let key = PathBuf::from(name.to_lowercase());
+        if existing.iter().any(|(old,_)| old == &key) || seen.contains(&key) {
+            notes.push(format!("重复，跳过 · {name}"));
+        } else if seen.iter().any(|child| child.starts_with(&key)) {
+            notes.push(format!("与子目录重叠，保留较小范围 · {name}"));
+        } else {
+            for (old, display) in &existing {
+                if old.starts_with(&key) {
+                    notes.push(format!("包含已保存子目录 · {display}。原巡检保留，移除子目录登记才会停止其巡检。"));
+                } else if key.starts_with(old) {
+                    notes.push(format!("上级目录已保存 · {display}"));
+                }
+            }
+            seen.push(key);
+            accepted.push(path.clone());
+        }
+    }
+    Ok((accepted, notes))
+}
+
 pub fn remember(dir: &Path, chosen: &Path) -> Result<[u8; 16]> {
     remember_all(dir, &[chosen.to_owned()]).map(|ids| ids[0])
 }
@@ -415,6 +451,22 @@ mod tests {
         );
         assert_eq!(count, 35);
         assert_eq!(batch(state.path(), &ids, false, |_| true)?.len(), 40);
+        Ok(())
+    }
+    #[test]
+    fn review_paths_preserves_narrow_scope_and_does_not_save() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let child = root.path().join("child");
+        std::fs::create_dir(&child)?;
+        let (paths, notes) = review_paths(state.path(), &[root.path().to_owned(), child.clone(), child.clone(), child.join("missing")])?;
+        assert_eq!(paths, [child.clone()]);
+        assert_eq!(notes.len(), 3);
+        assert!(list(state.path())?.is_empty());
+        remember(state.path(), &child)?;
+        let (_, notes) = review_paths(state.path(), &[root.path().to_owned()])?;
+        assert!(notes.iter().any(|n| n.contains("原巡检保留")));
+        assert_eq!(list(state.path())?.len(), 1);
         Ok(())
     }
     #[test]
