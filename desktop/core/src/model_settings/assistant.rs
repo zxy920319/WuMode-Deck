@@ -443,7 +443,10 @@ pub(crate) fn budget_binding(dir: &Path) -> Result<Option<Binding>> {
 pub fn development_history(dir: &Path, sync: bool) -> Result<Value> {
     let link = if sync { load(dir)? } else { None };
     let bindings: Vec<_> = link.iter().flat_map(|l| l.grants().map(|(b, _)| b)).collect();
-    crate::tools::mobile::history(dir, Some(&bindings))
+    let mut rows = crate::tools::mobile::history(dir, Some(&bindings))?;
+    // Budget availability is independent of task history.
+    let _ = crate::meter::budget::annotate(dir, &mut rows);
+    Ok(rows)
 }
 pub fn development(
     dir: &Path,

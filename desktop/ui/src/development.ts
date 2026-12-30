@@ -3,6 +3,10 @@ import { defineStore } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 
 export type Run = {
+  budget?: {
+    level:"project"|"ticket"|"run"; limit:number; cents:number; remote:number;
+    stop:boolean; paused:boolean; missing:boolean; status:string;
+  }[];
   ticket: string;
   request: string;
   execution?: string;
@@ -84,7 +88,7 @@ export function stage(r: Run) {
 function sameRun(a: Run, b: Run) {
   const keys = Object.keys(a) as (keyof Run)[];
   return keys.length === Object.keys(b).length &&
-    keys.every(k => Object.hasOwn(b, k) && a[k] === b[k]);
+    keys.every(k => Object.hasOwn(b, k) && (k==="budget" ? JSON.stringify(a[k])===JSON.stringify(b[k]) : a[k] === b[k]));
 }
 export const useDevelopment = defineStore("development", () => {
   const rows = shallowRef<Run[]>([]),
