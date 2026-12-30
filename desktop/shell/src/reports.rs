@@ -976,13 +976,13 @@ fn run(
 #[test]
 #[ignore = "interactive Explorer selection of one generated report"]
 fn interactive_report_selection() -> wumode_core::Result<()> {
-    if wumode_core::names::env_var("WUMODE_SHELL_FIXTURE", "WITCHUP_SHELL_FIXTURE").as_deref()
+    if std::env::var("WUMODE_SHELL_FIXTURE").as_deref()
         != Ok("temporary-report-and-settings")
     {
         return Err("explicit selection required".into());
     }
     let temp = tempfile::Builder::new()
-        .prefix("witchup-report-")
+        .prefix("wumode-report-")
         .tempdir()?;
     let file = temp.path().join("本地 月报.md");
     std::fs::write(&file, b"# fixture")?;

@@ -4,7 +4,7 @@ The local candidate uses its own application identity and local databases. Insta
 
 ## Build a candidate
 
-Use PowerShell 7 from the repository root with the desktop development prerequisites, a trusted Witchup code-signing certificate in the current user's Personal store and an independently verified Client binary. Supply the certificate thumbprint and expected Client SHA-256 from the approved build record.
+Use PowerShell 7 from the repository root with the desktop development prerequisites, a trusted WuMode code-signing certificate in the current user's Personal store and an independently verified Client binary. Supply the certificate thumbprint and expected Client SHA-256 from the approved build record.
 
 ```powershell
 npm ci --prefix desktop/ui

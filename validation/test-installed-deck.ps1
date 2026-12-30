@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../desktop/installer/publisher.ps1"
 $version = (Get-Content "$PSScriptRoot/../desktop/shell/tauri.conf.json" -Raw | ConvertFrom-Json).version
 if ($version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
-    (Get-ItemPropertyValue 'HKCU:\Software\Witchup\WuMode042' Version) -ne $version) {
+    (Get-ItemPropertyValue 'HKCU:\Software\WuMode\WuMode042' Version) -ne $version) {
     throw 'Unexpected per-user registration'
 }
 $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Programs/WuMode $version"

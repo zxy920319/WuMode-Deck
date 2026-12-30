@@ -66,7 +66,7 @@ fn probe() -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
-    if wumode_core::names::env_var_os("WUMODE_ISOLATED", "WITCHUP_ISOLATED").is_some() {
+    if std::env::var_os("WUMODE_ISOLATED").is_some() {
         std::panic::set_hook(Box::new(|p| {
             if let Some(l) = p.location() {
                 eprintln!(

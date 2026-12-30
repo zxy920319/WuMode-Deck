@@ -11,7 +11,7 @@ git = migration["git"]
 
 
 def check(repo, variant, rev):
-    with tempfile.TemporaryDirectory(prefix="witchup-daily-") as work:
+    with tempfile.TemporaryDirectory(prefix="wumode-daily-") as work:
         root = Path(work)
         for name in git(repo, "ls-tree", "--name-only", rev).decode().splitlines():
             if name.endswith(".ts") or name in ("package.json", "win32-x64.json"):

@@ -56,7 +56,7 @@ def run():
                 assert digest(build/name) == digest(install/name)
         exe = install/names[0]
         worker = install/names[1]
-        assert b"witchup-smoke-" in exe.read_bytes(), "use the dedicated smoke build"
+        assert b"wumode-smoke-" in exe.read_bytes(), "use the dedicated smoke build"
         env = {k: os.environ[k] for k in ("SystemRoot","ProgramFiles","ProgramFiles(x86)",
                "TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","ComSpec","SystemDrive")}
         env.update(WEBVIEW2_USER_DATA_FOLDER=str(base/"web"),
@@ -91,7 +91,7 @@ def run():
 def retired_staging():
     """Open a fresh profile and reopen an interrupted legacy queue."""
     exe = Path("target/debug/WuMode.exe").resolve(strict=True)
-    assert b"witchup-smoke-" in exe.read_bytes(), "requires the smoke build"
+    assert b"wumode-smoke-" in exe.read_bytes(), "requires the smoke build"
     with temporary_copy(exe.parent.parent) as work:
         root = Path(work)
         env = dict(os.environ, TEMP=work, TMP=work, WEBVIEW2_USER_DATA_FOLDER=str(root / "web"))
@@ -104,7 +104,7 @@ def retired_staging():
         print("Fresh profile rejected the retired command and hid the removed tools", flush=True)
         key = uuid.uuid4().hex
         env["WUMODE_TEST_REOPEN"] = key
-        state = root / ("witchup-smoke-" + key)
+        state = root / ("wumode-smoke-" + key)
         state.mkdir()
         db = state / "wumode.db"
         with sqlite3.connect(db) as conn:

@@ -49,7 +49,7 @@ pub(super) fn stdin_limit(image: &Path, args: &[&str]) -> usize {
         // Worktree turns and the ticket rubric pass the prompt on stdin.
         131072
     } else if image.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        n.eq_ignore_ascii_case("witchup.exe") || n.eq_ignore_ascii_case("wumode.exe")
+        n.eq_ignore_ascii_case("wumode.exe")
     }) && args.last() == Some(&"complete")
     {
         65536
@@ -811,7 +811,7 @@ mod tests {
     }
     #[test]
     fn fixture() {
-        if crate::names::env_var_os("WUMODE_JOB_FIXTURE", "WITCHUP_JOB_FIXTURE").is_none() {
+        if std::env::var_os("WUMODE_JOB_FIXTURE").is_none() {
             return;
         }
         let mut input = String::new();
@@ -1050,12 +1050,12 @@ mod tests {
         let env = environment(home.path())?;
         for key in [
             "CODEX_THREAD_ID",
-            "WITCHUP_SESSION_ID",
             "WUMODE_SESSION_ID",
+            "WITCHUP_SESSION_ID",
             "ANTIGRAVITY_CONVERSATION_ID",
             "DSH_SESSION_ID",
-            "WITCHUP_DSH_SESSION",
             "WUMODE_DSH_SESSION",
+            "WITCHUP_DSH_SESSION",
             "DEEPSEEK_API_KEY",
         ] {
             assert!(!env.contains_key(key), "{key}");

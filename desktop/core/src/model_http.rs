@@ -256,16 +256,7 @@ impl Drop for Secret {
     }
 }
 fn authorization(slot: &str) -> io::Result<Secret> {
-    match read_slot(slot) {
-        Ok(secret) => Ok(secret),
-        Err(error) => {
-            if let Some(rest) = slot.strip_prefix("WuMode/") {
-                read_slot(&format!("Witchup/{rest}")).or(Err(error))
-            } else {
-                Err(error)
-            }
-        }
-    }
+    read_slot(slot)
 }
 fn read_slot(slot: &str) -> io::Result<Secret> {
     use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredFree, CredReadW};

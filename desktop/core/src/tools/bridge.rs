@@ -11,13 +11,11 @@ use serde_json::{Value, json};
 // Approval of the Desktop RPC transport alone does not grant management access.
 pub const CLIENT_SHA256: &str = CLIENT_PINS.0;
 pub(super) const CLIENT_PINS: (&str, &str) = match (
-    crate::compat_option_env!(
-        "WUMODE_INDEPENDENT_CLIENT_SHA256",
-        "WITCHUP_INDEPENDENT_CLIENT_SHA256"
+    option_env!(
+        "WUMODE_INDEPENDENT_CLIENT_SHA256"
     ),
-    crate::compat_option_env!(
-        "WUMODE_EMBEDDED_SKILL_SHA256",
-        "WITCHUP_EMBEDDED_SKILL_SHA256"
+    option_env!(
+        "WUMODE_EMBEDDED_SKILL_SHA256"
     ),
 ) {
     (None, None) => (

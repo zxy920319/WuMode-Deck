@@ -46,14 +46,10 @@ fn fingerprint(root: &Path) -> Result<String> {
     }
     let mut pins = scan::local_directory(root)?;
     let mut hash = Sha256::new();
-    hash.update(b"witchup-cold-databases-v1");
+    hash.update(b"wumode-cold-databases-v1");
     hash.update(serde_json::to_vec(root)?);
     let mut absent = Vec::new();
-    let control = if root.join(crate::names::DB_NAME).exists() {
-        crate::names::DB_NAME
-    } else {
-        crate::names::LEGACY_DB_NAME
-    };
+    let control=crate::names::DB_NAME;
     for db in [control, "inventory.db"] {
         let mut present = false;
         for suffix in ["", "-wal", "-journal"] {

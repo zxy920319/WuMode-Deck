@@ -396,30 +396,27 @@ impl std::error::Error for InvalidClientSignature {}
 fn pinned_client(pins: &mut Pins) -> Result<std::path::PathBuf> {
     let (image, digest) = if cfg!(debug_assertions)
         || (cfg!(feature = "local-rc")
-            && crate::compat_option_env!(
-                "WUMODE_DESKTOP_RPC_V1_SHA256",
-                "WITCHUP_DESKTOP_RPC_V1_SHA256"
+            && option_env!(
+                "WUMODE_DESKTOP_RPC_V1_SHA256"
             )
             .is_none())
     {
         (
             crate::names::client_image(std::env::current_exe()?.parent().ok_or("client")?),
-            crate::compat_option_env!("WUMODE_CLIENT_SHA256", "WITCHUP_CLIENT_SHA256"),
+            option_env!("WUMODE_CLIENT_SHA256"),
         )
     } else {
         (
             crate::names::cli_image(&profile()?),
-            crate::compat_option_env!(
-                "WUMODE_DESKTOP_RPC_V1_SHA256",
-                "WITCHUP_DESKTOP_RPC_V1_SHA256"
+            option_env!(
+                "WUMODE_DESKTOP_RPC_V1_SHA256"
             ),
         )
     };
     let file = pins.file(&image, digest.ok_or("missing client protocol pin")?)?;
     if !cfg!(debug_assertions)
-        && crate::compat_option_env!(
-            "WUMODE_DESKTOP_RPC_V1_SHA256",
-            "WITCHUP_DESKTOP_RPC_V1_SHA256"
+        && option_env!(
+            "WUMODE_DESKTOP_RPC_V1_SHA256"
         )
         .is_some()
     {
@@ -435,9 +432,8 @@ pub fn check_client() -> Result<()> {
 /// Read-only packaging probe. Never select the staged file for execution.
 #[cfg(feature = "local-rc")]
 pub fn check_staged_rpc() -> Result<()> {
-    let digest = crate::compat_option_env!(
-        "WUMODE_DESKTOP_RPC_V1_SHA256",
-        "WITCHUP_DESKTOP_RPC_V1_SHA256"
+    let digest = option_env!(
+        "WUMODE_DESKTOP_RPC_V1_SHA256"
     )
     .ok_or("missing client protocol pin")?;
     if digest != super::bridge::CLIENT_SHA256 {
@@ -465,9 +461,8 @@ fn receiver_failure(error: &(dyn std::error::Error + 'static)) -> &'static str {
 
 pub fn task_client_status() -> &'static str {
     if !cfg!(debug_assertions)
-        && crate::compat_option_env!(
-            "WUMODE_DESKTOP_RPC_V1_SHA256",
-            "WITCHUP_DESKTOP_RPC_V1_SHA256"
+        && option_env!(
+            "WUMODE_DESKTOP_RPC_V1_SHA256"
         )
         .is_none()
     {
@@ -1245,7 +1240,7 @@ mod tests {
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
-            .starts_with("witchup-pair-test-")
+            .starts_with("wumode-pair-test-")
             || root.read_dir()?.next().is_some()
         {
             return Err("empty fixture required".into());

@@ -428,7 +428,7 @@ impl Worker {
     ) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::Builder::new()
-            .prefix("witchup-")
+            .prefix("wumode-")
             .rand_bytes(24)
             .tempdir()?;
         let sid = Sid::new(dir.path().file_name().unwrap())?;

@@ -346,12 +346,12 @@ impl Selection {
         let (name, held, manifests) = match tool {
             "pnpm" => (
                 "node_modules",
-                crate::names::held_dir_for(&self.root, "pnpm", restore),
+                crate::names::held_dir("pnpm"),
                 ["package.json", "pnpm-lock.yaml"],
             ),
             "uv" => (
                 ".venv",
-                crate::names::held_dir_for(&self.root, "uv", restore),
+                crate::names::held_dir("uv"),
                 ["pyproject.toml", "uv.lock"],
             ),
             _ => return Err("unknown tool".into()),

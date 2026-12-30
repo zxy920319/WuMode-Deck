@@ -102,7 +102,7 @@ impl Disposal {
         let m = &self.manifest;
         let original = leftovers::recovery_path(&self.grant, &m.name)?;
         let folder =
-            crate::names::vault_hold_for_token(original.parent().ok_or("parent")?, &m.token);
+            crate::names::vault_hold_path(original.parent().ok_or("parent")?);
         let _pins = local_directory(&folder)?;
         crate::coordinator::Ledger::require_idle(&self.dir, &_pins)?;
         let path = folder.join(format!("{}.hold", m.token));

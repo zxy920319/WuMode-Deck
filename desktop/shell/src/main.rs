@@ -2225,7 +2225,6 @@ fn main() {
             let dir = smoke::directory(&tmp).map_err(std::io::Error::other)?;
             #[cfg(not(feature = "smoke"))]
             let dir = app.path().app_local_data_dir()?;
-            wumode_core::names::migrate_app_data(&dir).map_err(std::io::Error::other)?;
             std::fs::create_dir_all(&dir)?;
             // Hold a shared startup gate until the app exits. The MSI coordinator
             // takes exclusive ownership before inspecting pending work. A lost

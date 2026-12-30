@@ -1623,7 +1623,7 @@ mod tests {
     #[ignore = "requires a running local OpenAI-compatible server"]
     fn live_local_review() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let name = crate::names::env_var("WUMODE_TEST_MODEL", "WITCHUP_TEST_MODEL")?;
+        let name = std::env::var("WUMODE_TEST_MODEL")?;
         super::super::update(
             dir.path(),
             Use::Default,

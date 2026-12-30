@@ -198,7 +198,7 @@ fn retire(
 ) -> Result<()> {
     let id: String =
         control(state)?.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-    let backup = repo.join(".git").join(format!("witchup-held-{id}"));
+    let backup = repo.join(".git").join(format!("wumode-held-{id}"));
     let log = intent(
         state,
         &id,

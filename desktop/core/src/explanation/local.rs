@@ -133,8 +133,8 @@ pub enum Purpose {
 impl Purpose {
     fn entropy(self) -> [u8; 32] {
         match self {
-            Self::Inventory => Sha256::digest(b"witchup.explanation.vault.1").into(),
-            Self::Review => Sha256::digest(b"witchup.explanation.review.1").into(),
+            Self::Inventory => Sha256::digest(b"wumode.explanation.vault.1").into(),
+            Self::Review => Sha256::digest(b"wumode.explanation.review.1").into(),
         }
     }
     pub fn label(self) -> &'static str {

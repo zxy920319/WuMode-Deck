@@ -26,7 +26,7 @@ pub fn evidence_project(key: &str) -> Result<&'static str> {
     {
         return Err("invalid ticket".into());
     }
-    crate::compat_option_env!("WUMODE_EVIDENCE_PROJECT", "WITCHUP_EVIDENCE_PROJECT")
+    option_env!("WUMODE_EVIDENCE_PROJECT")
         .filter(|p| uuid_text(p))
         .ok_or_else(|| "missing project".into())
 }
@@ -49,12 +49,11 @@ fn read_trace(
     live: &dyn Fn() -> bool,
 ) -> Result<(Value, Value)> {
     let project = evidence_project(key)?;
-    let device = crate::compat_option_env!("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE")
+    let device = option_env!("WUMODE_EVIDENCE_DEVICE")
         .filter(|d| uuid_text(d))
         .ok_or("missing device")?;
-    let pin = crate::compat_option_env!(
-        "WUMODE_EVIDENCE_CLIENT_SHA256",
-        "WITCHUP_EVIDENCE_CLIENT_SHA256"
+    let pin = option_env!(
+        "WUMODE_EVIDENCE_CLIENT_SHA256"
     )
     .ok_or("missing client")?;
     let home = profile()?;

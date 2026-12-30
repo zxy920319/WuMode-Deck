@@ -241,7 +241,7 @@ impl TaskTree {
             if saved_root.parent() == Some(current.as_path()) {
                 current
             } else {
-                repo.join(".witchup").join("worktrees")
+                repo.join(".wumode").join("worktrees")
             }
         };
         let root = PathBuf::from(saved["root"].as_str().ok_or("root")?);
@@ -258,7 +258,7 @@ impl TaskTree {
         Ledger::require_idle(state, &pins)?;
         let location = parent.canonicalize()?;
         if location != repo.canonicalize()?.join(".wumode").join("worktrees")
-            && location != repo.canonicalize()?.join(".witchup").join("worktrees")
+            && location != repo.canonicalize()?.join(".wumode").join("worktrees")
             || state.canonicalize()?.starts_with(&location)
             || cleanup::exclusions(state)?
                 .iter()
@@ -311,7 +311,7 @@ impl TaskTree {
         if nested {
             let location = parent.canonicalize()?;
             if location != repo.canonicalize()?.join(".wumode").join("worktrees")
-                && location != repo.canonicalize()?.join(".witchup").join("worktrees")
+                && location != repo.canonicalize()?.join(".wumode").join("worktrees")
                 || state.canonicalize()?.starts_with(&location)
                 || cleanup::exclusions(state)?
                     .iter()
@@ -656,7 +656,7 @@ fn task_tree_roundtrip() -> Result<()> {
         assert!(!authorized.get());
     }
     assert_eq!(audit_count()?, before);
-    if crate::names::env_var("WUMODE_TEST_CHECKOUT", "WITCHUP_TEST_CHECKOUT").as_deref()
+    if std::env::var("WUMODE_TEST_CHECKOUT").as_deref()
         == Ok("disposable-edit")
     {
         let model = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
@@ -737,7 +737,7 @@ fn task_tree_roundtrip() -> Result<()> {
         1
     );
     assert!(private(".wumode-held-test"));
-    assert!(private(".witchup-held-test"));
+    assert!(private(".wumode-held-test"));
     let another = || TaskTree::prepare(&state, &repo, &parent, |_| true, || true);
     // A proposed file needs its own review, separate from the tool grant.
     for accept_file in [false, true] {
@@ -789,9 +789,8 @@ fn task_tree_roundtrip() -> Result<()> {
     fs::write(deps.root.join("package-lock.json"), "{}")?;
     let response = deps.install(|_| false, || true)?;
     assert!(response.contains("取消") || response.contains("缺少"));
-    if crate::names::env_var_os(
+    if std::env::var_os(
         "WUMODE_TEST_OFFLINE_INSTALL",
-        "WITCHUP_TEST_OFFLINE_INSTALL",
     )
     .is_some()
     {

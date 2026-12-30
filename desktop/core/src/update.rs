@@ -12,7 +12,6 @@ use std::{
 
 const NAMES: [&str; 3] = ["WuMode.exe", "WuMode-File-Worker.exe", "WuMode-MFT.exe"];
 const SOURCE: &str = "https://github.com/zxy920319/WuMode-Deck";
-const LEGACY_SOURCE: &str = "https://github.com/zxy920319/Witchup";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,7 +130,7 @@ fn inspect_directory(root: PathBuf, expected: Option<&str>) -> Result<Snapshot> 
     unique::check(&data)?;
     let m: Inventory = serde_json::from_slice(&data)?;
     if m.schema != 1
-        || (m.source != SOURCE && m.source != LEGACY_SOURCE)
+        || (m.source != SOURCE)
         || !hex(&m.source_commit, 40)
         || !matches!(m.components.len(), 2 | 3)
         || m.rehearsal != m.internal_signed
@@ -274,11 +273,6 @@ pub fn activity(dir: &std::path::Path) -> Activity {
         Ok(state)
     }
     let db = crate::names::db_path(dir);
-    let db = if db.exists() {
-        db
-    } else {
-        crate::names::legacy_db_path(dir)
-    };
     read(&db).unwrap_or(Activity {
         unknown: true,
         ..Activity::default()

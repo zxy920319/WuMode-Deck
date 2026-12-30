@@ -81,11 +81,8 @@ fn targets(local: &Path) -> Vec<Target> {
     };
     for profile in [
         names::PREVIEW_ID,
-        names::LEGACY_PREVIEW_ID,
         names::WORKTREE042_ID,
-        names::LEGACY_WORKTREE042_ID,
         names::LOCALRC_ID,
-        names::LEGACY_LOCALRC_ID,
     ] {
         add(Type::Database, local.join(profile).join("inventory.db"));
     }
@@ -107,7 +104,7 @@ fn targets(local: &Path) -> Vec<Target> {
                 }
             }
         }
-        if n.starts_with("wumode-") || n.starts_with("witchup-") || n.starts_with("agent-") {
+        if n.starts_with("wumode-") || n.starts_with("agent-") {
             for project in std::iter::once(dir.clone()).chain(children(&dir)) {
                 add(Type::Cargo, project.join("target/debug"));
             }

@@ -1169,9 +1169,6 @@ pub fn submit_evidence() -> i32 {
         return 45;
     };
     let dir = std::path::PathBuf::from(local).join(wumode_core::names::PREVIEW_ID);
-    if wumode_core::names::migrate_app_data(&dir).is_err() {
-        return 45;
-    }
     let Ok(_lock) = std::fs::File::options()
         .read(true)
         .write(true)

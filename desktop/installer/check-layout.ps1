@@ -48,7 +48,7 @@ foreach ($action in 'FindRelatedProducts','AppSearch','SetINSTALLFOLDER','Launch
     $last = $sequence[$action]
 }
 $registry = Read-MsiRows 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`' 4
-$key = '1|Software\Witchup\DesktopPreview'
+$key = '1|Software\WuMode\DesktopPreview'
 if (Compare-Object $registry @("$key|InstallLocation|[INSTALLFOLDER]","$key|Worker|$Version","$key|Manifest|$Version")) {
     throw 'Unexpected user registry changes'
 }

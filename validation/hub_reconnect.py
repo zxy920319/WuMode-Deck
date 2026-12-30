@@ -28,7 +28,7 @@ def test(work):
            cwd=Path(sys.argv[1]).resolve(strict=True),
            env=dict(env, GOOS="linux", GOARCH="amd64", CGO_ENABLED="0"))
     run(*engine, "run", "--pull=never", "--network=none", "--rm", "-d", "--name", name,
-        "--mount", f"type=bind,source={exchange},target=/tmp/witchup-exchange",
+        "--mount", f"type=bind,source={exchange},target=/tmp/wumode-exchange",
         "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
         "postgres:17-alpine3.22")
     try:

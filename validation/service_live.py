@@ -15,7 +15,7 @@ def configure(root):
     data = root / "state"
     old.DATA = old.core.DATA = catalog.DATA = data
     old.ENDPOINT = data / "endpoint.json"
-    old.PIPE = r"\\.\pipe\witchup-fixture-" + root.name
+    old.PIPE = r"\\.\pipe\wumode-fixture-" + root.name
 
 
 def limited_scan(opts, status, stop, listing):

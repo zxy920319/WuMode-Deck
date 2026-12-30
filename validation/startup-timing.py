@@ -48,12 +48,12 @@ def smoke_scope():
     # subprocesses can still be releasing handles after the desktop exits.
     key = uuid.uuid4().hex
     parent = Path(tempfile.gettempdir()).resolve()
-    folder = parent / ("witchup-smoke-" + key)
+    folder = parent / ("wumode-smoke-" + key)
     folder.mkdir()
     try:
         yield key, folder
     finally:
-        if folder.resolve() != parent / ("witchup-smoke-" + key):
+        if folder.resolve() != parent / ("wumode-smoke-" + key):
             raise RuntimeError("redirected smoke scope")
         shutil.rmtree(folder)
 

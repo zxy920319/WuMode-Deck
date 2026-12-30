@@ -8,7 +8,7 @@
     <?if $(var.Versioned) = 1 ?>
     <!-- Capture the installed version before RemoveExistingProducts. -->
     <Property Id="PREVIOUS_WUMODE_VERSION" Secure="yes">
-      <RegistrySearch Id="PreviousVersion" Root="HKCU" Key="Software\Witchup\WuMode042" Name="Version" Type="raw" Win64="yes"/>
+      <RegistrySearch Id="PreviousVersion" Root="HKCU" Key="Software\WuMode\WuMode042" Name="Version" Type="raw" Win64="yes"/>
     </Property>
     <CustomAction Id="MigrateLogin" FileKey="Desktop" ExeCommand="--upgrade-login &quot;[PREVIOUS_WUMODE_VERSION]&quot;" Execute="immediate" Return="check"/>
     <InstallExecuteSequence>
@@ -32,7 +32,7 @@
               <RemoveFolder Id="RemovePinnedCli" Directory="PinnedCli" On="uninstall"/>
               <?endif?>
               <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="WuMode RC" Target="[#Desktop]" WorkingDirectory="INSTALLDIR"/>
-              <RegistryValue Root="HKCU" Key="Software\Witchup\LocalRC" Name="Version" Value="$(var.Version)" Type="string" KeyPath="yes"/>
+              <RegistryValue Root="HKCU" Key="Software\WuMode\LocalRC" Name="Version" Value="$(var.Version)" Type="string" KeyPath="yes"/>
               <RemoveFolder Id="RemoveCandidate" Directory="INSTALLDIR" On="uninstall"/>
             </Component>
           </Directory>

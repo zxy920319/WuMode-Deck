@@ -134,9 +134,8 @@ fn client_reconnect_reads_only_the_authorized_snapshot() -> Result<()> {
 fn short_lived_peer() -> Result<()> {
     use serde_json::json;
     use std::io::{self, Write};
-    let Ok(expect) = wumode_core::names::env_var(
+    let Ok(expect) = std::env::var(
         "WUMODE_FIXTURE_EXPECT_PHASE",
-        "WITCHUP_FIXTURE_EXPECT_PHASE",
     ) else {
         return Ok(());
     };

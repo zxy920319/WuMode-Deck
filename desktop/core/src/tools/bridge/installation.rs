@@ -68,10 +68,7 @@ fn registration_at(path: windows_sys::core::PCWSTR) -> Result<Option<String>, ()
     }
 }
 fn registration() -> Result<Option<String>, ()> {
-    match registration_at(w!(r"Software\Classes\wumode-core\shell\open\command"))? {
-        Some(command) => Ok(Some(command)),
-        None => registration_at(w!(r"Software\Classes\witchup-core\shell\open\command")),
-    }
+    registration_at(w!(r"Software\Classes\wumode-core\shell\open\command"))
 }
 fn inspect(
     home: &Path,
@@ -155,7 +152,7 @@ fn legacy_presence() -> serde_json::Value {
         "unknown"
     };
     serde_json::json!({
-        "vault_startup":startup(w!("Witchup Vault")),
+        "vault_startup":startup(w!("WuMode Vault")),
         "disksense_startup":startup(w!("DiskSense")),
         "session_desktop":desktop
     })
@@ -227,7 +224,7 @@ fn no_client_and_unrelated_handlers_are_preserved() -> crate::Result<()> {
         skill_revision(&skill, &format!("{:x}", Sha256::digest(b"my edits"))),
         "matches_embedded"
     );
-    let exe = bin.join("witchup.exe");
+    let exe = bin.join("wumode.exe");
     std::fs::write(&exe, b"fixture")?;
     let matched = inspect(
         home,

@@ -309,7 +309,7 @@ fn target_fixture() -> Result<()> {
 #[ignore]
 fn profile_local_target() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let root = crate::names::env_var("WUMODE_BENCH_PROJECT", "WITCHUP_BENCH_PROJECT")?;
+    let root = std::env::var("WUMODE_BENCH_PROJECT")?;
     let now = std::time::Instant::now();
     let rows = BuildTarget::preview(Path::new(&root), dir.path(), &|| true)?;
     eprintln!(

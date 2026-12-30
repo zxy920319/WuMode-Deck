@@ -271,7 +271,7 @@ fn vault_speed() -> Result<()> {
         digest: Sha256::digest(fs::read(&path)?).into(),
         path,
     };
-    let legacy = base.join("../../Witchup-Vault").canonicalize()?;
+    let legacy = base.join("../../WuMode-Vault").canonicalize()?;
     for i in 0..500 {
         let d = root.join(format!("dir-{i}"));
         fs::create_dir(&d)?;
@@ -293,10 +293,10 @@ fn vault_speed() -> Result<()> {
                         "-B",
                         "-c",
                         r#"
-from witchup_vault.CDrive import collect
+from wumode_vault.CDrive import collect
 import time,sys,functools
 from pathlib import Path
-from witchup_vault import core, engine
+from wumode_vault import core, engine
 core.DATA=Path(sys.argv[2])
 core.history=functools.partial(engine.history,folder=core.DATA)
 core.migrate=functools.partial(engine.migrate,folder=core.DATA)

@@ -5,7 +5,7 @@ use windows_sys::Win32::Security::Credentials::*;
 fn ephemeral_generic_bearer() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let slot = format!(
-        "Witchup-test/{:?}/{}",
+        "WuMode-test/{:?}/{}",
         dir.path().file_name().unwrap(),
         std::process::id()
     );

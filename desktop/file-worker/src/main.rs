@@ -8,7 +8,6 @@ fn main() {
         return;
     }
     if std::env::var_os("WUMODE_ISOLATED")
-        .or_else(|| std::env::var_os("WITCHUP_ISOLATED"))
         .is_none()
         || wumode_file_worker::serve().is_err()
     {

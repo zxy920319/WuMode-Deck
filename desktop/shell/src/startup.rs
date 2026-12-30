@@ -30,7 +30,6 @@ fn present(key: &RegKey, name: &str, cmd: &str) -> io::Result<bool> {
         Err(e) => Err(e),
     }
 }
-const LEGACY_NAME: &str = "Witchup Desktop";
 
 // Only follow the exact old per-user MSI command. Never create consent,
 // reinterpret arguments, change legacy entries or clear Windows' disabled bit.
@@ -98,38 +97,27 @@ pub fn upgrade_login(old: &str) -> io::Result<()> {
 }
 fn apply(key: &RegKey, cmd: &str, enable: bool) -> io::Result<()> {
     let current = present(key, NAME, cmd)?;
-    let legacy = present(key, LEGACY_NAME, cmd)?;
-    if current == enable && !legacy {
+    if current == enable {
         return Ok(());
     }
     if enable {
-        for other in ["Witchup Vault", "DiskSense", "Witchup Assistant", "Witchup"] {
+        for other in ["WuMode Vault", "DiskSense", "WuMode Assistant", "WuMode"] {
             if present(key, other, cmd)? {
                 return Err(io::Error::other("legacy login entry"));
             }
         }
-        if legacy {
-            key.delete_value(LEGACY_NAME)?;
-        }
         key.set_value(NAME, &cmd)?;
     } else {
-        if current {
-            key.delete_value(NAME)?;
-        }
-        if legacy {
-            key.delete_value(LEGACY_NAME)?;
-        }
+        key.delete_value(NAME)?;
     }
-    if present(key, NAME, cmd)? != enable || present(key, LEGACY_NAME, cmd)? {
+    if present(key, NAME, cmd)? != enable {
         return Err(io::Error::other("verification failed"));
     }
     Ok(())
 }
 fn previous(key: &RegKey) -> io::Result<String> {
-    let (name, value) = match key.get_value::<String, _>(NAME) {
-        Ok(value) => (NAME, value),
-        Err(_) => (LEGACY_NAME, key.get_value::<String, _>(LEGACY_NAME)?),
-    };
+    let name = NAME;
+    let value = key.get_value::<String, _>(NAME)?;
     let path = value
         .strip_prefix('"')
         .and_then(|v| v.strip_suffix('"'))
@@ -143,11 +131,7 @@ fn replace(key: &RegKey, old: &str, new: &str) -> io::Result<()> {
     if previous(key)? != old {
         return Err(io::Error::other("changed"));
     }
-    if key.get_value::<String, _>(NAME).is_ok() {
-        key.delete_value(NAME)?;
-    } else {
-        key.delete_value(LEGACY_NAME)?;
-    }
+    key.delete_value(NAME)?;
     apply(key, new, true)
 }
 #[derive(Serialize)]
@@ -160,18 +144,7 @@ fn inspect_target(key: &RegKey, path: &str) -> Result<LoginTarget, String> {
     let cmd = command(path).ok_or("当前程序路径不适用")?;
     let registered = match present(key, NAME, &cmd) {
         Ok(true) => Some(path.to_owned()),
-        Ok(false) => match present(key, LEGACY_NAME, &cmd) {
-            Ok(true) => Some(path.to_owned()),
-            Ok(false) => None,
-            Err(_) => Some(
-                previous(key)
-                    .map_err(
-                        |_| "无法识别 Windows 启动命令，已保留原项。请在 Windows 启动应用中核对。",
-                    )?
-                    .trim_matches('"')
-                    .to_owned(),
-            ),
-        },
+        Ok(false) => None,
         Err(_) => Some(
             previous(key)
                 .map_err(
@@ -287,10 +260,7 @@ fn edit(
     read()
 }
 fn login_enabled(key: &RegKey, cmd: &str) -> io::Result<bool> {
-    if present(key, NAME, cmd)? {
-        return Ok(true);
-    }
-    present(key, LEGACY_NAME, cmd)
+    present(key, NAME, cmd)
 }
 
 #[cfg(test)]
@@ -328,8 +298,8 @@ mod tests {
     #[test]
     fn fixed_command() {
         assert_eq!(
-            command(r"C:\Program Files\Witchup\WuMode.exe").unwrap(),
-            r#""C:\Program Files\Witchup\WuMode.exe""#
+            command(r"C:\Program Files\WuMode\WuMode.exe").unwrap(),
+            r#""C:\Program Files\WuMode\WuMode.exe""#
         );
         for v in [
             r"\\remote\WuMode.exe",
@@ -345,7 +315,7 @@ mod tests {
     #[ignore = "temporary transaction only, never touches the Run key"]
     fn isolated_registry() -> io::Result<()> {
         let path = format!(
-            r"Software\WitchupTest-{}-{}",
+            r"Software\WuModeTest-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -365,7 +335,7 @@ mod tests {
         assert!(replace(&key, &cmd, &moved).is_err());
         assert!(present(&key, NAME, &moved)?);
         apply(&key, &moved, false)?;
-        key.set_value("Witchup Vault", &"other")?;
+        key.set_value("WuMode Vault", &"other")?;
         assert!(apply(&key, &cmd, true).is_err());
         key.set_value(NAME, &"other")?;
         assert!(apply(&key, &cmd, false).is_err());
@@ -415,17 +385,7 @@ fn current_handler(image: &str) -> wumode_core::Result<&'static str> {
             "conflict"
         })
     };
-    let current = check(wumode_core::names::URI_SCHEME)?;
-    if current != "verified" {
-        return Ok(current);
-    }
-    // The CLI now registers both schemes. Do not report the pair as ready
-    // while legacy links still point at a missing or replaced old client.
-    if check(wumode_core::names::LEGACY_URI_SCHEME)? == "verified" {
-        Ok("verified")
-    } else {
-        Ok("missing")
-    }
+    Ok(check(wumode_core::names::URI_SCHEME)?)
 }
 #[tauri::command]
 pub async fn uri_entry(
@@ -442,7 +402,7 @@ pub async fn uri_entry(
  } else {
      None
  };
-  wumode_core::tools::skill_sync::uri_handler(current_handler,register,|p|cleanup::confirm_action(&window,&format!("允许此 CLI 为当前 Windows 用户注册 WuMode / Witchup 链接？今后浏览器可请求启动 CLI。本次不打开链接。\n{p}"),"确认注册启动器"),live).map_err(|_|"无法核验 CLI 或注册结果，请重新检查。".to_owned())
+  wumode_core::tools::skill_sync::uri_handler(current_handler,register,|p|cleanup::confirm_action(&window,&format!("允许此 CLI 为当前 Windows 用户注册 WuMode 链接？今后浏览器可请求启动 CLI。本次不打开链接。\n{p}"),"确认注册启动器"),live).map_err(|_|"无法核验 CLI 或注册结果，请重新检查。".to_owned())
  }).await.map_err(|_|"操作中断")?
 }
 #[test]
@@ -457,14 +417,14 @@ fn installed_handler_readonly() -> wumode_core::Result<()> {
 #[ignore = "isolated transaction without shell registration"]
 fn handler_fixture() -> io::Result<()> {
     let tx = Transaction::new()?;
-    let path = format!(r"Software\WitchupURI{}", std::process::id());
+    let path = format!(r"Software\WuModeURI{}", std::process::id());
     let (base, _) = HKCU.create_subkey_transacted(path, &tx)?;
-    let image = r"C:\Example Folder\witchup.exe";
+    let image = r"C:\Example Folder\wumode.exe";
     assert_eq!(handler(&base, "fixture", image)?, "missing");
     let (k, _) = base.create_subkey("fixture")?;
     k.set_value("URL Protocol", &"")?;
     let (cmd, _) = k.create_subkey(r"shell\open\command")?;
-    cmd.set_value("", &r#""C:\old\witchup.exe" open-uri "%1""#)?;
+    cmd.set_value("", &r#""C:\old\wumode.exe" open-uri "%1""#)?;
     assert_eq!(handler(&base, "fixture", image)?, "conflict");
     cmd.set_value("", &format!(r#""{image}" open-uri "%1""#))?;
     assert_eq!(handler(&base, "fixture", image)?, "verified");
@@ -477,7 +437,7 @@ fn handler_fixture() -> io::Result<()> {
 fn login_target_distinguishes_disabled_same_other_and_unknown() -> io::Result<()> {
     let tx = Transaction::new()?;
     let (key, _) = HKCU.create_subkey_transacted(
-        format!("Software\\WitchupLoginCheck{}", std::process::id()),
+        format!("Software\\WuModeLoginCheck{}", std::process::id()),
         &tx,
     )?;
     let current = r"C:\App\WuMode.exe";
@@ -492,12 +452,11 @@ fn login_target_distinguishes_disabled_same_other_and_unknown() -> io::Result<()
     key.set_value(NAME, &"unrecognized")?;
     assert!(inspect_target(&key, current).is_err());
     key.delete_value(NAME)?;
-    key.set_value(LEGACY_NAME, &command(current).unwrap())?;
+    key.set_value(NAME, &command(current).unwrap())?;
     assert!(login_enabled(&key, &command(current).unwrap())?);
     assert_eq!(previous(&key)?, command(current).unwrap());
     assert!(inspect_target(&key, current).unwrap().matches);
     replace(&key, &command(current).unwrap(), &command(other).unwrap())?;
     assert!(present(&key, NAME, &command(other).unwrap())?);
-    assert!(!present(&key, LEGACY_NAME, &command(other).unwrap())?);
     tx.rollback()
 }

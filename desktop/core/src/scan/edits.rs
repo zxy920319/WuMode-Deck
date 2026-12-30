@@ -358,7 +358,7 @@ fn execute(
         }
         file.rewind()?;
         #[cfg(test)]
-        if crate::names::env_var("WUMODE_EDIT_FIXTURE", "WITCHUP_EDIT_FIXTURE").as_deref()
+        if std::env::var("WUMODE_EDIT_FIXTURE").as_deref()
             == Ok("torn")
         {
             file.write_all(&wanted.as_bytes()[..2])?;
@@ -442,7 +442,7 @@ mod tests {
     #[ignore = "only launched by edit_host_loss"]
     fn sacrificial_editor() -> Result<()> {
         if !matches!(
-            crate::names::env_var("WUMODE_EDIT_FIXTURE", "WITCHUP_EDIT_FIXTURE").as_deref(),
+            std::env::var("WUMODE_EDIT_FIXTURE").as_deref(),
             Ok("temporary" | "torn")
         ) {
             return Err("no fixture".into());

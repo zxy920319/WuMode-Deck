@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 function Invoke-WuModeDelivery([string]$Operation, [hashtable]$Body) {
-    $cli = if (Get-Command wumode -ErrorAction SilentlyContinue) { 'wumode' } else { 'witchup' }
+    $cli = 'wumode'
     $reply = $Body | ConvertTo-Json -Compress -Depth 20 |
         & $cli --device $Device --project $Project $Operation | ConvertFrom-Json -Depth 60
     if ($reply.device_id -ne $Device.ToString()) { throw 'Device mismatch' }

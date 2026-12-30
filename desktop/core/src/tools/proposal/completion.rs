@@ -338,16 +338,15 @@ fn validate(p: &Packet, t: Target, ctx: &Value) -> Result<Value> {
 // or an operation that can submit evidence on behalf of another session.
 fn exchange(t: Target, op: &str, input: &Value, live: &dyn Fn() -> bool) -> Result<Value> {
     let project = uuid(t.project);
-    if crate::compat_option_env!("WUMODE_EVIDENCE_PROJECT", "WITCHUP_EVIDENCE_PROJECT")
+    if option_env!("WUMODE_EVIDENCE_PROJECT")
         != Some(project.as_str())
     {
         return Err("unbound project".into());
     }
-    let device = crate::compat_option_env!("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE")
+    let device = option_env!("WUMODE_EVIDENCE_DEVICE")
         .ok_or("device")?;
-    let pin = crate::compat_option_env!(
-        "WUMODE_EVIDENCE_CLIENT_SHA256",
-        "WITCHUP_EVIDENCE_CLIENT_SHA256"
+    let pin = option_env!(
+        "WUMODE_EVIDENCE_CLIENT_SHA256"
     )
     .ok_or("client pin")?;
     let home = profile()?;
@@ -818,19 +817,19 @@ fn single_ticket_simulated_completion() -> Result<()> {
 #[test]
 #[ignore = "explicit read-only issuer status and active ticket context"]
 fn inspect_live_task() -> Result<()> {
-    let parse = |new: &str, old: &str| -> Result<[u8; 16]> {
-        let text = crate::names::env_var(new, old)?;
+    let parse = |new: &str| -> Result<[u8; 16]> {
+        let text = std::env::var(new)?;
         Ok(u128::from_str_radix(&text.replace('-', ""), 16)?.to_be_bytes())
     };
     let t = Target {
         workspace: [1; 16],
-        project: parse("WUMODE_EVIDENCE_PROJECT", "WITCHUP_EVIDENCE_PROJECT")?,
-        device: parse("WUMODE_EVIDENCE_DEVICE", "WITCHUP_EVIDENCE_DEVICE")?,
+        project: parse("WUMODE_EVIDENCE_PROJECT")?,
+        device: parse("WUMODE_EVIDENCE_DEVICE")?,
         operator: [2; 16],
-        ticket: parse("WUMODE_TEST_TASK", "WITCHUP_TEST_TASK")?,
-        execution: parse("WUMODE_TEST_RUN", "WITCHUP_TEST_RUN")?,
-        snapshot: parse("WUMODE_TEST_SNAPSHOT", "WITCHUP_TEST_SNAPSHOT")?,
-        revision: crate::names::env_var("WUMODE_TEST_ROW", "WITCHUP_TEST_ROW")?.parse()?,
+        ticket: parse("WUMODE_TEST_TASK")?,
+        execution: parse("WUMODE_TEST_RUN")?,
+        snapshot: parse("WUMODE_TEST_SNAPSHOT")?,
+        revision: std::env::var("WUMODE_TEST_ROW")?.parse()?,
     };
     let status = exchange(t, "status", &json!({}), &|| true)?;
     assert_eq!(status["context"]["project_id"], uuid(t.project));

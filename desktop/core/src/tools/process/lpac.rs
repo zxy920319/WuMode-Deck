@@ -21,7 +21,7 @@ fn child() -> Result<()> {
             .map(std::path::PathBuf::from)
             .ok_or("missing")
     };
-    assert!(crate::names::env_var_os("WUMODE_DSH_SESSION", "WITCHUP_DSH_SESSION").is_none());
+    assert!(std::env::var_os("WUMODE_DSH_SESSION").is_none());
     for name in ["CANARY", "INSTALLED", "ARCHIVE"] {
         let p = path(name)?;
         assert_eq!(File::open(&p).unwrap_err().raw_os_error(), Some(5));

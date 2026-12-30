@@ -5,22 +5,16 @@ param([switch]$PayloadOnly, [string]$WixArchive, [switch]$Rehearsal, [switch]$Do
       [string]$DesktopRpcHash = $env:WUMODE_DESKTOP_RPC_V1_SHA256)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-function Get-CompatEnv([string]$New, [string]$Old) {
-    $value = [Environment]::GetEnvironmentVariable($New)
-    if ([string]::IsNullOrEmpty($value)) { $value = [Environment]::GetEnvironmentVariable($Old) }
-    $value
-}
-if ([string]::IsNullOrEmpty($DesktopRpcHash)) { $DesktopRpcHash = Get-CompatEnv 'WUMODE_DESKTOP_RPC_V1_SHA256' 'WITCHUP_DESKTOP_RPC_V1_SHA256' }
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
-$previousWorker = Get-CompatEnv 'WUMODE_PACKAGE_WORKER' 'WITCHUP_PACKAGE_WORKER'
-$previousCert = Get-CompatEnv 'WUMODE_WORKER_CERT_SHA256' 'WITCHUP_WORKER_CERT_SHA256'
-$previousImage = Get-CompatEnv 'WUMODE_WORKER_IMAGE_SHA256' 'WITCHUP_WORKER_IMAGE_SHA256'
-$previousMft = Get-CompatEnv 'WUMODE_MFT_IMAGE_SHA256' 'WITCHUP_MFT_IMAGE_SHA256'
-$previousRpc = Get-CompatEnv 'WUMODE_DESKTOP_RPC_V1_SHA256' 'WITCHUP_DESKTOP_RPC_V1_SHA256'
+$previousWorker = $env:WUMODE_PACKAGE_WORKER
+$previousCert = $env:WUMODE_WORKER_CERT_SHA256
+$previousImage = $env:WUMODE_WORKER_IMAGE_SHA256
+$previousMft = $env:WUMODE_MFT_IMAGE_SHA256
+$previousRpc = $env:WUMODE_DESKTOP_RPC_V1_SHA256
 if (!$Rehearsal -and !$InternalVerifier -and ($DesktopRpcHash -notmatch '^[a-fA-F0-9]{64}$' -or $DesktopRpcHash -match '^0+$')) {
     throw 'Task reception requires a separately approved -DesktopRpcHash.'
 }
-$previousClient = Get-CompatEnv 'WUMODE_CLIENT_SHA256' 'WITCHUP_CLIENT_SHA256'
+$previousClient = $env:WUMODE_CLIENT_SHA256
 if (!$Rehearsal -and !$InternalVerifier -and ($ClientHash -notmatch '^[A-Fa-f0-9]{64}$' -or $ClientHash -match '^0+$')) {
     throw 'A production build requires the reviewed Client SHA-256 (-ClientHash).'
 }
@@ -28,8 +22,8 @@ if (!$Rehearsal -and !$InternalVerifier -and ($ClientHash -notmatch '^[A-Fa-f0-9
 $production = !$Rehearsal -and !$InternalVerifier
 if ($production) {
     # Discovery and RPC use the same installed image but separate approvals.
-    $independent = Get-CompatEnv 'WUMODE_INDEPENDENT_CLIENT_SHA256' 'WITCHUP_INDEPENDENT_CLIENT_SHA256'
-    $skillPin = Get-CompatEnv 'WUMODE_EMBEDDED_SKILL_SHA256' 'WITCHUP_EMBEDDED_SKILL_SHA256'
+    $independent = $env:WUMODE_INDEPENDENT_CLIENT_SHA256
+    $skillPin = $env:WUMODE_EMBEDDED_SKILL_SHA256
     if ($independent -cne $DesktopRpcHash.ToLowerInvariant() -or
         $skillPin -cnotmatch '^[0-9a-f]{64}\z') {
         throw 'Review the discovery Client and embedded Skill pins for this RPC release.'
@@ -37,7 +31,6 @@ if ($production) {
     $policy = Get-Content "$PSScriptRoot/client-policy.json" -Raw | ConvertFrom-Json
     $bin = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.local\bin'
     $client = Join-Path $bin 'wumode.exe'
-    if (!(Test-Path -LiteralPath $client -PathType Leaf)) { $client = Join-Path $bin 'witchup.exe' }
     Assert-WuModeFile $client
     $publisher = (Get-AuthenticodeSignature -LiteralPath $client).SignerCertificate.Thumbprint
     Assert-ClientPolicy $policy $DesktopRpcHash $publisher
@@ -94,7 +87,7 @@ try {
     $env:CARGO_ENCODED_RUSTFLAGS = @(
         "--remap-path-prefix=$($env:CARGO_HOME ?? (Join-Path $HOME '.cargo'))=/cargo"
         "--remap-path-prefix=$($env:RUSTUP_HOME ?? (Join-Path $HOME '.rustup'))=/rust"
-        "--remap-path-prefix=$PWD=/witchup"
+        "--remap-path-prefix=$PWD=/wumode"
     ) -join [char]31
     npm --prefix desktop/ui ci --offline --no-audit --no-fund
     if ($LASTEXITCODE) {throw 'Offline UI restore failed'}
@@ -163,7 +156,7 @@ try {
         }
     }
     $worker = & "$payload/WuMode-File-Worker.exe" --version
-    if ($LASTEXITCODE -or ($worker -ne "wumode-file-worker $version WF01" -and $worker -ne "witchup-file-worker $version WF01")) { throw 'Worker protocol mismatch' }
+    if ($LASTEXITCODE -or ($worker -ne "wumode-file-worker $version WF01")) { throw 'Worker protocol mismatch' }
     $check = & "$payload/WuMode.exe" --self-check | ConvertFrom-Json
     $code = $LASTEXITCODE
     if (($code -ne 0 -and !(($Rehearsal -or $InternalVerifier) -and $code -eq 22)) -or $check.exit_code -ne $code -or $check.protocol -ne 'WF01' -or $check.version -ne $version) {
@@ -188,10 +181,10 @@ try {
     $manifest | ConvertTo-Json -Depth 6 | Set-Content "$payload/components.json" -Encoding utf8NoBOM
     # Exercise the signed desktop and verified helper set before producing an MSI.
     if ($PayloadOnly) { Write-Output $payload; return }
-    $obj = Join-Path $out 'Witchup.wixobj'
+    $obj = Join-Path $out 'WuMode.wixobj'
     $suffix = if ($Rehearsal) {'-rehearsal'} elseif ($InternalVerifier) {'-internal'} else {''}
     $msi = Join-Path $out "WuMode-$version-x64$suffix.msi"
-    & "$tools/candle.exe" -nologo -arch x64 @wixOptions "-dVersion=$version" "-dPayload=$payload" -out $obj desktop/installer/Witchup.wxs
+    & "$tools/candle.exe" -nologo -arch x64 @wixOptions "-dVersion=$version" "-dPayload=$payload" -out $obj desktop/installer/WuMode.wxs
     if ($LASTEXITCODE) {throw 'WiX compilation failed'}
     & "$tools/light.exe" -nologo -ext WixUIExtension -cultures:en-us -spdb -out $msi $obj
     if ($LASTEXITCODE) {throw 'WiX link failed'}

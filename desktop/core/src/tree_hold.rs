@@ -99,9 +99,6 @@ impl Selection {
 fn marker(token: &str) -> String {
     format!("WuMode temporary hold {token}\n")
 }
-fn legacy_marker(token: &str) -> String {
-    format!("Witchup temporary hold {token}\n")
-}
 fn lock_file(state: &Path, admin: &Path, token: &str) -> Result<File> {
     let path = admin.join("locked");
     let mut f = File::options()
@@ -111,8 +108,7 @@ fn lock_file(state: &Path, admin: &Path, token: &str) -> Result<File> {
         .open(&path)?;
     if f.metadata()?.file_attributes() & UNSAFE != 0
         || links(&f)? != 1
-        || (f.metadata()?.len() != marker(token).len() as u64
-            && f.metadata()?.len() != legacy_marker(token).len() as u64)
+        || f.metadata()?.len() != marker(token).len() as u64
     {
         return Err("foreign lock".into());
     }
@@ -124,7 +120,7 @@ fn lock_file(state: &Path, admin: &Path, token: &str) -> Result<File> {
         [token],
         |r| r.get(0),
     )?;
-    if id(&f)? != stored || (text != marker(token) && text != legacy_marker(token)) {
+    if id(&f)? != stored || text != marker(token) {
         return Err("foreign lock".into());
     }
     Ok(f)
@@ -281,7 +277,7 @@ impl Inspect<'_> {
                 continue;
             }
             if cleanup::blocked(Path::new(&name))
-                && !(nested && (name == "desktop" || name == ".wumode" || name == ".witchup"))
+                && !(nested && (name == "desktop" || name == ".wumode"))
             {
                 return Err("protected".into());
             }
@@ -361,8 +357,7 @@ impl<'a> TreeHold<'a> {
     ) -> Result<()> {
         let pins = local_directory(path)?;
         let root = path.canonicalize()?;
-        let nested = root.parent() == Some(repo.root.join(".wumode/worktrees").as_path())
-            || root.parent() == Some(repo.root.join(".witchup/worktrees").as_path());
+        let nested = root.parent() == Some(repo.root.join(".wumode/worktrees").as_path());
         let selected = if nested {
             if cleanup::blocked(Path::new(root.file_name().ok_or("missing")?)) {
                 return Err("protected".into());
@@ -389,21 +384,14 @@ impl<'a> TreeHold<'a> {
     ) -> Result<Self> {
         let path = &selected.root;
         let nested = direct
-            && (path.parent() == Some(repo.root.join(".wumode/worktrees").as_path())
-                || path.parent() == Some(repo.root.join(".witchup/worktrees").as_path()));
+            && (path.parent() == Some(repo.root.join(".wumode/worktrees").as_path()));
         let parked = crate::names::parked_path(path);
-        let legacy_parked = {
-            let mut held = path.as_os_str().to_os_string();
-            held.push(crate::names::LEGACY_PARKED_SUFFIX);
-            PathBuf::from(held)
-        };
         if !live()
             || (!nested && cleanup::blocked(path))
             || cleanup::blocked(&repo.root)
             || (!nested && path.starts_with(&repo.root))
             || repo.root.starts_with(path)
             || !absent(&parked)
-            || !absent(&legacy_parked)
             || crate::names::is_parked(&path.to_string_lossy())
         {
             return Err("unsupported".into());
@@ -479,9 +467,7 @@ impl<'a> TreeHold<'a> {
                 && (path != &original
                     || evidence.is_none()
                     || path.parent()
-                        != Some(repo.root.join(".wumode").join("worktrees").as_path())
-                        && path.parent()
-                            != Some(repo.root.join(".witchup").join("worktrees").as_path())))
+                        != Some(repo.root.join(".wumode").join("worktrees").as_path())))
             || path == &repo.root
             || repo.root.starts_with(path)
             || (!nested && path.starts_with(&repo.root))

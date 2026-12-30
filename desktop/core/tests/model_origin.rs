@@ -42,7 +42,7 @@ fn anonymous_model_origin() -> io::Result<()> {
     let mut size = 4;
     unsafe {
         let session = handle(WinHttpOpen(
-            w!("Witchup-Transport-Test"),
+            w!("WuMode-Transport-Test"),
             WINHTTP_ACCESS_TYPE_NO_PROXY,
             null(),
             null(),

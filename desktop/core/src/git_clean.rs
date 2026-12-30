@@ -52,7 +52,7 @@ pub(in crate::review::dependencies) fn clean(
         if !live()
             || name.len() > 4096
             || name.split('/').count() > 64
-            || !(nested && (name == ".wumode/project.yaml" || name == ".witchup/project.yaml"))
+            || !(nested && (name == ".wumode/project.yaml"))
                 && name
                     .split('/')
                     .any(|p| private(p) || p.eq_ignore_ascii_case(".gitmodules"))

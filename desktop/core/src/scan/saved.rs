@@ -31,7 +31,7 @@ fn db(dir: &Path) -> Result<Connection> {
 }
 fn entropy(id: [u8; 16]) -> [u8; 32] {
     Sha256::new()
-        .chain_update(b"witchup-scan-choice-v1")
+        .chain_update(b"wumode-scan-choice-v1")
         .chain_update(id)
         .finalize()
         .into()

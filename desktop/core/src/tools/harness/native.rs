@@ -154,7 +154,7 @@ impl Task {
     }
     pub fn digest(&self) -> Result<[u8; 32]> {
         let mut h = Sha256::new();
-        h.update(b"witchup-text-v1");
+        h.update(b"wumode-text-v1");
         h.update(commitment(self.tool, self.tool == Tool::Dsh)?);
         h.update(&self.wire);
         Ok(h.finalize().into())
@@ -485,7 +485,7 @@ pub fn concurrent_native_cancel() -> Result<()> {
                 + 180,
         }
     }
-    if crate::names::env_var("WUMODE_TEST_NATIVE_PAIR", "WITCHUP_TEST_NATIVE_PAIR").as_deref()
+    if std::env::var("WUMODE_TEST_NATIVE_PAIR").as_deref()
         != Ok("codex-agy")
     {
         return Err("consent required".into());

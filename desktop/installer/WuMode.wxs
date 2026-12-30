@@ -21,7 +21,7 @@
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
     <Property Id="PREVIOUSLOCATION">
-      <RegistrySearch Id="Previous" Root="HKCU" Key="Software\Witchup\DesktopPreview"
+      <RegistrySearch Id="Previous" Root="HKCU" Key="Software\WuMode\DesktopPreview"
                       Name="InstallLocation" Type="raw" Win64="yes" />
     </Property>
     <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSLOCATION]" After="AppSearch" Sequence="both">
@@ -35,7 +35,7 @@
               <Shortcut Directory="ProgramMenuFolder" Id="OpenDesktop" Name="WuMode Preview" Target="[#Host]" WorkingDirectory="INSTALLFOLDER">
                 <ShortcutProperty Key="System.AppUserModel.ID" Value="app.wumode.desktop.preview" />
               </Shortcut>
-              <RegistryValue Root="HKCU" Key="Software\Witchup\DesktopPreview" Name="InstallLocation"
+              <RegistryValue Root="HKCU" Key="Software\WuMode\DesktopPreview" Name="InstallLocation"
                              Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
             </Component>
             <Component Id="Worker" Guid="B1C01BD6-E788-46CD-9582-A9767B7B10C6" Win64="yes">
@@ -43,14 +43,14 @@
               <File Id="MftHelper" Source="$(var.Payload)\WuMode-MFT.exe" />
               <?endif ?>
               <File Id="Companion" Source="$(var.Payload)\WuMode-File-Worker.exe" />
-              <RegistryValue Root="HKCU" Key="Software\Witchup\DesktopPreview" Name="Worker"
+              <RegistryValue Root="HKCU" Key="Software\WuMode\DesktopPreview" Name="Worker"
                              Type="string" Value="$(var.Version)" KeyPath="yes" />
             </Component>
             <Component Id="Inventory" Guid="DA8754F3-62C7-41A1-BE5E-B94C87E424CC" Win64="yes">
               <File Id="Manifest" Source="$(var.Payload)\components.json" />
               <File Id="Notices" Source="$(var.Payload)\ThirdPartyNotices.txt" />
               <File Id="Recovery" Source="$(var.Payload)\Recovery.txt" />
-              <RegistryValue Root="HKCU" Key="Software\Witchup\DesktopPreview" Name="Manifest"
+              <RegistryValue Root="HKCU" Key="Software\WuMode\DesktopPreview" Name="Manifest"
                              Type="string" Value="$(var.Version)" KeyPath="yes" />
               <RemoveFolder Id="RemoveProductFolder" Directory="INSTALLFOLDER" On="uninstall" />
             </Component>

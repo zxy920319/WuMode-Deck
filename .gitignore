@@ -1,4 +1,3 @@
-.witchup/
 .wumode/*
 !.wumode/project.yaml
 .env

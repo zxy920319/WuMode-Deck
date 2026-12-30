@@ -562,7 +562,7 @@ fn desktop_mounts_match_checkout_and_ancestors() {
 #[test]
 #[ignore = "explicit Docker fixture"]
 fn live_checkout_mount() -> Result<()> {
-    let root = crate::names::env_var("WUMODE_TEST_MOUNT", "WITCHUP_TEST_MOUNT")?;
+    let root = std::env::var("WUMODE_TEST_MOUNT")?;
     assert!(checkout_mounted(Path::new(&root), &|| true)?);
     Ok(())
 }

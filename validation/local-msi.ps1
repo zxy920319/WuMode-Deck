@@ -7,7 +7,7 @@ if($Thumbprint -notmatch '^[A-Fa-f0-9]{40}$'){throw 'Invalid signing pin'}
 . "$PSScriptRoot/../desktop/installer/publisher.ps1"
 Assert-WuModePublisher $Thumbprint
 $src=(Resolve-Path $Source).Path
-$out=Join-Path $src "Witchup-RC-$Version-x64.msi"
+$out=Join-Path $src "WuMode-RC-$Version-x64.msi"
 if($Worktree042){
     if($Version.ToString() -ne (Get-Content 'desktop/shell/tauri.conf.json' -Raw | ConvertFrom-Json).version){throw 'Use the current desktop version'}
     $out=Join-Path $src "WuMode-$Version-x64.msi"
@@ -53,7 +53,7 @@ if($Worktree042){
     $install.Name=$product.Name
     $install.Component.Guid='2C24BE29-6CE3-45B7-A70B-C9F9813C1828'
     $install.Component.Shortcut.Name=$product.Name
-    $install.Component.RegistryValue.Key='Software\Witchup\WuMode042'
+    $install.Component.RegistryValue.Key='Software\WuMode\WuMode042'
     $template=Join-Path $stage 'WuMode.wxs'
     $xml.Save($template)
 }

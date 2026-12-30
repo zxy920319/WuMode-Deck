@@ -63,7 +63,7 @@ The resulting -internal.msi is marked as a rehearsal. Keep it local. Successful 
 
 Use `--client-check` separately to inspect the independent Client. The expected path and hash are the same ones used by the native bridge. The PATH position refers to the directory only. A matching registry command does not prove that the browser permits link launches. The check never launches a handler, opens an authentication session, writes a Skill or requests a trust grant.
 
-The Client check also reports presence, absence or unknown status for the current user's Witchup Vault and DiskSense Run entries and the current session's DiskSenseDesktop mutex. It does not retrieve the startup commands. These are diagnostic hints only. The Vault service can run independently of the desktop. Migration preflight checks the selected Vault roots for a write-open writer.lock before importing and after restore verification. A sharing conflict stops the check with exit 33. A stale unlocked file is preserved. These point-in-time checks neither stop services nor rule out intervening writes or other writers.
+The Client check also reports presence, absence or unknown status for the current user's WuMode Vault and DiskSense Run entries and the current session's DiskSenseDesktop mutex. It does not retrieve the startup commands. These are diagnostic hints only. The Vault service can run independently of the desktop. Migration preflight checks the selected Vault roots for a write-open writer.lock before importing and after restore verification. A sharing conflict stops the check with exit 33. A stale unlocked file is preserved. These point-in-time checks neither stop services nor rule out intervening writes or other writers.
 
 Pass only user-selected absolute local directories to the extracted host. Select Vault-data, DiskSense-data or the old source data directory directly as a vault source. Use public and internal for the two Assistant Homes. Provide the full exclusion list explicitly. An optional review path must point to a specific legacy review journal directly under a selected Vault root. The command does not search for private folders, read login keys or infer ownership. It reports counts and a verified in-memory restore. It cannot change a writer, apply a pending task or switch an installation.
 
@@ -89,7 +89,7 @@ Copy check-machine.ps1, check-shortcut.ps1, receiver-gate.ps1 and update-health.
 Run `./test-layout.ps1 -Msi $msi -Version $version` with PowerShell 7.2 or newer for offline regression. It verifies the original and rejects five modified temporary copies covering the shortcut target, arguments, working directory, component attributes and host file ownership. These checks do not exercise Windows Installer rollback.
 
 ```powershell
-$dir = Join-Path $env:LOCALAPPDATA 'Witchup test installation'
+$dir = Join-Path $env:LOCALAPPDATA 'WuMode test installation'
 $baseline = Join-Path $PWD 'before.json'
 ./check-machine.ps1 Before $dir | Set-Content -Encoding utf8 -LiteralPath $baseline
 # After each signed install, repair, upgrade or rollback, use the expected release values.
@@ -109,7 +109,7 @@ A signed clean-machine lifecycle test must check install, repair, upgrade, inter
 ### Independent Client build pins
 
 For a separately reviewed CLI build, set both
-`WUMODE_INDEPENDENT_CLIENT_SHA256` (the signed witchup.exe) and
+`WUMODE_INDEPENDENT_CLIENT_SHA256` (the signed wumode.exe) and
 `WUMODE_EMBEDDED_SKILL_SHA256` (the exact wumode/SKILL.md emitted by that
 CLI into an empty disposable profile) to lowercase SHA-256 values before
 building. Only diagnostic builds may omit both. A partial or malformed

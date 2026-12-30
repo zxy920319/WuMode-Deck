@@ -23,7 +23,6 @@ pub enum Outcome {
     WrongAnswer,
 }
 const ANSWER: &str = "WUMODE_PROPOSAL_01";
-const LEGACY_ANSWER: &str = "WITCHUP_PROPOSAL_01";
 pub(super) fn counts(bytes: &[u8]) -> [usize; 6] {
     let mut totals = [0; 6];
     for line in bytes
@@ -50,7 +49,7 @@ pub(super) fn counts(bytes: &[u8]) -> [usize; 6] {
 pub(super) fn assess(tool: Tool, bytes: &[u8], code: u32, structured: bool) -> Outcome {
     assess_message(tool, bytes, code, |s| {
         if !structured {
-            return s == ANSWER || s == LEGACY_ANSWER;
+            return s == ANSWER;
         }
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]

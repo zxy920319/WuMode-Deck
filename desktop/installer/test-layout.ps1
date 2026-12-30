@@ -16,7 +16,7 @@ $cases = @(
 $engine = New-Object -ComObject WindowsInstaller.Installer
 try {
     foreach ($case in $cases) {
-        $copy = Join-Path ([IO.Path]::GetTempPath()) ("witchup-layout-" + [guid]::NewGuid() + ".msi")
+        $copy = Join-Path ([IO.Path]::GetTempPath()) ("wumode-layout-" + [guid]::NewGuid() + ".msi")
         [IO.File]::Copy((Resolve-Path -LiteralPath $Msi).Path, $copy, $false)
         try {
             $db = $engine.OpenDatabase($copy, 1)
@@ -41,7 +41,7 @@ $shell = New-Object -ComObject WScript.Shell
 $folder = [IO.Path]::GetTempPath().TrimEnd('\')
 $checkLink = Join-Path $PSScriptRoot 'check-shortcut.ps1'
 foreach ($scenario in 'valid','target','arguments','directory') {
-    $path = Join-Path $folder ("witchup-test-" + [guid]::NewGuid() + ".lnk")
+    $path = Join-Path $folder ("wumode-test-" + [guid]::NewGuid() + ".lnk")
     $link = $shell.CreateShortcut($path)
     $link.TargetPath = Join-Path $folder 'WuMode.exe'
     $link.WorkingDirectory = $folder

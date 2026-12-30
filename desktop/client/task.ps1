@@ -21,19 +21,15 @@ if ($exe -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFileName($exe) -ne 'WuMode.e
 }
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $cache=Join-Path $local 'WuMode\ClientOperations'
-$legacyCache=Join-Path $local 'Witchup\ClientOperations'
-if (!(Test-Path -LiteralPath $cache) -and (Test-Path -LiteralPath $legacyCache)) {
-    $cache=$legacyCache
-}
 foreach ($dir in (Split-Path $cache),$cache) {
     $item=[IO.Directory]::CreateDirectory($dir)
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected operation store' }
 }
 $receipt=Join-Path $cache "$id.bin"
-$entropy=[Text.Encoding]::UTF8.GetBytes("witchup-task-v1/$id/$($DesktopSha256.ToUpperInvariant())")
+$entropy=[Text.Encoding]::UTF8.GetBytes("wumode-task-v1/$id/$($DesktopSha256.ToUpperInvariant())")
 $scope=[Security.Cryptography.DataProtectionScope]::CurrentUser
 $snapshot=Join-Path $cache "$id.history"
-$historyEntropy=[Text.Encoding]::UTF8.GetBytes("witchup-history-v1/$id/$($DesktopSha256.ToUpperInvariant())")
+$historyEntropy=[Text.Encoding]::UTF8.GetBytes("wumode-history-v1/$id/$($DesktopSha256.ToUpperInvariant())")
 if ($Action -eq 'history') {
     $savedBytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($snapshot),$historyEntropy,$scope)
     $savedReport=[Text.Encoding]::UTF8.GetString($savedBytes) | ConvertFrom-Json
@@ -51,8 +47,8 @@ function Start-Endpoint([string[]]$Arguments,[byte[]]$Body) {
         # Windows can inherit the original pipe handles even when the child
         # has redirected streams. A live Desktop would hold the caller's EOF.
         $info.RedirectStandardError=$true
-        if (!('Witchup.LaunchStreams' -as [type])) {
-            Add-Type -Namespace Witchup -Name LaunchStreams -MemberDefinition @'
+        if (!('WuMode.LaunchStreams' -as [type])) {
+            Add-Type -Namespace WuMode -Name LaunchStreams -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll")]
 public static extern IntPtr GetStdHandle(int id);
 [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -64,16 +60,16 @@ public static extern bool SetHandleInformation(IntPtr handle, uint mask, uint fl
         $restore=@()
         try {
             foreach ($stream in -10,-11,-12) {
-                $handle=[Witchup.LaunchStreams]::GetStdHandle($stream)
+                $handle=[WuMode.LaunchStreams]::GetStdHandle($stream)
                 [uint32]$flags=0
-                if ([Witchup.LaunchStreams]::GetHandleInformation($handle,[ref]$flags) -and ($flags -band 1)) {
-                    if (![Witchup.LaunchStreams]::SetHandleInformation($handle,1,0)) { throw 'Cannot isolate Desktop streams' }
+                if ([WuMode.LaunchStreams]::GetHandleInformation($handle,[ref]$flags) -and ($flags -band 1)) {
+                    if (![WuMode.LaunchStreams]::SetHandleInformation($handle,1,0)) { throw 'Cannot isolate Desktop streams' }
                     $restore+=$handle
                 }
             }
             $process=[Diagnostics.Process]::Start($info)
         } finally {
-            foreach ($handle in $restore) { $null=[Witchup.LaunchStreams]::SetHandleInformation($handle,1,1) }
+            foreach ($handle in $restore) { $null=[WuMode.LaunchStreams]::SetHandleInformation($handle,1,1) }
         }
     } else {
         $process=[Diagnostics.Process]::Start($info)
