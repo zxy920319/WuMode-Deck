@@ -138,7 +138,7 @@ async function launch(turn: number, anchor: number[]) {
       <div class="wu-row">
         <label class="preview-origin"
           >{{ tr("模拟来源") }}
-          <select v-model="origin" :disabled="busy">
+          <select v-model="origin" aria-describedby="preview-scope" :disabled="busy">
             <option value="hub">Hub</option>
             <option value="deck">Deck</option>
             <option value="harness">Harness</option>
@@ -173,7 +173,7 @@ async function launch(turn: number, anchor: number[]) {
           {{ tr("试播招式") }}
         </button>
       </div>
-      <p>
+      <p id="preview-scope">
         {{
           tr("只模拟来源，未连接真实会话。只获取选定窗口的位置，不发送任务。")
         }}
@@ -200,9 +200,14 @@ async function launch(turn: number, anchor: number[]) {
 .waza-settings .preview-origin select {
   flex: none;
   width: auto;
-  min-width: 12ch;
+  min-width: 9rem;
+  font: inherit;
   padding-inline-end: 2rem;
   max-width: 100%;
+}
+.waza-settings :is(select,button):focus-visible {
+  outline: 2px solid var(--wu-accent);
+  outline-offset: 3px;
 }
 .waza-settings .pack-name {
   flex: 1 1 110px;

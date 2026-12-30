@@ -778,7 +778,10 @@ onUnmounted(() => {
           <button v-if="embedded || view==='sessions' || view==='trees'" class="ws-manage" @click="manage()">
             <Boxes :size="16" />{{ ui.manage }}
           </button>
-          <button v-if="draftPending && !editing && view === 'journal' && meterSession === null" @click="editLayout">{{ locale === 'en-US' ? 'Resume layout edits' : '继续编辑布局' }}</button>
+          <template v-if="draftPending && !editing && view === 'journal' && meterSession === null">
+            <span role="status" data-layout-draft>{{ locale === 'en-US' ? 'Unsaved layout draft' : '布局草稿未保存' }}</span>
+            <button @click="editLayout">{{ locale === 'en-US' ? 'Resume layout edits' : '继续编辑布局' }}</button>
+          </template>
           <div v-if="view === 'journal' && meterSession === null" class="ws-options" @keydown.esc.stop="moreOpen = false; layoutButton?.focus()" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) && (moreOpen = false)">
             <button ref="layoutButton" class="ws-icon" :aria-label="tr('更多操作')" :title="tr('更多操作')" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Ellipsis :size="18" /></button>
             <button v-if="moreOpen" class="ws-option" :disabled="saving" @click="editLayout()">{{ editing ? tr('取消') : tr('自定义布局') }}</button>
