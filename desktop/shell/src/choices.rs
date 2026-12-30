@@ -632,7 +632,7 @@ pub async fn use_groups(
                 &window,
                 &labels,
                 true,
-                "只保存目录位置，不会开始扫描或开启自动巡检。",
+                "仅保存位置，不启动扫描或新增清理权限。已启用的工作区巡检会按原规则核对常用目录。",
             )? {
                 return Err("已取消保存".into());
             }
