@@ -539,7 +539,9 @@ async function choose(p: Use, source: string) {
   <Feedback v-if="message && !mode" class="use-feedback" tone="warning" :title="displayMessage(message)" reveal>
     <button :disabled="busy" @click="read()">{{ tr('重新读取') }}</button>
   </Feedback>
-  <DataDestinations :revision="JSON.stringify(uses.map(k => saved[k]?.revision))" :review="reviewRoute" :hub="hubConfigured" />
+  <DataDestinations :revision="JSON.stringify(uses.map(k => saved[k]?.revision))" :review="reviewRoute" :hub="hubConfigured"
+    :base="changes.default==='unknown' ? tr('未核对') : name('default')"
+    :analysis="changes.explain==='unknown' ? tr('未核对') : name('explain')" />
   <h2 class="wu-title">{{ tr('按用途选择') }}</h2>
   <div class="wu-panel">
     <div class="wu-row">

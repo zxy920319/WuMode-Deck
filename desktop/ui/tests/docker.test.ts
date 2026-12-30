@@ -182,6 +182,10 @@ it("shares identity and container links across sources without actions or filter
   await v.get("[data-docker]").trigger("click");
   await flushPromises();
   for (const [i, panel] of v.findAllComponents(Docker).entries()) {
+    const scope=panel.get("[data-docker-scope]");
+    expect(scope.text()).toContain("超过 7 天");
+    expect(scope.text()).toContain("超过 30 天");
+    expect(scope.text()).toContain("不与文件盘点");
     const details=panel.findAll("td [data-docker-detail]");
     await details[0].get("summary").trigger("click");
     expect(details[0].text()).toContain(id);

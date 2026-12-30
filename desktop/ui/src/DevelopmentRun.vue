@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
 import { inject, ref, type Ref } from "vue";
+import {useFeatureAccess} from "./catalogue";
+const {allowed}=useFeatureAccess();
+const t=(a:string,b:string)=>language()==="en-US"?b:a;
 const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
 function openBudget(request: string) {
   window.dispatchEvent(new CustomEvent("deck-go", { detail: {page: "budget", request} }));
@@ -46,12 +49,28 @@ function original(request:string) {
       <p v-if="run.milestoneCount && run.phase !== 'done' && run.milestoneStep">
         {{ tr('里程碑已交接 {0}', run.milestoneCount) }} · {{ tr(nextStep[run.milestoneStep] ?? '等待核对') }}
       </p>
+      <section v-if="hubConfigured && allowed('budget') && run.request && run.execution && run.budget" data-run-limits>
+        <b>{{t("继续委托前 · 已生效上限","Before continuing · saved limits")}}</b>
+        <p v-if="!run.budget.length">{{t("本次核对未发现适用的执行上限。","No applicable execution limit was found.")}}</p>
+        <p v-for="r of run.budget" :key="r.level">
+          {{r.level==="project"?t("项目","Project"):r.level==="ticket"?t("工单","Ticket"):t("本次委托","Delegation")}}
+          <span v-if="r.limit"> · {{r.limit.toLocaleString(language())}} Token</span>
+          <span v-if="r.cents"> · USD {{(r.cents/100).toFixed(2)}}</span>
+          <span v-if="r.limit || r.cents"> · {{r.stop?t("达限或缺测暂停下一轮","Pause next turn at limit or missing usage"):t("只提醒","Notify only")}}</span>
+          <span v-if="r.remote"> · Hub {{r.remote.toLocaleString(language())}} Token · {{t("达限或缺测暂停下一轮","Pause next turn at limit or missing usage")}}</span>
+          <strong v-if="r.missing || r.status==='incomplete'"> · {{t("计量不完整","Incomplete metering")}}</strong>
+          <strong v-if="r.status==='reached'"> · {{t("已达上限","Limit reached")}}</strong>
+          <strong v-else-if="r.status==='near'"> · {{t("接近上限","Near limit")}}</strong>
+          <strong v-if="r.paused"> · {{t("下一轮暂停","Next turn paused")}}</strong>
+        </p>
+        <p>{{t("依据已登记的委托回执。单轮可能超限，草稿不生效。本机合计和账号额度不用于替代委托计量。","Based on delegation receipts. A single turn may exceed a limit. Drafts are inactive. Machine totals and account quota are separate.")}}</p>
+      </section>
       <p v-if="run.phase === 'review' && !run.blocked && !run.milestoneStatus">{{ tr(' 在 Hub 原票核对 PR、合并和验收。关票后点击「刷新」。 ') }}</p>
       <p v-if="run.receiptRecovered">{{ tr('已自行补齐回执，无需续跑。') }}</p>
       <p v-if="['pending','unknown'].includes(run.phase)">{{ tr('结果待核对，请勿重复启动。') }}</p>
       <p v-if="run.lastAnswer">{{ tr('最近回答 {0}',new Date(run.lastAnswer*1000).toLocaleString(language())) }}</p>
       <button class="wu-link" @click="original(run.request)">{{ tr('核对原执行与会话') }}</button>
-      <button v-if="hubConfigured && run.request" class="wu-link" type="button" data-open-budget @click="openBudget(run.request)">
+      <button v-if="hubConfigured && allowed('budget') && run.request && run.execution && run.budget" class="wu-link" type="button" data-open-budget @click="openBudget(run.request)">
         {{ language() === "en-US" ? "Check budget before continuing" : "继续前核对预算" }}
       </button>
       <details>

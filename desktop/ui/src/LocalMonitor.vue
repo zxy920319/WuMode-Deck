@@ -10,6 +10,8 @@ import Trend from "./Trend.vue";
 import ProcessTree from "./ProcessTree.vue";
 import Resident from "./Resident.vue";
 import MonitorSources from "./MonitorSources.vue";
+import {watchEffect} from "vue";
+import {useTrial,headroom} from "./trial";
 import LocalModels from "./LocalModels.vue";
 import CpuExplanation from "./CpuExplanation.vue";
 import ServiceList, { type ServiceSnapshot } from "./ServiceList.vue";
@@ -253,6 +255,17 @@ const overview = computed(() => {
     vram: expired.value ? null : perf.value?.dedicated_bytes ?? null,
     free: volume.value?.free ?? null,
   };
+});
+const trial=useTrial();
+watchEffect(()=>{
+  const r=latest.value;
+  const gpu=r?.performance;
+  const total=gpu?.dedicated_total,used=gpu?.dedicated_bytes;
+  trial.sample=enabled.value && !stale.value && r && props.hub!=="paused" ? {
+    at:r.at_ms,until:r.at_ms+r.ttl_ms,
+    memory:headroom(r.available_bytes,r.total_bytes),
+    vram:!expired.value && total!=null && used!=null ? headroom(total-used,total):null,
+  }:undefined;
 });
 defineExpose({ stop, overview });
 const visibleRows = computed(() => rows.value.slice(0, range.value));
@@ -505,6 +518,7 @@ onMounted(() => {
   window.addEventListener("pagehide", stop);
 });
 onUnmounted(() => {
+  trial.sample=undefined;
   document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("pagehide", stop);
   if (enabled.value) stop();

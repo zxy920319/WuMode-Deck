@@ -12,6 +12,9 @@ it("distinguishes no scan, missing folders and unmatched files without touching 
   store.filter = "map";
   const v = mount(ModelLibrary);
   expect(v.text()).toContain("尚未加载");
+  await v.get("[data-model-folders]").trigger("click");
+  expect(v.emitted("modelFolders")).toHaveLength(1);
+  expect(v.text()).toContain("卸载驻留释放内存");
   const call = vi.mocked(invoke);
   expect(call).not.toHaveBeenCalled();
   call

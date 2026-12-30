@@ -22,13 +22,13 @@ fn now() -> i64 {
 pub(super) struct Plan {
     #[serde(flatten)]
     pub(super) config: Config,
+    observation: Option<plan::Observation>,
     pub(super) notice: Option<String>,
     pub(super) message: Option<String>,
     #[serde(skip)]
     pub(super) growth: BTreeMap<Id, reports::Growth>,
     #[serde(skip)]
     pub(super) running: bool,
-    #[serde(skip)]
     pub(super) restore_unverified: bool,
     next: i64,
     #[serde(skip)]
@@ -52,10 +52,18 @@ pub(super) struct Outcome(
     Rule,
     wumode_core::Result<(Option<reports::Growth>, Option<String>)>,
 );
-pub(super) fn evaluate(dir: &std::path::Path, rule: Rule, scan: i64) -> Outcome {
+pub(super) fn evaluate(
+    dir: &std::path::Path,
+    rule: Rule,
+    scan: i64,
+    since: Option<i64>,
+) -> Outcome {
     let result = (|| {
         if rule.threshold == 0 {
             return Ok((None, None));
+        }
+        if let Some(start) = since {
+            return Ok((plan::observed_growth(dir, &rule, start, scan)?, None));
         }
         let growth = reports::growth_with_threshold(dir, scan, rule.threshold)?;
         Ok((growth, plan::trend(dir, rule.id, scan)?))
@@ -69,25 +77,50 @@ struct Decision {
 }
 impl Plan {
     fn schedule(&self, t: i64, hour: u8, last: Option<i64>, idle: bool) -> Decision {
-        let baseline = last.unwrap_or(self.config.since.min(t));
+        let start_at = self.observed_since().unwrap_or(self.config.since);
+        let last = last.filter(|time| self.observation.is_none() || *time >= start_at);
+        let interval = self
+            .observation
+            .as_ref()
+            .map_or(DAY, |p| i64::from(p.days) * DAY);
+        let baseline = last.unwrap_or(start_at.min(t));
         let due = if last.is_none() {
             baseline
         } else {
-            baseline + DAY
+            baseline + interval
         };
         let start = idle && t >= due && hour >= self.config.hour;
         Decision {
             due,
             start,
-            delayed: !start && t - baseline >= 2 * DAY,
+            delayed: !start && t - baseline >= interval + DAY,
         }
     }
 }
 impl Plan {
+    pub(super) fn observed_since(&self) -> Option<i64> {
+        self.observation.as_ref().map(|p| p.since)
+    }
+    fn rules(&self) -> &[Rule] {
+        self.observation
+            .as_ref()
+            .map_or(&self.config.roots, |p| &p.roots)
+    }
+    fn expired(&self) -> bool {
+        self.observation
+            .as_ref()
+            .is_some_and(|p| now() >= p.expires || now() < p.since)
+    }
     pub(super) fn rule(&self, id: Option<Id>) -> Option<Rule> {
-        self.config.roots.iter().find(|r| Some(r.id) == id).cloned()
+        if self.expired() {
+            return None;
+        }
+        self.rules().iter().find(|r| Some(r.id) == id).cloned()
     }
     pub(super) fn remove(&mut self, id: Id) {
+        if let Some(p) = &mut self.observation {
+            p.roots.retain(|r| r.id != id);
+        }
         self.config.roots.retain(|r| r.id != id);
         if self.config.roots.is_empty() {
             self.config.recycle = false;
@@ -97,7 +130,7 @@ impl Plan {
         self.retry.remove(&id);
         self.due = None;
         self.message = Some("已移除关联巡检目录。".into());
-        if self.config.roots.is_empty() {
+        if self.rules().is_empty() {
             *self = Self::default();
         }
     }
@@ -136,8 +169,7 @@ impl Plan {
         (!lines.is_empty()).then(|| lines.join(" · "))
     }
     pub(super) fn trends(&self) -> Vec<String> {
-        self.config
-            .roots
+        self.rules()
             .iter()
             .enumerate()
             .filter_map(|(i, r)| {
@@ -186,7 +218,10 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
                 j.patrol.config = cfg;
                 j.patrol.message = Some("已恢复持续授权，等待空闲。".into());
             }
-            Ok(None) => {}
+            Ok(None) => match plan::observation(&d.dir, now()) {
+                Ok(p) => j.patrol.observation = p,
+                Err(_) => j.patrol.message = Some("无法读取只读巡检设置，请重新核对。".into()),
+            },
             Err(_) => {
                 j.patrol.restore_unverified = true;
                 j.patrol.message = Some("已暂停巡检，无法核对上次授权。请重新设置。".into());
@@ -204,14 +239,27 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
         let mut badge = false;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(15));
-            let (on, directories) = {
-                let j = d.job.lock().unwrap();
+            let (on, directories, workspace) = {
+                let mut j = d.job.lock().unwrap();
+                if j.patrol.expired() {
+                    if j.patrol.running
+                        && let Some(g) = &j.grant
+                    {
+                        g.revoke();
+                    }
+                    j.patrol = Plan {
+                        message: Some("只读巡检已到期。".into()),
+                        ..Default::default()
+                    };
+                    j.sequence += 1;
+                }
                 if j.quitting {
                     break;
                 }
                 (
-                    !j.paused && j.patrol.config.enabled(),
-                    !j.patrol.config.roots.is_empty(),
+                    !j.paused && (j.patrol.config.enabled() || j.patrol.observation.is_some()),
+                    !j.patrol.rules().is_empty(),
+                    j.patrol.observation.is_none(),
                 )
             };
             if !on || !directories {
@@ -220,7 +268,7 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
             if on {
                 let ready = directories && idle.ready();
                 tick_ready(&d, ready);
-                if ready {
+                if ready && workspace {
                     worktree_due(&mut next_worktree, now(), || {
                         crate::worktree_patrol::schedule(&d, &mut tree_notice)
                     });
@@ -230,7 +278,7 @@ pub fn timer(app: AppHandle, d: Arc<Desktop>) {
             }
             let (active, level, summary) = {
                 let mut j = d.job.lock().unwrap();
-                let active = j.patrol.has_alert();
+                let active = j.patrol.observation.is_none() && j.patrol.has_alert();
                 let paused = j.paused;
                 let level = if active && !paused && !native::quiet() {
                     j.patrol.take_notification(now())
@@ -357,7 +405,11 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
     let t = now();
     let mut plan = {
         let j = d.job.lock().unwrap();
-        if j.quitting || j.paused || !j.patrol.config.enabled() {
+        if j.quitting
+            || j.paused
+            || j.patrol.expired()
+            || (!j.patrol.config.enabled() && j.patrol.observation.is_none())
+        {
             return;
         }
         j.patrol.clone()
@@ -388,7 +440,8 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
         plan = p.clone();
         j.sequence += 1;
     }
-    if !idle && !plan.activated {
+    let minutes = plan.observation.as_ref().map_or(5, |p| p.idle);
+    if (!idle || (minutes > 5 && !native::idle_for(minutes))) && !plan.activated {
         return;
     }
     if !plan.activated
@@ -399,7 +452,7 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
     {
         return;
     }
-    if plan.config.roots.is_empty() || (plan.check_at > t && plan.check_at <= t + 300) {
+    if plan.rules().is_empty() || (plan.check_at > t && plan.check_at <= t + 300) {
         return;
     }
     {
@@ -426,7 +479,7 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
         clock.wHour as u8
     };
     let mut due = None::<i64>;
-    for rule in &plan.config.roots {
+    for rule in plan.rules() {
         let id = rule.id;
         let Some(_label) = choices
             .iter()
@@ -449,8 +502,11 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
         }
         let start = || -> wumode_core::Result<()> {
             let image = worker_image()?;
+            if plan.expired() {
+                return Err("observation expired".into());
+            }
             let grant = saved::authorize(&d.dir, id, false, |_| true)?.background();
-            if !plan.activated && !native::input_idle() {
+            if !plan.activated && !native::idle_for(minutes) {
                 return Err("user active".into());
             }
             run_selected(
@@ -474,7 +530,7 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(250));
-                    let idle = native::input_idle();
+                    let idle = native::input_idle() && !d.job.lock().unwrap().patrol.expired();
                     if !keep_patrolling(&mut d.job.lock().unwrap(), generation, idle) {
                         break;
                     }
@@ -482,7 +538,7 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
             });
         }
         let mut j = d.job.lock().unwrap();
-        if j.patrol.config != plan.config {
+        if j.patrol.config != plan.config || j.patrol.observation != plan.observation {
             return;
         }
         j.patrol.activated = false;
@@ -504,6 +560,9 @@ fn tick_ready(d: &Arc<Desktop>, idle: bool) {
         return;
     }
     let mut j = d.job.lock().unwrap();
+    if j.patrol.observation != plan.observation || j.patrol.config != plan.config {
+        return;
+    }
     if j.patrol.due != due {
         j.patrol.due = due;
         j.sequence += 1;
@@ -559,10 +618,21 @@ pub enum Action {
     Stop,
     Ignore,
     Later,
-    Folder { scan: i64 },
+    Folder {
+        scan: i64,
+    },
     Summary,
     Enable,
-    Export { scan: i64 },
+    Observe {
+        roots: Vec<Rule>,
+        days: u8,
+        idle: u8,
+        duration: u8,
+    },
+    Unobserve,
+    Export {
+        scan: i64,
+    },
 }
 #[derive(Serialize)]
 pub struct View {
@@ -619,6 +689,9 @@ fn automatic_plan(choices: &[saved::Choice], since: i64) -> Result<Config, Strin
 
 fn stop_plan(d: &Desktop) -> Result<(), String> {
     let mut j = d.job.lock().unwrap();
+    if j.patrol.observation.is_some() {
+        return Err("请在只读巡检中停止观察".into());
+    }
     if j.patrol.running
         && let Some(g) = &j.grant
     {
@@ -652,11 +725,19 @@ fn returning_grants(state: &std::path::Path) -> Result<Vec<String>, String> {
     let mut lines = vec![];
     for (name, field, rows) in [
         ("项目收尾", "policy", projects::list(state)),
-        ("缓存预算", "limits", budget::summary(state, &serde_json::json!({"items": []}))),
+        (
+            "缓存预算",
+            "limits",
+            budget::summary(state, &serde_json::json!({"items": []})),
+        ),
     ] {
         for row in rows.map_err(|_| "无法核对项目授权，未启用巡检")? {
             if row[field]["automatic"] == true {
-                lines.push(format!("{} · {}", crate::language::text(name), row["repo"].as_str().ok_or("目录失效")?));
+                lines.push(format!(
+                    "{} · {}",
+                    crate::language::text(name),
+                    row["repo"].as_str().ok_or("目录失效")?
+                ));
             }
         }
     }
@@ -676,13 +757,66 @@ fn run(
     }
     // Reading or revoking the plan must not queue behind a directory traversal.
     let _guard = match action {
-        Action::Stop | Action::Read | Action::Summary => None,
+        Action::Stop | Action::Unobserve | Action::Read | Action::Summary => None,
         _ => Some(d.candidates.try_lock().map_err(|_| "请稍后重试")?),
     };
     let summary = matches!(action, Action::Summary);
     let mut result = Some("已取消");
     match action {
         Action::Read | Action::Summary => result = None,
+        Action::Observe {
+            roots,
+            days,
+            idle,
+            duration,
+        } => {
+            let since = now();
+            let p = plan::Observation {
+                roots,
+                since,
+                days,
+                idle,
+                expires: since + i64::from(duration) * DAY,
+            };
+            if !p.valid_at(since) {
+                return Err("请核对目录、期限和提醒设置".into());
+            }
+            for rule in &p.roots {
+                saved::authorize(&d.dir, rule.id, false, |_| true)
+                    .map_err(|_| "目录身份已变化，请刷新")?;
+            }
+            let mut j = d.job.lock().unwrap();
+            if j.patrol.config.enabled()
+                || j.patrol.restore_unverified
+                || j.patrol.running
+                || j.quitting
+                || !visible()
+            {
+                return Err("请先核对原巡检设置并等待正在进行的巡检结束".into());
+            }
+            plan::observe(&d.dir, Some(&p), now()).map_err(|_| "未能保存只读巡检")?;
+            j.patrol = Plan {
+                observation: Some(p),
+                ..Default::default()
+            };
+            j.sequence += 1;
+            result = Some("已保存只读巡检");
+        }
+        Action::Unobserve => {
+            let mut j = d.job.lock().unwrap();
+            if j.patrol.observation.is_none() {
+                return Err("请刷新只读巡检设置".into());
+            }
+            plan::observe(&d.dir, None, now()).map_err(|_| "未能停止只读巡检")?;
+            if j.patrol.running
+                && let Some(g) = &j.grant
+            {
+                g.revoke();
+            }
+            j.patrol = Plan::default();
+            j.sequence += 1;
+            result = Some("已停止只读巡检");
+        }
         Action::Stop => {
             stop_plan(d)?;
             result = Some("已停止巡检和提醒，保留扫描历史");
@@ -697,10 +831,14 @@ fn run(
                 j.patrol.snooze = now() + 3600;
                 result = Some("一小时后再次提醒");
             } else {
-                let ids: Vec<_> = j.patrol.config.roots.iter().map(|r| r.id).collect();
+                let ids: Vec<_> = j.patrol.rules().iter().map(|r| r.id).collect();
                 plan::acknowledge(&d.dir, &ids).map_err(|_| "无法更新比较基线")?;
                 j.patrol.dismiss();
-                result = Some("已忽略本次异常，以最新完整扫描为基线");
+                result = Some(if j.patrol.observation.is_some() {
+                    "已忽略本次提醒，仍与保存设置后首次完整盘点比较。"
+                } else {
+                    "已忽略本次异常，以最新完整扫描为基线"
+                });
             }
             j.sequence += 1;
         }
@@ -721,6 +859,9 @@ fn run(
         Action::Enable => {
             if std::env::args_os().len() != 1 && !std::env::args_os().skip(1).eq(["--settings"]) {
                 return Err("请从普通桌面入口设置有效巡检".into());
+            }
+            if d.job.lock().unwrap().patrol.observation.is_some() {
+                return Err("只读巡检已启用，请先停止只读巡检".into());
             }
             if d.job.lock().unwrap().patrol.config.enabled() {
                 return Err("请先停止原计划".into());
@@ -918,6 +1059,29 @@ mod patrol_tests {
         assert!(plan.check_at >= before + 300);
     }
 
+    #[test]
+    fn weekly_reads_do_not_enable_workspace_actions() {
+        let mut p = Plan::default();
+        p.observation = Some(plan::Observation {
+            roots: vec![Rule {
+                id: [9; 16],
+                threshold: 0,
+            }],
+            since: 1,
+            expires: 90 * DAY,
+            days: 7,
+            idle: 5,
+        });
+        assert!(!p.config.enabled());
+        assert!(!p.config.recycle);
+        assert!(p.schedule(10, 1, None, true).start);
+        assert!(!p.schedule(6 * DAY, 1, Some(10), true).start);
+        assert!(!p.schedule(8 * DAY, 1, Some(10), false).start);
+        assert!(p.schedule(8 * DAY, 1, Some(10), true).start);
+        assert!(p.rule(Some([9; 16])).is_none());
+        p.remove([9; 16]);
+        assert!(p.observation.is_none());
+    }
     #[test]
     fn idle_only_and_no_repeat_within_a_day() {
         let mut p = Plan::default();

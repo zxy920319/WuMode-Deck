@@ -174,6 +174,20 @@ pub async fn inventory_map(
 }
 
 #[tauri::command]
+pub async fn folder_history(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+) -> Result<Vec<wumode_core::reports::folders::FolderTrend>, &'static str> {
+    let d = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = || visible(&window) && d.job.lock().is_ok_and(|j| !j.quitting && !j.paused);
+        if !active() { return Err("unavailable"); }
+        let rows = wumode_core::reports::folders::folders(&d.dir, active).map_err(|_| "unavailable")?;
+        active().then_some(rows).ok_or("unavailable")
+    }).await.map_err(|_| "interrupted")?
+}
+
+#[tauri::command]
 pub async fn deletion_summary(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,

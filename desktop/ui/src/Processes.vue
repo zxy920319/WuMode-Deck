@@ -16,7 +16,7 @@ import {
   ArrowUp,
   ArrowUpDown,
 } from "@lucide/vue";
-defineProps<{ size: (n: number | null) => string }>();
+const props=withDefaults(defineProps<{ active?: boolean; size: (n: number | null) => string }>(),{active:true});
 const reasons = {
   host: "宿主或上级进程",
   visible: "有可见窗口",
@@ -177,7 +177,14 @@ watch(
       Math.max(0, Math.ceil(list.length / 40) - 1),
     )),
 );
+const continuous=ref(false), ports=ref(false), parents=ref(false);
+let poll=0;
+function stopPolling(){
+  clearTimeout(poll);
+  poll=0;
+}
 function reset(notify = true) {
+  stopPolling();
   asking.value = undefined;
   ++turn;
   clearTimeout(timer);
@@ -192,21 +199,35 @@ function reset(notify = true) {
   info.value = "";
   readFailed.value = false;
 }
-async function refresh() {
-  if (busy.value) return;
+watch([continuous,ports,parents],()=>{reset();group.value="";});
+watch(tab,()=>{if(continuous.value) reset()});
+watch(()=>props.active,active=>{if(active===false && continuous.value) reset()});
+function background(){
+  if(continuous.value && poll) reset();
+}
+window.addEventListener("blur",background);
+async function refresh(resume: boolean | MouseEvent = false) {
+  if (busy.value || document.hidden || props.active===false || tab.value!=="process") return;
+  stopPolling();
   const prior = selected.value;
   const id = ++turn;
   info.value = "";
   readFailed.value = false;
   busy.value = true;
   try {
-    const next = await invoke<View | null>("read_processes");
+    const next = await invoke<View | null>("read_processes",{
+      continuous:continuous.value,ports:ports.value,chain:parents.value,resume:resume===true
+    });
     if (id !== turn) return;
     if (!next) {
       info.value = view.value ? tr("已取消刷新，保留上次结果。") : tr("已取消读取。");
       return;
     }
     if (!Array.isArray(next.report?.rows)) throw Error();
+    if(continuous.value) poll=window.setTimeout(()=>{
+      if (!document.hidden && document.hasFocus() && tab.value==="process") void refresh(true);
+      else reset();
+    },10000);
     asking.value = undefined;
     view.value = next;
     clearTimeout(timer);
@@ -303,6 +324,7 @@ async function act(row?: Row) {
 }
 function hide() {
   if (document.hidden) {
+    if(continuous.value) return reset();
     asking.value=undefined;
     if(view.value) stale.value=true;
   }
@@ -311,6 +333,7 @@ document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
   reset();
   document.removeEventListener("visibilitychange", hide);
+  window.removeEventListener("blur",background);
 });
 </script>
 <template>
@@ -345,6 +368,12 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div v-show="tab === 'process'">
+      <div class="actions" data-process-scope>
+        <button class="outline" :disabled="busy" :aria-pressed="!continuous" @click="continuous=false">{{ language()==='en-US'?'Once':'单次' }}</button>
+        <button data-continuous class="outline" :disabled="busy" :aria-pressed="continuous" @click="continuous=true">{{ language()==='en-US'?'This page · 10s':'本页持续 · 10 秒' }}</button>
+        <button class="outline" :disabled="busy" :aria-pressed="ports" @click="ports=!ports">{{ language()==='en-US'?'Include ports':'附带监听端口' }}</button>
+        <button class="outline" :disabled="busy" :aria-pressed="parents" @click="parents=!parents">{{ language()==='en-US'?'Include ancestry and tasks':'附带父子链与任务' }}</button>
+      </div>
       <Feedback v-if="busy || info" class="process-feedback"
         :tone="readFailed ? 'error' : 'info'" :urgent="readFailed"
         :reveal="readFailed" :title="busy ? tr('等待本机确认或核对…') : displayMessage(info)" />
@@ -384,8 +413,8 @@ onBeforeUnmount(() => {
             <option value="all">{{ tr('全部') }}</option>
             <option value="ai">{{ tr('AI 任务') }}</option>
             <option value="gpu">{{ tr('使用 GPU') }}</option>
-            <option value="ports">{{ tr('有监听端口') }}</option>
-            <option value="orphan">{{ tr('父进程未知') }}</option>
+            <option v-if="ports" value="ports">{{ tr('有监听端口') }}</option>
+            <option v-if="parents" value="orphan">{{ tr('父进程未知') }}</option>
             <option value="known">{{ tr('已知程序') }}</option>
             <option value="unknown">{{ tr('未标记') }}</option>
           </select>
@@ -495,7 +524,7 @@ onBeforeUnmount(() => {
                   </td>
                   <td>{{ r.vram == null ? "—" : size(r.vram) }}</td>
                   <td>
-                    {{ r.ports.join(", ") || (view.report.ports_complete ? "—" : tr('未知')) }}
+                    {{ r.ports.join(", ") || (!ports ? (language()==="en-US" ? "Not read" : "未读取") : view.report.ports_complete ? "—" : tr('未知')) }}
                   </td>
                   <td>
                     <button

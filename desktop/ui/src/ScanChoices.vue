@@ -35,6 +35,10 @@ const rows = ref<Choice[]>([]),
   busy = ref(false),
   error = ref("");
 const message = ref("");
+const loaded = ref(false);
+function protection() {
+  window.dispatchEvent(new CustomEvent("deck-go", {detail:"protection"}));
+}
 const ignored = ref<string[]>([]);
 const drive = ref("");
 const classifications = ref<Record<string,string>>({});
@@ -442,6 +446,7 @@ async function run(
         if (kind === "export")
           message.value = "已导出 " + result.length + " 个常用目录。";
         rows.value = result;
+        loaded.value = true;
         emit("changed", result);
         if (kind === "removemissing") {
           const removed = removals.filter((r) => !current.has(r.id.join(",")));
@@ -580,6 +585,7 @@ function hide() {
     ++version;
     preview.value = undefined;
     rows.value = [];
+    loaded.value = false;
     message.value = error.value = "";
     failed.value = [];
   } else if (document.querySelector("details[data-scan-choices][open]"))
@@ -632,6 +638,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <slot name="patrol" :folders="rows" :pending="busy" />
+    <p v-if="loaded && !busy && !error && !rows.length" data-no-saved role="status">{{ reviewText("还没有常用目录，可选择目录添加。","No saved folders. Choose a folder to add.") }}</p>
+    <div v-if="rows.length">
+      <small>{{ reviewText("移除将停止该目录巡检及相关扫描，项目观察可能需重新绑定。文件、历史和项目登记保留。","Removing stops checks and related scans. Project monitoring may need relinking. Files, history and projects remain.") }}</small>
+      <button class="outline" type="button" data-choice-protection @click="protection">{{ reviewText("查看保护设置","Review protection") }}</button>
+    </div>
     <section class="choice-list" v-show="rows.length">
       <div class="inv-bar">
         <small>{{ tr('已选择 {0} 个常用目录', selected.length) }}</small>

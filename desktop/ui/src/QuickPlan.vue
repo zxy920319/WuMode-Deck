@@ -2,6 +2,7 @@
 import { tr, displayMessage, language } from "./messages";
 import Feedback from "./Feedback.vue";
 import DockerResource from "./DockerResource.vue";
+import DockerScope from "./DockerScope.vue";
 import { intersects } from "./cleanupPaths";
 import {cacheError,cacheResult} from "./cacheFeedback";
 import CleanupResult, {
@@ -1199,6 +1200,7 @@ async function execute() {
             .length) }}</span
       >
     </p>
+    <DockerScope v-if="docker" :report="docker" page="plan" :source="tr('清理 · 核对清单')" :days="recent || !days || !wanted.includes('build') ? null : days" :stale="expired"/>
     <template v-for="group in groups" :key="group.id">
       <p v-if="group.id === 'files'" class="separate">{{ tr('临时文件与构建缓存') }}</p>
       <p v-if="group.id === 'trees'" class="separate">{{ tr('整项处理 · 请核对项目副本和下载成本') }}</p>

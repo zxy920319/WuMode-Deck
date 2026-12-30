@@ -346,6 +346,45 @@ pub(crate) fn execute(dir: &Path, q: &Value) -> Result<Value> {
     tx.commit()?;
     Ok(data)
 }
+/// Only expose limits for a registered execution in the current binding.
+/// The main window receives no price book, scope keys or model history.
+pub(crate) fn annotate(dir: &Path, history: &mut Value) -> Result<()> {
+    let Some(rows) = history.as_array_mut() else {
+        return Ok(());
+    };
+    if !rows
+        .iter()
+        .any(|r| r["execution"].is_string() && r["phase"] != "done")
+    {
+        return Ok(());
+    }
+    let Some(b) = crate::model_settings::assistant::budget_binding(dir)? else {
+        return Ok(());
+    };
+    let mut c = crate::store::control(dir)?;
+    let tx = c.transaction()?;
+    if !tx.table_exists(None, "execution_budgets")? {
+        return Ok(());
+    }
+    let previews = view(&tx, &b, &json!({"action":"preview_delegations"}))?;
+    for row in rows {
+        let Some(id) = row["request"].as_str() else {
+            continue;
+        };
+        let Some(preview) = previews.get(id) else {
+            continue;
+        };
+        if row["execution"].is_string()
+            && row["execution"] == preview["execution"]
+            && row["project"] == b.project
+            && row["ticket"] == preview["ticket"]
+            && row["phase"] != "done"
+        {
+            row["budget"] = preview["rules"].clone();
+        }
+    }
+    Ok(())
+}
 fn view(c: &Connection, b: &Binding, q: &Value) -> Result<Value> {
     let binding = serde_json::to_value(b)?;
     let mut rows = BTreeMap::new();
@@ -379,6 +418,7 @@ fn view(c: &Connection, b: &Binding, q: &Value) -> Result<Value> {
     ensure(&project, "project", b.name(), 0)?;
     let mut records = vec![];
     let mut locators = BTreeMap::new();
+    let mut requests = Vec::new();
     runs(c, &binding, |id, info| {
         let scopes = keys(&binding, &info["ticket"], id);
         for key in &scopes {
@@ -394,6 +434,14 @@ fn view(c: &Connection, b: &Binding, q: &Value) -> Result<Value> {
             &format!("{label} · {}", id.chars().take(8).collect::<String>()),
             info["tokenBudget"].as_u64().unwrap_or(0),
         )?;
+        if q["action"] == "preview_delegations" {
+            requests.push((
+                id.to_owned(),
+                scopes.clone(),
+                info["execution"].clone(),
+                info["ticket"].clone(),
+            ));
+        }
         records.push((scopes, json!({"budgetTurns":info["budgetTurns"]})));
         Ok(())
     })?;
@@ -407,13 +455,29 @@ fn view(c: &Connection, b: &Binding, q: &Value) -> Result<Value> {
         }
     }
     let mut items = vec![];
+    let mut rules = BTreeMap::new();
     for (key, level, label, remote, version) in labels {
         let (p, v) = rows.remove(&key).ok_or("unknown scope")?;
         let (status, pause) = v.level(&p, remote);
+        if q["action"] == "preview_delegations" {
+            if p.tokens > 0 || p.cents > 0 || remote > 0 {
+                rules.insert(key,json!({"level":level,"limit":p.tokens,"cents":p.cents,"remote":remote,
+                  "stop":p.pause,"paused":pause,"status":status,"missing":v.known<v.attempts || (p.cents>0 && v.priced<v.attempts)}));
+            }
+            continue;
+        }
         items.push(json!({"scope":key,"request":locators.get(&key),"level":level,"label":label,"version":version,"policy":p,"remote":remote,
         "runs":v.runs,"metered":v.metered,"attempts":v.attempts,"known":v.known,"priced":v.priced,
         "tokens":(v.known>0).then_some(v.tokens),"usd":(v.priced>0).then_some(v.cost as f64/1e12),
         "since":v.since,"until":v.until,"models":v.models,"unknownModel":v.unknown_model,"status":status,"pause":pause}));
+    }
+    if q["action"] == "preview_delegations" {
+        let mut result = json!({});
+        for (request, keys, execution, ticket) in requests {
+            let limits: Vec<_> = keys.iter().filter_map(|k| rules.get(k)).collect();
+            result[&request] = json!({"rules":limits,"execution":execution,"ticket":ticket});
+        }
+        return Ok(result);
     }
     Ok(json!({"items":items}))
 }

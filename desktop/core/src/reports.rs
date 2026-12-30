@@ -32,6 +32,7 @@ pub fn due(
 }
 mod capacity;
 mod growth;
+pub mod folders;
 pub mod plan;
 pub use capacity::{CAPACITY_INTERVAL, Capacity, capacity};
 pub use growth::{Growth, growth, growth_with_threshold};
