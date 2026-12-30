@@ -210,6 +210,16 @@ function openGroupedFiles(){
   if (pane.value === "projects") pane.value = undefined;
   goFeature("files");
 }
+async function chooseModelFolders() {
+  if (section.value!=="files" && !await go({page:"files"})) return;
+  if (section.value!=="files" || store.busy) return;
+  pane.value="disk";
+  await nextTick();
+  if (diskPanel.value && activePane.value==="disk") {
+    diskPanel.value.mode="models";
+    diskPanel.value.focusScope();
+  }
+}
 async function openHomeFolders(target?: "drives" | "import") {
   if (!await go({page: "files"}) || section.value !== "files") return;
   if (target) {
@@ -324,6 +334,7 @@ function goFeature(id:string,projectRoot?:number[]){
  workspaceError.value=false;
  more.value=false;
  hideNav();
+ if(id==="treeRestore") return void go({page:"cleanup",id:"treeRestore"});
  if(id==="requestHistory"){discoveryPanels.value?.open("requestHistory");return}
  void go({page:id,projectRoot});
 }
@@ -408,7 +419,9 @@ async function navigate(d:Destination,back=false) {
        await nextTick();
        if(page==="workflow" && version===navigationVersion)modelLibrary.value?.revealWorkflow();
        break;
-     case "monitor":openMonitor();break;
+     case "monitor":
+       if(d.id==="workflow-memory")metric.value="memory";
+       openMonitor();break;
      case "docker":case "resident":case "processes":
        section.value="processes"; processesVisited.value=true;
        await nextTick();if(version===navigationVersion)processesPanel.value?.select(page);
@@ -420,6 +433,7 @@ async function navigate(d:Destination,back=false) {
  }
  await nextTick();
  if(version!==navigationVersion || page==="settings")return;
+ if(page==="cleanup" && d.id==="treeRestore") return cleanupPanel.value?.openTreeRecovery();
  if(!await reveal(page) && version===navigationVersion)skipToContent();
 }
 const ranking = ref(true);
@@ -1258,7 +1272,7 @@ onUnmounted(() => {
    </div>
   </div>
   <SavedAnswer ref="saved" />
-  <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" /></main>
+  <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" @model-folders="chooseModelFolders" /></main>
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"
     :project-label="projectScope"
@@ -1307,11 +1321,12 @@ onUnmounted(() => {
     @protection="leaveCleanup('protection')" @prepare="prepareCleanup" />
   <Cleanup v-if="section === 'protection'" protection-only
     :from-cleanup="!!cleanupOrigin" @changed="cleanupPanel?.rulesChanged()" @back="backToCleanup" />
-  <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :size="size" />
+  <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :active="section==='processes'" :size="size" />
   <LocalEdits v-if="section === 'edits'" />
   <Report
     v-else-if="section === 'report'"
     @manage="section = 'files'; scopePanel()"
+    :paused="store.state.paused"
     :size="size"
     :stale="store.stale || store.state.sequence < 0"
     :notice="store.state.capacity_notice"
@@ -1518,6 +1533,8 @@ onUnmounted(() => {
             compact
             :size="size"
             :enabled="store.state.patrol_enabled"
+            :observing="store.state.patrol_observing"
+            @observe="openPatrol"
             :stale="store.stale || store.state.sequence < 0"
             :paused="store.state.paused"
             :notice="store.state.capacity_notice"
@@ -1613,6 +1630,7 @@ onUnmounted(() => {
       </dialog>
       <ScanCatalog
         ref="catalogPanel"
+        @model-folders="chooseModelFolders"
         :issue="resultIssue"
         :key="catalogId"
         :id="catalogId ?? store.last.id"

@@ -98,6 +98,21 @@ fn sealed_policies_dedupe_replay_and_resume_after_top_up() -> Result<()> {
         view(&c, &b, &edit)?;
         assert_eq!(check(&c, "request", &info)?, ("normal", false));
     }
+    let preview = view(&c, &b, &json!({"action":"preview_delegations"}))?;
+    let limits = preview["request"]["rules"].as_array().unwrap();
+    assert_eq!(limits.len(), 3);
+    assert!(
+        limits
+            .iter()
+            .all(|l| l["limit"] == 2000 && l.get("price").is_none())
+    );
+    assert!(preview.get("other").is_none());
+    let mut changed = b.clone();
+    changed.project = "other".into();
+    assert_eq!(
+        view(&c, &changed, &json!({"action":"preview_delegations"}))?,
+        json!({})
+    );
     info["tokenBudget"] = json!(1000);
     assert_eq!(check(&c, "request", &info)?, ("reached", true));
     info["tokenBudget"] = json!(2000);

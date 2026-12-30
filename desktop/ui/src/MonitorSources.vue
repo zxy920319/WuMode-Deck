@@ -1,5 +1,9 @@
+<script lang="ts">
+import {windowSession} from "./scanSession";
+const useFilter = windowSession(()=>ref(""));
+</script>
 <script setup lang="ts">
-import { inject, ref, watch, onBeforeUnmount, type Ref } from "vue";
+import { computed, inject, ref, watch, onBeforeUnmount, type Ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { language, tr } from "./messages";
 const t = (zh: string, en: string) => (language() === "en-US" ? en : zh);
@@ -12,12 +16,23 @@ type Instance = {
   ticket: string | null;
   key: string | null;
 };
-type Tree = { id: string; project: string; branch?: string; tree_unverified?: boolean };
+type Tree = { repoId?:string; id: string; project: string; branch?: string; tree_unverified?: boolean };
 const trees = ref<Tree[]>([]),
   items = ref<Instance[]>([]);
 const busy = ref(false),
   issue = ref(""),
   loaded = ref(false);
+const selected=useFilter();
+const follow=ref(false);
+const treeKey=(r:Tree)=>r.repoId ? "repo:"+r.repoId : "tree:"+r.id;
+const options=computed(()=>{
+  const rows=new Map<string,string>();
+  for (const r of trees.value) rows.set(treeKey(r), r.project+" · "+treeKey(r));
+  for (const r of items.value) rows.set("task:"+r.project,t("受托项目","Delegated project")+" · "+r.project);
+  return rows;
+});
+const shownTrees=computed(()=>trees.value.filter(r=>!selected.value || treeKey(r)===selected.value));
+const shownTasks=computed(()=>items.value.filter(r=>!selected.value || "task:"+r.project===selected.value));
 let turn = 0,
   timer = 0;
 function reset() {
@@ -28,9 +43,10 @@ function reset() {
   issue.value = "";
   busy.value = loaded.value = false;
 }
-watch(hub, reset);
+function stop(){follow.value=false;reset()}
+watch(hub, stop, {flush:"sync"});
 function hide() {
-  if (document.hidden) reset();
+  if (document.hidden) stop();
 }
 document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
@@ -38,7 +54,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", hide);
 });
 async function read() {
-  if (busy.value) return;
+  if (busy.value || document.hidden) return;
   reset();
   busy.value = true;
   const id = turn;
@@ -48,7 +64,7 @@ async function read() {
     }),
     hub.value
       ? invoke<{ items: Instance[] } | null>("tool_instances", {
-          refresh: false,
+          refresh: follow.value,
         })
       : Promise.resolve(null),
   ]);
@@ -76,6 +92,7 @@ async function read() {
   loaded.value = true;
   timer = window.setTimeout(() => {
     reset();
+    if(follow.value && !document.hidden) return void read();
     issue.value = t(
       "关联记录已过期，请重新读取。",
       "Links expired. Refresh to check again.",
@@ -92,6 +109,16 @@ function go(detail: string | { page: string; id?: string; request?: string }) {
     <button class="outline" :disabled="busy" @click="read">
       {{ busy ? tr("正在读取…") : t("核对本机登记", "Check local records") }}
     </button>
+    <label><input type="checkbox" v-model="follow" @change="follow ? read() : reset()" :disabled="busy" />
+      {{t("本页每 15 秒复核，已连接时向 Hub 核对授权","Recheck every 15 seconds here, including Hub permissions when connected")}}</label>
+    <p><label>{{t("筛选项目来源","Filter project sources")}}
+      <select v-model="selected" style="max-width:100%">
+        <option value="">{{t("所有登记","All records")}}</option>
+        <option v-if="selected && !options.has(selected)" :value="selected">{{t("所选来源待核对","Selected source unverified")}} · {{ selected }}</option>
+        <option v-for="[key,label] of options" :key="key" :value="key">{{ label }}</option>
+      </select>
+    </label></p>
+    <p v-if="selected && !options.has(selected)" role="status">{{t("未核实此来源，保留筛选。","Source unverified. Filter retained.")}}</p>
     <p v-if="issue" role="status">{{ issue }}</p>
     <p v-if="loaded && !trees.length && !items.length">
       {{
@@ -102,13 +129,13 @@ function go(detail: string | { page: string; id?: string; request?: string }) {
       }}
     </p>
     <ul v-if="loaded">
-      <li v-for="r in trees" :key="r.id">
+      <li v-for="r in shownTrees" :key="r.id">
         <button class="wu-link" @click="go({ page: 'trees', id: r.id })">
           {{ r.project }} · {{ r.branch || t("工作树", "Worktree") }} ·
           {{ t("查看工作树", "View worktree") }}
         </button>
       </li>
-      <li v-for="r in items" :key="r.request">
+      <li v-for="r in shownTasks" :key="r.request">
         <button
           class="wu-link"
           @click="go({ page: 'tasks', request: r.request })"

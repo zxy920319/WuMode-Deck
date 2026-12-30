@@ -1168,6 +1168,7 @@ struct View {
     scan_generation: Option<u64>,
     capacity_notice: Option<String>,
     patrol_enabled: bool,
+    patrol_observing: bool,
     patrol_roots: usize,
     patrol_growth: Vec<wumode_core::reports::Growth>,
     patrol_message: Option<String>,
@@ -1215,6 +1216,7 @@ fn snapshot(state: State<Arc<Desktop>>) -> View {
         model_batch: (job.grant.is_none() && job.model_lists.len() > 1).then_some(job.scan_job.id),
         capacity_notice: job.patrol.notice.clone(),
         patrol_enabled: job.patrol.config.enabled(),
+        patrol_observing: job.patrol.observed_since().is_some(),
         patrol_roots: job.patrol.config.roots.len(),
         patrol_persistent: job.patrol.config.persistent,
         patrol_message: job.patrol.summary(),
@@ -1491,7 +1493,7 @@ fn run_selected(
     remaining.reverse();
     {
         let mut j = state.job.lock().unwrap();
-        if patrolling && !j.patrol.config.enabled() {
+        if patrolling && (j.paused || j.patrol.rule(choice).is_none()) {
             return Err("巡检已关闭".into());
         }
         j.admit_scan(grant.clone())?;
@@ -1524,7 +1526,7 @@ fn run_selected(
             // Query outside the job lock. Recheck authorization before publishing.
             let rule = {
                 let j = desktop.job.lock().unwrap();
-                j.patrol.rule(j.saved_root)
+                j.patrol.rule(j.saved_root).map(|rule| (rule,j.patrol.observed_since()))
             };
             let growth = res
                 .as_ref()
@@ -1537,7 +1539,7 @@ fn run_selected(
                         && s.links == 0
                         && grant.active()
                 })
-                .and_then(|s| rule.map(|rule| reports::evaluate(&desktop.dir, rule, s.id)));
+                .and_then(|s| rule.map(|(rule,since)| reports::evaluate(&desktop.dir, rule, s.id, since)));
             let model_list = if collecting {
                 res.as_ref().ok().and_then(|s| {
                     wumode_core::saved::ModelList::capture(&desktop.dir, &grant, s).ok()
@@ -2431,6 +2433,7 @@ fn main() {
             processes::explain_process,
             processes::process_action,
             processes::close_processes,
+            processes::focus_drawing_window,
             resident::read_models,
             resident::close_models,
             model_review::model_review,
@@ -2509,6 +2512,7 @@ fn main() {
             storage::pick_inventory_folder,
             storage::start_inventory_folder,
             storage::deletion_summary,
+            storage::folder_history,
             storage::inventory_map,
             choices::scan_choices,
             choices::discover,

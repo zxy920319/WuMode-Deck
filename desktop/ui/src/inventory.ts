@@ -86,6 +86,7 @@ interface Snapshot {
   inventory_maintenance?: "waiting" | "running" | "complete" | "deferred" | null;
   maintenance_batches?: number;
   patrol_enabled?: boolean;
+  patrol_observing?: boolean;
   patrol_roots?: number;
   patrol_growth?: {scan:number; previous:number; elapsed:number; bytes:number; level:number}[];
   patrol_trends?:string[];

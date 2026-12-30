@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
     <small v-if="!editing">{{ tr('保存只加入常用目录。勾选目录后加入本次组合，不会立即扫描。') }}</small>
     <div v-if="editing">
       <p v-if="mode === 'flows'">{{ tr('选择存放工作流 JSON 的目录，仅列出 JSON 文件。') }}</p>
-      <p v-else-if="mode === 'models'">{{ tr('选择模型库所在的目录，可跨盘勾选。') }}</p>
+      <p v-else-if="mode === 'models'">{{ tr('选择模型库所在的目录，可跨盘勾选。') }} {{ language()==='en-US' ? 'Only checked folders, no whole drives.' : '只扫描下方勾选的目录，不扫描整盘。' }}</p>
       <p>{{ tr('添加会保存到常用目录。勾选后加入扫描预设，取消勾选后仍保留在常用目录。') }}</p>
       <label v-for="c in choices" :key="c.id.join()"
         ><input

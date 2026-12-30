@@ -760,9 +760,10 @@ const { pathToFileURL } = require("node:url");
       await p.waitForSelector(".waza-settings [role=status]");
       await p.waitForSelector(play + ":focus");
       await enter(".waza-settings button.outline:has(+ .primary)", play);
-      await p.check(".waza-settings .wu-row:nth-child(2) input[type=checkbox]");
-      await enter(play, ".waza-settings .wu-row:first-child button");
-      await enter(".waza-settings .wu-row:first-child button", play);
+      await p.check(".waza-settings .wu-row:has(.preview-origin) input[type=checkbox]");
+      const stopPreview = ".waza-settings .wu-row:has(input[type=checkbox]) > button";
+      await enter(play, stopPreview);
+      await enter(stopPreview, play);
       await click(".settings-tabs button:nth-child(3)");
       // Address changes are no longer offered here. Exercise the device-to-terminal shortcut instead.
       assert.equal(await p.locator(".move").count(),0);

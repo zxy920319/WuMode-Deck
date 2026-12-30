@@ -322,3 +322,26 @@ it("keeps a single recycling switch and a deletion history even after patrol sto
   manager.unmount();
   v.unmount();
 });
+
+it("links a read-only schedule to its settings without offering to enable cleanup", async () => {
+  const call = vi.mocked(invoke).mockClear();
+  const v = mount(Report, { props: {
+    size: String, compact: true, folders: [{ label: "D:/fixture" }],
+    enabled: false, observing: true,
+  } });
+  try {
+    expect(v.text()).toContain("只读巡检已开启");
+    expect(v.find('[aria-label="自动巡检"]').exists()).toBe(false);
+    await v.get("[data-open-observation]").trigger("click");
+    expect(v.emitted("observe")).toHaveLength(1);
+    expect(call).not.toHaveBeenCalled();
+    await v.setProps({ paused: true });
+    expect(v.text()).toContain("只读巡检已暂停");
+    await v.setProps({ stale: true });
+    expect(v.text()).not.toContain("只读巡检已暂停");
+    await v.setProps({ stale: false, paused: false, observing: false });
+    expect(v.get('[aria-label="自动巡检"]').attributes("aria-checked")).toBe("false");
+  } finally {
+    v.unmount();
+  }
+});

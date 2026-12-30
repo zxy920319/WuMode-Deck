@@ -10,6 +10,7 @@ it("never submits paths or a token-bearing URL and clears input on action change
       id: 3,
       files: [
         { entry: 1, path: "sample.gguf", category: "model" },
+        { entry: 3, path: "demo-00001-of-00002.safetensors", category: "model" },
         { entry: 2, path: "repo/weight.gguf", category: "model" },
       ],
     },

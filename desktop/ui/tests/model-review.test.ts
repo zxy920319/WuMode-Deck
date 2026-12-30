@@ -6,6 +6,17 @@ import ModelReview from "../src/ModelReview.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const call = vi.mocked(invoke);
 beforeEach(() => call.mockReset());
+it("limits filename evidence to the selected folders and routes rescans without acting on weights", async () => {
+  const v=mount(ModelReview,{props:{id:5,files:[],shortcuts:true,ranges:["D:/models"],partial:true,contentCheck:false}});
+  expect(v.text()).toContain("分片");
+  expect(v.text()).toContain("D:/models");
+  expect(v.text()).toContain("部分结果");
+  expect(v.text()).toContain("未匹配不代表");
+  await v.get("[data-rescan]").trigger("click");
+  expect(v.emitted("rescan")).toHaveLength(1);
+  expect(call).not.toHaveBeenCalled();
+  v.unmount();
+});
 function open() {
   return mount(ModelReview, {
     props: {

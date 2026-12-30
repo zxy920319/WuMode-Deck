@@ -34,6 +34,28 @@ async function read(v: ReturnType<typeof open>, data = view()) {
   await v.get("[data-read-processes]").trigger("click");
   await flushPromises();
 }
+it("uses a minimal page grant and abandons it on background",async()=>{
+  const v=open();
+  const focus=vi.spyOn(document,"hasFocus").mockReturnValue(true);
+  await v.get("[data-continuous]").trigger("click");
+  await read(v);
+  expect(call).toHaveBeenCalledWith("read_processes",{continuous:true,ports:false,chain:false,resume:false});
+  call.mockResolvedValueOnce(view());
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(call).toHaveBeenLastCalledWith("read_processes",expect.objectContaining({resume:true}));
+  window.dispatchEvent(new Event("blur"));
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(call).toHaveBeenLastCalledWith("close_processes");
+  expect(call.mock.calls.filter(([op])=>op==="read_processes")).toHaveLength(2);
+  await read(v);
+  await v.setProps({active:false});
+  expect(call).toHaveBeenLastCalledWith("close_processes");
+  await v.setProps({active:true});
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(call.mock.calls.filter(([op])=>op==="read_processes")).toHaveLength(3);
+  focus.mockRestore();
+  v.unmount();
+});
 it("keeps all three snapshot pages idle until an explicit read", async () => {
   const v=open();
   for (const [page,selector] of [["processes","[data-read-processes]"],["resident","[data-resident]"],["docker","[data-docker]"]] as const) {

@@ -19,12 +19,16 @@ pub fn quiet() -> bool {
     }
 }
 pub(super) fn input_idle() -> bool {
+    idle_for(5)
+}
+pub(super) fn idle_for(minutes: u8) -> bool {
     let mut input = LASTINPUTINFO {
         cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
     };
     unsafe {
-        GetLastInputInfo(&mut input) != 0 && GetTickCount().wrapping_sub(input.dwTime) >= 300_000
+        GetLastInputInfo(&mut input) != 0
+            && GetTickCount().wrapping_sub(input.dwTime) >= u32::from(minutes) * 60_000
     }
 }
 

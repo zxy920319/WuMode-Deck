@@ -5,6 +5,18 @@ import ModelSettings from "../src/ModelSettings.vue";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const empty = { revision: 1, preference: null };
+it("distinguishes routing, forwarding and clearing from verification in the purpose editor",async()=>{
+  invoke.mockReset().mockResolvedValue({revision:2,preference:{protocol:"ollama",model:"old",endpoint:"http://127.0.0.1:11434",credential:"anonymous",timeout_seconds:30}});
+  const v=mount(ModelSettings,{props:{followers:"解释",initialPurpose:"default"}});
+  await flushPromises();
+  await v.get("[data-model]").setValue("demo");
+  expect(v.get("[data-save-scope]").text()).toContain("解释");
+  expect(v.get("[data-save-scope]").text()).toContain("另行测试");
+  expect(v.get("[data-forwarding]").text()).toContain("转发");
+  expect(v.get("[data-clear-scope]").text()).toContain("单独配置保留");
+  expect(invoke.mock.calls.map(([op])=>op)).toEqual(["model_settings_read"]);
+  v.unmount();
+});
 it("retains a modified profile on cancel, and discards only after explicit acceptance", async () => {
   invoke.mockResolvedValue(empty);
   const v = mount(ModelSettings, { props: { initialPurpose: "default" } });

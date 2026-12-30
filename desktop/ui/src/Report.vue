@@ -2,9 +2,12 @@
 import { tr, displayMessage } from "./messages";
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import VolumeSnapshot from "./VolumeSnapshot.vue";
+import ObservationSettings from "./ObservationSettings.vue";
+import type {Folder,ObserveAction,Observation} from "./observation";
 import StorageRelated from "./StorageRelated.vue";
 import WorkspaceQueue from "./WorkspaceQueue.vue";
 import Feedback from "./Feedback.vue";
+import FolderTrends from "./FolderTrends.vue";
 import { HardDrive, GitBranch, RefreshCw, ChartColumn } from "@lucide/vue";
 import { invoke } from "@tauri-apps/api/core";
 const props = defineProps<{
@@ -14,6 +17,7 @@ const props = defineProps<{
   folders?: { label: string | null }[];
   pending?: boolean;
   enabled?: boolean;
+  observing?: boolean;
   snoozed?: boolean;
   hasAlert?: boolean;
   trends?: string[];
@@ -21,7 +25,7 @@ const props = defineProps<{
   stale?: boolean;
   paused?: boolean;
 }>();
-const emit = defineEmits<{ refresh: []; manage: [] }>();
+const emit = defineEmits<{ refresh: []; manage: []; observe: [] }>();
 type Row = {
   period: string;
   days: number;
@@ -36,9 +40,9 @@ type Row = {
   offline: number;
 };
 type View = {
-  choices: { label: string | null }[];
+  choices: Folder[];
   rows: Row[];
-  plan: { roots: unknown[]; alerts: boolean; hour?:number; limit?:number; message: string | null };
+  plan: { observation?:Observation|null; restore_unverified?:boolean; roots: unknown[]; alerts: boolean; hour?:number; limit?:number; message: string | null };
   result: string | null;
 };
 const data = ref<View>();
@@ -67,7 +71,7 @@ const active = computed(
   () => !!(data.value?.plan?.roots?.length || data.value?.plan?.alerts),
 );
 async function load(
-  kind: "read" | "enable" | "stop" | "later" | "ignore" | "export" = "read",
+  kind: "read" | "enable" | "stop" | "later" | "ignore" | "export" | ObserveAction = "read",
 ) {
   if (busy.value) return;
   if (kind === "enable" && (blocked.value || running.value)) return;
@@ -75,7 +79,7 @@ async function load(
   busy.value = true;
   error.value = "";
   const action =
-    kind === "export"
+    typeof kind==="object" ? kind : kind === "export"
       ? { kind, scan: data.value?.rows.at(-1)?.scan }
       : { kind };
   try {
@@ -83,7 +87,7 @@ async function load(
   } catch (e) {
     error.value = String(e);
   } finally {
-    if (!["read", "export"].includes(kind)) emit("refresh");
+    if (kind!=="read" && kind!=="export") emit("refresh");
     busy.value = false;
   }
 }
@@ -149,14 +153,28 @@ watch(
       </button>
     </header>
     <template v-if="!compact">
-      <p v-if="!error&&!busy&&data?.plan&&!stale">
-        {{tr("巡检计划")}} · {{!Array.isArray(data.plan.roots)?tr("未核对"):!data.plan.roots.length?tr("已关闭"):paused?tr("已暂停"):
+      <p v-if="!error&&!busy&&data?.plan&&!data.plan.restore_unverified&&!stale">
+        {{tr(data.plan.observation ? "原巡检计划" : "巡检计划")}} · {{!Array.isArray(data.plan.roots)?tr("未核对"):!data.plan.roots.length?tr("已关闭"):paused?tr("已暂停"):
         data.plan.hour==null?tr("未核对"):tr("每天 {0}:00 后盘点，工作区每小时空闲时巡检",String(data.plan.hour).padStart(2,"0"))}}
         · {{tr("空间提醒")}} · {{data.plan.alerts===false?tr("已关闭"):data.plan.alerts&&data.plan.limit?tr("可用量低于 {0} GiB 时提醒",data.plan.limit):tr("未核对")}}
       </p>
+      <p v-if="data?.plan?.restore_unverified" role="status">{{tr("未能完整读取规则，当前是否执行未知。请重新核对，勿按已关闭处理。")}}</p>
+      <ObservationSettings v-if="data?.plan && !error && !data.plan.restore_unverified"
+        :choices="data.choices" :current="data.plan.observation" :legacy="active"
+        :paused="paused" :blocked="!!(busy || stale || pending)" @apply="load"/>
       <StorageRelated/>
     </template>
-    <div v-if="compact" class="patrol-row">
+    <div v-if="compact && observing" class="patrol-row">
+      <div class="disk-icon"><HardDrive :size="21" aria-hidden="true" /></div>
+      <div class="patrol-copy">
+        <h2>{{ stale ? tr("只读巡检待核对") : paused ? tr("只读巡检已暂停") : tr("只读巡检已开启") }}</h2>
+        <p v-if="!stale">{{ tr("只盘点所选目录。原巡检和工作区自动清理保持关闭。") }}</p>
+        <button type="button" class="tree-link" data-open-observation @click="emit('observe')">
+          {{ tr("管理只读巡检") }}
+        </button>
+      </div>
+    </div>
+    <div v-else-if="compact" class="patrol-row">
       <div class="disk-icon"><HardDrive :size="21" aria-hidden="true" /></div>
       <div class="patrol-copy">
         <h2>{{ tr('自动巡检') }}</h2>
@@ -197,7 +215,7 @@ watch(
         <div class="disk-icon"><GitBranch :size="21" aria-hidden="true" /></div>
         <div class="patrol-copy">
           <h2>{{ tr('工作区自动清理') }}</h2>
-          <p id="tree-hint">{{ tr(' 电脑空闲时检查所有常用目录，按规则永久删除已合并的工作树、本地分支、临时副本和缓存。受保护的目录和远端分支始终保留。手动清理请到「清理与恢复」。{0}', !running ? tr('请先开启自动巡检。') : "") }}
+          <p id="tree-hint">{{ tr(' 电脑空闲时检查所有常用目录，按规则永久删除已合并的工作树、本地分支、临时副本和缓存。受保护的目录和远端分支始终保留。手动清理请到「清理与恢复」。{0}', !running && !observing ? tr('请先开启自动巡检。') : "") }}
           </p>
           <button
             type="button"
@@ -250,6 +268,9 @@ watch(
     <p v-else-if="!compact && (data?.result || (!message && data?.plan.message))" role="status">
       {{ displayMessage(data?.result || data?.plan.message) }}
     </p>
+    <FolderTrends v-if="!compact && data?.plan && data.choices?.length && !error"
+      :choices="data.choices" :plan="data.plan" :size="size"
+      @refresh="emit('refresh')" @manage="emit('manage')"/>
     <VolumeSnapshot v-if="!compact" />
     <template v-if="data && !compact">
       <nav>
