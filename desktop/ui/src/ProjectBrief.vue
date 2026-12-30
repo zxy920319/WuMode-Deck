@@ -6,6 +6,7 @@ const props = defineProps<{
   project: string;
   ticket?: string;
   route?: string;
+  browse?: { revision: number; index: number };
 }>();
 type Brief = {
   project_id: string;
@@ -43,7 +44,7 @@ function clear() {
   failed.value = false;
   value.value = undefined;
 }
-watch(() => [props.project, props.ticket, props.route], clear, {
+watch(() => [props.project, props.ticket, props.route, props.browse?.revision, props.browse?.index], clear, {
   flush: "sync",
 });
 window.addEventListener("offline", clear);
@@ -63,6 +64,7 @@ async function check() {
     const result = await invoke<Brief>("deck_project_brief", {
       project: props.project,
       ticket: props.ticket ?? null,
+      browse: props.browse ?? null,
     });
     if (id !== generation) return;
     if (
