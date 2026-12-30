@@ -262,7 +262,9 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     {
         return Ok(131);
     }
-    let generation = state.monitor.lock().unwrap().start();
+    let generation = state.monitor.lock().unwrap().start_with(wumode_core::monitor::Scope {
+        services: true, performance: true, background: true,
+    });
     if state.monitor.lock().unwrap().read(generation).is_none() {
         return Ok(80);
     }
@@ -1380,7 +1382,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
     if app.tray_by_id("wumode").is_none() {
         return Ok(74);
     }
-    let generation = state.monitor.lock().unwrap().start();
+    let generation = state.monitor.lock().unwrap().start_with(wumode_core::monitor::Scope {
+        services: true, performance: true, background: true,
+    });
     if state.monitor.lock().unwrap().read(generation).is_none() {
         return Ok(80);
     }

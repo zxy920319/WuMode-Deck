@@ -24,6 +24,28 @@ beforeEach(() => {
   call.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
+it("grants tray sampling only for the current run and honors a reduced cadence", async () => {
+  vi.useFakeTimers();
+  const v=mount(LocalMonitor,{props:{visible:true}});
+  call.mockImplementation(async op => op==="start_local" ? 7 : op==="read_local"
+    ? [{...sample(7),at_ms:Date.now(),reduced_rate:true}] : undefined);
+  try {
+    const option = () => v.get<HTMLInputElement>("[data-monitor-background]");
+    expect(option().element.checked).toBe(false);
+    await option().setValue(true);
+    await v.get("[data-monitor-start]").trigger("click");
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(call.mock.calls[0][1]).toMatchObject({scope:{background:true}});
+    const reads=()=>call.mock.calls.filter(([op])=>op==="read_local").length;
+    expect(reads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    await v.get("[data-monitor-stop]").trigger("click");
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(reads()).toBe(2);
+    expect(option().element.checked).toBe(false);
+  } finally { v.unmount(); }
+});
 it("takes only manual readings, freezes aggregate values on stop and discards the previous generation on restart", async () => {
   const v=mount(LocalMonitor,{props:{visible:true}});
   const meters=()=>v.findAll(".discovery-meter b").map(el=>el.text());
