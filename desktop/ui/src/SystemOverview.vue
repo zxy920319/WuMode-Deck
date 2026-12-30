@@ -43,7 +43,7 @@ const localText = (zh:string,en:string) => language()==="en-US" ? en : zh;
 const history = shallowRef<Timeline>(),
   now = ref(Date.now()),
   error = ref(false);
-const metric = ref<Metric>(props.gpu ? "gpu" : "memory"),
+const chosen = ref<Metric>(),
   hours = ref(props.latest ? 1 : 24);
 const labels: Record<Metric, string> = {
   cpu: "CPU",
@@ -63,12 +63,11 @@ const help: Record<Metric, string> = {
   temperature: "长时间运行任务时，留意服务器温度是否持续升高。",
 };
 const localKeys = computed<Metric[]>(() =>
-  props.gpu ? ["gpu", "vram", "memory", "cpu"] : ["memory", "cpu"],
+  props.gpu ? ["cpu", "memory", "vram", "disk", "gpu"] : ["cpu", "memory", "disk"],
 );
 const hubKeys: Metric[] = ["cpu", "memory", "disk", "temperature"];
 const keys = computed<Metric[]>(() => [
   ...localKeys.value,
-  "disk",
   ...(props.host ? ["temperature" as const] : []),
 ]);
 const gib = (n: number) => n / 1073741824;
@@ -120,6 +119,22 @@ const pc = computed<Point | null>(() => {
         ? (p.busiest_gpu_percent ?? null)
         : null,
   };
+});
+// A manual selection stays visible even during gaps in that counter.
+const metric = computed<Metric>(() => {
+  if (chosen.value && keys.value.includes(chosen.value)) return chosen.value;
+  const first = (row: Point) => localKeys.value.find(k => row[k] != null);
+  if (pc.value && !props.stale) {
+    const available = first(pc.value);
+    if (available) return available;
+  }
+  const samples = history.value?.local ?? [];
+  const start = now.value - hours.value * 3600000;
+  for (let i = samples.length - 1; i >= 0 && samples[i].at >= start; i--) {
+    const available = first(samples[i]);
+    if (available) return available;
+  }
+  return "cpu";
 });
 const remote = computed(() => history.value?.latest);
 const healthySample = computed(
@@ -178,7 +193,9 @@ function uptime(sec?: number | null) {
       : Math.floor(sec / 60) + " 分钟";
 }
 const capacity = computed(() => props.latest?.performance?.dedicated_total);
-const missing = computed(()=>props.stale || localKeys.value.some(key=>pc.value?.[key]==null));
+const missing = computed(() => props.stale || localKeys.value.some(
+  key => key !== "disk" && pc.value?.[key] == null,
+));
 function usage(k: Metric) {
   if (props.stale || !pc.value) return null;
   if (k === "vram")
@@ -197,6 +214,10 @@ function value(k: Metric) {
 function detail(k: Metric) {
   if (props.stale || !pc.value) return "等待更新";
   const v = pc.value[k];
+  if (k === "disk")
+    return availableDisk.value
+      ? tr("本机剩余 {0}", availableDisk.value)
+      : localText("未取得系统盘容量", "System drive space unavailable");
   if (v == null) {
     if (k==="vram" || k==="gpu") {
       const sample=props.latest?.performance;
@@ -298,7 +319,7 @@ watch(
         latest: null,
         state: "checking",
       };
-    if (!props.host && metric.value === "temperature") metric.value = "gpu";
+    if (!props.host && chosen.value === "temperature") chosen.value = undefined;
     refresh();
   },
 );
@@ -435,7 +456,7 @@ function step(dir: number) {
         <div v-for="k in localKeys" :key="k" class="meter" :data-meter="k">
         <button
           :aria-pressed="metric === k"
-          @click="metric = k"
+          @click="chosen = k"
         >
           <span>{{ displayMessage(labels[k]) }}</span><b>{{ value(k) }}</b>
           <div class="track">
@@ -461,7 +482,7 @@ function step(dir: number) {
             <button
               v-for="k in hubKeys"
               :key="k"
-              @click="metric = k"
+              @click="chosen = k"
               :aria-pressed="metric === k"
             >
               {{ displayMessage(labels[k]) }}
@@ -481,7 +502,7 @@ function step(dir: number) {
             v-for="k in keys"
             :key="k"
             :aria-pressed="metric === k"
-            @click="metric = k"
+            @click="chosen = k"
           >
             {{ displayMessage(labels[k]) }}
           </button>
@@ -489,12 +510,12 @@ function step(dir: number) {
         <div class="filters">
           <div class="group">
             <button
-              v-for="n in [1, 6, 24]"
+              v-for="n in [0.25, 1, 6, 24]"
               :key="n"
               :aria-pressed="n === hours"
               @click="hours = n"
             >
-              {{ tr('{0} 小时 ', n) }}</button>
+              {{ n === 0.25 ? localText("15 分钟", "15 min") : tr('{0} 小时 ', n) }}</button>
           </div>
         </div>
       </div>
@@ -815,6 +836,7 @@ i {
   .meters {
     grid-template-columns: repeat(2, 1fr);
   }
+  .meter:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .meters b {
     font-size: 22px;
   }

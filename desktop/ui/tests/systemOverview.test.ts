@@ -24,6 +24,34 @@ it("uses the device link and never asks customers for broker settings", async ()
   expect(v.find("[data-connect-hub]").exists()).toBe(false);
   v.unmount();
 });
+it("shows available local readings first and preserves a chosen missing metric across page changes", async () => {
+  const at_ms = Date.now();
+  const latest = {
+    generation: 1, at_ms, cpu_percent: null, total_bytes: 100, available_bytes: 4,
+    volume: {at_ms, total: 40 * 2**30, free: 8 * 2**30},
+  };
+  call.mockResolvedValue({state:"", latest:null, hub:[], local:[]});
+  const v = mount(SystemOverview, {props:{host:false, visible:true, gpu:true, latest, stale:false}});
+  const meter = (id: string) => v.get('[data-meter="' + id + '"] button');
+  try {
+    expect(meter("memory").attributes("aria-pressed")).toBe("true");
+    expect(meter("memory").text()).toContain("96%");
+    expect(meter("disk").text()).toContain("8.0 GiB");
+    expect(meter("vram").get("b").text()).toBe("—");
+    await meter("vram").trigger("click");
+    await v.setProps({visible:false});
+    await v.setProps({visible:true, latest:{...latest,cpu_percent:0}});
+    expect(meter("cpu").get("b").text()).toBe("0%");
+    expect(meter("vram").attributes("aria-pressed")).toBe("true");
+    await v.setProps({latest:{...latest, performance:{at_ms, dedicated_bytes:2**30}}});
+    expect(meter("vram").text()).toContain("1.0 GiB");
+    expect(meter("vram").attributes("aria-pressed")).toBe("true");
+    await v.setProps({stale:true});
+    expect(meter("disk").text()).not.toContain("8.0 GiB");
+    expect(call.mock.calls.every(([op])=>op==="system_timeline")).toBe(true);
+  } finally { v.unmount(); }
+});
+
 it("preserves history through gaps and marks remote stale independently", async () => {
   vi.useFakeTimers();
   const now = Date.now();
@@ -62,7 +90,7 @@ it("preserves history through gaps and marks remote stale independently", async 
   });
   await vi.advanceTimersByTimeAsync(1100);
   expect(v.text()).toContain("资源正常");
-  expect(v.get(".meters button").attributes("aria-pressed")).toBe("true");
+  expect(v.get('[data-meter="cpu"] button').attributes("aria-pressed")).toBe("true");
   await v
     .findAll(".chart button")
     .find((b) => b.text() === "CPU")!
@@ -114,6 +142,8 @@ it("reads the last day without starting a monitor and shows VRAM in GiB", async 
     hubAfter: 0,
   });
   expect(v.find(".computer").exists()).toBe(false);
+  expect(v.get('.chart button[aria-pressed=true]').text()).toBe("显存");
+  await v.findAll(".chart button").find(b=>b.text()==="15 分钟")!.trigger("click");
   await v
     .findAll(".chart button")
     .find((b) => b.text() === "显存")!
