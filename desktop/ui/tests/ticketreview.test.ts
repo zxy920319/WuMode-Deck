@@ -16,6 +16,21 @@ it("identifies missing fields without sending or echoing private input", async (
   v.unmount();
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+it("explains how to repair the source version without importing a made-up snapshot",async()=>{
+  const call=vi.mocked(invoke).mockReset();
+  const v=mount(Review);
+  const source={reviewId:"job7",snapshot:{Ticket:{Title:"Local",Definition:{Description:"Check",Acceptance:[{ID:"1",Text:"test",Required:true}]}}}};
+  await v.get("textarea").setValue(JSON.stringify(source));
+  expect(v.get("[data-review-source]").text()).toContain("发起方");
+  expect(v.get("[data-version-help]").text()).toContain("最外层");
+  expect(v.get("[data-review]").attributes("disabled")).toBeDefined();
+  const edited=JSON.stringify({...source,version:"r17"});
+  await v.get("textarea").setValue(edited);
+  expect(v.find("[data-version-help]").exists()).toBe(false);
+  expect(v.get("textarea").element.value).toBe(edited);
+  expect(call).not.toHaveBeenCalled();
+  v.unmount();
+});
 it("keeps local review separate from inventory and resets on refusal", async () => {
   const call = vi.mocked(invoke);
   call.mockReset();
