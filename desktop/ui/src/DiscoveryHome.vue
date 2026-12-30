@@ -184,6 +184,7 @@ watch(
     <DiscoveryQueue :online="online" :stale="stale" @pending="queue = $event" />
     <p v-if="s.readError" role="alert">
       {{ s.readError }}
+      <span v-if="!s.checkedAt">{{ t("任务数量未知，仍可选择本机仓库。", "Task count unknown. You can still select a local repository.") }}</span>
       <span v-if="s.checkedAt">
         {{ t("显示上次读取的本机记录", "Showing local records from") }} · {{ time(s.checkedAt) }}
       </span>

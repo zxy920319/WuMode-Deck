@@ -179,6 +179,7 @@ async function uri(register = false) {
         <p v-else-if="!protocol && !error && !busy">{{ locale === 'en-US' ? 'First setup · Check the link before enabling it.' : '首次设置 · 先检查链接，再选择是否启用。' }}</p>
         <p role="status">{{ displayMessage(uriResult) }}</p>
       </div>
+      <p v-if="protocol === 'missing'">{{ locale === 'en-US' ? 'After enabling, check the link again before opening a ticket from Hub.' : '启用后再检查一次链接，确认可用后到 Hub 工单中打开。' }}</p>
       <button class="wu-link" data-uri :disabled="busy" @click="uri()">{{ tr(' 检查链接 ') }}</button>
       <button
         class="outline"
