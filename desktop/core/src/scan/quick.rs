@@ -5,6 +5,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 const BATCH: usize = 512;
 #[derive(Default)]
 struct Batch {
+    drive: Option<(char, String)>,
     markers: Vec<(String, String, &'static str)>,
     rows: Vec<(String, u64, &'static str)>,
     excluded: u64,
@@ -98,7 +99,7 @@ fn walk(
             if let Some(m) = marker(g, dir, name, attr) {
                 batch.markers.push(m);
                 if batch.markers.len() >= BATCH {
-                    out.send(std::mem::take(batch))
+                    out.send(std::mem::replace(batch, Batch {drive: g.drive_choice.clone(), ..Default::default()}))
                         .map_err(|_| "index stopped")?;
                 }
             }
@@ -161,7 +162,7 @@ fn walk(
         }
         batch.rows.push((label, bytes, kind));
         if batch.rows.len() == BATCH {
-            out.send(std::mem::take(batch))
+            out.send(std::mem::replace(batch, Batch {drive: g.drive_choice.clone(), ..Default::default()}))
                 .map_err(|_| "index stopped")?;
         }
     }
@@ -211,7 +212,7 @@ pub(super) fn index(
             for &root in chunk {
                 let out = send.clone();
                 tasks.push(scope.spawn(move || -> Result<()> {
-                    let mut batch = Batch::default();
+                    let mut batch = Batch { drive: root.drive_choice.clone(), ..Default::default() };
                     walk(
                         root,
                         &root.root,
@@ -231,6 +232,12 @@ pub(super) fn index(
                 summary.links += batch.links;
                 summary.offline += batch.offline;
                 summary.errors += batch.errors;
+                if (batch.errors > 0 || batch.offline > 0)
+                    && let Some(drive) = batch.drive
+                    && !summary.retry_drives.contains(&drive)
+                {
+                    summary.retry_drives.push(drive);
+                }
                 for m in &batch.markers {
                     insert_marker(tx, summary.id, m)?
                 }

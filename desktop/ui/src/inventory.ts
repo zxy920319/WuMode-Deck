@@ -51,6 +51,7 @@ interface FileItem {
 interface Snapshot {
   scan_generation?: number | null;
   remaining_roots?: number;
+  disk_retry?: [number, [string,string][]] | null;
   model_batch?: number | null;
   handoff_check?: "checking" | "matched" | "mismatch" | "unavailable" | null;
   batch?: {

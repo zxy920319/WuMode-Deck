@@ -68,11 +68,12 @@ pub fn selected(
     }
     let mut batch = Vec::new();
     for (letter, token) in selection {
-        let (disk, grant, _) = probe(dir, *letter, hash, true)?;
+        let (disk, mut grant, _) = probe(dir, *letter, hash, true)?;
         let id: [u8; 16] = grant.scope()?[..16].try_into()?;
         if disk.token != *token || batch.iter().any(|(other, _)| other == &id) {
             return Err("stale or duplicate drive".into());
         }
+        grant.drive_choice = Some((*letter, token.clone()));
         batch.push((id, grant))
     }
     Ok(batch)

@@ -635,6 +635,10 @@ it("can cancel while a scan is already running", async () => {
     .mockResolvedValueOnce({ ...init, sequence: 2 })
     .mockResolvedValueOnce([{ ...summary, status: "cancelled" }]);
   await view.get("header button").trigger("click");
+  await view.get("[data-scan-confirm]").trigger("keydown", {key:"Escape"});
+  expect(mock.mock.calls.some(([op])=>op==="cancel")).toBe(false);
+  await view.get("header button").trigger("click");
+  await view.get("[data-confirm-cancel]").trigger("click");
   await flushPromises();
   expect(mock).toHaveBeenCalledWith("cancel", { generation: 1 });
   expect(view.text()).toContain("选目录并扫描一次");

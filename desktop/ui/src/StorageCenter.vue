@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from "vue";
+import CancelScan from "./CancelScan.vue";
+import ScanStatus from "./ScanStatus.vue";
 import {
   ArrowLeft,
   ChevronRight,
@@ -477,13 +479,10 @@ watch(indexes, (rows) => {
               {{ tr("扫描状态未核对，请重试。")
               }}<button @click="store.refresh()">{{ tr("重试") }}</button>
             </p>
-            <button
-              v-if="store.state.progress?.id === progress.id"
-              :disabled="store.stale || !store.state.scan_generation"
-              @click="store.cancel"
-            >
-              {{ tr("取消扫描") }}
-            </button>
+            <template v-if="store.state.progress?.id === progress.id">
+              <p>{{ store.state.progress.files }} {{ language()==="en-US" ? "files" : "个文件" }} · <ScanStatus /></p>
+              <CancelScan />
+            </template>
           </template>
           <template v-else>
             <p>
