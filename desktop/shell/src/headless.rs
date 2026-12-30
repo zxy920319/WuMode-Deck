@@ -11,6 +11,7 @@ const ACTIONS: &[&str] = &[
     "workspace_sessions",
     "workspace_hub",
     "task_context",
+    "workspace_access",
     "instances",
     "usage",
     "storage_roots",
@@ -433,6 +434,7 @@ fn frame(d: &Arc<Desktop>, raw: &[u8]) -> Reply {
                 | "workspace_hub"
                 | "instances"
                 | "task_context"
+                | "workspace_access"
         )
     {
         let mut reply = service::local_frame(d, raw);
@@ -493,6 +495,7 @@ mod tests {
             json!({"action":"resources_unload","model":{"name":"only"}}),
             json!({"action":"storage_space","scan":1,"offset":34}),
             json!({"action":"storage_verify","scan":1}),
+            json!({"action":"workspace_access","target":{"project_id":"untrusted"}}),
             json!({"action":"workspace_pulls_shared"}),
         ] {
             v["epoch"] = json!(epoch);
