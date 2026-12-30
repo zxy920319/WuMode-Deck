@@ -1,3 +1,4 @@
+import {restoreShortcut} from "./quickKey";
 import { locale, syncLanguage } from "./i18n";
 import { createApp, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +13,7 @@ const stopSync = syncLanguage();
 if (import.meta.hot) import.meta.hot.dispose(stopSync);
 const isWorkspace = getCurrentWindow().label === "worktrees";
 if (!isWorkspace) {
+  if (getCurrentWindow().label==="main") restoreShortcut();
   const stopTraySync = watch(locale, (value) => {
     void invoke("set_deck_language", { locale: value }).catch(() => {
       console.warn("Native language sync unavailable");

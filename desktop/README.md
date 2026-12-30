@@ -409,3 +409,13 @@ The opt-in test model_settings::assistant::automation::fixture::live_prompt
 is driven by the Hub TestAutomationAssistantLive integration. It requires a
 real local Ollama model. Only the test executable accepts the disposable
 loopback server certificate. The system certificate store is unchanged.
+
+## Waza 快捷面板（WI-275）
+
+从托盘选择 Waza，或在设置的 Waza 桌面特效中启用 Alt+W。可改用 Alt、Ctrl+Alt、Ctrl+Shift 与字母键。注册冲突时保留仍然有效的原快捷键。关闭快捷键或退出可释放注册。设置中原有的静音与试播独立工作。
+
+方向键选择，Enter 或单击复制完整正文。按 Esc 或切走取消。返回后自行粘贴并提交。当前显示器按原窗口中心定位。无法归还焦点时请切回原窗口。窗口记录仅供定位与归还焦点，不能证明对话归属。
+
+使用已登记设备和受信 Client 读取工作区 waza.sync。每页校验会话、工作区、快照和游标，按 revision 复用未变正文。首次同步期间可以输入搜索词。12 秒内重开复用已核验的本机登记和清单，面板持续打开约 45 秒后刷新。授权失败、断开和换址时清理缓存，最后一次成功同步 5 分钟后清除空闲缓存。切换工作区后重新核对授权。远端撤权在下次核验时生效。超出 32 MiB 内存清单预算时停止加载。按工作区保存置顶和最近使用的 ID，正文和候选仅在内存中。
+
+验证时从 desktop/ui 运行 npm run patterns，查看 Waza 快捷面板。npm run patterns:build 和 npm run patterns:check 使用模拟数据检查 1140×760、840×570 和 672×456、方向键、搜索、复制选择及取消。npm test 覆盖冲突、剪贴板写入失败、失焦提示和连接恢复。仓库根执行 cargo test --locked -p wumode-core --lib waza。交互桌面可另跑 cargo test --locked -p wumode-desktop --bin WuMode registration_lifecycle -- --ignored，短暂占用并释放 Ctrl+Alt+J。真实联验需单独核对授权正文与剪贴板，不记录正文。停用热键后可回退应用，未增加本机数据库表。

@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 const TTL: Duration = Duration::from_secs(300);
 const BUDGET: Duration = Duration::from_millis(35);
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Effect {
     pub id: String,
     pub version: u64,

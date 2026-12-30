@@ -81,6 +81,7 @@ export const pages = [
     "每个独立决策区只强调一个主动作。",
     "键盘可见焦点，状态配文字。弹窗关闭后焦点回到发起控件。",
   ],
+  ["quick", "Waza 快捷面板", Component, "从标题或正文查找，复制完整正文。", "方向键选择，Enter 复制，Esc 取消。此范例不修改剪贴板。"],
 ] as const;
 export type Page = (typeof pages)[number][0];
 import { reactive } from "vue";

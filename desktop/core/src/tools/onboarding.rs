@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 pub mod relocation;
+pub mod waza_catalog;
 mod project_brief;
 
 pub type Result<T> = std::result::Result<T, &'static str>;

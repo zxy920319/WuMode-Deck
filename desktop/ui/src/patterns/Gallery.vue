@@ -11,6 +11,7 @@ import {
 } from "@lucide/vue";
 import { DeckButton as Btn, DeckDialog, DeckChoice } from "../design";
 import { pages, resetProjects, type Page } from "./gallery";
+import Quick from "./Quick.vue";
 import Home from "./Home.vue";
 import Browse from "./Browse.vue";
 import Forms from "./Forms.vue";
@@ -163,6 +164,7 @@ onUnmounted(() => {
               :options="['首次使用', '本机工作', '已连接 Hub']"
             />
           </div>
+          <Quick v-if="page === 'quick'" />
           <Home
             v-if="page === 'home'"
             :mode="mode"
@@ -226,6 +228,7 @@ onUnmounted(() => {
               "Feedback",
               "Foundations",
               "Foundations",
+              "Quick",
             ][pages.indexOf(active)]
           }}.vue</code
         >

@@ -13,7 +13,7 @@ it("all three simulated origins share one local, muted entry point", async () =>
   const view = mount(Waza);
   expect(call).not.toHaveBeenCalled();
   for (const origin of ["deck", "hub", "harness"]) {
-    await view.get("select").setValue(origin);
+    await view.get(".preview-origin select").setValue(origin);
     await view.get(".primary").trigger("click");
     await flushPromises();
     expect(call).toHaveBeenLastCalledWith("waza_fire", {
@@ -71,4 +71,21 @@ it("bad archives cannot reach native playback", async () => {
   expect(call).not.toHaveBeenCalled();
   expect(view.get("[role=status]").text()).toContain("无法读取");
   view.unmount();
+});
+
+it("keeps the previous shortcut if registration fails", async()=>{
+ const view=mount(Waza);
+ const apply=view.get(".quick-key button");
+ await apply.trigger("click");
+ await flushPromises();
+ expect(call).toHaveBeenCalledWith("quick_key",{key:"Alt+W"});
+ expect(localStorage.getItem("waza.quick")).toBe("Alt+W");
+ await view.findAll(".quick-key select")[1].setValue("J");
+ call.mockRejectedValueOnce("conflict");
+ await apply.trigger("click"); await flushPromises();
+ expect(view.text()).toContain("占用");
+ expect(localStorage.getItem("waza.quick")).toBe("Alt+W");
+ await view.findAll(".quick-key button")[1].trigger("click"); await flushPromises();
+ expect(call).toHaveBeenLastCalledWith("quick_key",{key:null});
+ view.unmount()
 });

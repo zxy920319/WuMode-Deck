@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 import { ref, onBeforeUnmount } from "vue";
+import {shortcut,problem,register} from "./quickKey";
+const [prefix,letter]=(shortcut.value||"Alt+W").split(/\+(?=[A-Z]$)/);
+const modifier=ref(prefix),key=ref(letter);
 import { tr } from "./messages";
 import { restoreFocus } from "./focus";
 import { maxArchive, unpack } from "../../../waza/src/archive.ts";
@@ -123,6 +126,15 @@ async function launch(turn: number, anchor: number[]) {
 <template>
   <h2 class="wu-title" data-ux="waza" tabindex="-1">{{ tr("Waza 桌面特效") }}</h2>
   <div class="wu-panel waza-settings">
+    <div class="wu-row quick-key">
+      <strong>{{tr("全局快捷面板")}}</strong>
+      <select v-model="modifier" :aria-label="tr('修饰键')"><option>Alt</option><option>Ctrl+Alt</option><option>Ctrl+Shift</option></select>
+      <select v-model="key" :aria-label="tr('字母键')"><option v-for="letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'" :key="letter">{{letter}}</option></select>
+      <button @click="register(modifier+'+'+key)">{{shortcut?tr("更改快捷键"):tr("启用快捷键")}}</button>
+      <button v-if="shortcut" @click="register('')">{{tr("停用快捷键")}}</button>
+    </div>
+    <p>{{shortcut||tr("快捷键已停用")}} · {{tr("也可从托盘打开 Waza。仅复制正文，由你粘贴和发送。")}}</p>
+    <p v-if="problem" role="status">{{tr(problem)}}</p>
     <div class="wu-row">
       <label
         ><input v-model="enabled" type="checkbox" @change="save" />
@@ -183,6 +195,7 @@ async function launch(turn: number, anchor: number[]) {
   </div>
 </template>
 <style scoped>
+.quick-key select { flex:none;width:auto;min-width:76px }
 .waza-settings .wu-row {
   flex-wrap: wrap;
   gap: 12px;

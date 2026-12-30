@@ -60,6 +60,7 @@ mod startup;
 mod storage;
 mod vault;
 mod waza;
+mod quick;
 mod worktree_patrol;
 
 // Keep the existing flat camelCase wire format. Decode only the declared
@@ -1726,6 +1727,7 @@ fn tray_action(app: &AppHandle, action: &str) {
     let d = app.state::<Arc<Desktop>>();
     match action {
         "open" => show(app),
+        "waza_quick" => quick::open(app),
         "patrol" => reports::open(app),
         "scan" => {
             show(app);
@@ -2117,6 +2119,7 @@ fn main() {
     };
     let result = tauri::Builder::default()
         .manage(waza::Player::default())
+        .manage(quick::Panel::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|a| matches!(a.as_str(), "--headless-service" | "--workspace-cleanup")) { show(app) }
         }))
@@ -2281,6 +2284,7 @@ fn main() {
             }
             let item = |id, text| MenuItem::with_id(app, id, text, true, None::<&str>);
             let open = item("open", "打开 WuMode / Open WuMode")?;
+            let panel = item("waza_quick", "Waza")?;
             let patrol = item("patrol", "自动巡检与空间提醒")?;
             let scan_folder = item("scan", "选择目录盘点（仅文件属性）…")?;
             let pause = item("pause", "暂停新任务")?;
@@ -2292,6 +2296,7 @@ fn main() {
                 app,
                 &[
                     &open,
+                    &panel,
                     &scan_folder,
                     &patrol,
                     &stop_monitor,
@@ -2343,6 +2348,10 @@ fn main() {
             }
         })
         .on_window_event(|w, event| {
+            if w.label()=="waza-quick" && let tauri::WindowEvent::CloseRequested{api,..}=event {
+                api.prevent_close();
+                if let Some(view)=w.get_webview_window("waza-quick"){quick::invalidate(&view);}
+            }
             if w.label() != "main" {
                 return;
             }
@@ -2375,6 +2384,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active,
             waza::waza_fire, waza::waza_stop, waza::waza_stage,
             waza::waza_bind, waza::waza_show, waza::waza_data, waza::waza_end,
             language::set_deck_language,
@@ -2539,6 +2549,7 @@ fn main() {
         .build(context);
     if let Ok(app) = result {
         app.run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) { quick::shutdown(app); }
             if matches!(event, tauri::RunEvent::Exit)
                 && let Some(writer) = app.try_state::<Arc<Mutex<Option<SyncWriter>>>>()
                 && let Ok(mut guard) = writer.lock()

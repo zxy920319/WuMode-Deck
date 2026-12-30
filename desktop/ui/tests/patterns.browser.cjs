@@ -75,10 +75,22 @@ const assert = require("node:assert/strict");
         "confirm",
         "states",
         "tokens",
+        "quick",
         "controls",
       ]) {
         await go(id);
         await layout(width + " " + id);
+        if(id==="quick"){
+          const search=page.locator(".waza-picker input");
+          await search.press("ArrowDown");
+          await search.press("Enter");
+          await see("模拟复制 整理待办");
+          await search.fill("关键风险");
+          assert.equal(await page.locator(".waza-picker .pick").count(),1);
+          await search.press("Escape");
+          await see("已取消");
+          await search.fill("");
+        }
         if (process.env.DECK_CAPTURE && width === 1140)
           await page.screenshot({ path: "patterns-dist/" + id + ".png" });
       }
@@ -207,7 +219,7 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator(".project").count(), 4);
     assert.deepEqual(failures, []);
     console.log(
-      "PASS 10 pages at 3 desktop sizes, keyboard, offline and interactive journeys",
+      "PASS 11 pages at 3 desktop sizes, keyboard, offline and interactive journeys",
     );
   } finally {
     await b.close();
