@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
+import { attentionKind, latestByObject, objectKey } from "./attention";
 import ReviewHandoff, {type Handoff} from "./ReviewHandoff.vue";
 import RepeatReview, {type Repeats} from "./RepeatReview.vue";
 import SessionPulse, { type Pulse } from "./SessionPulse.vue";
@@ -30,6 +31,7 @@ type Row = {
   reason?: string;
   priority?: number;
   localPhase?: string;
+  waitingFor?: string;
   meterState?: "shared" | "unbound" | "missing" | "unknown";
   execution?: string;
   ref: string;
@@ -65,6 +67,8 @@ const props = defineProps<{
   data: {
     items: Row[];
     decisions?: (Handoff & {later:number})[];
+    partial?: boolean;
+    decisionsUnavailable?: boolean;
     notice?: string;
     sources?: number;
     hub?: boolean;
@@ -154,6 +158,16 @@ const rows = computed(() =>
       (!props.device || r.device === props.device),
   ),
 );
+const latest = computed(() => latestByObject(rows.value));
+function kind(r: Row) {
+  return latest.value.get(objectKey(r)) === r ? attentionKind(r, now.value) : "activity";
+}
+const attention = computed(() => {
+  const list = [...latest.value.values()].map(kind);
+  const count = (name:string) => list.filter(k=>k===name).length ||
+    (props.data.partial || props.data.decisionsUnavailable ? "—" : 0);
+  return { replies: count("reply"), approvals: count("approval"), check: count("check") };
+});
 const agents = computed(() =>
   [...new Set(rows.value.map((r) => r.agent))].sort(),
 );
@@ -255,6 +269,11 @@ function linked(r: Row, source: "pulls" | "trees") {
       {{ displayMessage(data.notice) }}<template v-if="data.sources">{{ tr(' · {0} 个项目', data.sources) }}</template>
     </p>
     <template v-if="rows.length">
+      <p data-session-attention class="origin">
+        {{ language()==='en-US' ? 'Awaiting your reply' : '等我回复' }} {{ attention.replies }}
+        · {{ language()==='en-US' ? 'Approvals' : '待审批' }} {{ attention.approvals }}
+        · {{ language()==='en-US' ? 'Check in original tool' : '需回原工具核实' }} {{ attention.check }}
+      </p>
       <div class="filters">
         <select v-model="agent" :aria-label="tr('会话 Agent')">
           <option value="">{{ tr('全部 Agent') }}</option>
@@ -314,6 +333,7 @@ function linked(r: Row, source: "pulls" | "trees") {
               <template v-if="r.key">· {{ r.key }}</template></b
             >
             <small>{{ displayMessage(r.source) }} · {{ r.project || tr('未关联项目') }} · {{ displayMessage(when(r.contact)) }}</small>
+            <small v-if="kind(r)==='reply'" data-awaiting-reply>{{ language()==='en-US' ? 'Reply in original tool' : '等我回复 · 回原工具答复' }} · {{ r.agent }}</small>
             <small v-if="r.observation || r.source==='本机执行'">{{ displayMessage(r.action) }} · {{ r.observation?.slice(0,8) || r.branch }}</small>
             <small v-if="r.reason" :class="{attention:r.priority===0 && reason(r)===tr(r.reason)}">{{ reason(r) }} · {{ displayMessage(r.action) }}</small>
             <small v-if="r.usage?.pulse?.progress">{{ tr('最近修改 {0}',when(r.usage.pulse.progress/1000)) }}</small>
@@ -457,6 +477,7 @@ function linked(r: Row, source: "pulls" | "trees") {
       <p v-if="!filtered.length">{{ tr(' 没有符合筛选的会话。') }}<button type="button" @click="reset">{{ tr(' 清空筛选 ') }}</button>
       </p>
     </template>
+    <p v-else-if="data?.partial || data?.decisionsUnavailable" role="status">{{ tr('待处理事项未能更新，请刷新重试') }}</p>
     <p v-else>{{ tr('当前范围内暂无可显示的会话。') }}</p>
   </div>
 </template>

@@ -38,6 +38,22 @@ const props = {
   focusRef: "",
   related: {},
 };
+it("keeps a reply across navigation and resolves only a matching newer event", async () => {
+  const wait = {...create(1), waitingFor:"user", request:"a"};
+  const items = [wait,{...wait, ref:"second"}, {...wait,ref:"third"}, create(2)];
+  const v=mount(OverviewSessions,{props:{...props,data:{items}}});
+  const summary=()=>v.get("[data-session-attention]").text();
+  expect(summary()).toContain("等我回复 1 · 待审批 0 · 需回原工具核实 1");
+  expect(v.findAll("[data-awaiting-reply]")).toHaveLength(1);
+  await v.get(".summary").trigger("click");
+  expect(summary()).toContain("等我回复 1");
+  await v.setProps({data:{items:[...items,{...wait,ref:"new",time:wait.time+1,state:"running"}]}});
+  expect(summary()).toContain("等我回复 0 · 待审批 0 · 需回原工具核实 1");
+  expect(v.findAll(".summary")).toHaveLength(5);
+  await v.setProps({data:{items:[create(2)],partial:true}});
+  expect(summary()).toContain("等我回复 —");
+  v.unmount();
+});
 describe("Recent sessions", () => {
   it("only sends the selected project and ticket to the authorized opener", async () => {
     const r = {

@@ -113,7 +113,10 @@ const loading = ref(false),
   failed = ref(false);
 const grants=inject<Ref<{hub:boolean}>|undefined>("deckGrants",undefined);
 const online=computed(()=>hubConfigured.value&&(grants?.value.hub??true));
+import { taskBreakdown } from "./attention";
 const mobile = computed(() => !online.value ? [] : view.value === 0 ? dev.pending : dev.active);
+const breakdown = computed(() => taskBreakdown(current.value ?? undefined,
+  online.value && dev.checkedAt && !dev.error && !dev.busy ? dev.pending : undefined));
 const historySearch = ref<HTMLInputElement>();
 const previous = ref<HTMLButtonElement>();
 const next = ref<HTMLButtonElement>();
@@ -328,6 +331,11 @@ function locate(id: string) {
           <span v-if="i < 2" class="source-count">{{ sourceLabel(i === 0) }}</span>
         </button>
       </div>
+      <small v-if="view === 0" data-task-breakdown>
+        {{ t("可在此处理","Review here") }} {{ breakdown.here }}
+        <template v-if="online"> · {{ t("需回 Hub 答复","Reply in Hub") }} {{ breakdown.replies }}</template>
+        · {{ t("同一请求也可能出现在会话和待办中，按请求核对一次。","Sessions and decisions may show the same request. Count it once.") }}
+      </small>
       <div v-if="last || (view < 2 && !current) || (online && dev.error)" class="source-retry" role="status">
         <span>{{ last }}</span>
         <button v-if="view < 2 && !current" class="wu-link" @click="inventory.refresh(true)">{{ tr('重新读取本机记录') }}</button>
