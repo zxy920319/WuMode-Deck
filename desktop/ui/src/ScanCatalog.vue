@@ -44,6 +44,7 @@ import CacheInventory from "./CacheInventory.vue";
 import Docker from "./Docker.vue";
 import { useInventory } from "./inventory";
 import { suggest } from "./suggestions";
+import { largestCategory } from "./scanReview";
 const store = useInventory();
 const analysis = ref<{
   path: string;
@@ -149,7 +150,15 @@ const dockerOpened = ref(autoDocker);
 const projectType = ref("all");
 const queries: Record<string, string> = {};
 const tab = ref<keyof typeof labels>("map");
+const largest = computed(()=>{
+  if(!catalog.value || loading.value || store.filter || store.modelsOnly) return;
+  const item=largestCategory(catalog.value.groups,focusPath.value);
+  if(!item) return;
+  const [kind,bytes]=item;
+  return { label:labels[kind as Category] ?? kind,bytes,kind };
+});
 defineExpose({
+  largest,
   recommendations: (saved: (string | null)[]) =>
     store.archived
       ? []

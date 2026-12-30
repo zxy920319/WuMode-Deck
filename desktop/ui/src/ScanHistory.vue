@@ -3,6 +3,7 @@ import { tr, displayMessage, language } from "./messages";
 import { computed } from "vue";
 import { HardDrive, Folder, Clock3 } from "@lucide/vue";
 import type { Scan } from "./inventory";
+import { coverage } from "./scanReview";
 const props = defineProps<{
   rows: Scan[];
   current?: number;
@@ -77,6 +78,7 @@ const groups = computed(() => {
                 >{{ date(row.started) }}</span
               >
               · {{ displayMessage(labels[row.status]) || displayMessage(row.status) }}
+              <small v-if="coverage(row,language()==='en-US')">{{ coverage(row,language()==='en-US') }}</small>
               <small :title="row.ranges?.join('\n')"
                 ><template
                   v-if="
