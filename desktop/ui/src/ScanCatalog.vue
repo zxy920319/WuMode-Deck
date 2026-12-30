@@ -527,6 +527,7 @@ async function use(indices: number[], save: boolean) {
     >
       <div class="inv-bar">
         <b>{{ tr('本机 AI 工具 · 用户目录') }}</b>
+        <p>{{ language() === "en-US" ? "Folder discovery only. Check loading and use in the original tool." : "这里只识别目录。Skills 是否加载、调用，请到对应工具的会话记录核对。" }}</p>
         <button class="outline" :disabled="busy" @click="measure">
           {{ usage ? tr('刷新统计') : tr('只读统计使用量') }}
         </button>
