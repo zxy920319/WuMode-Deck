@@ -298,6 +298,25 @@ const aliases={
        await p.locator(".find-start").focus();await open(p);
      }
      await checkOverflow(p,"search"+width);await shot(p,"搜索"+width);
+     const field = p.locator(".finder input");
+     await field.fill("");
+     const ime = await p.context().newCDPSession(p);
+     try {
+       for (const text of ["sao", "扫描", "扫描文件夹"]) {
+         await ime.send("Input.imeSetComposition", {
+           text, selectionStart: text.length, selectionEnd: text.length,
+         });
+         assert.equal(await field.inputValue(), text);
+         assert.equal(await p.locator("dialog[data-storage-center][open]").count(), 0);
+       }
+       await ime.send("Input.insertText", {text: "扫描文件夹"});
+       assert.equal(await field.inputValue(), "扫描文件夹");
+       assert.equal(await field.getAttribute("aria-activedescendant"), "result-scan");
+       assert.equal(await p.evaluate(() => window.calls.some(([op]) =>
+         op === "start_inventory_folder")), false);
+     } finally {
+       await ime.detach();
+     }
      for(const [q,id] of Object.entries(aliases))await fill(p,q,id);
      await fill(p,"PR","pulls");assert.equal(await p.locator(".finder [role=option]").count(),1);
      await p.locator(".finder input").evaluate(field=>{
