@@ -3,7 +3,11 @@ import { tr, displayMessage, language } from "./messages";
 import Activity from "./Activity.vue";
 import Publishers from "./Publishers.vue";
 import WeightActions from "./WeightActions.vue";
-import { ref, watch, onBeforeUnmount } from "vue";
+import { ref, watch, onBeforeUnmount, onMounted } from "vue";
+import {useTrial} from "./trial";
+import WorkflowTrial from "./WorkflowTrial.vue";
+const trial=useTrial();
+const keep=ref(false);
 import { invoke } from "@tauri-apps/api/core";
 const emit = defineEmits<{ rescan: [] }>();
 const props = withDefaults(defineProps<{
@@ -42,6 +46,29 @@ function choose(value: string) {
   if (kind.value !== value) reset();
   kind.value = value;
   if (panel.value) panel.value.open = true;
+}
+onMounted(()=>{
+  const review=trial.review;
+  if (!props.shortcuts || !review || !trial.returning)return;
+  keep.value=!!review.input;
+  if(review.id===props.id) links.value=review.rows;
+  else if(review.input)content.value=review.input;
+  else return;
+  choose("workflow");
+});
+function forgetOldResult(){
+  links.value=[];
+  trial.review=undefined;
+}
+function forget(){
+  trial.review=undefined;
+  trial.returning=false;
+  keep.value=false;
+  reset();
+}
+function rescan(){
+  trial.returning=true;
+  emit("rescan");
 }
 let turn = 0;
 function reset() {
@@ -88,6 +115,11 @@ async function workflows(id: number) {
     }
   }
   links.value = combined;
+  if(props.shortcuts && combined.length){
+    trial.review={id:props.id,rows:combined,incomplete:!!(failed.length || empty.length || props.partial || inputs.length!==1),
+      input:keep.value ? content.value : undefined};
+    trial.returning=true;
+  }
   if (!failed.length) content.value = "";
   info.value = [
     failed.length
@@ -113,7 +145,10 @@ async function run(action: string) {
     note.value = "";
   }
   try {
-    if (action === "workflow") return await workflows(id);
+    if (action === "workflow") {
+      if(props.shortcuts)trial.review=undefined;
+      return await workflows(id);
+    }
     const result = await invoke<boolean | Detail>("model_review", {
       id: props.id,
       request,
@@ -214,8 +249,13 @@ onBeforeUnmount(() => {
     <template v-else>
       <p v-if="kind === 'workflow'">{{ tr(' 粘贴工作流 JSON，每两份之间用单独一行 --- 分隔。最多 8 份，共 1 MiB。只核对当前扫描候选，不会执行或保存工作流。 ') }}</p>
       <p v-else>{{ tr(' 粘贴 JSON，最多 120000 字节。以文件名为键，每条填写 alternative、note 和 Hugging Face 公开页面 source。确认后替换整个本机目录。 ') }}</p>
+      <label v-if="shortcuts && kind==='workflow'">
+        <input v-model="keep" type="checkbox" data-keep-workflow @change="!keep && trial.review && (trial.review.input=undefined)" />
+        {{ t("在此窗口内存中保留工作流，补扫后可重新核对。不会写入磁盘。","Keep workflow in this window's memory for rechecking after a scan. Never saved to disk.") }}
+      </label>
       <textarea
         v-model="content"
+        @input="kind==='workflow' && forgetOldResult()"
         :aria-label="tr('粘贴 JSON')"
         :disabled="busy"
         :placeholder="tr('粘贴 JSON')"
@@ -235,8 +275,10 @@ onBeforeUnmount(() => {
     <div v-if="kind==='workflow' && shortcuts">
       <p>#{{ id }} · {{ ranges?.join(" · ") || t("目录未记录","Folders unavailable") }} {{ partial ? t("（部分结果）","(partial)") : "" }}</p>
       <p>{{ t("仅核对本次扫描的权重文件名，包含已停用项。同名候选需自行确认，未匹配不代表文件不存在。这里不验证插件是否安装。","Filename check within this scan, including disabled weights. Verify candidates. Unmatched files may exist elsewhere. Plugin installation is not checked.") }}</p>
-      <button class="outline" type="button" data-rescan :disabled="busy" @click="emit('rescan')">{{ t("选择目录补扫","Scan additional folders") }}</button>
+      <button class="outline" type="button" data-rescan :disabled="busy" @click="rescan">{{ t("选择目录补扫","Scan additional folders") }}</button>
     </div>
+    <button v-if="shortcuts && trial.review && kind==='workflow'" class="wu-link" @click="forget">{{t("清空本窗口工作流","Forget this workflow")}}</button>
+    <WorkflowTrial v-if="shortcuts && links.length" :scan="id" />
     <ul v-if="links.length">
       <li v-for="(row, i) in links" :key="i">{{ tr(' 第 {0} 份 · 图 {1} · 节点 {2} · {3} {4} · 下游 {5}', row.document, row.graph, row.node, row.matches.length > 1 ? tr('同名多路径，待确认') : row.matches.length ? tr('文件名候选') : t('本次未匹配','Unmatched in this scan'), row.matches.join("、"), row.downstream.join("、") || tr('无')) }}
       </li>

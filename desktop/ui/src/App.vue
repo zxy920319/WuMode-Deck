@@ -419,7 +419,9 @@ async function navigate(d:Destination,back=false) {
        await nextTick();
        if(page==="workflow" && version===navigationVersion)modelLibrary.value?.revealWorkflow();
        break;
-     case "monitor":openMonitor();break;
+     case "monitor":
+       if(d.id==="workflow-memory")metric.value="memory";
+       openMonitor();break;
      case "docker":case "resident":case "processes":
        section.value="processes"; processesVisited.value=true;
        await nextTick();if(version===navigationVersion)processesPanel.value?.select(page);
