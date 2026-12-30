@@ -1,6 +1,6 @@
 [package]
 name = "wumode-core"
-version = "0.1.72"
+version = "0.1.74"
 edition = "2024"
 publish = false
 
@@ -45,6 +45,7 @@ windows-sys = { version = "0.61", features = [
 
 tempfile = "3"
 ruzstd = "0.9.1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 native-tls = "0.2"

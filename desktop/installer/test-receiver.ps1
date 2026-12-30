@@ -14,7 +14,7 @@ $hash = $policy.approved[0].sha256
 $signer = $policy.approved[0].publisher
 Assert-ClientPolicy $policy $hash $signer
 $current = '7659F19EFED17A64E7D5FF38842D7B8823412D34'
-$client = 'c48064ef15fdbfac3bd8ce74a19fa780351f91b7a36dcd7c4d6a1d1280bc050f'
+$client = 'b56aeba1c8eece4e10759a7a4ab793c7676b5af57c59c0cae2eea4996f9ad96a'
 Assert-ClientPolicy $policy $client $current
 Expect-Rejection { Assert-ClientPolicy $policy $client $signer } 'NOT_APPROVED'
 Expect-Rejection { Assert-ClientPolicy $policy $hash $current } 'NOT_APPROVED'

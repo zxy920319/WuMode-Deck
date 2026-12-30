@@ -217,7 +217,22 @@ async function refreshPaired(origin: string, device: string) {
     return "ready";
   if (matches.length) return "choose";
 }
+// Only offer a unique authorized row for the device used by ProjectBrowser.
+const briefChoices = computed(() => {
+  const result = new Map<string, { revision: number; index: number }>();
+  const seen = new Set<string>();
+  const device = rows.value.find(p => p.business_access)?.device_id;
+  const origin = view.value.selected?.origin || rows.value[0]?.origin;
+  rows.value.forEach((p, index) => {
+    if (!p.business_access || p.device_id !== device || p.origin !== origin) return;
+    if (seen.has(p.project_id)) result.delete(p.project_id);
+    else if (!p.access_pending && p.name) result.set(p.project_id, { revision: view.value.revision, index });
+    seen.add(p.project_id);
+  });
+  return result;
+});
 defineExpose({
+  briefChoices,
   open,
   refresh,
   refreshPaired,

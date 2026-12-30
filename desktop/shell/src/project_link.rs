@@ -260,6 +260,68 @@ fn active_job<'a>(
     }
 }
 
+// The browser can read a listed project without changing the saved working target.
+// Only an index into the current native catalog is accepted, never a supplied route.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BriefChoice {
+    revision: u64,
+    index: usize,
+}
+
+impl Catalog {
+    fn brief_row(
+        &self, origin: &str, project: &str, ticket: Option<&str>, browse: Option<&BriefChoice>,
+    ) -> onboarding::Result<Project> {
+        let row = if let Some(choice) = browse {
+            if ticket.is_some() {
+                return Err("restricted");
+            }
+            let p = self.get(choice.revision, choice.index)?;
+            if !p.business_access {
+                return Err("restricted");
+            }
+            p
+        } else {
+            let selected = self.selected.as_ref().ok_or("changed")?;
+            self.projects.iter().find(|p| p.same(selected)).cloned().ok_or("changed")?
+        };
+        if row.project_id != project || row.access_pending || row.name.is_none() || row.origin != origin {
+            return Err("changed");
+        }
+        Ok(row)
+    }
+}
+
+#[tauri::command]
+pub async fn deck_project_brief(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    project: String,
+    ticket: Option<String>,
+    browse: Option<BriefChoice>,
+) -> onboarding::Result<serde_json::Value> {
+    let d = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let route = || -> onboarding::Result<(u64, Project)> {
+            let origin = deck_hub(&d.dir).map_err(|_| "unavailable")?;
+            let j = active_job(&d, &window)?;
+            let c = &j.project_catalog;
+            let row = c.brief_row(
+                origin.as_deref().ok_or("changed")?, &project, ticket.as_deref(), browse.as_ref(),
+            )?;
+            Ok((c.revision, row))
+        };
+        let (version, row) = route()?;
+        let result = row.project_brief(ticket.as_deref())?;
+        let (fresh, current) = route()?;
+        if fresh != version || !current.same(&row) {
+            return Err("changed");
+        }
+        Ok(result)
+    }).await.map_err(|_| "unavailable")?
+}
+
 #[tauri::command]
 pub async fn hub_projects(
     state: State<'_, Arc<Desktop>>,
@@ -598,6 +660,33 @@ mod tests {
         assert_eq!(c.get(rev, 1), Err("changed"));
         c.publish(None);
         assert_eq!(c.get(rev, 0), Err("changed"));
+    }
+    #[test]
+    fn browser_brief_is_scoped_read_only_and_never_resolves_tickets() {
+        let mut c = Catalog::default();
+        let origin = "https://hub.example";
+        c.projects.push(Project {
+            project_id: "one".into(), workspace_id: "workspace".into(),
+            device_id: "device".into(), origin: origin.into(),
+            use_device_flag: true, business_access: true,
+            access_pending: false, name: Some("Spring".into()),
+        });
+        let choice = BriefChoice { revision: c.publish(None).revision, index: 0 };
+        let read = |c: &Catalog| c.brief_row(origin, "one", None, Some(&choice));
+        assert_eq!(read(&c).unwrap(), c.projects[0]);
+        assert!(c.selected.is_none());
+        assert!(c.brief_row(origin, "one", None, None).is_err());
+        assert!(c.brief_row(origin, "one", Some("ticket"), Some(&choice)).is_err());
+        assert!(c.brief_row(origin, "other", None, Some(&choice)).is_err());
+        assert!(c.brief_row("https://other.example", "one", None, Some(&choice)).is_err());
+        c.projects[0].access_pending = true;
+        assert!(read(&c).is_err());
+        c.projects[0].access_pending = false;
+        c.projects[0].business_access = false;
+        assert!(read(&c).is_err());
+        c.projects[0].business_access = true;
+        c.publish(None);
+        assert!(read(&c).is_err());
     }
     #[test]
     fn display_identity_never_guesses_or_follows_stale_selections() {
