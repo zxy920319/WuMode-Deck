@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { tr } from "./messages";
 const props = defineProps<{
   project: string;
@@ -27,7 +27,15 @@ type Brief = {
       scope: string;
       source: number;
     }[];
-    sources: { document_id: string; revision: number; kind: string }[];
+    sources: {
+      document_id: string;
+      source_project?: string;
+      revision: number;
+      kind: string;
+      spaces?: string[];
+      fixed?: boolean;
+    }[];
+    shared_charter?: { status: string; document_id?: string; commit?: string };
   };
   requirements?: { kind: string; version: number; id: string }[];
   gaps: string[];
@@ -35,6 +43,30 @@ type Brief = {
 const value = ref<Brief>(),
   busy = ref(false),
   failed = ref(false);
+const shared = computed(() => {
+  const ref = value.value?.guidance?.shared_charter;
+  if (ref?.status === "unconfigured") return null;
+  if (
+    ref?.status === "verified" &&
+    /^reference:(wumode|witchup)-collaboration$/.test(ref.document_id ?? "") &&
+    /^[a-f0-9]{40}$/i.test(ref.commit ?? "")
+  )
+    return ref;
+  return undefined;
+});
+const remaining = computed(() => {
+  const sources = value.value?.guidance?.sources ?? [];
+  return value.value?.requirements?.filter(
+    (r) =>
+      !sources.some(
+        (s) =>
+          s.document_id === r.id &&
+          s.revision === r.version &&
+          ((r.kind === "instruction" && s.kind === "instruction") ||
+            (r.kind === "principle" && s.kind.startsWith("charter."))),
+      ),
+  );
+});
 let generation = 0,
   timer: ReturnType<typeof setTimeout>;
 function clear() {
@@ -44,9 +76,19 @@ function clear() {
   failed.value = false;
   value.value = undefined;
 }
-watch(() => [props.project, props.ticket, props.route, props.browse?.revision, props.browse?.index], clear, {
-  flush: "sync",
-});
+watch(
+  () => [
+    props.project,
+    props.ticket,
+    props.route,
+    props.browse?.revision,
+    props.browse?.index,
+  ],
+  clear,
+  {
+    flush: "sync",
+  },
+);
 window.addEventListener("offline", clear);
 window.addEventListener("blur", clear);
 document.addEventListener("visibilitychange", clear);
@@ -135,17 +177,42 @@ async function check() {
           [{{ rule.source + 1 }}]
         </li>
       </ul>
+      <p v-if="shared === undefined" role="status">
+        {{
+          tr("暂时无法核对共享宪章。请检查权限、连接和客户端版本后重新核对。")
+        }}
+      </p>
       <details>
         <summary>
           {{ tr("来源版本与待核对项") }} · {{ value.gaps.length }}
         </summary>
-        <p v-if="value.instruction_revision">
+        <p v-if="shared">
+          {{ tr("共享宪章") }} · {{ shared.document_id }} · {{ shared.commit }}
+        </p>
+        <p v-else-if="shared === null">{{ tr("未配置共享宪章。") }}</p>
+        <p
+          v-if="
+            value.instruction_revision &&
+            !value.guidance?.sources?.some(
+              (s) =>
+                s.kind === 'instruction' &&
+                String(s.revision) === value?.instruction_revision,
+            )
+          "
+        >
           Instructions · {{ value.instruction_revision }}
         </p>
         <p v-for="(s, i) in value.guidance?.sources" :key="i">
           [{{ i + 1 }}] {{ s.kind }} · {{ s.document_id }} · v{{ s.revision }}
+          <span v-if="s.fixed"> · {{ tr("固定修订") }}</span>
+          <span v-if="s.spaces?.length">
+            · {{ tr("跟随发布") }} · {{ s.spaces.join(", ") }}</span
+          >
+          <span v-if="s.source_project && s.source_project !== project">
+            · {{ s.source_project }}</span
+          >
         </p>
-        <p v-for="r in value.requirements" :key="r.id">
+        <p v-for="r in remaining" :key="r.id">
           {{ r.kind }} · {{ r.id }} · v{{ r.version }}
         </p>
         <p v-for="(gap, i) in value.gaps" :key="i">{{ gap }}</p>
