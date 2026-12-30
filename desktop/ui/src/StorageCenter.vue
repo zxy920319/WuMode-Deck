@@ -16,6 +16,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { info, related } from "./catalogue";
 import { language, tr } from "./messages";
+import ScanScope from "./ScanScope.vue";
 import { useInventory, type Scan } from "./inventory";
 import InventoryMap from "./InventoryMap.vue";
 import DuplicateCheck from "./DuplicateCheck.vue";
@@ -529,6 +530,7 @@ watch(indexes, (rows) => {
                 ><Check v-if="picked === c" />
               </button>
             </div>
+            <ScanScope />
             <button class="link" data-pick :disabled="pending" @click="pick">
               <FolderOpen />{{ tr("选择目录") }}
             </button>

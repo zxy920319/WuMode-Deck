@@ -13,6 +13,23 @@ const call = vi.mocked(invoke),
     total: 100,
     free: 60,
   }));
+it("never restores removable volumes or includes them in bulk selection", async () => {
+  localStorage.setItem("inventory.drives.v1", JSON.stringify(["EE1"]));
+  call.mockResolvedValueOnce([...rows, {...rows[1], letter:"E", token:"E1", removable:true}]);
+  const v = mount(DiskScan, { props: { hash:false, reconcile:true, size:String } });
+  await flushPromises();
+  expect(v.get("[data-start-disks]").attributes("disabled")).toBeDefined();
+  await v.get("[data-all]").trigger("click");
+  const external = v.findAll<HTMLInputElement>(".disk-grid input")[2];
+  expect(external.element.checked).toBe(false);
+  await external.setValue(true);
+  await v.get("[data-all]").trigger("click");
+  expect(external.element.checked).toBe(true);
+  call.mockResolvedValueOnce(false);
+  await v.get("[data-start-disks]").trigger("click");
+  expect(call).toHaveBeenLastCalledWith("scan_disks", expect.objectContaining({selection:[["E","E1"]]}));
+  v.unmount();
+});
 async function open() {
   call.mockResolvedValueOnce(rows);
   if (localStorage.getItem("inventory.plan.v1"))
