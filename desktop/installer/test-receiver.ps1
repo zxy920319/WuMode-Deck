@@ -10,25 +10,22 @@ function Expect-Rejection([scriptblock]$Test, [string]$Pattern) {
     throw "Accepted unsafe input: $Pattern"
 }
 $policy = Get-Content "$PSScriptRoot/client-policy.json" -Raw | ConvertFrom-Json
-$hash = $policy.approved[0].sha256
-$signer = $policy.approved[0].publisher
-Assert-ClientPolicy $policy $hash $signer
+$hash = 'b'*64
+$signer = '75809A309210F8FA716BA6BA331E6A0A873075DD'
 $current = '7659F19EFED17A64E7D5FF38842D7B8823412D34'
-$client = '2c4058257b9411192f73b88853856ac376df34651ddb8a3d79fbc79e76923e1e'
+$client = '8a7f3adb35f5596ac5f87a7e218ae660c566c5e5ba13eb82f697341b6fd95f78'
 Assert-ClientPolicy $policy $client $current
 Expect-Rejection { Assert-ClientPolicy $policy $client $signer } 'NOT_APPROVED'
 Expect-Rejection { Assert-ClientPolicy $policy $hash $current } 'NOT_APPROVED'
-Expect-Rejection { Get-PreviewCertificateHash $signer $false } 'WuMode code signing'
+Expect-Rejection { Get-PreviewCertificateHash $signer } 'WuMode code signing'
 Expect-Rejection {
     & "$PSScriptRoot/stage-update.ps1" -Version '0.1.70' -Sha256 $hash -SignerThumbprint $signer -InternalSigned
 } 'WuMode code signing'
 Expect-Rejection {
     & "$PSScriptRoot/stage-update.ps1" -Version '0.1.70' -Sha256 $hash -SignerThumbprint $current -InternalSigned
 } 'supplied offline'
-Expect-Rejection { Get-PreviewCertificateHash ('f'*40) $true } 'WuMode code signing'
-if ((Get-PreviewCertificateHash $current $false) -ne (Get-PreviewCertificateHash $current $true) -or
-    (Get-PreviewCertificateHash $current $true) -eq (Get-PreviewCertificateHash $signer $true)) {
-    throw 'Signer recovery policy mismatch'
+if ((Get-PreviewCertificateHash $current) -ne '60B07EA8756FDB0A7C787FB4E2C8FA73F84DC3DE06535C38238B31342C90C6B4') {
+    throw 'Signer mismatch'
 }
 $policy.revoked = @($client)
 Expect-Rejection { Assert-ClientPolicy $policy $client $current } 'REVOKED'

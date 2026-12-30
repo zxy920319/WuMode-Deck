@@ -121,7 +121,7 @@ fn lost_start_ack_and_old_computer_reconnect_only_reconcile() -> Result<()> {
         ),
     ] {
         let offer: Offer = serde_json::from_value(
-            json!({"ticket":ticket,"snapshot":snapshot,"request":request,"version":3}),
+            json!({"ticket":ticket,"snapshot":snapshot,"request":request,"agent":"codex","version":3}),
         )?;
         assert!(admit(&db, &offer)?);
         db.execute(

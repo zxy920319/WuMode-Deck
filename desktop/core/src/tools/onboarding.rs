@@ -327,7 +327,8 @@ impl Project {
         if !target.status_matches(thread, status)
             || !target.caps_match(caps, &status["session_id"])
             || status["authorization"] != "authorized"
-            || status["context"]["business_access"] != self.business_access
+            || !self.business_access
+            || status["context"]["business_access"] != true
             || status["context"]["access_pending"] != self.access_pending
         {
             return Err("changed");
@@ -664,7 +665,7 @@ mod tests {
         }
     }
     #[test]
-    fn legacy_project_can_be_selected_but_not_synced() {
+    fn unverified_project_cannot_be_selected_or_synced() {
         let mut p = project();
         p.business_access = false;
         let read = |op: &str| {
@@ -675,7 +676,7 @@ mod tests {
             }
             Ok(r)
         };
-        assert!(p.inspect("chat", false, read).is_ok());
+        assert_eq!(p.inspect("chat", false, read), Err("changed"));
         assert_eq!(p.inspect("chat", true, read), Err("changed"));
     }
     #[test]

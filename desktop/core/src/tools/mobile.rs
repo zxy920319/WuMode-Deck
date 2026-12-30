@@ -138,9 +138,6 @@ fn risk(agent: &str) -> Result<&'static str> {
         _ => return Err("unknown agent".into()),
     })
 }
-fn legacy_agent() -> String {
-    "codex".into()
-}
 impl Binding {
     pub(crate) fn matches_repository(&self, id: u64, directory: &Path) -> bool {
         self.github == id
@@ -410,7 +407,6 @@ pub(crate) struct Offer {
     delivery: bool,
     #[serde(default, rename = "permitProjectMerge")]
     permit_project_merge: bool,
-    #[serde(default = "legacy_agent")]
     agent: String,
 }
 impl Offer {

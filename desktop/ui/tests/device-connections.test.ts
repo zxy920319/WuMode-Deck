@@ -178,7 +178,7 @@ it.each([
   expect(v.text()).toContain(hint);
   v.unmount();
 });
-it("ignores an earlier project's response and expires the current legacy scope", async () => {
+it("ignores an earlier project's response and expires the current workspace scope", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   let resolve!: (data: unknown) => void;
   const first = new Promise((r) => (resolve = r));
@@ -187,7 +187,7 @@ it("ignores an earlier project's response and expires the current legacy scope",
       .fn()
       .mockReturnValueOnce(first)
       .mockReturnValue(
-        report("legacy", "online", "available", Date.now() / 1000 + 2),
+        report("workspace", "online", "available", Date.now() / 1000 + 2),
       ),
   );
   await flushPromises();
@@ -197,7 +197,7 @@ it("ignores an earlier project's response and expires the current legacy scope",
   );
   resolve(report());
   await flushPromises();
-  expect(v.get(".access-state").text()).toBe("旧版授权");
+  expect(v.get(".access-state").text()).toBe("已授权");
   expect(v.text()).not.toContain("D:/Studio");
   expect(selection({ ...view, selected: { ...project, project_id: "other" } })?.directory).toBeUndefined();
   await vi.advanceTimersByTimeAsync(2100);
@@ -243,7 +243,7 @@ async function disconnectedView() {
   expect(v.get(".workspace-lead .primary").text()).toBe("连接 Hub");
   return v;
 }
-it.each(["workspace", "expired", "revoked", "legacy"])("finishes pairing only for one verified ready target (%s)", async access => {
+it.each(["workspace", "expired", "revoked", "unknown"])("finishes pairing only for one verified ready target (%s)", async access => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   const v = await disconnectedView();
   await flushPromises();

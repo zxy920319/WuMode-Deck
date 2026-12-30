@@ -16,7 +16,7 @@ const props = withDefaults(
     enabled: boolean;
     autoload?: boolean;
     statusOnly?: boolean;
-    currentAccess?: "ready" | "pending" | "legacy" | "unverified";
+    currentAccess?: "ready" | "pending" | "unverified";
   }>(),
   { autoload: true },
 );
@@ -48,7 +48,7 @@ const pending = computed(
 );
 const folder = computed(() => view.value.folder);
 const chosen = computed(() =>
-  props.currentAccess === "unverified" && index.value === current.value
+  !rows.value[index.value]?.business_access || (props.currentAccess === "unverified" && index.value === current.value)
     ? undefined
     : rows.value[index.value],
 );
@@ -78,7 +78,7 @@ const details = computed(() => {
     return "原项目暂不可用，请刷新列表或选择其他项目。";
   if (pending.value) return "已授权 · 项目待同步";
   if (current.value >= 0 && !rows.value[current.value].business_access)
-    return "旧版授权 · 仅原范围内的项目可用。";
+    return "未确认工作区授权。";
   if (!view.value.selected) return "按需选择当前项目。";
   return "当前项目 · " + projectCount.value + " 个可用项目";
 });
@@ -308,14 +308,14 @@ defineExpose({
             <input
               v-model="index"
               type="radio"
-              :disabled="currentAccess === 'unverified' && i === current"
+              :disabled="!row.business_access || (currentAccess === 'unverified' && i === current)"
               name="project"
               :value="i"
               @keydown.enter.prevent.stop="!binding && apply()"
             />
             <span
               ><b>{{ row.name || row.project_id }}</b
-              >{{ i === current ? tr(' · 当前') : "" }}{{ !row.business_access ? tr(' · 旧版授权') : row.access_pending ? tr(' · 待同步') : "" }}
+              >{{ i === current ? tr(' · 当前') : "" }}{{ !row.business_access ? tr(' · 未授权') : row.access_pending ? tr(' · 待同步') : "" }}
               <small
                 >{{ tr('{0} · 项目 {1} · 设备 {2}', row.origin, row.project_id.slice(0, 8), row.device_id.slice(-6)) }}</small
               ></span

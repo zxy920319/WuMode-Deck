@@ -819,3 +819,11 @@ fn mobile_uses_the_tracking_commit_without_switching_the_users_checkout() -> Res
     assert!(git(&repo, &["branch", "--list", "codex/moved"])?.is_empty());
     Ok(())
 }
+
+#[test]
+fn offer_requires_explicit_agent() {
+    let mut offer = serde_json::json!({"request":"r","ticket":"t","snapshot":"s","version":1});
+    assert!(serde_json::from_value::<Offer>(offer.clone()).is_err());
+    offer["agent"] = "codex".into();
+    assert!(serde_json::from_value::<Offer>(offer).is_ok());
+}

@@ -19,8 +19,8 @@ pub(super) const CLIENT_PINS: (&str, &str) = match (
     ),
 ) {
     (None, None) => (
-        "2c4058257b9411192f73b88853856ac376df34651ddb8a3d79fbc79e76923e1e",
-        "a310dc222b92e1b462bd3b5d7f1b76cbfdafa6ac4c616e3d52077037b3e8d5be",
+        "8a7f3adb35f5596ac5f87a7e218ae660c566c5e5ba13eb82f697341b6fd95f78",
+        "bbc903dc37f0763d8b4c6abacaed3e1d6127f5f11b52b9b7d7fd163e02a65d96",
     ),
     (Some(cli), Some(skill)) if valid_digest(cli) && valid_digest(skill) => (cli, skill),
     _ => panic!("expected both independent Client and Skill lowercase SHA-256 pins"),

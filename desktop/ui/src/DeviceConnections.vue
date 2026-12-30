@@ -165,7 +165,7 @@ import { notifyHub } from "./hubPresence";
 watch([access, connection], ([mode, link]) => {
   if (mode === "revoked" || mode === "expired" || link === "credential_inactive" || link === "mismatch")
     notifyHub("restricted");
-  else if (mode === "workspace" || mode === "legacy") notifyHub("verified");
+  else if (mode === "workspace") notifyHub("verified");
 });
 const catalogReady = computed(() => !!(enabled.value && picker.value?.hasProjects && !picker.value.failed));
 const chooseProject = computed(() => !selection.value && catalogReady.value);
@@ -327,9 +327,7 @@ defineExpose({ sync });
           ? pending
             ? 'pending'
             : 'ready'
-          : access === 'legacy'
-            ? 'legacy'
-            : 'unverified'
+          : 'unverified'
       "
       @selected="select"
       @refresh="check"

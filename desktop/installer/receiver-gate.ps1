@@ -7,11 +7,7 @@ function Assert-WuModePublisher([string]$Thumbprint) {
     }
 }
 
-function Get-PreviewCertificateHash([string]$Thumbprint, [bool]$Recovery) {
-    # A pending transaction also has to match its on-disk intent and prior baseline.
-    if ($Recovery -and $Thumbprint -eq '75809A309210F8FA716BA6BA331E6A0A873075DD') {
-        return 'AD6595FD8B826D0EFD29A8ADA22C9AB141B9BB6AF24EDA9DC52BEE3FFBC1F903'
-    }
+function Get-PreviewCertificateHash([string]$Thumbprint) {
     Assert-WuModePublisher $Thumbprint
     return '60B07EA8756FDB0A7C787FB4E2C8FA73F84DC3DE06535C38238B31342C90C6B4'
 }

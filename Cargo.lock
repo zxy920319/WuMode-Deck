@@ -4761,7 +4761,7 @@ dependencies = [
 
 [[package]]
 name = "wumode-core"
-version = "0.1.77"
+version = "0.1.78"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "wumode-desktop"
-version = "0.1.77"
+version = "0.1.78"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -4809,7 +4809,7 @@ dependencies = [
 
 [[package]]
 name = "wumode-file-worker"
-version = "0.1.77"
+version = "0.1.78"
 dependencies = [
  "rusqlite",
  "sha2 0.10.9",

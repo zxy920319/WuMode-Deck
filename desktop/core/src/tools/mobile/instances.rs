@@ -25,27 +25,26 @@ fn bound_id(value: &str) -> bool {
 
 // This evidence belongs to a single sealed dispatch. Neither used tokens nor
 // a successful later turn establish a provider balance or quota reset.
-fn quota(info: &Value, agent: &str, phase: &str) -> Value {
+fn quota(info: &Value, agent: &str) -> Value {
     let codex = agent == "codex";
     let limited_at = info["quota_limited_at"]
         .as_u64()
         .filter(|&t| codex && t > 0);
     // Older versions saved the fixed failure message without its timestamp.
     // Do not match arbitrary model answers, network failures or task titles.
-    let legacy = codex && matches!(phase, "retryable" | "failed") && info["summary"] == CODEX_LIMIT;
     let success_at =
         limited_at.and_then(|limit| info["last_answer"].as_u64().filter(|&t| t > limit));
     let status = if !codex {
         "unsupported"
     } else if success_at.is_some() {
         "later_success"
-    } else if limited_at.is_some() || legacy {
+    } else if limited_at.is_some() {
         "limited"
     } else {
         "unknown"
     };
     json!({
-        "status":status, "source":(limited_at.is_some() || legacy).then_some("codex_turn"),
+        "status":status, "source":limited_at.is_some().then_some("codex_turn"),
         "limitedAt":limited_at, "successAt":success_at, "windows":[]
     })
 }
@@ -288,7 +287,7 @@ impl Binding {
                     "hooksDisabled": info["hooks_disabled"].as_bool(), "activity":null,
                     "hub": null
                 });
-                item["quota"] = quota(&info, agent, phase);
+                item["quota"] = quota(&info, agent);
                 if overview {
                     item["blocked"] = json!(info["blocked"] == true);
                     item["branch"] = json!(info["branch"].as_str());
@@ -554,24 +553,19 @@ mod tests {
     fn quota_only_reports_scoped_codex_failure_evidence() {
         let mut info = json!({"summary":CODEX_LIMIT,"last_answer":100,"used_tokens":1000,
             "answer":"private","account":"private","reset":101});
-        assert_eq!(quota(&info, "codex", "review")["status"], "unknown");
-        let legacy = quota(&info, "codex", "retryable");
-        assert_eq!(
-            legacy,
-            json!({"status":"limited","source":"codex_turn","limitedAt":null,"successAt":null,"windows":[]})
-        );
+        assert_eq!(quota(&info, "codex")["status"], "unknown");
         info["summary"] = json!("connection unavailable");
-        assert_eq!(quota(&info, "codex", "failed")["status"], "unknown");
+        assert_eq!(quota(&info, "codex")["status"], "unknown");
         info["quota_limited_at"] = json!(110);
-        assert_eq!(quota(&info, "codex", "retryable")["status"], "limited");
+        assert_eq!(quota(&info, "codex")["status"], "limited");
         info["last_answer"] = json!(120);
-        let later = quota(&info, "codex", "review");
+        let later = quota(&info, "codex");
         assert_eq!(
             later,
             json!({"status":"later_success","source":"codex_turn","limitedAt":110,"successAt":120,"windows":[]})
         );
         assert_eq!(
-            quota(&info, "dsh", "failed"),
+            quota(&info, "dsh"),
             json!({"status":"unsupported","source":null,"limitedAt":null,"successAt":null,"windows":[]})
         );
     }
