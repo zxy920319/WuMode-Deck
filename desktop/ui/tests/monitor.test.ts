@@ -37,6 +37,9 @@ it("takes only manual readings, freezes aggregate values on stop and discards th
     await flushPromises();
     await v.get("[data-monitor-stop]").trigger("click");
     await flushPromises();
+    await v.setProps({visible:false});
+    await v.setProps({visible:true});
+    expect(call.mock.calls.filter(([op])=>op==="start_local")).toHaveLength(1);
     expect(meters()).toEqual(["25.0%","66.7%","23.0%"]);
     expect(call.mock.calls.filter(([op])=>op==="stop_local")).toHaveLength(1);
     expect(v.text()).toContain("保留最后一次结果");
@@ -271,7 +274,11 @@ it("keeps measured zero distinct from missing counters and expires delayed PDH d
   expect(v.text()).toContain("写入 未知");
   expect(v.text()).toContain("3.00 GiB");
   expect(v.text()).toContain("GPU 最忙引擎 36.5%");
+  expect(v.get<HTMLSelectElement>('[aria-label="监控指标"]').element.value).toBe("memory");
   await v.get('[aria-label="监控指标"]').setValue("gpu");
+  await v.setProps({visible:false});
+  await v.setProps({visible:true});
+  expect(v.get<HTMLSelectElement>('[aria-label="监控指标"]').element.value).toBe("gpu");
   expect(v.findAll("figure circle")).toHaveLength(1);
   expect(v.get("figure").text()).toContain("100%");
   await v.get("button").trigger("click");
@@ -495,19 +502,24 @@ it("clears the whole trend on a mixed local generation and stops only the curren
     v.unmount();
   }
 });
-it("resumes the same grant and restores hidden samples without duplicate timers", async () => {
+it.each([null, 0])("resumes the same grant without duplicate timers with CPU %s", async (cpu_percent) => {
   vi.useFakeTimers();
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const v = mount(LocalMonitor,{props:{visible:true}});
   try {
-    const first = { ...sample(5), at_ms: Date.now() };
-    call.mockResolvedValueOnce(5).mockResolvedValueOnce([first]).mockResolvedValueOnce([]);
+    const first = { ...sample(5), at_ms: Date.now(), cpu_percent };
+    call.mockResolvedValueOnce(5).mockResolvedValueOnce([first]);
+    if (cpu_percent !== null) call.mockResolvedValueOnce([]);
     await v.get("button").trigger("click");
     await vi.advanceTimersByTimeAsync(0);
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(12000);
-    expect(call.mock.calls.map(([cmd])=>cmd)).toEqual(["start_local","read_local","analysis_sources"]);
+    expect(v.get<HTMLSelectElement>('[aria-label="监控指标"]').element.value)
+      .toBe(cpu_percent === null ? "memory" : "cpu");
+    expect(call.mock.calls.map(([cmd])=>cmd)).toEqual(cpu_percent === null
+      ? ["start_local","read_local"]
+      : ["start_local","read_local","analysis_sources"]);
     call.mockImplementation(async (cmd) => cmd === "read_local" ? [
       { ...first, at_ms: Date.now(), process_count: 77 },
       first,
