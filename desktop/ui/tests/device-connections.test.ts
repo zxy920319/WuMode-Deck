@@ -64,6 +64,22 @@ function open(
     attachTo: document.body,
   });
 }
+it("checks reception separately from project access and keeps local use visible", async () => {
+  const v = open(() => report("workspace", "online", "occupied"));
+  try {
+    await flushPromises();
+    const panel = v.get("[data-connection-facts]");
+    expect(panel.text()).toContain("本机盘点");
+    expect(panel.text()).toContain("组件版本已核验");
+    expect(panel.text()).toContain("Skills");
+    invoke.mockClear();
+    await panel.get("[data-check-receiver]").trigger("click");
+    await flushPromises();
+    expect(invoke.mock.calls.map(([op])=>op)).toEqual(["assistant_connection"]);
+    await v.setProps({paused:true});
+    expect(panel.text()).toContain("已暂停接收新任务");
+  } finally { v.unmount(); }
+});
 afterEach(() => {
   invoke.mockReset();
   vi.useRealTimers();
