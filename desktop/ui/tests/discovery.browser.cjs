@@ -203,11 +203,20 @@ const aliases={
          event.onOpened = () => { window.remoteOpened = true; };
          dispatchEvent(event);
        });
-       await p.locator(".route-alert").filter({hasText:"当前没有访问权限"}).waitFor();
+       const alert = p.locator(".route-alert");
+       await alert.filter({hasText:"当前版本不支持远程终端，未发起会话"}).waitFor();
+       assert.equal(await alert.getByRole("button", {name:"关闭提示"}).count(), 1);
+       assert.equal(await p.locator("dialog[open]").count(), 0);
        assert.equal(await p.locator('[data-ux="terminal"][open]').count(), 0);
        assert(await p.evaluate(() => !window.remoteOpened &&
          !window.calls.some(([op]) => /terminal|shell_connect/.test(op))));
-       await p.locator(".route-alert button").click();
+       await alert.getByRole("button", {name:"查看设备状态"}).press("Enter");
+       await p.locator("dialog[open][data-ux=device]").waitFor();
+       await alert.waitFor({state:"detached"});
+       await key(p,"Escape");
+       await p.locator(".desk nav .device:focus").waitFor();
+       assert(await p.evaluate(() => !window.calls.some(([op]) =>
+         /terminal|shell_connect|^pair_hub$|^workspace_access$/.test(op))));
      };
      await denyRemoteTerminal();
      for(const via of ["directory","search"]){
