@@ -43,6 +43,31 @@ it("opens only identified trees and limits delegation reads to configured worksp
   v.unmount();
 });
 
+it("keeps a stable filter but retires expired evidence without splitting machine totals", async()=>{
+  vi.useFakeTimers();
+  const call=vi.mocked(invoke).mockReset();
+  const v=mount(MonitorSources,{props:{processCount:23,services:["Shared"]},global:{provide:{hubConfigured:ref(false)}}});
+  const a={id:"tree1",repoId:"a",project:"Same",branch:"left"};
+  const b={id:"tree2",repoId:"b",project:"Same",branch:"right"};
+  call.mockResolvedValueOnce({items:[a,b]}).mockResolvedValueOnce({items:[b]});
+  try {
+    await v.get("input").setValue(true);
+    await flushPromises();
+    await v.get("select").setValue("repo:b");
+    await v.get("select").setValue("repo:a");
+    expect(v.get("li").text()).toContain("left");
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushPromises();
+    expect(v.findAll("li")).toHaveLength(0);
+    expect(v.get("select").element.value).toBe("repo:a");
+    expect(v.text()).toContain("23");
+    expect(v.text()).toContain("Shared");
+    await v.get("input").setValue(false);
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(call).toHaveBeenCalledTimes(2);
+  } finally {v.unmount();vi.useRealTimers()}
+});
+
 it("distinguishes malformed source snapshots from confirmed empty lists", async () => {
   const call = vi.mocked(invoke).mockReset();
   const v = mount(MonitorSources, { global: { provide: { hubConfigured: ref(true) } } });
