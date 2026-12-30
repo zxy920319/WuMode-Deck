@@ -146,7 +146,8 @@ function key(e: KeyboardEvent) {
       </div>
     </div>
     <footer>
-      <strong>Waza</strong><span>↑ ↓ {{ tr("选择") }}</span
+      <strong>Waza</strong><slot name="footer" /><span
+        >↑ ↓ {{ tr("选择") }}</span
       ><span>Enter {{ tr("复制正文") }}</span
       ><span>Esc {{ tr("返回") }}</span>
     </footer>

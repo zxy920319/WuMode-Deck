@@ -153,6 +153,13 @@ impl Library {
         true
     }
 
+    /// Ending a browser pairing must not discard a newer picker copy.
+    pub fn forget_copy(&mut self, at: Instant) {
+        if self.intent.as_ref().is_some_and(|c| c.at == at) {
+            self.intent = None;
+        }
+    }
+
     pub fn expire(&mut self, now: Instant) {
         if self
             .intent
