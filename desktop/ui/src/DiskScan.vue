@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { tr, displayMessage } from "./messages";
+import { tr, displayMessage, language } from "./messages";
+import ScanScope from "./ScanScope.vue";
 import Feedback from "./Feedback.vue";
 import { Search, HardDrive, Box, ScanLine, Plus, Lock } from "@lucide/vue";
 const emit = defineEmits<{ rules: [] }>();
@@ -18,6 +19,7 @@ const props = defineProps<{
 }>();
 type Disk = {
   mft?: boolean;
+  removable?: boolean;
   letter: string;
   token: string;
   total: number;
@@ -40,6 +42,8 @@ const scanFailed = ref(false);
 const mft = ref(false);
 const key = "inventory.drives.v1";
 const locked = computed(() => store.busy || store.state.busy || starting.value);
+const fixed = computed(() => disks.value.filter(d => !d.removable).map(d => d.letter + d.token));
+const allFixed = computed(() => fixed.value.length > 0 && fixed.value.every(key => chosen.value.includes(key)));
 const selected = computed(() =>
   disks.value.filter((d) => chosen.value.includes(d.letter + d.token)),
 );
@@ -66,7 +70,7 @@ async function refresh() {
     if (ended) return;
     disks.value = rows;
     if (rows.length && !initialized) {
-      chosen.value = initial();
+      chosen.value = initial().filter(key => !rows.some(d => d.removable && key === d.letter + d.token));
       initialized = true;
     }
     error.value = "";
@@ -78,10 +82,8 @@ async function refresh() {
   }
 }
 function toggle() {
-  chosen.value =
-    selected.value.length === disks.value.length
-      ? []
-      : disks.value.map((d) => d.letter + d.token);
+  const manual = selected.value.filter(d => d.removable).map(d => d.letter + d.token);
+  chosen.value = allFixed.value ? manual : [...fixed.value, ...manual];
 }
 type Mode = "files" | "models" | "flows";
 type Choice = { label: string | null; id: number[] };
@@ -214,7 +216,7 @@ async function start() {
         if (mode.value === "files")
           localStorage.setItem(
             key,
-            JSON.stringify(selection.map(([letter, token]) => letter + token)),
+            JSON.stringify(selection.map(([letter, token]) => letter + token).filter(key => fixed.value.includes(key))),
           );
       } catch {}
       store.dockerPending = mode.value === "files" && store.withDocker;
@@ -271,10 +273,10 @@ onBeforeUnmount(() => {
       <button
         v-if="mode === 'files'"
         data-all
-        :disabled="locked || !disks.length"
+        :disabled="locked || !fixed.length"
         @click="toggle"
       >
-        {{ selected.length === disks.length && disks.length ? tr('取消全选') : tr('全选磁盘') }}
+        {{ language() === "en-US" ? (allFixed ? "Clear fixed drives" : "Select fixed drives") : (allFixed ? "取消全选固定盘" : "全选固定盘") }}
       </button>
     </div>
     <div v-if="mode === 'files' && loading && !disks.length && !error" class="disk-grid placeholders" aria-hidden="true">
@@ -299,6 +301,7 @@ onBeforeUnmount(() => {
           :max="disk.total"
           :aria-label="tr('{0} 盘已用空间', disk.letter)"
         />
+        <small>{{ language() === 'en-US' ? (disk.removable ? "Removable" : "Fixed") : (disk.removable ? "可移动盘" : "固定盘") }}</small>
         <small>{{ tr('可用 {0} / {1}', size(disk.free), size(disk.total)) }}</small>
       </label>
     </div>
@@ -378,9 +381,8 @@ onBeforeUnmount(() => {
           }}
           {{ mode === "files" && store.withDocker ? " + Docker" : "" }}</b
         ><b v-else>{{ mode === "files" ? tr('请选择磁盘或文件夹') : tr('请为当前预设选择目录') }}</b
-        ><small>
-          {{ mode === "files" ? tr('仅扫描文件元数据，不读取文件内容') : displayMessage(preset) }}
-        </small>
+        ><ScanScope v-if="mode === 'files'" :mft="mft" />
+        <small v-else>{{ displayMessage(preset) }}</small>
       </div>
       <button
         data-start-disks

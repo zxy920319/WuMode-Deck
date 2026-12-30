@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import ScanScope from "./ScanScope.vue";
 import Feedback from "./Feedback.vue";
 import {
   FolderGit2,
@@ -614,6 +615,7 @@ onBeforeUnmount(() => {
     <section class="choice-list" v-show="rows.length">
       <div class="inv-bar">
         <small>{{ tr('已选择 {0} 个常用目录', selected.length) }}</small>
+        <ScanScope v-if="selected.length" />
         <button
           class="inv-link"
           :disabled="busy || inventory.busy"
