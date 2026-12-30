@@ -149,7 +149,7 @@ const items: Entry[] = [
     "会话与任务",
     MessagesSquare,
     "查看本机任务和执行状态",
-    "任务|任务中心|任务历史|本机任务|tasks",
+    "任务|任务中心|任务历史|本机任务|为什么没动|任务没动|任务卡住了|tasks|why is my task stuck|task not running",
   ],
   [
     "newTask",
@@ -231,7 +231,7 @@ const items: Entry[] = [
     "模型库",
     Box,
     "按文件或目录定位模型",
-    "找模型|查找本机模型文件|模型管理|gguf|safetensors|models",
+    "找模型|查找本机模型文件|模型管理|gguf|找 GGUF|find GGUF|safetensors|models",
   ],
   [
     "workflow",
@@ -247,7 +247,7 @@ const items: Entry[] = [
     "查看 AGY 账号额度",
     CircleGauge,
     "需登录，手动查询",
-    "余额|额度|还有多少钱|balance|credits",
+    "余额|额度|查额度|还剩多少额度|还有多少钱|balance|credits|check quota",
   ],
   [
     "usage",
@@ -273,7 +273,7 @@ const items: Entry[] = [
     "系统监控",
     Activity,
     "查看 CPU、内存和显存，手动开始采样",
-    "显存不足|显存不够|显存|查看资源|查看电脑资源|查看系统资源|内存|GPU|CPU|VRAM|out of memory|system monitor|View system resources",
+    "显存不足|显存不够|显存|电脑卡|电脑很慢|电脑为什么这么卡|查看资源|查看电脑资源|查看系统资源|内存|GPU|CPU|VRAM|out of memory|system monitor|View system resources|my computer is slow|slow PC",
   ],
   ["processes", 5, "本机进程", Cpu, "按进程查看资源占用", "进程列表|processes"],
   [
@@ -338,7 +338,7 @@ const items: Entry[] = [
     "恢复文件与记录",
     Undo2,
     "查看回收记录和可恢复范围",
-    "恢复文件|找回|还原|回收站|回收记录|restore files",
+    "恢复|恢复文件|找回|还原|回收站|回收记录|restore files",
   ],
   [
     "cleanup",
