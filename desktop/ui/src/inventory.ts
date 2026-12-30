@@ -51,6 +51,7 @@ interface FileItem {
 interface Snapshot {
   scan_generation?: number | null;
   remaining_roots?: number;
+  disk_retry?: [number, [string,string][]] | null;
   model_batch?: number | null;
   handoff_check?: "checking" | "matched" | "mismatch" | "unavailable" | null;
   batch?: {
@@ -85,6 +86,7 @@ interface Snapshot {
   inventory_maintenance?: "waiting" | "running" | "complete" | "deferred" | null;
   maintenance_batches?: number;
   patrol_enabled?: boolean;
+  patrol_roots?: number;
   patrol_growth?: {scan:number; previous:number; elapsed:number; bytes:number; level:number}[];
   patrol_trends?:string[];
   patrol_persistent?: boolean;
@@ -136,7 +138,6 @@ export const useInventory = defineStore("inventory", () => {
   const draftDrives = ref<string[]>();
   const withDocker=ref(false),dockerPending=ref(false);
   const knownGroups=ref<Record<string,string>>({});
-  const choicesInitialized=ref(false);
   const draftChoices=ref<number[][]>([]);
   const filter = ref("");
   const modelsOnly = ref(false);
@@ -373,7 +374,7 @@ export const useInventory = defineStore("inventory", () => {
     filter,
     modelsOnly,
     showModels,
-    draftDrives,draftChoices,choicesInitialized,quickProject,pickedRecommendations,mapDirs,cleanDraft,cleanRecent,cleanDays,withDocker,dockerPending,knownGroups,
+    draftDrives,draftChoices,quickProject,pickedRecommendations,mapDirs,cleanDraft,cleanRecent,cleanDays,withDocker,dockerPending,knownGroups,
     busy,
     pending,
     load,

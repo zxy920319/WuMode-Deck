@@ -318,12 +318,18 @@ const aliases={
        await ime.detach();
      }
      for(const [q,id] of Object.entries(aliases))await fill(p,q,id);
+     for(const [q,id] of Object.entries({"电脑卡":"monitor","为什么没动":"tasks","找 GGUF":"library","恢复":"restore","查额度":"quota"}))
+       await fill(p,q,id);
      await fill(p,"PR","pulls");assert.equal(await p.locator(".finder [role=option]").count(),1);
      await p.locator(".finder input").evaluate(field=>{
        for(const key of ["ArrowDown","Enter","Escape"])field.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true,isComposing:true}));
      });
      assert.equal(await p.locator(".finder [aria-selected=true]").getAttribute("data-id"),"pulls");
      await fill(p,"无此功能");assert(await p.locator(".miss").isVisible());
+     await p.locator("[data-clear-search]").press("Enter");
+     assert.equal(await p.locator(".finder input:focus").inputValue(),"");
+     assert(await p.locator(".finder [role=option]").count());
+     await fill(p,"无此功能");
      await p.locator(".miss button").first().click();assert.equal(await p.locator(".finder input").inputValue(),"重复文件");
      await key(p,"Escape");assert(await p.locator(".find-start:focus").count());
      if(width===840){await p.reload();await p.waitForSelector(".starts .row")}

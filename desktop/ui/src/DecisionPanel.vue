@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import ReviewHandoff from "./ReviewHandoff.vue";
+import { decisionKey } from "./attention";
 import { tr, displayMessage, language } from "./messages";
 import { inject, type Ref, computed, nextTick, ref, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { ListChecks, ArrowUpRight, RefreshCw, Clock3 } from "@lucide/vue";
 type Source = "sessions" | "hub" | "pulls" | "pulls_shared" | "trees";
 type Flags = { seen: boolean; later: number };
-type Target = { device?: string; agent?: string; ticket?: string; project: string; label: string; id: string };
+type Target = { request?: string; ref?: string; device?: string; agent?: string; ticket?: string; project: string; label: string; id: string };
 type Entry = Flags & {
   preview?: string;
   token: string;
@@ -85,7 +86,9 @@ const entries = computed(() => {
           !entry.targets.some((t) => t.project === props.project))
       )
         continue;
-      rows.set(entry.token, { ...entry, ...flags.value[entry.token] });
+      const key = decisionKey(entry);
+      if ((rows.get(key)?.expiry ?? 0) <= entry.expiry)
+        rows.set(key, { ...entry, ...flags.value[entry.token] });
     }
   }
   return [...rows.values()].sort(

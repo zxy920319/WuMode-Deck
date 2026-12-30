@@ -5,6 +5,22 @@ import { createPinia, setActivePinia } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { useInventory } from "../src/inventory";
 import DiskScan from "../src/DiskScan.vue";
+import ScanStatus from "../src/ScanStatus.vue";
+it("retries only the incomplete drive without changing the saved selection",async()=>{
+  const store=useInventory();
+  store.history=[{id:7,status:"partial"} as any];
+  store.state.disk_retry=[7,[["D","d1"]]];
+  store.draftDrives=["Cc1","Dd1"];
+  const v=mount(ScanStatus);
+  call.mockResolvedValueOnce(false);
+  await v.get("[data-retry-drives]").trigger("click");
+  expect(call).toHaveBeenCalledWith("scan_disks",{selection:[["D","d1"]],quick:true,hash:false,reconcile:false});
+  expect(store.draftDrives).toEqual(["Cc1","Dd1"]);
+  store.state.disk_retry=[6,[["C","c1"]]];
+  await flushPromises();
+  expect(v.find("[data-retry-drives]").exists()).toBe(false);
+  v.unmount();
+});
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const call = vi.mocked(invoke),
   rows = ["C", "D"].map((letter) => ({
@@ -13,6 +29,23 @@ const call = vi.mocked(invoke),
     total: 100,
     free: 60,
   }));
+it("never restores removable volumes or includes them in bulk selection", async () => {
+  localStorage.setItem("inventory.drives.v1", JSON.stringify(["EE1"]));
+  call.mockResolvedValueOnce([...rows, {...rows[1], letter:"E", token:"E1", removable:true}]);
+  const v = mount(DiskScan, { props: { hash:false, reconcile:true, size:String } });
+  await flushPromises();
+  expect(v.get("[data-start-disks]").attributes("disabled")).toBeDefined();
+  await v.get("[data-all]").trigger("click");
+  const external = v.findAll<HTMLInputElement>(".disk-grid input")[2];
+  expect(external.element.checked).toBe(false);
+  await external.setValue(true);
+  await v.get("[data-all]").trigger("click");
+  expect(external.element.checked).toBe(true);
+  call.mockResolvedValueOnce(false);
+  await v.get("[data-start-disks]").trigger("click");
+  expect(call).toHaveBeenLastCalledWith("scan_disks", expect.objectContaining({selection:[["E","E1"]]}));
+  v.unmount();
+});
 async function open() {
   call.mockResolvedValueOnce(rows);
   if (localStorage.getItem("inventory.plan.v1"))

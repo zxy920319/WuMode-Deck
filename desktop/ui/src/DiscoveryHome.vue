@@ -17,6 +17,9 @@ import {
   FolderGit2,
   MessagesSquare,
   Check,
+  ChartPie,
+  HardDrive,
+  FileText,
 } from "@lucide/vue";
 import {
   computed,
@@ -32,14 +35,20 @@ import { useDiscovery, t, time, useRelativeTime } from "./discoveryState";
 import DiscoveryObservers from "./DiscoveryObservers.vue";
 import FolderArt from "./DiscoveryFolderArt.vue";
 import DiscoveryQueue from "./DiscoveryQueue.vue";
+import FollowUps from "./FollowUps.vue";
+import type { FollowUp } from "./followUps";
 import Actions from "./DiscoveryTaskActions.vue";
 import type { provideHub } from "./hubPresence";
+import type LocalMonitor from "./LocalMonitor.vue";
+import { useInventory } from "./inventory";
 defineProps<{
   online: boolean;
   stale?: boolean;
   pairing?: ReturnType<typeof provideHub>["pairing"]["value"];
+  resources?: InstanceType<typeof LocalMonitor>["overview"];
 }>();
-const emit = defineEmits<{ go: [id: string] }>();
+const inventory = useInventory();
+const emit = defineEmits<{ go: [id: string]; follow:[item:FollowUp]; folders: [target?: "drives" | "import"] }>();
 const configured = inject<Ref<boolean>>("hubConfigured", ref(false));
 const {
   state: s,
@@ -97,6 +106,23 @@ const progress = computed(() =>
         : undefined,
 );
 const intro = computed(() => !task.value && first.value);
+const skipKey = "wumode.deck.home.folders.skipped";
+const skipped = ref(false);
+try {
+  skipped.value = localStorage.getItem(skipKey) === "1";
+} catch { /* Preferences may be unavailable in a restricted webview. */ }
+const guide = computed(() => s.ready && !s.readError && !first.value && !task.value &&
+  !queue.value && !s.choices.length && !skipped.value && !inventory.last);
+async function skip() {
+  skipped.value = true;
+  try { localStorage.setItem(skipKey, "1"); } catch { /* Keep this window's choice. */ }
+  await nextTick();
+  root.value?.querySelector<HTMLButtonElement>("[data-home-folders]")?.focus();
+}
+const growth = computed(() => inventory.stale ? [] : inventory.state.patrol_growth ?? []);
+const percent = (n: number | null) => n == null ? "—" : Math.round(n) + "%";
+const gib = (n: number | null) =>
+  n == null || !Number.isFinite(n) || n < 0 ? "—" : (n / 1073741824).toFixed(1) + " GiB";
 const draft = computed(() => !!s.draft.title.trim() || !!s.draft.repo);
 const ago = useRelativeTime();
 const rowColors = ["violet", "ocean", "pine", "clay"];
@@ -152,9 +178,15 @@ watch(
         {{ t("重新连接", "Reconnect") }}
       </button>
     </div>
+    <div v-else-if="online && !stale && !inventory.stale && inventory.state.sequence >= 0 && inventory.state.paused" class="connection">
+      <CloudOff />
+      {{ t("Deck 已暂停接收新任务", "Deck is not taking new tasks") }}
+      <button class="text" @click="emit('go', 'device')">{{ t("查看设置", "View settings") }}</button>
+    </div>
     <DiscoveryQueue :online="online" :stale="stale" @pending="queue = $event" />
     <p v-if="s.readError" role="alert">
       {{ s.readError }}
+      <span v-if="!s.checkedAt">{{ t("任务数量未知，仍可选择本机仓库。", "Task count unknown. You can still select a local repository.") }}</span>
       <span v-if="s.checkedAt">
         {{ t("显示上次读取的本机记录", "Showing local records from") }} · {{ time(s.checkedAt) }}
       </span>
@@ -166,9 +198,63 @@ watch(
     <p v-if="!s.ready && s.loading" role="status">
       {{ t("正在读取本机项目…", "Loading local projects…") }}
     </p>
+    <section v-if="guide" class="paper folder-guide">
+      <header>
+        <details>
+          <summary>{{ t("保存后会怎样？", "What happens when I save?") }}</summary>
+          <p>{{ t("保存的目录会留在本机，方便下次对比。已开启自动巡检时，新保存的目录也会加入巡检。自动清理仍按原有规则执行。",
+            "Saved folders stay on this device for comparison. If automatic checks are on, they include new folders. Existing cleanup rules still apply.") }}</p>
+        </details>
+        <button class="text" data-skip-folders @click="skip">{{ t("稍后设置", "Maybe later") }}</button>
+      </header>
+      <div class="opening first-folders">
+       <div>
+        <h2>{{ t("从常用目录开始", "Start with your folders") }}</h2>
+        <p>{{ t("先看看模型、作品和缓存各占多少空间。下次盘点，就能对比哪些目录变大了。",
+          "See how much space models, artwork and caches use. Compare changes after your next scan.") }}</p>
+        <div class="flow">
+          <Btn kind="primary" data-find-folders @click="emit('folders', 'drives')">
+            <FolderSearch />{{ t("帮我找常用目录", "Find my folders") }}
+          </Btn>
+        </div>
+       </div>
+       <FolderArt />
+      </div>
+      <div class="folder-options">
+        <button data-choose-folder @click="emit('go', 'scan')">
+          <FolderPlus />{{ t("自己选择文件夹", "Choose a folder") }}<ChevronRight />
+        </button>
+        <button data-import-folders @click="emit('folders', 'import')">
+          <FileText />{{ t("导入已有目录清单", "Import a folder list") }}<ChevronRight />
+        </button>
+      </div>
+    </section>
+    <div v-if="s.ready && !queue" class="home-links">
+      <button v-if="!guide" data-home-folders class="text" @click="emit('folders')">
+        <HardDrive />{{ t("常用目录", "Folders") }}
+        <span v-if="growth.length">{{ t("增长提醒", "Growth alerts") }} · {{ growth.length }}</span>
+      </button>
+      <button class="text" data-home-activity @click="emit('go', 'sessions')">
+        <MessagesSquare />{{ t("AI 活动", "AI activity") }}
+      </button>
+      <button class="text" @click="emit('go', 'usage')">
+        <ChartPie />{{ t("查看用量", "View usage") }}
+      </button>
+      <button v-if="guide || first || task" class="text" @click="emit('go', 'monitor')">
+        <Activity />{{ t("系统资源", "Resources") }}
+      </button>
+    </div>
+    <FollowUps :online="online" :stale="stale" @open="emit('follow',$event)" />
+    <button v-if="resources && !queue" class="paper metrics" @click="emit('go', 'monitor')">
+      <span class="sample">{{ t("全机采样", "System sample") }} · {{ time(resources.at) }}<ChevronRight /></span>
+      <span>{{ t("内存", "RAM") }}<strong>{{ percent(resources.memory) }}</strong></span>
+      <span>CPU<strong>{{ percent(resources.cpu) }}</strong></span>
+      <span>{{ t("显存", "VRAM") }}<strong>{{ gib(resources.vram) }}</strong></span>
+      <span>{{ t("系统盘可用", "System disk free") }}<strong>{{ gib(resources.free) }}</strong></span>
+    </button>
     <template v-if="s.ready && !task && !first && !queue">
       <section class="paper starter">
-        <div class="opening">
+        <div v-if="!guide && !skipped && !resources" class="opening">
           <div>
             <h2>{{ t("先从这台电脑开始", "Start on this computer") }}</h2>
             <p>
@@ -403,6 +489,49 @@ watch(
   </div>
 </template>
 <style scoped>
+.paper.folder-guide {
+  background: linear-gradient(110deg, #f8f6ff, #eee9ff);
+}
+.folder-guide header, .folder-options button {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 var(--pad);
+  gap: 12px;
+}
+.folder-guide header { align-items: baseline; padding-top: 6px; }
+.folder-guide summary { cursor: pointer; color: var(--wu-muted); }
+.folder-guide header button { flex-shrink: 0; padding-right: 0; }
+.folder-guide header p { margin: 8px 0; line-height: 1.6; }
+.folder-options button {
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  background: white;
+  color: inherit;
+}
+.folder-options button + button { border-top: 1px solid var(--wu-divider); }
+.folder-options button:hover { background: #faf9ff; }
+.folder-options svg { width: 18px; color: var(--wu-muted); }
+.folder-options svg:last-child { margin-left: auto; }
+.opening.first-folders { background: transparent; padding-block: 6px 16px; }
+.first-folders .flow { margin-top: 12px; }
+.first-folders p { max-width: 32em; line-height: 1.6; }
+.home-links { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0 10px; }
+.home-links button:first-child { padding-left: 0; }
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  width: 100%;
+  margin-bottom: 14px;
+  gap: 8px;
+  padding: 14px var(--pad);
+  text-align: left;
+  color: var(--wu-muted);
+  font-size: 13px;
+}
+.metrics .sample { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+.metrics strong { display: block; color: var(--wu-ink); font-size: 18px; font-variant-numeric: tabular-nums; }
+.metrics:hover { border-color: var(--wu-accent); }
 .row .name strong,
 .task-title h2,
 .registered h2,

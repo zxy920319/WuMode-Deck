@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
+import { attentionKind, latestByObject, objectKey } from "./attention";
 import ReviewHandoff, {type Handoff} from "./ReviewHandoff.vue";
 import RepeatReview, {type Repeats} from "./RepeatReview.vue";
 import SessionPulse, { type Pulse } from "./SessionPulse.vue";
@@ -30,6 +31,7 @@ type Row = {
   reason?: string;
   priority?: number;
   localPhase?: string;
+  waitingFor?: string;
   meterState?: "shared" | "unbound" | "missing" | "unknown";
   execution?: string;
   ref: string;
@@ -65,6 +67,8 @@ const props = defineProps<{
   data: {
     items: Row[];
     decisions?: (Handoff & {later:number})[];
+    partial?: boolean;
+    decisionsUnavailable?: boolean;
     notice?: string;
     sources?: number;
     hub?: boolean;
@@ -85,6 +89,8 @@ const emit = defineEmits<{
   board: [project: string, ticket: string];
 }>();
 const hubConfigured = inject<Ref<boolean>>("hubConfigured",ref(true));
+const attentionFilter = ref<""|"reply"|"check">("");
+const localProject = ref("");
 const agent = ref(""),
   state = ref(""),
   device = ref(""),
@@ -150,10 +156,23 @@ const handoffs = (r: Row) => (props.data?.decisions || []).filter(d =>
 const rows = computed(() =>
   (props.data?.items ?? []).filter(
     (r) =>
+      (hubConfigured.value || r.source !== "Hub") &&
       (!props.project || r.project === props.project) &&
       (!props.device || r.device === props.device),
   ),
 );
+const projects = computed(()=>[...new Set(rows.value.map(r=>r.project).filter(Boolean))].sort());
+const inProject = (r:Row)=>!localProject.value || (localProject.value===":unlinked" ? !r.project : r.project===localProject.value);
+const latest = computed(() => latestByObject(rows.value));
+function kind(r: Row) {
+  return latest.value.get(objectKey(r)) === r ? attentionKind(r, now.value) : "activity";
+}
+const attention = computed(() => {
+  const list = [...latest.value.values()].filter(inProject).map(kind);
+  const count = (name:string) => list.filter(k=>k===name).length ||
+    (props.data.partial || props.data.decisionsUnavailable ? "—" : 0);
+  return { replies: count("reply"), approvals: count("approval"), check: count("check") };
+});
 const agents = computed(() =>
   [...new Set(rows.value.map((r) => r.agent))].sort(),
 );
@@ -161,6 +180,8 @@ const devices = computed(() => [...new Set(rows.value.map((r) => r.device))]);
 const filtered = computed(() =>
   rows.value.filter(
     (r) =>
+      inProject(r) &&
+      (!attentionFilter.value || kind(r)===attentionFilter.value) &&
       (!agent.value || agent.value === r.agent) &&
       (!device.value || r.device === device.value) &&
       (!state.value || state.value === code(r)) &&
@@ -194,15 +215,17 @@ function choose(id:string) {
   if(i>=0){page.value=Math.floor(i/size.value);selected.value=id;}
 }
 function reset() {
+  attentionFilter.value = "";
+  localProject.value = "";
   agent.value = device.value = state.value = selected.value = "";
   days.value = page.value = 0;
 }
 watch(
-  [() => props.data?.scope, () => props.project, () => props.device],
+  [() => props.data?.scope, () => props.project, () => props.device, hubConfigured],
   reset,
 );
 watch(
-  [agent, state, device, days, limit],
+  [agent, state, device, days, limit, attentionFilter, localProject],
   () => {
     page.value = 0;
     selected.value = "";
@@ -255,6 +278,11 @@ function linked(r: Row, source: "pulls" | "trees") {
       {{ displayMessage(data.notice) }}<template v-if="data.sources">{{ tr(' · {0} 个项目', data.sources) }}</template>
     </p>
     <template v-if="rows.length">
+      <p data-session-attention class="origin">
+        {{ language()==='en-US' ? 'Awaiting your reply' : '等我回复' }} {{ attention.replies }}
+        · {{ language()==='en-US' ? 'Approvals' : '待审批' }} {{ attention.approvals }}
+        · {{ language()==='en-US' ? 'Check in original tool' : '需回原工具核实' }} {{ attention.check }}
+      </p>
       <div class="filters">
         <select v-model="agent" :aria-label="tr('会话 Agent')">
           <option value="">{{ tr('全部 Agent') }}</option>
@@ -287,6 +315,16 @@ function linked(r: Row, source: "pulls" | "trees") {
           <option :value="10">{{ tr('最近 10 条') }}</option>
           <option :value="0">{{ tr('全部 · 分页') }}</option>
         </select>
+        <select v-model="attentionFilter" data-attention-filter :aria-label="language()==='en-US'?'Reply status':'回复状态'">
+          <option value="">{{ language()==='en-US'?'All sessions':'所有会话' }}</option>
+          <option value="reply">{{ language()==='en-US'?'Awaiting my reply':'等我回复' }}</option>
+          <option value="check">{{ language()==='en-US'?'Needs checking':'需核对' }}</option>
+        </select>
+        <select v-if="!project" v-model="localProject" data-session-project :aria-label="language()==='en-US'?'Session project':'会话项目'">
+          <option value="">{{ language()==='en-US'?'All projects':'所有项目' }}</option>
+          <option v-for="name in projects" :key="name" :value="name">{{ name }}</option>
+          <option value=":unlinked">{{ tr('未关联项目') }}</option>
+        </select>
       </div>
       <UsageCompare v-if="data.scope" executions :visible-refs="visibleRefs" :data="data" :project="project" @select="choose" />
       <div v-if="filtered.length" class="usage">
@@ -314,6 +352,7 @@ function linked(r: Row, source: "pulls" | "trees") {
               <template v-if="r.key">· {{ r.key }}</template></b
             >
             <small>{{ displayMessage(r.source) }} · {{ r.project || tr('未关联项目') }} · {{ displayMessage(when(r.contact)) }}</small>
+            <small v-if="kind(r)==='reply'" data-awaiting-reply>{{ language()==='en-US' ? 'Reply in original tool' : '等我回复 · 回原工具答复' }} · {{ r.agent }}</small>
             <small v-if="r.observation || r.source==='本机执行'">{{ displayMessage(r.action) }} · {{ r.observation?.slice(0,8) || r.branch }}</small>
             <small v-if="r.reason" :class="{attention:r.priority===0 && reason(r)===tr(r.reason)}">{{ reason(r) }} · {{ displayMessage(r.action) }}</small>
             <small v-if="r.usage?.pulse?.progress">{{ tr('最近修改 {0}',when(r.usage.pulse.progress/1000)) }}</small>
@@ -413,6 +452,13 @@ function linked(r: Row, source: "pulls" | "trees") {
             >
               <GitBranch :size="14" />{{ tr('查看工作树 ') }}</button>
           </div>
+          <p v-if="r.usage || r.turn" data-summary-only>
+            {{ language()==='en-US' ? 'Turn summaries and usage only. Read the original question in the tool.' : '这里只显示轮次摘要和用量，问题正文请回原工具查看。' }} · {{ r.agent }}
+          </p>
+          <p v-if="!r.observation && r.source!=='本机执行' && !waiting(r).match && (r.request || !r.session)">
+            {{ tr('可复制以下引用到原工具核对。') }}
+            <input data-session-fallback readonly :aria-label="tr('会话交接引用')" :value="r.request || r.ref" @focus="($event.target as HTMLInputElement).select()" />
+          </p>
           <p v-if="r.observation || r.source==='本机执行'">
             {{ tr('可复制以下引用到原工具核对。') }}
             <input readonly :aria-label="tr('会话交接引用')" :value="r.branch || r.observation" @focus="($event.target as HTMLInputElement).select()" />
@@ -457,6 +503,7 @@ function linked(r: Row, source: "pulls" | "trees") {
       <p v-if="!filtered.length">{{ tr(' 没有符合筛选的会话。') }}<button type="button" @click="reset">{{ tr(' 清空筛选 ') }}</button>
       </p>
     </template>
+    <p v-else-if="data?.partial || data?.decisionsUnavailable" role="status">{{ tr('待处理事项未能更新，请刷新重试') }}</p>
     <p v-else>{{ tr('当前范围内暂无可显示的会话。') }}</p>
   </div>
 </template>

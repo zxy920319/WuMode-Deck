@@ -61,8 +61,8 @@ it("submits only ordered selected identities and preserves selection after a ref
   await v.get("[data-refresh-choices]").trigger("click");
   await flushPromises();
   const boxes = v.findAll(".choice input");
-  expect(boxes.every((b) => b.element.checked)).toBe(true);
-  for (const box of boxes) await box.setValue(false);
+  expect(boxes.every((b) => !b.element.checked)).toBe(true);
+  expect(v.get("[data-scan-selected]").attributes("disabled")).toBeDefined();
   await boxes[2].setValue(true);
   expect(v.get("[data-scan-selected]").attributes("disabled")).toBeUndefined();
   await boxes[0].setValue(true);
@@ -163,6 +163,28 @@ it("scans recommended positions without requiring a saved folder", async () => {
   v.unmount();
 });
 
+it("retries a failed save with the same scope and only reloads after a committed save", async () => {
+  const path="D:\\One", id=Array(16).fill(5);
+  const catalog={recommendations:(saved:string[])=>saved.includes(path)?[]:[{index:5,path,bytes:5,title:"项目"}],
+    loadingSuggestions:()=>false};
+  const v=mount(ScanChoices,{props:{hash:false,reconcile:false,catalog:catalog as never,scanId:9}});
+  call.mockResolvedValueOnce([]).mockRejectedValueOnce("保存失败")
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce("读取失败").mockResolvedValueOnce([{id,label:path}]);
+  await v.get("[data-refresh-choices]").trigger("click");
+  await flushPromises();
+  await v.get(".recommend-list input").setValue(true);
+  for (let i=0;i<2;i++) {
+    await v.get("[data-save-selected]").trigger("click");
+    await flushPromises();
+  }
+  expect(v.get("[data-save-selected]").attributes("disabled")).toBeDefined();
+  await v.get("[data-refresh-saved]").trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.map(([op])=>op)).toEqual(["scan_choices","use_groups","use_groups","scan_choices","scan_choices"]);
+  expect(call.mock.calls[1][1]).toEqual(call.mock.calls[2][1]);
+  expect(v.text()).toContain("新增登记 1");
+  v.unmount();
+});
 it("orders recommendations by size, saves only checked items, then scans the new id", async () => {
   const items = Array.from({ length: 7 }, (_, index) => ({
     index,
@@ -225,6 +247,7 @@ it("deduplicates children and lets users drop unavailable paths without deleting
   const v = mount(ScanChoices, { props: { hash: false, reconcile: false } });
   await v.get("[data-refresh-choices]").trigger("click");
   await flushPromises();
+  await v.get(".choice-list .inv-bar button").trigger("click");
   await v.get("[data-scan-selected]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith(
@@ -245,6 +268,21 @@ it("deduplicates children and lets users drop unavailable paths without deleting
   v.unmount();
 });
 
+it("keeps cross-drive selections, ignoring a row clears only its path",async()=>{
+ const items=["C","D"].map((letter,index)=>({path:letter+":\\models",marker:"GGUF",bytes:80,kind:"models",index,title:"模型"}));
+ const v=mount(ScanChoices,{props:{hash:false,reconcile:false,catalog:{recommendations:()=>items,loadingSuggestions:()=>false} as never,scanId:8}});
+ const drive=v.get("[data-suggestion-drive]");
+ expect(v.findAll(".recommend-list input:checked")).toHaveLength(0);
+ for(const d of ["C:","D:"]) {
+   await drive.setValue(d);
+   await v.get(".recommend-list input").setValue(true);
+ }
+ expect(v.get("[data-save-selected]").text()).toContain("2");
+ await v.get(".review-tags select").setValue("模型与绘画");
+ await v.get("[data-ignore-folder]").trigger("click");
+ expect(v.get("[data-save-selected]").text()).toContain("1");
+ v.unmount();
+});
 it("selects a workspace, supports exceptions and excludes worktrees from group selection", async () => {
   const items = ["one", "two", "linked"].map((name, index) => ({
     path: "D:\\Personal Projects\\" + name,
@@ -320,7 +358,10 @@ it("keeps the saved category and scans a selected ancestor only once", async () 
   await v.get("[data-refresh-choices]").trigger("click");
   await flushPromises();
   expect(v.get(".scope-group").text()).toContain("开发项目");
+  await v.get(".choice input").setValue(true);
   await v.get(".recommend-list input").setValue(true);
+  expect(v.get("[data-child-impact]").text()).toContain("停止其单独巡检");
+  expect(v.get("[data-scope-counts]").text()).toContain("新增清理授权 0");
   await v.get("[data-scan-selected]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenCalledWith(
@@ -382,10 +423,10 @@ it("pages saved folders separately and only changes selection on the current pag
   await flushPromises();
   expect(v.findAll(".choice")).toHaveLength(20);
   await v.get(".choice-list .inv-bar button").trigger("click");
-  expect(v.text()).toContain("已选择 21");
+  expect(v.text()).toContain("已选择 20");
   await v.get('.choice-list [aria-label="下一页"]').trigger("click");
   expect((v.get(".choice input").element as HTMLInputElement).checked).toBe(
-    true,
+    false,
   );
   await v.get(".choice-list input[type=search]").setValue("p40");
   expect(v.findAll(".choice")).toHaveLength(1);
@@ -424,6 +465,7 @@ it("removes only missing favorites, retaining offline records and the remaining 
   const v = mount(ScanChoices, { props: { hash: false, reconcile: false } });
   await v.get("[data-refresh-choices]").trigger("click");
   await flushPromises();
+  await v.get(".choice-list .inv-bar button").trigger("click");
   await v.get("[data-scan-selected]").trigger("click");
   await flushPromises();
   await v.get("[data-remove-missing]").trigger("click");

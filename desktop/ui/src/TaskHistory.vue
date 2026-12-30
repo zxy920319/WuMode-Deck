@@ -35,6 +35,7 @@ import Schedule from "./Schedule.vue";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
 import { invoke } from "@tauri-apps/api/core";
+import { receiptTrail } from "./receiptTrail";
 import { ChevronRight, RefreshCw, Search } from "@lucide/vue";
 defineProps<{ connected?: boolean }>();
 const emit = defineEmits<{ settings: []; open: [cursor: number[]] }>();
@@ -44,6 +45,8 @@ const checkNames = {
   unit: "单元测试",
   integration: "集成测试",
 };
+import { useFollowUps } from "./followUps";
+const followUps = useFollowUps();
 type Task = {
   review?: Review;
   completion?: Choice;
@@ -61,6 +64,17 @@ type Task = {
   events: [string, number, boolean][];
   text: boolean;
 };
+function sourceTrail(t:Task) {
+  const r=receiptTrail(t);
+  const en=language()==="en-US";
+  return [
+    r.received && (en?"Request recorded":"已登记请求"),
+    r.started && (en?"Tool launched":"工具已启动"),
+    r.finished && (en?"Turn ended":"本轮已结束"),
+    r.hubConfirmed && (en?"Hub confirmed delivery":"Hub 已确认交付"),
+    en?"Check acceptance on the original Hub ticket":"验收请查看 Hub 原工单",
+  ].filter(Boolean).join(" · ");
+}
 function uncertain(t: Task) {
   return t.change && !t.checks && !["unknown", "cancelled"].includes(t.phase);
 }
@@ -113,7 +127,10 @@ const loading = ref(false),
   failed = ref(false);
 const grants=inject<Ref<{hub:boolean}>|undefined>("deckGrants",undefined);
 const online=computed(()=>hubConfigured.value&&(grants?.value.hub??true));
+import { taskBreakdown } from "./attention";
 const mobile = computed(() => !online.value ? [] : view.value === 0 ? dev.pending : dev.active);
+const breakdown = computed(() => taskBreakdown(current.value ?? undefined,
+  online.value && dev.checkedAt && !dev.error && !dev.busy ? dev.pending : undefined));
 const historySearch = ref<HTMLInputElement>();
 const previous = ref<HTMLButtonElement>();
 const next = ref<HTMLButtonElement>();
@@ -188,7 +205,12 @@ async function refresh() {
   page.value = 0;
   try {
     const rows = await invoke<Task[]>("recent_tasks");
-    if (generation === turn) tasks.value = rows;
+    if (generation === turn) {
+      tasks.value = rows;
+      followUps.receipts = rows.filter(r=>r.request && r.events?.length).slice(0,10).map(r=>({
+        request:r.request,tool:r.tool,delivered:!uncertain(r) && receiptTrail(r).delivered
+      }));
+    }
   } catch {
     if (generation === turn) failed.value = true;
   } finally {
@@ -328,6 +350,11 @@ function locate(id: string) {
           <span v-if="i < 2" class="source-count">{{ sourceLabel(i === 0) }}</span>
         </button>
       </div>
+      <small v-if="view === 0" data-task-breakdown>
+        {{ t("可在此处理","Review here") }} {{ breakdown.here }}
+        <template v-if="online"> · {{ t("需回 Hub 答复","Reply in Hub") }} {{ breakdown.replies }}</template>
+        · {{ t("同一请求也可能出现在会话和待办中，按请求核对一次。","Sessions and decisions may show the same request. Count it once.") }}
+      </small>
       <div v-if="last || (view < 2 && !current) || (online && dev.error)" class="source-retry" role="status">
         <span>{{ last }}</span>
         <button v-if="view < 2 && !current" class="wu-link" @click="inventory.refresh(true)">{{ tr('重新读取本机记录') }}</button>
@@ -440,7 +467,7 @@ function locate(id: string) {
             >
             <span
               >{{ new Date(t.started * 1000).toLocaleString(language()) }} ·
-              {{ uncertain(t) ? tr('送达状态待核实') : t.pending ? tr('{0} 条回执待同步', displayMessage(t.pending)) : tr('回执已送达') }}</span
+              {{ uncertain(t) ? tr('送达状态待核实') : t.pending ? tr('{0} 条回执待同步', displayMessage(t.pending)) : receiptTrail(t).delivered ? tr('回执已送达') : tr('送达状态待核实') }}</span
             >
             <AutoFinish
               v-if="t.completion"
@@ -467,8 +494,10 @@ function locate(id: string) {
                 {{ t.checkout === "released" ? tr('已释放受托占用。没有可核验的清理登记时保留工作树') : tr('工作树已登记，待核对回执与租约，禁止回收') }}
               </p>{{ tr(' 项目 ') }}{{ t.project }}<br />{{ tr('请求 ') }}{{ t.request }}
               <p v-if="t.change">{{ tr(' 验证状态仅依据本机执行回执，送达状态单独记录。 ') }}</p>
+              <p v-if="!uncertain(t)" data-receipt-source>{{ sourceTrail(t) }}</p>
+              <button type="button" class="wu-link" :disabled="loading" @click="refresh">{{ language()==="en-US" ? "Recheck local receipts" : "核对本机回执" }}</button>
               <ol v-if="!uncertain(t)">
-                <li v-for="[kind, at, ack] in t.events" :key="kind">
+                <li v-for="[kind, at, ack] in receiptTrail(t).events" :key="kind + at">
                   {{ new Date(at * 1000).toLocaleString(language()) }} ·
                   {{ displayMessage(events[kind]) }} · {{ ack ? tr('已送达') : tr('待同步') }}
                 </li>

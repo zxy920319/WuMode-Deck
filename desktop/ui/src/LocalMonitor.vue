@@ -32,7 +32,6 @@ const emit = defineEmits<{
   stopping: [string, boolean];
   inventory: [boolean, boolean?];
 }>();
-defineExpose({ stop });
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Activity, Square } from "@lucide/vue";
 type Reading = {
@@ -234,6 +233,7 @@ const remaining = computed(() => {
 const metric = defineModel<
   "cpu" | "memory" | "receive" | "send" | "read" | "write" | "gpu" | "processes"
 >("metric", { default: "cpu" });
+let metricChosen = metric.value !== "cpu";
 const perf = computed(() => latest.value?.performance);
 const expired = computed(
   () =>
@@ -242,6 +242,19 @@ const expired = computed(
       (observedAt.value - perf.value.at_ms >= 15000 ||
         latest.value.at_ms < perf.value.at_ms)),
 );
+// Share only the current, already-authorized aggregates with the workbench.
+const overview = computed(() => {
+  const row = latest.value;
+  if (!enabled.value || !row || stale.value) return;
+  return {
+    at: row.at_ms,
+    cpu: sampleValue(row, "cpu"),
+    memory: sampleValue(row, "memory"),
+    vram: expired.value ? null : perf.value?.dedicated_bytes ?? null,
+    free: volume.value?.free ?? null,
+  };
+});
+defineExpose({ stop, overview });
 const visibleRows = computed(() => rows.value.slice(0, range.value));
 const points = computed(() => {
   const series: { at: number; value: number | null }[] = [];
@@ -274,13 +287,8 @@ const points = computed(() => {
         continue;
       }
       case "cpu":
-        value = row.cpu_percent;
-        break;
       case "memory":
-        value =
-          row.total_bytes && row.available_bytes !== null
-            ? (1 - row.available_bytes / row.total_bytes) * 100
-            : null;
+        value = sampleValue(row, metric.value);
         break;
       case "receive":
         value = row.receive_bps ?? null;
@@ -401,6 +409,9 @@ async function read(token: number, g: number) {
       (!latest.value || sample.at_ms >= latest.value.at_ms)
     ) {
       clearTimeout(expiry);
+      if (!latest.value && !metricChosen)
+        metric.value = (["cpu", "memory", "processes"] as const)
+          .find(key => sampleValue(sample, key) != null) ?? "cpu";
       rows.value = history.slice(0, 30);
       scheduleExpiry(token, sample);
     }
@@ -513,6 +524,7 @@ const cpuNotice = ref("");
 async function openCpu() {
   if (stale.value || !latest.value) return;
   if (details.value) details.value.open = true;
+  metricChosen = true;
   metric.value = "cpu";
   await nextTick();
   const panel = cpuSource.value?.$el as HTMLElement | undefined;
@@ -691,7 +703,7 @@ function retainAndStop() {
           <button
             data-metric="processes"
             :aria-pressed="metric === 'processes'"
-            @click="metric = 'processes'"
+            @click="metricChosen = true; metric = 'processes'"
           >{{ tr(' 系统进程数 ') }}</button>
           <label
             ><input
@@ -711,7 +723,7 @@ function retainAndStop() {
           <div class="tools">
             <h2>{{ tr('资源趋势') }}</h2>
             <div class="filters">
-              <select :aria-label="tr('监控指标')" v-model="metric">
+              <select :aria-label="tr('监控指标')" v-model="metric" @change="metricChosen = true">
                 <option value="cpu">{{ tr('CPU 使用率') }}</option>
                 <option value="processes">{{ tr('系统进程数') }}</option>
                 <option value="memory">{{ tr('内存使用率') }}</option>

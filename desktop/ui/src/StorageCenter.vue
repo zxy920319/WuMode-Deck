@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from "vue";
+import CancelScan from "./CancelScan.vue";
+import ScanStatus from "./ScanStatus.vue";
 import {
   ArrowLeft,
   ChevronRight,
@@ -16,6 +18,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { info, related } from "./catalogue";
 import { language, tr } from "./messages";
+import ScanScope from "./ScanScope.vue";
 import { useInventory, type Scan } from "./inventory";
 import InventoryMap from "./InventoryMap.vue";
 import DuplicateCheck from "./DuplicateCheck.vue";
@@ -389,6 +392,7 @@ watch(indexes, (rows) => {
           <small v-if="page !== 'storage'">{{ info("storage").title }}</small>
         </div>
         <template v-if="page === 'storage'">
+          <p v-if="store.state.capacity_notice" role="status">{{ store.state.capacity_notice }}</p>
           <div v-for="disk of disks" :key="disk.letter" class="drive">
             <div class="title">
               <span>{{ tr("本机磁盘 · {0} 盘", disk.letter) }}</span
@@ -476,13 +480,10 @@ watch(indexes, (rows) => {
               {{ tr("扫描状态未核对，请重试。")
               }}<button @click="store.refresh()">{{ tr("重试") }}</button>
             </p>
-            <button
-              v-if="store.state.progress?.id === progress.id"
-              :disabled="store.stale || !store.state.scan_generation"
-              @click="store.cancel"
-            >
-              {{ tr("取消扫描") }}
-            </button>
+            <template v-if="store.state.progress?.id === progress.id">
+              <p>{{ store.state.progress.files }} {{ language()==="en-US" ? "files" : "个文件" }} · <ScanStatus /></p>
+              <CancelScan />
+            </template>
           </template>
           <template v-else>
             <p>
@@ -529,6 +530,7 @@ watch(indexes, (rows) => {
                 ><Check v-if="picked === c" />
               </button>
             </div>
+            <ScanScope />
             <button class="link" data-pick :disabled="pending" @click="pick">
               <FolderOpen />{{ tr("选择目录") }}
             </button>

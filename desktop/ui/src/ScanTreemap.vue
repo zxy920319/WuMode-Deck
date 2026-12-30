@@ -392,6 +392,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
           <small><ScanLine />{{ tr('占本层') }}</small><b>{{ percent(data[0]) }}</b>
         </div>
       </section>
+      <slot name="review" />
     </template>
     <nav class="result-tabs" :aria-label="tr('盘点视图')">
       <button :aria-pressed="!ranking" @click="ranking = false">{{ tr(' 全部文件 ') }}</button>

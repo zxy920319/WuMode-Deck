@@ -96,7 +96,8 @@ it("only follows a trusted PR head and exact destination", async () => {
   const related = {
     trees: [
       { id: "wrong", github: one.repo, head: "wrong", branch: "feature" },
-      { id: "tree", github: one.repo, head: one.head, branch: "feature" },
+      { id: "other", github: "other/project", head: one.head, branch: "feature" },
+      { id: "tree", github: one.repo, head: one.head, branch: "feature", path:"D:/work/tree" },
     ],
     sessions: [
       { ref: "wrong", head: one.head, prUrl: "wrong" },
@@ -120,6 +121,7 @@ it("only follows a trusted PR head and exact destination", async () => {
   });
   const buttons = v.findAll(".pr-line button");
   expect(buttons).toHaveLength(3);
+  expect(v.get("[data-tree-link=tree]").text()).toContain("D:/work/tree");
   for (const button of buttons) await button.trigger("click");
   expect(v.emitted("task")).toEqual([["request-1"]]);
   expect(v.emitted("jump")).toEqual([

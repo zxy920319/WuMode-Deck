@@ -106,6 +106,8 @@ const names: Record<string, string> = {
   exclude: "排除",
   allow: "白名单",
 };
+import { useFollowUps } from "./followUps";
+const followUps=useFollowUps();
 type Audit = {
   id: number;
   object: string;
@@ -128,6 +130,18 @@ const records = ref<{
   rules: [],
   holds: [],
 });
+const auditTotals = computed(() => {
+  const counts = { verified:0, failed:0, cancelled:0, skipped:0, pending:0 };
+  for (const {outcome} of records.value.audit ?? []) {
+    if (outcome==="verified" || outcome==="failed" || outcome==="cancelled" || outcome==="skipped") counts[outcome]++;
+    else counts.pending++;
+  }
+  return counts;
+});
+function refreshResults() {
+  void load();
+  void inventory.refresh(true);
+}
 type Estimate = {
   kind: string;
   total: number;
@@ -616,6 +630,7 @@ async function load() {
   resetLocations();
   try {
     records.value = await invoke("cleanup_records");
+    followUps.audits = (records.value.audit ?? []).slice(0,10).map(({id,outcome})=>({id,outcome}));
     loaded.value = true;
   } catch {
     loaded.value = false;
@@ -795,7 +810,8 @@ async function act(action: string, id = 0) {
           : undefined"
         @prepare="prepareQuick"
         @lock="locked = $event"
-        @finished="load"
+        @finished="refreshResults"
+        @records="detail = 'history'"
       />
     </section>
     <details
@@ -1209,6 +1225,13 @@ async function act(action: string, id = 0) {
         <h2>{{ tr('近期操作') }}</h2>
         <span>{{ tr('最多 100 条 · 仅本机') }}</span>
       </div>
+      <p data-audit-counts v-if="loaded">
+        {{ language()==="en-US" ? "Verified" : "已核验" }} {{ auditTotals.verified }} ·
+        <template v-if="auditTotals.skipped">{{ language()==="en-US" ? "Skipped" : "跳过" }} {{ auditTotals.skipped }} ·</template>
+        {{ language()==="en-US" ? "Cancelled" : "取消" }} {{ auditTotals.cancelled }} ·
+        {{ language()==="en-US" ? "Failed" : "失败" }} {{ auditTotals.failed }} ·
+        {{ language()==="en-US" ? "Unconfirmed" : "待核实" }} {{ auditTotals.pending }}
+      </p>
       <p>{{ tr(' 依操作号核对当时结果和关联隔离记录的当前状态。旧记录缺少关联时请查隔离区。 ') }}</p>
       <div class="tools">
         <input

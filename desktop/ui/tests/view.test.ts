@@ -635,6 +635,10 @@ it("can cancel while a scan is already running", async () => {
     .mockResolvedValueOnce({ ...init, sequence: 2 })
     .mockResolvedValueOnce([{ ...summary, status: "cancelled" }]);
   await view.get("header button").trigger("click");
+  await view.get("[data-scan-confirm]").trigger("keydown", {key:"Escape"});
+  expect(mock.mock.calls.some(([op])=>op==="cancel")).toBe(false);
+  await view.get("header button").trigger("click");
+  await view.get("[data-confirm-cancel]").trigger("click");
   await flushPromises();
   expect(mock).toHaveBeenCalledWith("cancel", { generation: 1 });
   expect(view.text()).toContain("选目录并扫描一次");
@@ -1929,7 +1933,7 @@ it("looks up an operation without triggering another move", async () => {
         snapshot: init,
         scans: [summary],
         results: [row],
-        cleanup_records: { holds: [], rules: [], audit: [audit] },
+        cleanup_records: { holds: [], rules: [], audit: [audit, {...audit,id:82,outcome:"failed"},{...audit,id:83,outcome:"unconfirmed"}] },
         cleanup_operation: { audit, hold: 3, phase: "restored" },
       })[op as string],
   );
@@ -1937,6 +1941,7 @@ it("looks up an operation without triggering another move", async () => {
   await flushPromises();
   await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
+  expect(v.get("[data-audit-counts]").text()).toContain("失败 1 · 待核实 1");
   await v.get("[data-operation]").trigger("click");
   await flushPromises();
   expect(v.get("[data-operation-result]").text()).toContain("隔离 #3 · 已恢复");

@@ -23,6 +23,8 @@ it("keeps the selected preview origin available without dispatching a task",asyn
   invoke.mockClear();
   const v=mount(Waza);
   const select=v.get<HTMLSelectElement>(".preview-origin select");
+  expect(Array.from(select.element.options, o=>o.text)).toEqual(["Hub","Deck","Harness"]);
+  expect(v.get("#"+select.attributes("aria-describedby")).text()).toContain("不发送任务");
   await select.setValue("harness");
   expect(select.element.selectedOptions[0].text).toBe("Harness");
   expect(invoke).not.toHaveBeenCalled();

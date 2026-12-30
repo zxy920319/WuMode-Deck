@@ -13,7 +13,7 @@ const assert = require("node:assert/strict");
   const errors = [];
   let p;
   try {
-    const make = async (hub, width) => {
+    const make = async (hub, width, fresh = false) => {
       const page = await browser.newPage({
         locale: "zh-CN",
         viewport: { width, height: 700 },
@@ -40,7 +40,7 @@ const assert = require("node:assert/strict");
               : "text/javascript",
         });
       });
-      await page.addInitScript((hub) => {
+      await page.addInitScript(({hub, fresh}) => {
         localStorage.setItem("wumode.deck.language", "zh-CN");
         const project = {
           name: "Studio",
@@ -62,7 +62,7 @@ const assert = require("node:assert/strict");
         };
         const view = {
           items: hub ? [project] : [],
-          choices: [{ id: [2], label: "D:\\Samples" }],
+          choices: fresh ? [] : [{ id: [2], label: "D:\\Samples" }],
           tasks: hub ? [task] : [],
         };
         const row = (n) => ({
@@ -159,6 +159,7 @@ const assert = require("node:assert/strict");
               throw Error("unrequested tool execution");
             }
             if (op === "snapshot") return structuredClone(snapshot);
+            if (op === "list_disks") return [{letter:"C",token:"system",total:2**40,free:2**39,mft:true}];
             if (op === "invalidate_binding") return ++snapshot.sequence;
             if (op === "batch_action") {
               const i = snapshot.batch.findIndex(
@@ -201,7 +202,7 @@ const assert = require("node:assert/strict");
             throw Error("unavailable " + op);
           },
         };
-      }, hub);
+      }, {hub, fresh});
       await page.goto("https://fixture.invalid/");
       return page;
     };
@@ -237,6 +238,41 @@ const assert = require("node:assert/strict");
           window.ops.filter(([name]) => name === op).map(([, args]) => args),
         op,
       );
+    for (const [source, target] of [
+      ["[data-find-folders]", ".disk-scan select"],
+      ["[data-choose-folder]", "[data-storage-center] [data-pick]"],
+      ["[data-import-folders]", "[data-import-list]"],
+    ]) {
+      p = await make(false, 672, true);
+      await p.setViewportSize({width:672, height:456});
+      await home().locator(".folder-guide summary").click();
+      await overflow();
+      await home().locator(source).press("Enter");
+      await p.locator(target + ":focus").waitFor({timeout:5000});
+      assert.ok((await calls("scan_choices")).every(({action}) => action.kind === "list"));
+      for (const op of ["cleanup_action","pick_inventory_folder","pick_scan","scan_disks","scan_choice"])
+        assert.equal((await calls(op)).length, 0, op);
+      await p.close();
+    }
+    p = await make(false, 672, true);
+    await p.setViewportSize({width: 672, height: 456});
+    await home().locator("[data-skip-folders]").press("Enter");
+    await home().locator("[data-home-folders]:focus").waitFor();
+    await overflow();
+    await p.reload();
+    await home().locator("[data-home-activity]").click();
+    await p.waitForFunction(() => window.ops.some(([op]) => op === "worktree_manager"));
+    const target = (await calls("worktree_manager")).at(-1);
+    assert.equal(JSON.parse(target.values[0]).page, "sessions");
+    await home().locator("[data-home-folders]").click();
+    await p.locator("[data-folder-scope][aria-pressed=true]:focus").waitFor();
+    await p.locator("[data-scan-choices][open] [data-add-folder]").waitFor();
+    const choices = await calls("scan_choices");
+    assert.ok(choices.length && choices.every(({action}) => action.kind === "list"));
+    assert.equal((await calls("cleanup_action")).length, 0);
+    assert.equal((await calls("pick_scan")).length, 0);
+    assert.equal((await calls("scan_disks")).length, 0);
+    await p.close();
     p = await make(false, 840);
     await home().locator(".starter").waitFor();
     assert.deepEqual(

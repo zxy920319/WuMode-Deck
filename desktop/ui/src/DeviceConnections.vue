@@ -194,6 +194,7 @@ async function disconnect() {
   } finally { disconnecting.value = false; }
 }
 const state = computed(() => {
+  if (connection.value === "credential_inactive" || access.value === "expired") return text("登录已过期，请在 Hub 核对授权", "Sign-in expired. Check access in Hub.");
   if (needsPair.value) return "未连接 Hub";
   if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";
@@ -211,6 +212,21 @@ const receiver = computed(() => {
   if (assistant.value?.unavailable) return "无法访问 Hub，请检查网络后重试。";
   if (assistant.value?.ready) return "可接收工单审核";
   return assistant.value?.title || "正在核对任务接收状态";
+});
+const text = (zh: string, en: string) => language() === "en-US" ? en : zh;
+const connectionRows = computed(() => {
+  const unknown = text("待核对", "Unverified");
+  return [
+    ["Hub", needsPair.value ? text("未配对", "Not paired") : linked.value ? text("有配对记录", "Pairing recorded") : unknown],
+    [text("网络", "Network"), props.offline || connection.value === "offline" ? text("已离线", "Offline")
+      : connection.value === "online" || assistant.value?.connected ? text("Hub 可达", "Hub reachable") : unknown],
+    [text("项目权限", "Project access"), displayMessage(title.value) + (checked.value ? " · " + checked.value : "")],
+    [text("Deck 接收", "Deck requests"), displayMessage(receiver.value) + (assistant.value?.checked ? " · " + assistant.value.checked : "")],
+    ["Client", props.check === "verified" ? text("组件版本已核验", "Component verified") :
+      displayMessage(receiverMessage(props.check)) || unknown],
+    [text("设备绑定", "Device binding"), assistant.value?.device || (assistant.value?.missing ? text("未绑定", "Not bound") : unknown)],
+    ["Skills", text("在工具中核对目录。加载和调用须查看对应工具记录。", "Check folders in Tools. Verify loading and use in the tool’s own records.")],
+  ];
 });
 async function manage() {
   const address = origin.value;
@@ -278,6 +294,15 @@ defineExpose({ sync });
     <button v-if="!needsPair" class="wu-link" :disabled="checking || picker?.busy || disconnecting" @click="sync(); emit('refresh')"><RefreshCw />{{ tr('重新检查') }}</button>
     <button v-if="linked && !confirming" class="wu-link disconnect" @click="confirming = true">{{ tr('断开连接') }}</button>
   </div>
+  <details class="wu-panel" data-connection-facts>
+    <summary>{{ text("核对连接、接收与工具", "Connection, requests and tools") }}</summary>
+    <p>{{ text("本机盘点可独立使用。接收远端任务需要核对设备和项目权限。", "Local scans work independently. Remote work requires device and project access.") }}</p>
+    <dl class="connection-facts">
+      <div v-for="[name, value] in connectionRows" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+    </dl>
+    <button class="wu-link" data-check-receiver :disabled="offline || paused || !assistant || props.check !== 'verified'" @click="assistant?.sync()">{{ text("核对接收状态", "Check request status") }}</button>
+    <button class="wu-link" :disabled="!enabled || checking || !selection" @click="check()">{{ text("核对项目权限", "Check project access") }}</button>
+  </details>
   <div v-if="confirming && linked" class="wu-panel wu-row" role="group">
     <div class="wu-grow"><b>{{tr('断开这台电脑与 Hub 的连接？')}}</b>
       <p>{{tr('Deck 将停止读取项目和接收新任务。保留本地文件、目录绑定和独立 CLI 授权。')}}</p>
@@ -285,9 +310,10 @@ defineExpose({ sync });
     <button class="outline" :disabled="disconnecting" @click="confirming = false">{{tr('取消')}}</button>
     <button class="primary" :disabled="disconnecting" @click="disconnect">{{tr(disconnecting ? '正在断开…' : '确认断开')}}</button>
   </div>
-  <div v-if="!needsPair && pending" class="wu-row project-actions">
+  <div v-if="!needsPair && (pending || picker?.pending)" class="wu-row project-actions">
     <span class="wu-grow">{{tr('项目待同步')}}</span>
-    <button v-if="picker?.pending" class="wu-link" :disabled="picker.busy" @click="picker.syncCurrent()">{{tr('同步项目')}}</button>
+    <button v-if="picker?.pending" class="wu-link" :disabled="!enabled || picker.busy" @click="picker.syncCurrent()">{{tr('同步项目')}}</button>
+    <button v-else class="wu-link" :disabled="!enabled || picker?.busy" @click="picker?.refresh()">{{ text("刷新项目列表", "Refresh project list") }}</button>
   </div>
   <div>
     <HubProjectPicker
@@ -459,6 +485,9 @@ defineExpose({ sync });
   </dialog>
 </template>
 <style scoped>
+.connection-facts > div {display:grid; grid-template-columns: minmax(7em, 25%) 1fr; gap:12px; margin-block:8px}
+.connection-facts dd {margin:0; overflow-wrap:anywhere}
+.connection-facts dt {color:var(--wu-muted)}
 .project-enable, .project-enable label { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0; }
 .project-enable select, .project-enable button { width:auto; margin:0; min-height:38px; }
 .task-settings, .workspace-lead + .wu-panel { margin-top: 20px; }

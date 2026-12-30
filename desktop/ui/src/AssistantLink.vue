@@ -225,7 +225,7 @@ defineExpose({ sync, ready, connected, configureDevelopment, grants, configuring
   origin: computed(() => link.value?.origin),
   projects: computed(() => link.value?.projects),
   missing: computed(() => link.value === null),
-  resuming, unavailable,
+  resuming, unavailable, checked,
   problem: computed(() => link.value?.reviewProblem ? reviewProblems[link.value.reviewProblem] : ""), development: computed(() => link.value ? !!link.value.development : undefined), title });
 const configured = ref("正在读取…");
 async function readModel() {

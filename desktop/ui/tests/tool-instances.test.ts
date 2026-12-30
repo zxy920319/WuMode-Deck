@@ -46,6 +46,21 @@ const snapshot = {
   ],
 };
 
+it("does not borrow skill evidence from a different agent or execution",async()=>{
+  call.mockReset();
+  const proof={tool:"codex",request:"first",execution:"run1",name:"plan",state:"loaded",at:1720000000};
+  call.mockResolvedValueOnce({...snapshot,items:[{...snapshot.items[0],execution:"run1",
+    skillEvidence:[{...proof,tool:"dsh"},{...proof,execution:"other"},{...proof,state:"discovered"}]},
+    {...snapshot.items[0],request:"second",execution:"run2",skillEvidence:[{...proof,request:"second",execution:"run2"}]}]});
+  const v=mount(ToolInstances,{props});
+  await v.find("button").trigger("click"); await flushPromises();
+  const [first,second]=v.findAll("[data-skill-status]");
+  expect(first.text()).toContain("仅发现目录");
+  expect(first.text()).not.toContain("已加载");
+  expect(second.text()).toContain("已加载，调用待核对");
+  expect(call.mock.calls.map(([op])=>op)).toEqual(["tool_instances"]);
+  v.unmount(); call.mockReset();
+});
 it("reads only on demand, filters locally and clears details on denial", async () => {
   const v = mount(ToolInstances, { props });
   expect(call).not.toHaveBeenCalled();

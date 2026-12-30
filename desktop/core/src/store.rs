@@ -25,6 +25,8 @@ pub struct Summary {
     pub reused: u64,
     pub errors: u64,
     pub ranges: Vec<String>,
+    #[serde(skip)]
+    pub retry_drives: Vec<(char, String)>,
     pub available: bool,
     pub started: i64,
     pub change: Option<Change>,
@@ -260,6 +262,7 @@ pub fn history(dir: &Path) -> Result<Vec<Summary>> {
                     })
                     .and_then(|b| serde_json::from_slice(&b).ok())
                     .unwrap_or_default(),
+                retry_drives: Vec::new(),
                 started: r.get(9)?,
                 change: change_at(r)?,
                 skill_totals: crate::skill_roots::history(&c, r.get(0)?)?,

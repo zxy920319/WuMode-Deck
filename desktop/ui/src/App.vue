@@ -2,6 +2,7 @@
 import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import DiscoveryHome from "./DiscoveryHome.vue";
+import type { FollowUp } from "./followUps";
 import DiscoveryPanels from "./DiscoveryPanels.vue";
 import FeatureDirectory from "./FeatureDirectory.vue";
 import logo from "./logo.svg";
@@ -24,6 +25,9 @@ import FolderButton from "./FolderButton.vue";
 import { Brush, Package, FileText, ScanLine, PanelsTopLeft } from "@lucide/vue";
 import "./inventory-view.css";
 import StorageCenter from "./StorageCenter.vue";
+import CancelScan from "./CancelScan.vue";
+import ScanStatus from "./ScanStatus.vue";
+import { coverage } from "./scanReview";
 import "./inventory-results.css";
 import { Info, ListFilter, X } from "@lucide/vue";
 
@@ -206,6 +210,20 @@ function openGroupedFiles(){
   if (pane.value === "projects") pane.value = undefined;
   goFeature("files");
 }
+async function openHomeFolders(target?: "drives" | "import") {
+  if (!await go({page: "files"}) || section.value !== "files") return;
+  if (target) {
+    pane.value = "disk";
+    await nextTick();
+    if (section.value !== "files" || activePane.value !== "disk") return;
+    if (target === "drives") return diskPanel.value?.focusScope();
+    const button = document.querySelector<HTMLButtonElement>("[data-import-list]");
+    if (button) return button.focus();
+  }
+  await scopePanel();
+  if (section.value === "files" && activePane.value === "scope")
+    document.querySelector<HTMLButtonElement>("[data-folder-scope]")?.focus();
+}
 const newWindow = computed(() => en.value ? "Opens in the workspace window" : "在独立工作区窗口打开");
 const taskCount = computed(() => (store.state.batch?.length || 0) + development.active.length + development.pending.length);
 function current(page: Section | "projects" | "tools" | "device" | "settings") {
@@ -296,6 +314,12 @@ function sizeRail(){
 }
 onMounted(()=>window.addEventListener("resize",sizeRail));
 onUnmounted(()=>window.removeEventListener("resize",sizeRail));
+async function followNotice(item:FollowUp) {
+ if (item.page!=="tasks") return goFeature(item.page);
+ if (!item.proposal) return go({page:"tasks",request:item.request});
+ await go({page:"tasks"});
+ if (section.value==="tasks") await showTasks(item.request,0);
+}
 function goFeature(id:string,projectRoot?:number[]){
  workspaceError.value=false;
  more.value=false;
@@ -1199,7 +1223,10 @@ onUnmounted(() => {
       </div>
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
-      <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @go="goFeature"/></div>
+      <div v-show="base==='home'" class="home-host">
+        <DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @follow="followNotice"
+          :resources="monitorActive ? monitor?.overview : undefined" @folders="openHomeFolders" @go="goFeature"/>
+      </div>
      </div>
     </main>
     <div class="subnav" v-if="!onBase" :inert="navOpen">
@@ -1225,7 +1252,7 @@ onUnmounted(() => {
       <span v-else>{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}</span>
       <button type="button" :aria-label="en?'Dismiss notice':'关闭提示'" @click="dismissRouteAlert"><X/></button>
     </div>
-    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted"
+    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted" :paused="!store.stale && store.state.paused"
       @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
     <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>
    </div>
@@ -1321,14 +1348,7 @@ onUnmounted(() => {
         <h1>{{ historyView ? tr('扫描历史') : tr('文件盘点') }}</h1>
         <span :title="!historyView && shownScan ? date(shownScan.started) : undefined">{{ displayMessage(scanCaption) }}</span>
       </div>
-      <button
-        v-if="store.state.busy"
-        class="outline"
-        :disabled="!store.state.scan_generation"
-        @click="store.cancel"
-      >
-        <Square />{{ store.state.scan_generation ? tr('取消扫描') : tr('正在取消') }}
-      </button>
+      <CancelScan v-if="store.state.busy" />
       <button
         v-else-if="historyView"
         class="primary"
@@ -1358,35 +1378,44 @@ onUnmounted(() => {
       :title="tr('已暂停新任务')" :detail="trayFailed ? tr('无法打开菜单，请右键点击系统托盘中的 WuMode 图标。') : tr('从托盘菜单恢复后即可扫描。')">
       <button @click="showTray">{{ tr('打开托盘菜单') }}</button>
     </Feedback>
-    <div v-if="startupText || patrolAlert || maintenance" class="inventory-reminders">
-      <div v-if="maintenance" class="reminder-row">
-        <HardDrive aria-hidden="true" />
-        <div role="status">
-          <template v-if="maintenance === 'deferred'">{{ tr('旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。') }}</template>
-          <template v-else-if="maintenance === 'complete'">{{ tr('旧索引整理完成，可查看保留的盘点明细。') }}</template>
-          <template v-else-if="maintenance === 'waiting' || store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。') }}</template>
-          <template v-else>{{ tr('正在后台整理旧盘点索引，可以继续扫描和查看历史。') }}</template>
-          <span v-if="store.state.maintenance_batches">{{ tr(' · 已处理 {0} 批', store.state.maintenance_batches) }}</span>
-          <small v-if="maintenance !== 'complete'">{{ tr(' 明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。') }}</small>
+    <div class="scan-notices">
+      <component :is="activePane === 'results' && !historyView ? 'details' : 'div'" v-if="startupText || patrolAlert || maintenance">
+        <summary v-if="activePane === 'results' && !historyView">
+          {{ en ? 'Other notices' : '其他提醒' }} · {{ [startupText, patrolAlert, maintenance].filter(Boolean).length }}
+        </summary>
+        <div class="inventory-reminders">
+          <div v-if="maintenance" class="reminder-row">
+            <HardDrive aria-hidden="true" />
+            <div role="status">
+              <template v-if="maintenance === 'deferred'">{{ tr('旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。') }}</template>
+              <template v-else-if="maintenance === 'complete'">{{ tr('旧索引整理完成，可查看保留的盘点明细。') }}</template>
+              <template v-else-if="maintenance === 'waiting' || store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。') }}</template>
+              <template v-else>{{ tr('正在后台整理旧盘点索引，可以继续扫描和查看历史。') }}</template>
+              <span v-if="store.state.maintenance_batches">{{ tr(' · 已处理 {0} 批', store.state.maintenance_batches) }}</span>
+              <small v-if="maintenance !== 'complete'">{{ tr(' 明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。') }}</small>
+            </div>
+            <button v-if="maintenance === 'complete'" class="inv-link" @click="maintenanceDismissed = true">{{ tr('知道了') }}</button>
+          </div>
+          <div v-if="startupText" class="reminder-row">
+            <ShieldCheck aria-hidden="true" />
+            <div role="status">{{ displayMessage(startupText) }}</div>
+            <button class="inv-link" v-if="masked || !['matched', 'checking'].includes(store.state.startup_check ?? '')"
+              @click="goFeature('device')">{{ tr('检查连接') }}</button>
+          </div>
+          <div v-if="patrolAlert" class="reminder-row">
+            <HardDrive aria-hidden="true" />
+            <div role="status">{{ store.state.capacity_notice || tr('巡检发现目录增长') }}</div>
+            <button class="inv-link" @click="openPatrol">{{ tr('查看变化和处理选项') }}</button>
+          </div>
         </div>
-        <button v-if="maintenance === 'complete'" class="inv-link" @click="maintenanceDismissed = true">{{ tr('知道了') }}</button>
-      </div>
-      <div v-if="startupText" class="reminder-row">
-        <ShieldCheck aria-hidden="true" />
-        <div role="status">{{ displayMessage(startupText) }}</div>
-        <button class="inv-link" v-if="masked || !['matched', 'checking'].includes(store.state.startup_check ?? '')"
-          @click="goFeature('device')">{{ tr('检查连接') }}</button>
-      </div>
-      <div v-if="patrolAlert" class="reminder-row">
-        <HardDrive aria-hidden="true" />
-        <div role="status">{{ store.state.capacity_notice || tr('巡检发现目录增长') }}</div>
-        <button class="inv-link" @click="openPatrol">{{ tr('查看变化和处理选项') }}</button>
-      </div>
+      </component>
+      <ScanStatus v-if="!historyView && !store.state.busy" />
     </div>
     <div class="notice" v-if="store.stale" role="status">{{ tr(' 本机任务状态未知，等待重新核对。历史记录仍可查看。 ') }}</div>
     <div class="notice" v-else-if="store.state.busy" role="status">
       <progress :aria-label="tr('扫描进度')" />{{ tr('正在扫描 · ') }}{{ store.state.progress?.files || 0 }}{{ tr(' 个文件 · ') }}{{ size(store.state.progress?.bytes || 0) }}
     </div>
+    <ScanStatus v-if="!historyView && store.state.busy" />
     <nav class="inv-tabs" v-if="!historyView" :aria-label="tr('文件盘点')">
       <button
         v-if="store.last"
@@ -1433,6 +1462,7 @@ onUnmounted(() => {
           <button class="outline" @click="diskPanel?.focusScope()">{{ tr('组合扫描 · 选磁盘与目录') }}</button>
           <button
             class="outline"
+            data-import-list
             @click="
               pane = 'scope';
               savedPanel?.importFolders();
@@ -1558,39 +1588,6 @@ onUnmounted(() => {
           <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
         </details>
       </div>
-      <ExplainScan
-        v-if="!store.archived && store.latest && store.latest.available !== false && !store.state.busy"
-        :key="store.latest.id"
-        :id="store.latest.id"
-        :started="store.latest.started"
-        :status="store.latest.status"
-        :scope="rangeSummary(store.latest.ranges)"
-      />
-      <details class="changes-summary" :key="currentDrive?.name ?? store.last.id">
-        <summary>{{ tr('空间变化与扫描统计') }}</summary>
-      <ScanChanges
-        v-if="store.last.id > 0"
-        :key="store.last.id"
-        :scan="store.last"
-        :size="size"
-        :label="displayMessage(rangeSummary(store.last.ranges)) || tr('扫描范围')"
-      />
-      <template v-else>
-        <ScanChanges
-          v-for="{ scan, roots } in combinedSources"
-          :key="scan.id"
-          :scan="scan"
-          :size="size"
-          :label="displayMessage(rangeSummary(scan.ranges)) || tr('扫描范围')"
-          :roots="roots"
-        />
-      </template>
-        <p v-if="shownScan">
-          {{ tr('{0}排除 {1} · 跳过链接 {2} · 离线 {3} · 无法读取 {4}', store.last.id < 0 ? tr('来源扫描 · ') : "", shownScan.excluded, shownScan.links, shownScan.offline, shownScan.errors) }}
-        </p>
-        <small>{{ tr('逻辑大小按路径累计，硬链接可能重复计入。') }}</small>
-        <p v-if="!currentDrive">{{ tr('扫描文件总数 ') }}{{store.last.files.toLocaleString(language())}}{{ tr(' · 扫描逻辑总量 ') }}{{size(store.last.bytes)}} <span v-if="store.last.allocated!=null">{{ tr(' · 扫描分配空间 {0}', size(store.last.allocated)) }}</span></p>
-      </details>
       <dialog
         ref="rangeDialog"
         class="inv-dialog range-detail"
@@ -1640,6 +1637,22 @@ onUnmounted(() => {
             v-model:ranking="ranking"
             @select="selection = $event"
           >
+            <template #review>
+              <details data-scan-review class="scan-extra" v-if="shownScan">
+                <summary>
+                  {{ coverage(shownScan,en) }}
+                  <template v-if="catalogPanel?.largest">
+                    · {{ en ? "Largest identified category" : "已识别的最大类别" }}
+                    {{ displayMessage(catalogPanel.largest.label) }} · {{ size(catalogPanel.largest.bytes) }}
+                  </template>
+                </summary>
+                <p>{{ en ? "Scan scope" : "盘点范围" }} · {{ displayMessage(rangeSummary(shownScan.ranges)) }}
+                  · {{ tr('{0} 项无法读取', shownScan.errors ?? 0) }} · {{ tr('{0} 项离线', shownScan.offline ?? 0) }}</p>
+                <p v-if="catalogPanel?.largest?.kind==='cache'">{{ en ? "Check current use and rebuild cost before reviewing caches." : "先核对缓存是否仍在使用、能否重建，再看清理候选。" }}</p>
+                <p>{{ en ? "Keep shared models and protect artwork. Track frequently changing folders in Saved folders." : "共享模型建议保留，绘画输出建议保护。需要长期关注的目录可加入常用目录。" }}</p>
+                <button v-if="!store.archived" class="inv-link" @click="scopePanel">{{ tr(' 常用目录 ') }}</button>
+              </details>
+            </template>
             <template #controls>
               <div class="result-controls">
                 <button
@@ -1818,6 +1831,39 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
+      <ExplainScan
+        v-if="!store.archived && store.latest && store.latest.available !== false && !store.state.busy"
+        :key="store.latest.id"
+        :id="store.latest.id"
+        :started="store.latest.started"
+        :status="store.latest.status"
+        :scope="rangeSummary(store.latest.ranges)"
+      />
+      <details class="changes-summary" :key="currentDrive?.name ?? store.last.id">
+        <summary>{{ tr('空间变化与扫描统计') }}</summary>
+      <ScanChanges
+        v-if="store.last.id > 0"
+        :key="store.last.id"
+        :scan="store.last"
+        :size="size"
+        :label="displayMessage(rangeSummary(store.last.ranges)) || tr('扫描范围')"
+      />
+      <template v-else>
+        <ScanChanges
+          v-for="{ scan, roots } in combinedSources"
+          :key="scan.id"
+          :scan="scan"
+          :size="size"
+          :label="displayMessage(rangeSummary(scan.ranges)) || tr('扫描范围')"
+          :roots="roots"
+        />
+      </template>
+        <p v-if="shownScan">
+          {{ tr('{0}排除 {1} · 跳过链接 {2} · 离线 {3} · 无法读取 {4}', store.last.id < 0 ? tr('来源扫描 · ') : "", shownScan.excluded, shownScan.links, shownScan.offline, shownScan.errors) }}
+        </p>
+        <small>{{ tr('逻辑大小按路径累计，硬链接可能重复计入。') }}</small>
+        <p v-if="!currentDrive">{{ tr('扫描文件总数 ') }}{{store.last.files.toLocaleString(language())}}{{ tr(' · 扫描逻辑总量 ') }}{{size(store.last.bytes)}} <span v-if="store.last.allocated!=null">{{ tr(' · 扫描分配空间 {0}', size(store.last.allocated)) }}</span></p>
+      </details>
     </div>
     <section class="empty" v-else-if="store.state.busy">
       <FolderSearch />
@@ -1829,6 +1875,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+[data-import-list]:focus, :deep(.disk-scan select:focus) {
+  outline: 2px solid var(--wu-accent);
+  outline-offset: 3px;
+}
 main.inventory-view:has(.inv-tabs){padding-top:24px}
 main.inventory-view:has(.inv-tabs)>header{margin-bottom:10px;min-height:60px}
 main.inventory-view .inv-tabs{margin-bottom:14px}

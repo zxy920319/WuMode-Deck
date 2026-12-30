@@ -379,6 +379,20 @@ it("selects 355 matching files across eight pages and confirms once", async () =
   v.unmount();
 });
 
+it("links a lost result to records without running another cleanup",async()=>{
+  const v=mount(Quick,{props});
+  mock.mockResolvedValueOnce({files:{number:91,rows:[{...report.files.rows[0],kind:"low"}]},caches:[]});
+  await v.get("[data-quick-preview]").trigger("click");
+  await flushPromises();
+  mock.mockRejectedValueOnce("lost");
+  await v.get("[data-quick-run]").trigger("click");
+  await flushPromises();
+  expect(v.find(".cleanup-result").exists()).toBe(false);
+  await v.get("[data-check-original]").trigger("click");
+  expect(v.emitted("records")).toHaveLength(1);
+  expect(mock.mock.calls.filter(([op])=>op==="cleanup_hold")).toHaveLength(1);
+  v.unmount();
+});
 it("counts confirmed files separately from skips, failures and free space", async () => {
   const v = mount(Quick, { props });
   const rows = [1, 2, 3].map((entry) => ({
@@ -401,6 +415,7 @@ it("counts confirmed files separately from skips, failures and free space", asyn
   expect(text).toContain("已删除 1 个文件");
   expect(text).toContain("跳过 1 · 失败或未确认 1");
   expect(text).toContain("可用空间减少 1 KiB");
+  expect(text).toContain("其他程序同时写入");
   const summary = v.get(".actions .plan-result");
   expect(summary.attributes("data-tone")).toBe("warning");
   expect(summary.text()).toContain("跳过 1 项，失败或未确认 1 项");

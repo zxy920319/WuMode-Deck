@@ -270,6 +270,20 @@
   }
 }
 
+.scan-notices, .retry-volumes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.scan-notices details:not([open]) { margin: 0; padding: 0; }
+.scan-notices details[open] { flex-basis: 100%; }
+.scan-notices summary { cursor: pointer; }
+.retry-volumes button { padding: 4px 8px; min-height: 28px; }
+@media (max-height: 640px) {
+  .retry-volumes small { display: none; }
+}
+
 /* On a short display, show the indexed map before secondary metrics and filters.
    Keep the toolbar first when navigating a folder or editing a filter. */
 @media (max-height: 640px) {

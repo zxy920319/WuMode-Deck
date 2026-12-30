@@ -44,6 +44,7 @@ import CacheInventory from "./CacheInventory.vue";
 import Docker from "./Docker.vue";
 import { useInventory } from "./inventory";
 import { suggest } from "./suggestions";
+import { largestCategory } from "./scanReview";
 const store = useInventory();
 const analysis = ref<{
   path: string;
@@ -149,7 +150,15 @@ const dockerOpened = ref(autoDocker);
 const projectType = ref("all");
 const queries: Record<string, string> = {};
 const tab = ref<keyof typeof labels>("map");
+const largest = computed(()=>{
+  if(!catalog.value || loading.value || store.filter || store.modelsOnly) return;
+  const item=largestCategory(catalog.value.groups,focusPath.value);
+  if(!item) return;
+  const [kind,bytes]=item;
+  return { label:labels[kind as Category] ?? kind,bytes,kind };
+});
 defineExpose({
+  largest,
   recommendations: (saved: (string | null)[]) =>
     store.archived
       ? []
@@ -527,6 +536,7 @@ async function use(indices: number[], save: boolean) {
     >
       <div class="inv-bar">
         <b>{{ tr('本机 AI 工具 · 用户目录') }}</b>
+        <p>{{ language() === "en-US" ? "Folder discovery only. Check loading and use in the original tool." : "这里只识别目录。Skills 是否加载、调用，请到对应工具的会话记录核对。" }}</p>
         <button class="outline" :disabled="busy" @click="measure">
           {{ usage ? tr('刷新统计') : tr('只读统计使用量') }}
         </button>
