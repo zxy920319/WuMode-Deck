@@ -12,8 +12,11 @@ static TEXT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("en.json")).expect("validated native catalog")
 });
 
-const TRAY: [(&str, &str); 8] = [
+const TRAY: [(&str, &str); 11] = [
     ("open", "打开 WuMode / Open WuMode"),
+    ("waza_pause", "暂停 Waza 特效"),
+    ("waza_resume", "恢复 Waza 特效"),
+    ("waza_mute", "Waza 静音"),
     ("scan", "选择目录盘点（仅文件属性）…"),
     ("patrol", "自动巡检与空间提醒"),
     ("stop_monitor", "停止系统监控"),

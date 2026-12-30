@@ -61,6 +61,7 @@ mod storage;
 mod vault;
 mod waza;
 mod quick;
+mod waza_session;
 mod worktree_patrol;
 
 // Keep the existing flat camelCase wire format. Decode only the declared
@@ -1728,6 +1729,9 @@ fn tray_action(app: &AppHandle, action: &str) {
     match action {
         "open" => show(app),
         "waza_quick" => quick::open(app),
+        "waza_pause" => waza_session::playback(app, Some(true), None),
+        "waza_resume" => waza_session::playback(app, Some(false), None),
+        "waza_mute" => waza_session::playback(app, None, Some(true)),
         "patrol" => reports::open(app),
         "scan" => {
             show(app);
@@ -2095,6 +2099,10 @@ fn main() {
     }
     let mut context = tauri::generate_context!();
     #[cfg(feature = "smoke")]
+    if cfg!(debug_assertions) && std::env::args_os().skip(1).eq(["--waza-session-test"]) {
+        return waza_session::smoke(context);
+    }
+    #[cfg(feature = "smoke")]
     if std::env::args_os().skip(1).eq(["--waza-smoke"]) {
         return waza::smoke(context);
     }
@@ -2119,6 +2127,7 @@ fn main() {
     };
     let result = tauri::Builder::default()
         .manage(waza::Player::default())
+        .manage(waza_session::Session::default())
         .manage(quick::Panel::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|a| matches!(a.as_str(), "--headless-service" | "--workspace-cleanup")) { show(app) }
@@ -2285,6 +2294,9 @@ fn main() {
             let item = |id, text| MenuItem::with_id(app, id, text, true, None::<&str>);
             let open = item("open", "打开 WuMode / Open WuMode")?;
             let panel = item("waza_quick", "Waza")?;
+            let waza_pause = item("waza_pause", "暂停 Waza 特效")?;
+            let waza_resume = item("waza_resume", "恢复 Waza 特效")?;
+            let waza_mute = item("waza_mute", "Waza 静音")?;
             let patrol = item("patrol", "自动巡检与空间提醒")?;
             let scan_folder = item("scan", "选择目录盘点（仅文件属性）…")?;
             let pause = item("pause", "暂停新任务")?;
@@ -2296,7 +2308,7 @@ fn main() {
                 app,
                 &[
                     &open,
-                    &panel,
+                    &panel, &waza_pause, &waza_resume, &waza_mute,
                     &scan_folder,
                     &patrol,
                     &stop_monitor,
@@ -2356,7 +2368,7 @@ fn main() {
                 return;
             }
             if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
-                waza::stop(w.app_handle());
+                waza::stop_preview(w.app_handle());
             }
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Some(state) = w.try_state::<Arc<Desktop>>()
@@ -2384,9 +2396,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            waza_session::waza_cache_session, waza_session::waza_connect, waza_session::waza_status, waza_session::waza_disconnect,
             quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active,
             waza::waza_fire, waza::waza_stop, waza::waza_stage,
-            waza::waza_bind, waza::waza_show, waza::waza_data, waza::waza_end,
+            waza::waza_bind, waza::waza_show, waza::waza_data, waza::waza_end, waza::waza_frame,
             language::set_deck_language,
             preview_update,
             install::install_update,
@@ -2549,7 +2562,7 @@ fn main() {
         .build(context);
     if let Ok(app) = result {
         app.run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) { quick::shutdown(app); }
+            if matches!(event, tauri::RunEvent::Exit) { waza_session::shutdown(app); quick::shutdown(app); }
             if matches!(event, tauri::RunEvent::Exit)
                 && let Some(writer) = app.try_state::<Arc<Mutex<Option<SyncWriter>>>>()
                 && let Ok(mut guard) = writer.lock()
