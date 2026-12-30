@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as folder:
     cli = home/".local/bin/wumode.exe"
     cli.parent.mkdir(parents=True)
     shutil.copyfile(source, cli)
-    assert hashlib.sha256(cli.read_bytes()).hexdigest() == "f9f59a1c8b8599d49422fc369256de0ccb0a8cadf042a6dfbab12dc81a1f10f8"
+    assert hashlib.sha256(cli.read_bytes()).hexdigest() == "c48064ef15fdbfac3bd8ce74a19fa780351f91b7a36dcd7c4d6a1d1280bc050f"
     result = home/".agents/skills/wumode/SKILL.md"
     env = {k: str(home) for k in ("USERPROFILE", "APPDATA", "HOME", "LOCALAPPDATA", "TEMP", "TMP")}
     env["SystemRoot"] = os.environ["SystemRoot"]

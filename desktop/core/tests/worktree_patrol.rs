@@ -1321,15 +1321,17 @@ fn workspace_rust_rechecks_changes_and_protection() {
     fs::hard_link(&object, repo.join("extra")).unwrap();
     assert!(workspace::selected(&state, inc, &|| true).is_err());
     let view = scan();
-    assert!(
-        view["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["eligible"] == false),
-        "{view}"
-    );
-    assert!(added.exists() && object.exists());
+    let rows = view["items"].as_array().unwrap();
+    let shared = rows.iter().find(|r| r["path"] == inc["path"]).unwrap();
+    let mixed = rows.iter().find(|r| r["path"] == out["path"]).unwrap();
+    assert_eq!(shared["eligible"], false);
+    assert_eq!(shared["facts"]["estimate"], 0);
+    assert_eq!(mixed["manualOnly"], true);
+    assert_eq!(mixed["facts"]["selectedFiles"], 1);
+    assert!(patrol::cleanup_task(false, || workspace::selected(&state, mixed, &|| true)).is_err());
+    assert!(build.join("out/libsample.rlib").exists());
+    assert_eq!(fs::read(&added).unwrap(), b"unique");
+    assert!(object.exists());
     git(repo, &["add", "-f", "target"]);
     assert!(
         scan()["items"]
@@ -1410,11 +1412,21 @@ fn workspace_rust_recent_requires_manual_selection_and_unknown_is_retained() {
         .find(|r| r["branch"] == "Rust 构建输出")
         .unwrap();
     assert!(recent["eligible"] == true && recent["manualOnly"] == true);
-    assert!(unknown["eligible"] == false && unknown["facts"]["estimate"] == 0);
+    assert!(unknown["eligible"] == true && unknown["manualOnly"] == true);
+    assert_eq!(unknown["facts"]["selectedFiles"], 1);
+    assert!(
+        patrol::cleanup_task(false, || workspace::selected(&state, unknown, &|| true)).is_err()
+    );
+    assert!(unit.join("out/libsample.rlib").exists());
     assert!(patrol::cleanup_task(false, || workspace::selected(&state, recent, &|| true)).is_err());
     assert!(file.exists() && unit.join("out/other.exe").exists());
     patrol::cleanup_task(true, || workspace::selected(&state, recent, &|| true)).unwrap();
     assert!(!file.exists() && unit.join("out/other.exe").exists());
+    patrol::cleanup_task(true, || workspace::selected(&state, unknown, &|| true)).unwrap();
+    assert!(!unit.join("out/libsample.rlib").exists());
+    assert_eq!(fs::read(unit.join("out/other.exe")).unwrap(), b"unrelated");
+    assert!(unit.join("out/sample.d").exists());
+    assert!(unit.join("fingerprint/lib-sample.json").exists());
 }
 
 #[test]
