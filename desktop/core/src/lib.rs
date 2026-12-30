@@ -27,6 +27,7 @@ mod store;
 pub mod tools;
 mod unique;
 pub mod update;
+pub mod waza;
 pub mod worktrees;
 pub use scan::skill_roots;
 pub use scan::{Grant, Image, agent_usage, scan, scan_measured, scan_reconciled};
