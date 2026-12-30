@@ -118,7 +118,7 @@ def main(exe, old, target, old_pin, target_pin):
                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
             assert probe.stdout.decode().strip() in {
                 f"wumode-file-worker {version} WF01",
-                f"witchup-file-worker {version} WF01",
+                f"wumode-file-worker {version} WF01",
             }
 
     before = snapshot()

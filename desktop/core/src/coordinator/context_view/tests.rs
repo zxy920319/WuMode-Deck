@@ -48,7 +48,7 @@ pub(super) fn setup_tool(
 fn pack(t: Target) -> Value {
     let source = json!({"source":"hub","object_id":uuid(t.ticket),"version":"8","locator":"state"});
     let payload = json!([{"id":"status","kind":"status","required":true,"authority":"verified","text":"private-canary 不可外发","refs":[source]}]);
-    json!({"schema":"witchup.context-package/1","purpose":"recovery","mode":"preview","status":"complete",
+    json!({"schema":"wumode.context-package/1","purpose":"recovery","mode":"preview","status":"complete",
         "basis":{"compiler_version":"1","policy_version":"1","state":"in_progress","project_id":uuid(t.project),
             "ticket_id":uuid(t.ticket),"snapshot_id":uuid(t.snapshot),"row_version":t.revision},
         "restrictions":["no_egress","requires_fresh_context","preview_only"],

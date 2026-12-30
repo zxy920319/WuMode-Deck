@@ -8,7 +8,7 @@ use std::{
     net::{TcpListener, TcpStream},
     time::{Duration, Instant},
 };
-pub(in crate::tools) const MARKER: &str = "witchup-local-synthetic-credential";
+pub(in crate::tools) const MARKER: &str = "wumode-local-synthetic-credential";
 pub(super) const DISABLE: &[&str] = &[
     "tool-plugin-manager",
     "tool-bash",

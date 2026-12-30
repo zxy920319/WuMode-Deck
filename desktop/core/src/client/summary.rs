@@ -22,7 +22,7 @@ use windows_sys::Win32::{
 };
 
 fn name(pid: u32) -> String {
-    format!(r"\\.\pipe\witchup-summary-v1-{pid}")
+    format!(r"\\.\pipe\wumode-summary-v1-{pid}")
 }
 
 // Only use a PID obtained from the kernel on the connected pipe. Hold the

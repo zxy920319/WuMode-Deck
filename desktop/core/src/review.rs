@@ -137,7 +137,7 @@ fn private_selection_path(path: &Path) -> bool {
             let last = components.peek().is_none();
             let normalized = name.trim_end_matches([' ', '.']).to_ascii_lowercase();
             let parked =
-                normalized.ends_with(".wumode-parked") || normalized.ends_with(".witchup-parked");
+                normalized.ends_with(".wumode-parked");
             if !(last && parked) {
                 return true;
             }

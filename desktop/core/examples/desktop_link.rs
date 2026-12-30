@@ -57,16 +57,15 @@ fn main() -> Result<()> {
                 || !dir
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|s| s.starts_with("witchup-link-"))
+                    .is_some_and(|s| s.starts_with("wumode-link-"))
                 || dir.read_dir()?.next().is_some()
             {
                 return Err("empty temporary test directory required".into());
             }
             return execute(
                 &dir,
-                serde_json::from_str(&wumode_core::names::env_var(
+                serde_json::from_str(&std::env::var(
                     "WUMODE_LINK_TEST_TARGET",
-                    "WITCHUP_LINK_TEST_TARGET",
                 )?)?,
             );
         }
@@ -74,7 +73,7 @@ fn main() -> Result<()> {
     }
     let target: Target = read()?;
     let binding: [u8; 16] = read()?;
-    let dir = tempfile::Builder::new().prefix("witchup-link-").tempdir()?;
+    let dir = tempfile::Builder::new().prefix("wumode-link-").tempdir()?;
     // The supervisor knows only the fixture target and workspace binding.
     // The execution process owns all grants, actual requests and receipts.
     let status = std::process::Command::new(std::env::current_exe()?)

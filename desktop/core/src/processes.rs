@@ -270,7 +270,7 @@ impl Guard {
             || !file.is_absolute()
             || file.starts_with(&self.system)
             || name.is_empty()
-            || name.starts_with("witchup")
+            || name.starts_with("wumode")
             || name.starts_with("wumode")
             || matches!(
                 name,

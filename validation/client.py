@@ -37,10 +37,8 @@ def main():
 
         skill = home / ".agents/skills/wumode/SKILL.md"
         run("skill", "sync", success=True)
-        if not skill.is_file():
-            skill = home / ".agents/skills/witchup/SKILL.md"
         original = skill.read_bytes()
-        assert original and (b"wumode" in original or b"witchup" in original)
+        assert original and (b"wumode" in original)
         installation = (repo / "desktop/core/src/tools/bridge/installation.rs").read_text(encoding="utf-8")
         expected, = re.findall(r'const EMBEDDED_SKILL: &str =\s*"([a-f0-9]{64})";', installation)
         assert hashlib.sha256(original).hexdigest() == expected

@@ -374,7 +374,7 @@ fn reversible_dependencies() -> Result<()> {
         plan(false)?.apply(&|| true)?;
         assert!(!dep.exists());
         assert_eq!(fs::read(held.join("lib"))?, b"original");
-        assert!(!git(root, &["status", "--porcelain", "-uall"]).contains(".witchup-held"));
+        assert!(!git(root, &["status", "--porcelain", "-uall"]).contains(".wumode-held"));
         fs::create_dir(&dep)?;
         assert!(plan(true).is_err());
         fs::remove_dir(&dep)?;

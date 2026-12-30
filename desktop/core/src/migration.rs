@@ -1334,7 +1334,7 @@ mod tests {
     }
     #[test]
     fn crash_mid_source() -> Result<()> {
-        if crate::names::env_var("WUMODE_STAGING_FIXTURE", "WITCHUP_STAGING_FIXTURE").as_deref()
+        if std::env::var("WUMODE_STAGING_FIXTURE").as_deref()
             != Ok("crash")
         {
             return Ok(());

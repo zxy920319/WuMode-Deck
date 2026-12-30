@@ -5,7 +5,7 @@ foreach ($name in @('codex','dsh','agy','claude','gemini','opencode')) {
     if (!$app) { Write-Output "$name missing on PATH"; continue }
     $homeDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()))
     try {
-        foreach ($flag in @('--version','--witchup-unknown-probe-option')) {
+        foreach ($flag in @('--version','--wumode-unknown-probe-option')) {
             $psi = [Diagnostics.ProcessStartInfo]::new()
             $psi.WorkingDirectory = $homeDir.FullName
             $psi.UseShellExecute = $false

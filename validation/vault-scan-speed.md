@@ -1,6 +1,6 @@
 # Vault scan comparison
 
-The ignored Windows benchmark uses a sibling Witchup-Vault checkout (tested at 48eb3d5), Python and a locally built release Worker. Run against a trusted checkout. It runs the legacy report including its standard installed application, process and GPU inventory. The report, timeline and generated files stay in temporary directories under target. The test only prints timings and checks counts. No session import, content hashing, model scan or online lookup is enabled.
+The ignored Windows benchmark uses a sibling WuMode-Vault checkout (tested at 48eb3d5), Python and a locally built release Worker. Run against a trusted checkout. It runs the legacy report including its standard installed application, process and GPU inventory. The report, timeline and generated files stay in temporary directories under target. The test only prints timings and checks counts. No session import, content hashing, model scan or online lookup is enabled.
 
 ```powershell
 cargo build --locked --release -p wumode-file-worker

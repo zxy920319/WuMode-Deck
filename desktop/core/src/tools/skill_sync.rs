@@ -63,7 +63,7 @@ fn launch(home: &Path, live: impl Fn() -> bool) -> Result<&'static str> {
     if output.code == 0
         && output.diagnostics == 0
         && (output.stdout.ends_with(b"wumode sync complete\n")
-            || output.stdout.ends_with(b"witchup sync complete\n"))
+            || output.stdout.ends_with(b"wumode sync complete\n"))
     {
         return Ok("verified");
     }

@@ -550,7 +550,6 @@ fn evaluate(
                 return Err("请重新选择目录".into());
             }
             if parent == repo.join(".wumode").join("worktrees")
-                || parent == repo.join(".witchup").join("worktrees")
             {
                 if !confirm(&format!(
                     "仅在以下仓内目录创建独立受托工作树并记录归属？本次不授权编辑或删除。\n{}",

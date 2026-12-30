@@ -15,18 +15,16 @@ fn pin(name: &str) -> Option<[u8; 32]> {
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=WUMODE_PACKAGE_WORKER");
-    println!("cargo:rerun-if-env-changed=WITCHUP_PACKAGE_WORKER");
     let default_worker = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
         .join(env::var("PROFILE").unwrap())
         .join("WuMode-File-Worker.exe");
     let path = env::var_os("WUMODE_PACKAGE_WORKER")
-        .or_else(|| env::var_os("WITCHUP_PACKAGE_WORKER"))
         .map(PathBuf::from)
         .unwrap_or(default_worker);
     println!("cargo:rerun-if-changed={}", path.display());
-    let cert = pin("WUMODE_WORKER_CERT_SHA256").or_else(|| pin("WITCHUP_WORKER_CERT_SHA256"));
-    let build = pin("WUMODE_WORKER_IMAGE_SHA256").or_else(|| pin("WITCHUP_WORKER_IMAGE_SHA256"));
+    let cert = pin("WUMODE_WORKER_CERT_SHA256");
+    let build = pin("WUMODE_WORKER_IMAGE_SHA256");
     assert_eq!(cert.is_some(), build.is_some(), "both worker pins required");
     if env::var_os("CARGO_FEATURE_LOCAL_RC").is_some() {
         assert!(
@@ -39,12 +37,11 @@ fn main() {
         );
         assert!(
             pin("WUMODE_CLIENT_SHA256")
-                .or_else(|| pin("WITCHUP_CLIENT_SHA256"))
                 .is_some(),
             "missing Client pin"
         );
     }
-    let mft = pin("WUMODE_MFT_IMAGE_SHA256").or_else(|| pin("WITCHUP_MFT_IMAGE_SHA256"));
+    let mft = pin("WUMODE_MFT_IMAGE_SHA256");
     assert!(
         mft.is_none() || cert.is_some(),
         "MFT requires signed worker policy"

@@ -845,7 +845,7 @@ impl Recovery {
         }
         let path = leftovers::recovery_path(grant, &self.relative)?;
         let folder =
-            crate::names::vault_hold_for_token(path.parent().ok_or("parent")?, &self.token);
+            crate::names::vault_hold_path(path.parent().ok_or("parent")?);
         Ok((path, folder))
     }
 
@@ -924,7 +924,7 @@ fn restore_checked(
 }
 #[cfg(test)]
 fn interruption(point: u8) {
-    if crate::names::env_var("WUMODE_CLEANUP_FAULT", "WITCHUP_CLEANUP_FAULT")
+    if std::env::var("WUMODE_CLEANUP_FAULT")
         .ok()
         .and_then(|v| v.parse::<u8>().ok())
         == Some(point)
@@ -1061,7 +1061,7 @@ mod recovery_tests {
         let dir = std::env::current_dir()?;
         let root = dir.join("files");
         let db = dir.join("state");
-        if crate::names::env_var_os("WUMODE_CLEANUP_FAULT", "WITCHUP_CLEANUP_FAULT").is_none() {
+        if std::env::var_os("WUMODE_CLEANUP_FAULT").is_none() {
             return Err("missing test scope".into());
         }
         fs::create_dir(&root)?;
@@ -1078,7 +1078,7 @@ mod recovery_tests {
         let preview = Preview::inspect(&db, &root, run.id)?;
         let id = preview.apply(&db, &image, &preview.rows[0])?;
         if matches!(
-            crate::names::env_var("WUMODE_CLEANUP_FAULT", "WITCHUP_CLEANUP_FAULT").as_deref(),
+            std::env::var("WUMODE_CLEANUP_FAULT").as_deref(),
             Ok("5" | "6")
         ) {
             Disposal::review(&db, &root, id, Mode::Held)?.confirmed(&image, || true)?;

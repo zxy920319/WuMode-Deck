@@ -26,10 +26,6 @@ if (![Environment]::Is64BitProcess -or $To -le $From -or
 $root=(Resolve-Path -LiteralPath $Directory).Path
 $dataRoot=[Environment]::GetFolderPath('LocalApplicationData')
 $data=Join-Path $dataRoot 'app.wumode.desktop.preview'
-$legacyData=Join-Path $dataRoot 'app.witchup.desktop.preview'
-if (!(Test-Path -LiteralPath $data -PathType Container) -and (Test-Path -LiteralPath $legacyData -PathType Container)) {
-    $data=$legacyData
-}
 $marker=Join-Path $data 'update.pending'
 $manifest=Join-Path $root 'components.json'
 $exe=Join-Path $root 'WuMode.exe'
@@ -106,8 +102,7 @@ function Save-Record([string]$Path,$Body) {
 }
 Assert-LocalFolder $root
 Assert-LocalFolder $data
-if (!(Test-Path -LiteralPath (Join-Path $data 'wumode.db') -PathType Leaf) -and
-    !(Test-Path -LiteralPath (Join-Path $data 'witchup.db') -PathType Leaf)) { throw 'Missing desktop state' }
+if (!(Test-Path -LiteralPath (Join-Path $data 'wumode.db') -PathType Leaf)) { throw 'Missing desktop state' }
 $gate=[IO.File]::Open((Join-Path $data 'update.lock'),'Open','ReadWrite','None')
 try {
     $prior=Get-Content -LiteralPath $Baseline -Raw | ConvertFrom-Json
@@ -234,7 +229,7 @@ try {
                 $view=$db.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
                 try { [void]$view.Execute(); $product=$view.Fetch().StringData(1) }
                 finally { [void]$view.Close() }
-                $location=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Witchup\DesktopPreview' -Name InstallLocation
+                $location=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\WuMode\DesktopPreview' -Name InstallLocation
                 if ($products.Count -ne 1 -or $products[0] -ne $product -or
                     $engine.ProductState($product) -ne 5 -or $engine.ProductInfo($product,'VersionString') -ne $To.ToString() -or
                     $location.TrimEnd('\') -ne $root.TrimEnd('\')) { throw 'Repair requires the registered target' }

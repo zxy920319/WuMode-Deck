@@ -638,13 +638,14 @@ fn question(text: &str) -> Result<Value> {
 // The automation uses the installed, reviewed rubric, never a path from the ticket.
 fn rubric_instructions() -> Result<String> {
     use std::io::Read;
+    // Client-managed ticket-rubric. Keep both pins aligned with the bundled review files.
     let base = profile()?.join(r".agents\skills\ticket-rubric");
     let mut pins = Pins::default();
     let mut instructions = String::new();
     for (name, hash) in [
         (
             "SKILL.md",
-            "ec7f2eb8bb01074a5c2bf9daf21e5ae763dc19f0bdc3e88c6faaa8dde227e011",
+            "3c18acadb11664dcc9e1841ac2a5b780e3c86cea11132aaaa857cd567b877979",
         ),
         (
             "references/readiness.md",

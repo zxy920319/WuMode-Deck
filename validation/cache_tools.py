@@ -18,7 +18,7 @@ def snapshot(root):
 
 
 def check(tool):
-    with tempfile.TemporaryDirectory(prefix="witchup-cache-control-") as raw:
+    with tempfile.TemporaryDirectory(prefix="wumode-cache-control-") as raw:
         root = Path(raw).resolve(strict=True)
         cache = root / "cache"
         cache.mkdir()

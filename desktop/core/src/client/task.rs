@@ -52,7 +52,7 @@ struct Call {
 }
 
 fn name(pid: u32) -> String {
-    format!(r"\\.\pipe\witchup-task-v1-{pid}")
+    format!(r"\\.\pipe\wumode-task-v1-{pid}")
 }
 fn read(pipe: &mut File) -> Option<Vec<u8>> {
     let deadline = Instant::now() + Duration::from_secs(3);

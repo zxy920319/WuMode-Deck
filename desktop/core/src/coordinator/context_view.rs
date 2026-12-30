@@ -226,7 +226,7 @@ fn projection(bytes: &[u8], t: Target) -> Option<Value> {
     let guards = v["restrictions"].as_array()?;
     let status = v["status"].as_str()?;
     let units = raw.payload.get().chars().count();
-    if v["schema"] != "witchup.context-package/1"
+    if v["schema"] != "wumode.context-package/1"
         || v["mode"] != "preview"
         || v["purpose"] != "recovery"
         || !matches!(status, "partial" | "complete")

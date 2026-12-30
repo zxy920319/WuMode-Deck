@@ -338,7 +338,7 @@ fn probe(plan: Plan) -> Result<Report> {
     // Include empty inputs and physical root identity, even when the row counts
     // and staged data are identical. Never emit source paths or record keys.
     let evidence = serde_json::to_vec(&(
-        "witchup-preflight-v1",
+        "wumode-preflight-v1",
         &plan.sources,
         &plan.review,
         &plan.exclusions,

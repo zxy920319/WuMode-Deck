@@ -205,7 +205,7 @@ ui.quit.side_effect = lambda: env["quit"](ui)
 env["minimize"](ui)
 ui.w.withdraw.assert_called_once()
 menu = tray.Icon.call_args.args[3]
-for action in ["打开 Witchup Vault", "按当前设置扫描", "退出"]:
+for action in ["打开 WuMode Vault", "按当前设置扫描", "退出"]:
     menu[action]()
     ui.tick()
 ui.w.deiconify.assert_called_once()

@@ -12,7 +12,7 @@ if os.environ.get("WUMODE_COUNT_FIXTURE_CHILDREN") == "1":
     import win32api
     import win32job
     import uuid
-    job = win32job.CreateJobObject(None, "witchup-retired-"+uuid.uuid4().hex)
+    job = win32job.CreateJobObject(None, "wumode-retired-"+uuid.uuid4().hex)
     win32job.AssignProcessToJobObject(job, win32api.GetCurrentProcess())
     def launches():
         info = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicAccountingInformation)

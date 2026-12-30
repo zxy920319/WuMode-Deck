@@ -125,7 +125,7 @@ pub fn progress(
     }
     let events = ledger.timeline(intent.execution).map_err(|_| Unknown)?;
     let mut hash = Sha256::new();
-    hash.update(b"witchup/progress/v1");
+    hash.update(b"wumode/progress/v1");
     hash.update(access.session);
     hash.update(intent.digest);
     hash.update(serde_json::to_vec(&(&phase, &events)).map_err(|_| Unknown)?);

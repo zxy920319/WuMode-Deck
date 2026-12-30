@@ -27,7 +27,6 @@ fn anonymous(p: Preference) -> Saved {
 fn previous(dir: &Path) -> Vec<Saved> {
     let dir_name = dir.file_name().and_then(|v| v.to_str());
     if dir_name != Some(crate::names::WORKTREE042_ID)
-        && dir_name != Some(crate::names::LEGACY_WORKTREE042_ID)
     {
         return vec![];
     }
@@ -35,15 +34,7 @@ fn previous(dir: &Path) -> Vec<Saved> {
         return vec![];
     };
     let preview = crate::names::preview_dir(parent);
-    let _ = crate::names::migrate_app_data(&preview);
-    let path = {
-        let current = crate::names::db_path(&preview);
-        if current.is_file() {
-            current
-        } else {
-            crate::names::legacy_db_path(&preview)
-        }
-    };
+    let path=crate::names::db_path(&preview);
     let Ok(db) =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
     else {

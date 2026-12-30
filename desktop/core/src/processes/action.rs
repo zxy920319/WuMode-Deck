@@ -270,14 +270,14 @@ mod tests {
     #[ignore = "child only"]
     fn background_fixture() {
         if let Ok(expected) =
-            crate::names::env_var("WUMODE_FIXTURE_REOPEN", "WITCHUP_FIXTURE_REOPEN")
+            std::env::var("WUMODE_FIXTURE_REOPEN")
         {
             let dir = std::env::current_dir().unwrap();
             assert!(
                 dir.file_name()
                     .unwrap()
                     .to_string_lossy()
-                    .starts_with("witchup-process-test-")
+                    .starts_with("wumode-process-test-")
             );
             let report = snapshot(&dir, || true).unwrap();
             let host = report
@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(host.known, expected == "yes");
             return;
         }
-        if crate::names::env_var_os("WUMODE_FIXTURE_PARENT", "WITCHUP_FIXTURE_PARENT").is_some() {
+        if std::env::var_os("WUMODE_FIXTURE_PARENT").is_some() {
             // The test host owns the stdin writer. Its EOF releases the descendant
             // even if an assertion fails after the middle process has exited.
             let status = Command::new(std::env::current_exe().unwrap())
@@ -313,7 +313,7 @@ mod tests {
     #[ignore = "explicit local process snapshot and disposable child"]
     fn selected_child_only() -> Result<()> {
         let d = tempfile::Builder::new()
-            .prefix("witchup-process-test-")
+            .prefix("wumode-process-test-")
             .tempdir()?;
         let reopen = |expected: &str| -> Result<()> {
             let status = Command::new(std::env::current_exe()?)

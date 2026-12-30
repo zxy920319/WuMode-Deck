@@ -23,7 +23,7 @@ fn protect(k: &Intent, tag: &[u8; 32], bytes: &[u8], seal: bool) -> Result<Vec<u
         return Err("invalid size".into());
     }
     let mut h = Sha256::new();
-    h.update(b"witchup-final-v1");
+    h.update(b"wumode-final-v1");
     h.update(k.execution);
     h.update(k.device);
     h.update(k.request);

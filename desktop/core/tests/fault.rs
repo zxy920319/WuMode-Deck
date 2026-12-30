@@ -11,7 +11,7 @@ fn image(path: &Path) -> Result<Image> {
     })
 }
 fn main() -> Result<()> {
-    if wumode_core::names::env_var_os("WUMODE_ISOLATED", "WITCHUP_ISOLATED").is_some() {
+    if std::env::var_os("WUMODE_ISOLATED").is_some() {
         return truncated::broken_worker();
     }
     let exe = std::env::current_exe()?;

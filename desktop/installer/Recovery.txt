@@ -17,7 +17,7 @@ Keep the original MSI for repair. A different build of the same version
 cannot be installed alongside it. Use a newer version to upgrade.
 
 Select an empty, user-writable installation directory. Keep user data outside
-it. This preview leaves existing Witchup Client, PATH, Skills, URI handlers and
+it. This preview leaves existing WuMode Client, PATH, Skills, URI handlers and
 legacy data in place. Configure models separately in device settings. No model
 or pairing is required for basic monitoring.
 

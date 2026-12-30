@@ -6,7 +6,7 @@ use rusqlite::{
     backup::{Backup, StepResult},
 };
 pub(super) fn smoke(path: &Path) -> bool {
-    [names::PREVIEW_ID, names::LEGACY_PREVIEW_ID]
+    [names::PREVIEW_ID]
         .iter()
         .any(|id| {
             name(path)
@@ -26,7 +26,7 @@ pub(super) fn list(
     let mut result = vec![];
     for dir in children(local) {
         let n = name(&dir);
-        if !n.starts_with("app.witchup.desktop.") && !n.starts_with("app.wumode.desktop.") {
+        if !n.starts_with("app.wumode.desktop.") {
             continue;
         }
         if !live() {
@@ -36,10 +36,7 @@ pub(super) fn list(
             ("当前在用", "当前 Deck 数据目录")
         } else if matches!(
             n,
-            names::LEGACY_PREVIEW_ID
-                | names::LEGACY_LOCALRC_ID
-                | names::LEGACY_WORKTREE042_ID
-                | names::LOCALRC_ID
+            names::LOCALRC_ID
                 | names::PREVIEW_ID
                 | names::WORKTREE042_ID
         ) {
@@ -107,10 +104,8 @@ pub(super) fn collect(
         if matches!(
             name(p).to_ascii_lowercase().as_str(),
             "wumode.db"
-                | "witchup.db"
                 | "inventory.db"
                 | ".wumode"
-                | ".witchup"
                 | "backup"
                 | "backups"
         ) || name(p).to_ascii_lowercase().ends_with(".bak")
@@ -142,13 +137,13 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let local = real(tmp.path())?;
         let state = local.join(names::PREVIEW_ID);
-        let old = local.join(names::LEGACY_PREVIEW_ID);
+        let old = local.join(names::LOCALRC_ID);
         for dir in [&state, &old] {
             fs::create_dir(dir)?;
         }
         let keep = old.join("backup");
         fs::write(&keep, "keep")?;
-        let dir = local.join("app.witchup.desktop.preview.smoke-1ab");
+        let dir = local.join("app.wumode.desktop.preview.smoke-1ab");
         let web = dir.join("EBWebView");
         fs::create_dir_all(&web)?;
         let extra = dir.join("inventory.db");

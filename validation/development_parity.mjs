@@ -33,7 +33,7 @@ assert.throws(()=>plan({...job,base:'0'.repeat(40)}),/wrong_base/)
 const tree=createTree(job)
 assert.equal(tree.branch,job.branch)
 const mount=process.env.FIXTURE_VARIANT==='public'
-  ? join(process.env.USERPROFILE,'.witchup-assistant') : realpathSync.native(process.cwd())
+  ? join(process.env.USERPROFILE,'.wumode-assistant') : realpathSync.native(process.cwd())
 assert.equal(tree.directory,join(mount,'worktrees','wa-'+job.request,'repo'))
 assert.throws(()=>createTree(job),/workspace_held/)
 git(tree.directory,'commit','--allow-empty','-m','drift')

@@ -270,7 +270,7 @@
   "允许枚举此目录内的文件标识，核对只有两处链接的共享依赖？ {} 不会修改缓存。": "Allow enumerating file identifiers in this directory to verify shared dependencies linked in exactly two places? {} will not modify the cache.",
   "允许检查可信本机仓库和建立独立工作树？": "Allow checking trusted local repositories and creating an independent worktree?",
   "允许检查可信本机仓库和建立独立工作树？ {} {} {policy}。仅限此窗口和新树。模型调用、安装和手动编辑另行确认。": "Allow checking trusted local repositories and creating standalone worktrees? {} {} {policy}. This window and new trees only. Model calls, installs, and manual edits require separate confirmation.",
-  "允许此 CLI 为当前 Windows 用户注册 WuMode / Witchup 链接？今后浏览器可请求启动 CLI。本次不打开链接。 {p}": "Allow this CLI to register WuMode / Witchup links for the current Windows user? The browser can then request launching the CLI. No link will be opened this time. {p}",
+  "允许此 CLI 为当前 Windows 用户注册 WuMode 链接？今后浏览器可请求启动 CLI。本次不打开链接。 {p}": "Allow this CLI to register WuMode links for the current Windows user? The browser can then request launching the CLI. No link will be opened this time. {p}",
   "允许联网只读核对 {url} 的合并与检查结果及工单 {ticket}，确认暂存时再次复核？不会发送本地文件。": "Allow read-only network checks of the merge and check results for {url} and ticket {ticket}, with re-verification at staging time? No local files will be sent.",
   "允许联网复核 Hub 完工和 GitHub 合并记录。": "Allow network access to verify Hub completion and GitHub merge records.",
   "允许补报本次回执，并在原会话提交逐项通过的验收证据后自动完工？不会重跑工具、发布或授权删除工作树。": "Allow filing a receipt for this run and auto-completing after acceptance evidence passes item-by-item in the original session? Will not rerun tools, publish, or authorize worktree deletion.",

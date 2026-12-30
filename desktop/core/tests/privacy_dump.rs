@@ -19,7 +19,7 @@ fn inspect_fixture() -> Result<()> {
         || std::env::var_os("USERPROFILE").as_deref() != Some(fixture.as_os_str())
         || !fixture
             .file_name()
-            .is_some_and(|s| s.to_string_lossy().starts_with("witchup-privacy-"))
+            .is_some_and(|s| s.to_string_lossy().starts_with("wumode-privacy-"))
     {
         return Err("expected isolated fixture".into());
     }
@@ -83,16 +83,15 @@ fn marker() -> Result<String> {
 
 #[test]
 fn excluded_markers_stay_out_of_scanner_dump() -> Result<()> {
-    if wumode_core::names::env_var_os(
+    if std::env::var_os(
         "WUMODE_SYNTHETIC_DUMP_CHILD",
-        "WITCHUP_SYNTHETIC_DUMP_CHILD",
     )
     .is_some()
     {
         return inspect_fixture();
     }
     let fixture = tempfile::Builder::new()
-        .prefix("witchup-privacy-")
+        .prefix("wumode-privacy-")
         .tempdir()?;
     let root = fixture.path().join("data");
     let state = fixture.path().join("state");

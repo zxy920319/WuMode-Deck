@@ -705,7 +705,7 @@ mod tests {
     #[test]
     #[ignore = "explicit read-only Hub verification of a historical delivery"]
     fn historical_delivery_is_not_current() -> Result<()> {
-        let key = crate::names::env_var("WUMODE_TEST_TICKET", "WITCHUP_TEST_TICKET")?;
+        let key = std::env::var("WUMODE_TEST_TICKET")?;
         let (repo, trace) = crate::tools::proposal::evidence::trace(&key, || true)?;
         let rows = trace["Deliveries"].as_array().ok_or("missing history")?;
         assert!(!rows.is_empty() && rows.iter().all(|d| d["Current"] == false));
@@ -718,8 +718,8 @@ mod tests {
     #[test]
     #[ignore = "explicit read-only Hub and GitHub verification"]
     fn read_known_delivery() -> Result<()> {
-        let key = crate::names::env_var("WUMODE_TEST_TICKET", "WITCHUP_TEST_TICKET")?;
-        let url = crate::names::env_var("WUMODE_TEST_PR", "WITCHUP_TEST_PR")?;
+        let key = std::env::var("WUMODE_TEST_TICKET")?;
+        let url = std::env::var("WUMODE_TEST_PR")?;
         assert!(PullRequest::discover(&key, || false).is_err());
         let resolved = PullRequest::discover(&key, || true)?;
         assert_eq!(resolved, url);
@@ -758,9 +758,8 @@ mod tests {
         assert!(!crate::tools::proposal::evidence::matches(
             &repo, &trace, p.number, &e
         ));
-        let draft = PullRequest::parse(&crate::names::env_var(
+        let draft = PullRequest::parse(&std::env::var(
             "WUMODE_TEST_DRAFT",
-            "WITCHUP_TEST_DRAFT",
         )?)?
         .hub_delivery(pin, &key, || true)?;
         assert_eq!(draft.state, "draft");

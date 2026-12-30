@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as tm
         for fetch in [interrupt, lambda *a, **k: io.BytesIO(payload[:-1]),
                       lambda *a, **k: io.BytesIO(b"x" * len(payload))]:
             reject(lambda: services.download(item, fetch))
-            assert not path.exists() and not list(root.glob("*.witchup-vault-download"))
+            assert not path.exists() and not list(root.glob("*.wumode-vault-download"))
         assert not any(c.args[0].lower().startswith("update vault") for c in write.call_args_list)
         services.download(item, lambda *a, **kw: io.BytesIO(payload))
         assert path.read_bytes() == payload

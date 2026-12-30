@@ -20,7 +20,7 @@ fn db(dir: &Path) -> Result<rusqlite::Connection> {
     Ok(conn)
 }
 fn card_key() -> [u8; 32] {
-    Sha256::digest(b"witchup.model.catalog.1").into()
+    Sha256::digest(b"wumode.model.catalog.1").into()
 }
 pub fn import(dir: &Path, input: &str, confirm: impl FnOnce(usize) -> bool) -> Result<bool> {
     if input.len() > 120000 {
@@ -53,7 +53,7 @@ fn model(dir: &Path, id: i64, entry: i64) -> Result<(String, [u8; 32])> {
         Ok((
             name,
             Sha256::new()
-                .chain_update(b"witchup.model.note.1")
+                .chain_update(b"wumode.model.note.1")
                 .chain_update(stamp)
                 .finalize()
                 .into(),

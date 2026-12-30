@@ -72,7 +72,6 @@ function Assert-LocalReceiver([string]$Directory, [switch]$StageOnly) {
 function Assert-TaskReceiver([string]$Directory, $Manifest) {
     $bin = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.local\bin'
     $client = Join-Path $bin 'wumode.exe'
-    if (!(Test-Path -LiteralPath $client -PathType Leaf)) { $client = Join-Path $bin 'witchup.exe' }
     if (!(Test-Path -LiteralPath $client -PathType Leaf)) { throw 'CLIENT_NOT_FOUND' }
     $file = [IO.File]::Open($client,'Open','Read','Read')
     try {

@@ -41,11 +41,8 @@ $state = [ordered]@{
     path = Get-Digest ([Environment]::GetEnvironmentVariable('Path','User'))
     startup = Get-RegistryDigest 'Software\Microsoft\Windows\CurrentVersion\Run'
     uri = Get-RegistryDigest 'Software\Classes\wumode-core\shell\open\command'
-    legacy_uri = Get-RegistryDigest 'Software\Classes\witchup-core\shell\open\command'
     skill = Get-FileDigest (Join-Path $HOME '.agents\skills\wumode\SKILL.md')
-    legacy_skill = Get-FileDigest (Join-Path $HOME '.agents\skills\witchup\SKILL.md')
     client = Get-FileDigest (Join-Path $HOME '.local\bin\wumode.exe')
-    legacy_client = Get-FileDigest (Join-Path $HOME '.local\bin\witchup.exe')
 }
 if ($Stage -notin 'Before','BeforeUpdate') {
     if (!$Baseline) { throw 'A prior baseline is required' }
@@ -68,7 +65,7 @@ $productRoot = 'HKCU:\Software\Microsoft\Installer\Products'
 $registrations = @(
     if (Test-Path -LiteralPath $productRoot) {
         Get-ChildItem -LiteralPath $productRoot | Where-Object {
-            $_.GetValue('ProductName') -in @('WuMode Preview', 'Witchup Desktop Preview')
+            $_.GetValue('ProductName') -in @('WuMode Preview')
         } | ForEach-Object { $_.PSChildName }
     }
 )
@@ -85,7 +82,7 @@ if ($products.Count -eq 1) {
         throw 'Unexpected product identity or incomplete Windows Installer registration'
     }
 }
-$keyPath = 'HKCU:\Software\Witchup\DesktopPreview'
+$keyPath = 'HKCU:\Software\WuMode\DesktopPreview'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'WuMode Preview.lnk'
 $files = 'WuMode.exe','WuMode-File-Worker.exe','components.json','Recovery.txt','ThirdPartyNotices.txt'
 if ($Stage -in 'Installed','BeforeUpdate','Updated') {

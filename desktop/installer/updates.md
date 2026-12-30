@@ -126,7 +126,7 @@ $switch = @{
 ./switch-update.ps1 @switch -Package $stagedMsi
 ```
 
-For a manually built local WuMode Preview update on the existing Witchup
+For a manually built local WuMode Preview update on the existing WuMode
 development machine, use the reviewed checkout's coordinator directly with
 `./switch-update.ps1 @switch -LocalPreview -Package $verifiedLocalMsi`.
 First run verify.ps1 and independently check the expected commit, MSI digest,

@@ -413,7 +413,7 @@ def legacy_cache_switch(package):
                     assert (target/"item").read_bytes()==b"fixture"
             else:
                 assert failure is None and cache.is_junction() and cache.samefile(target)
-                backup, = cache.parent.glob("cache.witchup-vault-backup-*")
+                backup, = cache.parent.glob("cache.wumode-vault-backup-*")
                 assert (backup/"item").stat().st_ino == initial
             assert data.read_bytes()==b"fixture"
             if failure:

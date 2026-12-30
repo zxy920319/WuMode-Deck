@@ -44,13 +44,13 @@ pub fn directory(tmp: &tempfile::TempDir) -> wumode_core::Result<std::path::Path
         }
         return Ok(dir.join("state"));
     }
-    let Ok(id) = wumode_core::names::env_var("WUMODE_TEST_REOPEN", "WITCHUP_TEST_REOPEN") else {
+    let Ok(id) = std::env::var("WUMODE_TEST_REOPEN") else {
         return Ok(tmp.path().join("state"));
     };
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid smoke scope".into());
     }
-    let dir = std::env::temp_dir().join(format!("witchup-smoke-{id}"));
+    let dir = std::env::temp_dir().join(format!("wumode-smoke-{id}"));
     if std::env::args_os().any(|a| a == "--desktop-proposal") {
         std::fs::create_dir(&dir)?;
     } else if !dir.join("wumode.db").is_file()
@@ -107,7 +107,7 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         }) {
             return Ok(103);
         }
-        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")
+        let script = if std::env::var("WUMODE_TEST_WINDOW")
             .as_deref()
             == Ok("stale")
         {
@@ -156,7 +156,7 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
         );
     }
     if std::env::args_os().any(|a| a == "--desktop-schedule") {
-        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref()
+        if std::env::var("WUMODE_TEST_WINDOW").as_deref()
             != Ok("decline")
         {
             return Ok(96);
@@ -270,7 +270,7 @@ fn monitor_exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Re
     }
     // Give the operator a stable frame on each side of the tray transition.
     let visual =
-        wumode_core::names::env_var_os("WUMODE_VISUAL_SMOKE", "WITCHUP_VISUAL_SMOKE").is_some();
+        std::env::var_os("WUMODE_VISUAL_SMOKE").is_some();
     if visual {
         thread::sleep(Duration::from_secs(3));
     }
@@ -1301,7 +1301,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         }) {
             return Ok(103);
         }
-        let script = if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")
+        let script = if std::env::var("WUMODE_TEST_WINDOW")
             .as_deref()
             == Ok("stale")
         {
@@ -1350,7 +1350,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         );
     }
     if std::env::args_os().any(|a| a == "--desktop-schedule") {
-        if wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW").as_deref()
+        if std::env::var("WUMODE_TEST_WINDOW").as_deref()
             != Ok("decline")
         {
             return Ok(96);
@@ -1808,21 +1808,19 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
 // Only the explicitly selected disposable smoke build drives the real buttons.
 fn proposal_test(w: &tauri::WebviewWindow, d: &Desktop) -> wumode_core::Result<i32> {
     use wumode_core::tools::proposal::Phase;
-    let mode = wumode_core::names::env_var("WUMODE_TEST_WINDOW", "WITCHUP_TEST_WINDOW")?;
+    let mode = std::env::var("WUMODE_TEST_WINDOW")?;
     let expected = match mode.as_str() {
         "success"
-            if wumode_core::names::env_var_os(
+            if std::env::var_os(
                 "WUMODE_TEST_CODEX_BASELINE",
-                "WITCHUP_TEST_CODEX_BASELINE",
             )
             .is_some() =>
         {
             Phase::Applied
         }
         "unconfirmed"
-            if wumode_core::names::env_var(
+            if std::env::var(
                 "WUMODE_TEST_NATIVE_CHECK",
-                "WITCHUP_TEST_NATIVE_CHECK",
             )
             .as_deref()
                 == Ok("dsh") =>
@@ -1850,9 +1848,8 @@ fn proposal_test(w: &tauri::WebviewWindow, d: &Desktop) -> wumode_core::Result<i
             .and_then(|c| c.native_fixture());
         if phase == Phase::Review
             && native.map(|(t, _)| t)
-                != wumode_core::names::env_var(
+                != std::env::var(
                     "WUMODE_TEST_NATIVE_CHECK",
-                    "WITCHUP_TEST_NATIVE_CHECK",
                 )
                 .ok()
                 .as_deref()

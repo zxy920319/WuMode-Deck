@@ -289,7 +289,7 @@ fn run(dir: &Path, case: &str) -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
-    if wumode_core::names::env_var_os("WUMODE_ISOLATED", "WITCHUP_ISOLATED").is_some() {
+    if std::env::var_os("WUMODE_ISOLATED").is_some() {
         return child();
     }
     if let Some(case) = std::env::args()

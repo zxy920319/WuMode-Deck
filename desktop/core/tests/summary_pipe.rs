@@ -11,7 +11,7 @@ use wumode_core::{
 #[test]
 fn repeated_one_shot_queries_follow_monitor_consent() {
     if let Ok(server) =
-        wumode_core::names::env_var("WUMODE_SUMMARY_FIXTURE_PID", "WITCHUP_SUMMARY_FIXTURE_PID")
+        std::env::var("WUMODE_SUMMARY_FIXTURE_PID")
     {
         std::process::exit(summary::run(server.parse().unwrap()));
     }

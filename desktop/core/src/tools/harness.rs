@@ -68,7 +68,7 @@ struct Workspace {
 impl Workspace {
     fn new() -> Result<Self> {
         let dir = tempfile::Builder::new()
-            .prefix("witchup round ")
+            .prefix("wumode round ")
             .tempdir()?;
         let mut pins = Pins::default();
         for name in ["work", "home", "temp", "cli"] {

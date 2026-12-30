@@ -35,7 +35,6 @@ fn access_probe() -> io::Result<()> {
 }
 fn main() -> io::Result<()> {
     if std::env::var_os("WUMODE_ISOLATED")
-        .or_else(|| std::env::var_os("WITCHUP_ISOLATED"))
         .is_some()
     {
         return access_probe();

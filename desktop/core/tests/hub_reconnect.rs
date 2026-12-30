@@ -14,7 +14,7 @@ use wumode_core::{
 #[ignore = "requires the matching disposable Hub matrix"]
 fn reconnect_after_missing_responses() -> Result<()> {
     let exchange = std::path::PathBuf::from(
-        wumode_core::names::env_var_os("WUMODE_TEST_EXCHANGE", "WITCHUP_TEST_EXCHANGE")
+        std::env::var_os("WUMODE_TEST_EXCHANGE")
             .ok_or("missing exchange")?,
     );
     let send = |name: &str, data: Vec<u8>| -> Result<()> {

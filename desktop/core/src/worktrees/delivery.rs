@@ -181,7 +181,7 @@ pub(super) fn check(
         .try_exists()
         .map_err(|_| "Hub 身份未知")?
         || p.repo
-            .join(".witchup/project.yaml")
+            .join(".wumode/project.yaml")
             .try_exists()
             .map_err(|_| "Hub 身份未知")?
         || dir
@@ -189,11 +189,11 @@ pub(super) fn check(
             .try_exists()
             .map_err(|_| "Hub 身份未知")?
         || dir
-            .join(".witchup/project.yaml")
+            .join(".wumode/project.yaml")
             .try_exists()
             .map_err(|_| "Hub 身份未知")?
         || dir.starts_with(p.repo.join(".wumode"))
-        || dir.starts_with(p.repo.join(".witchup"));
+        || dir.starts_with(p.repo.join(".wumode"));
     let Some(repo) = origin(&p.repo)? else {
         if managed {
             return Err("缺少 Hub 交付绑定".into());

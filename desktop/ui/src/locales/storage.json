@@ -616,7 +616,7 @@
   "在清理中复核": "Recheck during cleanup",
   "均为空文件，默认不选": "All are empty files; not selected by default.",
   "均在预算内": "All within budget",
-  "填写上方工单号，选择已完工且停止使用的受托工作树。核对交付后可将整树暂存到同级目录，名称以 .wumode-parked 或 .witchup-parked 结尾。保留分支和 Git 登记，不释放空间。恢复时无需联网。": "Enter the ticket number above and select a completed, no-longer-used entrusted worktree. After verifying delivery, the entire tree can be parked to a sibling directory whose name ends with .wumode-parked or .witchup-parked. Branches and Git registration are kept; no space is freed. Recovery requires no network.",
+  "填写上方工单号，选择已完工且停止使用的受托工作树。核对交付后可将整树暂存到同级目录，名称以 .wumode-parked 结尾。保留分支和 Git 登记，不释放空间。恢复时无需联网。": "Enter the ticket number above and select a completed, no-longer-used entrusted worktree. After verifying delivery, the entire tree can be parked to a sibling directory whose name ends with .wumode-parked. Branches and Git registration are kept; no space is freed. Recovery requires no network.",
   "处理中…": "Processing…",
   "处理结果": "Results",
   "复扫 AppData": "Rescan AppData",

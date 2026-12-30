@@ -136,7 +136,6 @@ pub struct Item {
     pub group_id: Option<i64>,
 }
 pub(crate) fn control(dir: &Path) -> Result<Connection> {
-    crate::names::migrate_db(dir)?;
     let c = Connection::open(crate::names::db_path(dir))?;
     c.busy_timeout(std::time::Duration::from_secs(2))?;
     c.execute_batch("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;
@@ -282,7 +281,6 @@ pub fn recover(dir: &Path) -> Result<()> {
 /// Repair interrupted work and invalidate expired snapshots before publishing
 /// history. The caller can reclaim the now-unreachable rows off the UI thread.
 pub fn recover_for_startup(dir: &Path) -> Result<InventoryCleanup> {
-    crate::names::migrate_app_data(dir)?;
     crate::coordinator::Ledger::open(dir)?.interrupt_unfinished()?;
     let c = control(dir)?;
     c.execute(
@@ -1037,13 +1035,13 @@ INSERT INTO checkpoint VALUES(1,5,26);")?;
 #[test]
 #[ignore]
 fn profile_local_snapshot() -> Result<()> {
-    let path = crate::names::env_var("WUMODE_BENCH_DB", "WITCHUP_BENCH_DB")?;
+    let path = std::env::var("WUMODE_BENCH_DB")?;
     let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.execute_batch(
         "CREATE TEMP TABLE space_layers(run INTEGER,prefix TEXT,page TEXT,PRIMARY KEY(run,prefix))",
     )?;
     let tx = db.unchecked_transaction()?;
-    let id = crate::names::env_var("WUMODE_BENCH_ID", "WITCHUP_BENCH_ID")?.parse::<i64>()?;
+    let id = std::env::var("WUMODE_BENCH_ID")?.parse::<i64>()?;
     let mut k = String::new();
     for _ in 0..3 {
         let now = std::time::Instant::now();

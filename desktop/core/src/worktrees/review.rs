@@ -585,7 +585,7 @@ fn context(v: &Value) -> R<Value> {
         ("go.mod", "Go"),
         ("README.md", "说明文档"),
         (".wumode", "WuMode 项目标记"),
-        (".witchup", "WuMode 项目标记"),
+        (".wumode", "WuMode 项目标记"),
     ]
     .into_iter()
     .filter_map(|(name, label)| {
@@ -596,7 +596,7 @@ fn context(v: &Value) -> R<Value> {
     .collect::<Vec<_>>();
     let files = top
         .split_terminator('\0')
-        .filter(|s| !s.starts_with('.') || *s == ".wumode" || *s == ".witchup")
+        .filter(|s| !s.starts_with('.') || *s == ".wumode")
         .take(18)
         .map(short)
         .collect::<Vec<_>>();

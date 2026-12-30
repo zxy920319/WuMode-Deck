@@ -52,19 +52,19 @@ fn mobile_binding() -> Result<()> {
         .parent()
         .unwrap()
         .to_owned();
-    let origin = crate::names::env_var("WUMODE_TEST_ORIGIN", "WITCHUP_TEST_ORIGIN")?;
+    let origin = std::env::var("WUMODE_TEST_ORIGIN")?;
     let checkout = std::env::var_os("WUMODE_TEST_CHECKOUT").map_or(path, PathBuf::from);
     let b = Binding::bind(checkout, &origin)?;
     assert_eq!(
         b.project,
-        crate::names::env_var("WUMODE_TEST_PROJECT", "WITCHUP_TEST_PROJECT")?
+        std::env::var("WUMODE_TEST_PROJECT")?
     );
     if let Ok(agent) = std::env::var("WUMODE_TEST_CHECK_AGENT") {
         // Check the installed tool without saving a grant or starting a task.
         grant_version(&agent)?;
         assert!(available(&agent)?, "tool unavailable");
     }
-    if let Ok(ticket) = crate::names::env_var("WUMODE_TEST_TICKET", "WITCHUP_TEST_TICKET") {
+    if let Ok(ticket) = std::env::var("WUMODE_TEST_TICKET") {
         let thread = id()?;
         assert_eq!(b.status(&thread)?, b.grant);
         let response = b.query(&thread, "context", json!({"ticket_key":ticket}))?;

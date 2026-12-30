@@ -201,6 +201,6 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(projects, "run", isolate
         assert git(final, "rev-parse", "HEAD") == head
         assert Path(git(final, "rev-parse", "--show-toplevel")).samefile(final)
         assert (final/"src/test.txt").read_bytes() == b"data"
-        backup, = base.glob("task.witchup-vault-backup-*")
+        backup, = base.glob("task.wumode-vault-backup-*")
         assert (backup/"src/test.txt").read_bytes() == b"data"
         print("legacy cross-volume repair failure restored path/HEAD, retry kept backup")
