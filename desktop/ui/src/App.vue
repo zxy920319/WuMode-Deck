@@ -1317,7 +1317,7 @@ onUnmounted(() => {
     @protection="leaveCleanup('protection')" @prepare="prepareCleanup" />
   <Cleanup v-if="section === 'protection'" protection-only
     :from-cleanup="!!cleanupOrigin" @changed="cleanupPanel?.rulesChanged()" @back="backToCleanup" />
-  <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :size="size" />
+  <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :active="section==='processes'" :size="size" />
   <LocalEdits v-if="section === 'edits'" />
   <Report
     v-else-if="section === 'report'"
