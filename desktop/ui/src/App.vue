@@ -231,14 +231,26 @@ const currentPage=ref<string>(section.value);
 watch(currentPage, () => {
   navigation.value?.querySelector<HTMLElement>(".rail-pages [aria-current=page]")?.scrollIntoView?.({block:"center", behavior:"instant"});
 }, {flush:"post"});
-const localNotice=ref(false);
+const localNotice=ref<"terminal" | "permission" | false>(false);
+function dismissRouteAlert() {
+ workspaceError.value=false;
+ localNotice.value=false;
+}
+function inspectUnavailableRoute() {
+ dismissRouteAlert();
+ const device = document.querySelector<HTMLElement>(".desk nav .device");
+ if (device?.getClientRects().length) device.focus({preventScroll:true});
+ else document.querySelector<HTMLElement>(".find-start")?.focus({preventScroll:true});
+ void go("device");
+}
 const online=computed(()=>grants.value.hub&&!offline.value);
 const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
 let currentDestination:Destination={page:section.value as Destination["page"]};
 const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
  const feature=info(featureId(d.page));
  if(d.page!=="terminal" && (!feature || accessible(feature,grants.value)))return true;
- localNotice.value=true;
+ workspaceError.value=false;
+ localNotice.value=d.page==="terminal"?"terminal":"permission";
  return false;
 });
 const altOpener=ref<HTMLButtonElement>();
@@ -295,7 +307,7 @@ async function goBack(){
 }
 watch(grants,()=>{
  const f=info(currentPage.value);
- if(f&&!accessible(f,grants.value)){void navigate({page:"home"});localNotice.value=true}
+ if(f&&!accessible(f,grants.value)){void navigate({page:"home"});localNotice.value="permission"}
 });
 let navigationVersion=0;
 function activeRail(){
@@ -310,7 +322,10 @@ async function navigate(d:Destination,back=false) {
  hideNav();
  more.value=false;
  localNotice.value=false;
- if(page==="terminal" || (f&&!accessible(f,grants.value))){localNotice.value=true;return}
+ if(page==="terminal" || (f&&!accessible(f,grants.value))){
+   localNotice.value=page==="terminal"?"terminal":"permission";
+   return false;
+ }
  if(page==="device" && d.id!=="details"){
    deviceDrawer.value=true;
    return;
@@ -1194,7 +1209,14 @@ onUnmounted(() => {
       <ProjectStar/>
       <button @click="invoke('quit_desktop')"><Power/>{{ui.quit}}</button>
     </div>
-    <div v-if="localNotice||workspaceError" class="route-alert" :inert="navOpen" role="alert">{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}<button @click="workspaceError=false;localNotice=false"><X/></button></div>
+    <div v-if="localNotice||workspaceError" class="route-alert" :inert="navOpen" role="alert">
+      <template v-if="localNotice==='terminal' && !workspaceError">
+        <span>{{ en ? 'Remote terminals are unavailable in this version. No session was started.' : '当前版本不支持远程终端，未发起会话。' }}</span>
+        <button type="button" class="text" @click="inspectUnavailableRoute">{{ en ? 'View device status' : '查看设备状态' }}</button>
+      </template>
+      <span v-else>{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}</span>
+      <button type="button" :aria-label="en?'Dismiss notice':'关闭提示'" @click="dismissRouteAlert"><X/></button>
+    </div>
     <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted"
       @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
     <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>
