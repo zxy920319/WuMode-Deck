@@ -293,7 +293,7 @@ const heading = computed(() =>
     : findingRepeats.value ? t("检查重复动作", "Review repeated activity")
     : displayMessage(labels.value[view.value]));
 const hero = computed(() => meterSession.value === null && view.value === "journal" && !props.embedded);
-type Visit = { tab: Source; id: string; top: number; repeats: boolean };
+type Visit = { tab: Source; id: string; top: number; repeats: boolean; origin?: HTMLElement };
 const visits: Visit[] = [];
 function goBack() {
   if (editing.value) { suspendLayout(); return true; }
@@ -315,6 +315,10 @@ function goBack() {
         title.focus({ preventScroll: true });
         return;
       }
+    }
+    if (previous?.origin?.isConnected && previous.tab === view.value) {
+      previous.origin.focus({preventScroll:true});
+      return;
     }
     const origin = view.value === "journal" && journalOrigin?.isConnected ? journalOrigin : null;
     const tab = root.value?.querySelector<HTMLButtonElement>('.ws-tabs [aria-pressed="true"]');
@@ -559,7 +563,9 @@ function jump(target: Source | "journal", id = "", restoreTop?: number) {
   const returning = view.value !== "journal" && target === "journal";
   if (target === "journal") visits.length = 0;
   else if (restoreTop === undefined && view.value !== "journal" && target !== view.value) {
-    visits.push({tab:view.value, id:focusRef.value, top:root.value?.scrollTop ?? 0, repeats});
+    const origin = document.activeElement;
+    visits.push({tab:view.value, id:focusRef.value, top:root.value?.scrollTop ?? 0, repeats,
+      origin: view.value === "pulls" && origin instanceof HTMLElement && root.value?.contains(origin) ? origin : undefined});
     if (visits.length > 32) visits.shift();
   }
   const fromGrid = document.activeElement?.closest(".ws-grid, .ws-discovery-start");
@@ -1023,6 +1029,7 @@ onUnmounted(() => {
           </div>
         </div>
         <WorkspaceUsage v-if="findingRepeats && view==='sessions'" repeats :items="usageRows" :project="projectLabel(project)" @meter="showMeter" />
+        <KeepAlive include="OverviewPulls">
         <component
           v-if="data[view]"
           v-show="!findingRepeats"
@@ -1040,6 +1047,7 @@ onUnmounted(() => {
           @open="go('workspace_open_pr', { url: $event })"
           @task="go('workspace_task', { request: $event })"
         />
+        </KeepAlive>
         <RelatedFeatures v-if="!embedded && view!=='pulls'" :page="findingRepeats ? 'repeat' : view" />
       </div>
     </div>

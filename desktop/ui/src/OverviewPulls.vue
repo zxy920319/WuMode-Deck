@@ -37,7 +37,7 @@ const props = defineProps<{
   focusRef: string;
   related: {
     trees?: {
-      items?: { id: string; github?: string; head?: string; branch?: string }[];
+      items?: { id: string; github?: string; head?: string; branch?: string; path?: string }[];
     };
     sessions?: {
       items?: {
@@ -240,8 +240,10 @@ function sessions(p: Pull) {
         <button
           v-for="tree in trees(p)"
           :key="tree.id"
+          :data-tree-link="tree.id"
+          :title="tree.path"
           @click="emit('jump', 'trees', tree.id)"
-        >{{ tr(' 工作树 ') }}</button>
+        >{{ tr(' 工作树 ') }}{{ tree.path ? " · " + tree.path : "" }}</button>
         <button
           v-for="s in sessions(p)"
           :key="s.ref"
