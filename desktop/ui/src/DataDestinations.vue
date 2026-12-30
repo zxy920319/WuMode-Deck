@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { language, tr } from "./messages";
 import { useAnalysisSources, type SourceChoice } from "./analysisSources";
 
-const props = defineProps<{ revision: string; review: string; hub: boolean }>();
+const props = defineProps<{ revision: string; review: string; hub: boolean; base:string; analysis:string }>();
 const t = (zh: string, en: string) => (language() === "en-US" ? en : zh);
 const expanded = ref(false);
 const cpu = useAnalysisSources("cpu-analysis.model");
@@ -77,6 +77,10 @@ watch([expanded, () => props.revision, retry], async ([open], _, onCleanup) => {
       }}
     </p>
     <dl>
+      <dt data-default-route>{{ tr("默认 AI") }} · {{ base }}</dt>
+      <dd>{{ t("未单独配置的用途使用。连接测试只验证所选服务，命令行登录需分别核对。","Used when no override is set. Tests apply to one service. Check CLI login separately.") }}</dd>
+      <dt>{{ tr("本机分析") }} · {{ analysis }}</dt>
+      <dd>{{ t("CPU 和空间地图可各自另选。整次盘点使用独立服务，不继承这里的选择。","CPU and space map can each override this. Whole-scan analysis uses its own service.") }}</dd>
       <dt>CPU · {{ route(cpu) }}</dt>
       <dd>
         {{
@@ -102,8 +106,8 @@ watch([expanded, () => props.revision, retry], async ([open], _, onCleanup) => {
       <dd>
         {{
           t(
-            "独立回环服务。仅汇总数字、问题和最近三轮问答。",
-            "Separate loopback service. Totals, question and up to three recent exchanges.",
+            "独立回环服务。仅汇总数字、问题和最近三轮问答，不附加文件正文。",
+            "Separate loopback service. Totals, question and up to three recent exchanges. No file contents.",
           )
         }}
       </dd>
