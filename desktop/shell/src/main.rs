@@ -157,6 +157,7 @@ struct Desktop {
     monitor: Mutex<Local>,
     revoked: Mutex<Option<tauri::ipc::Channel<u64>>>,
     background: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    monitor_action: std::sync::OnceLock<MenuItem<tauri::Wry>>,
     editor: edits::Editor,
     local_task: local_task::Scope,
     processes: processes::Session,
@@ -273,6 +274,7 @@ impl Desktop {
             monitor: Mutex::new(Local::with_history(&dir)),
             revoked: Mutex::default(),
             background: Mutex::default(),
+            monitor_action: Default::default(),
             editor: Default::default(),
             local_task: Default::default(),
             processes: Default::default(),
@@ -587,13 +589,16 @@ async fn read_local(
         return None;
     }
     let worker = desktop.clone();
-    let history = tauri::async_runtime::spawn_blocking(move || {
+    let mut history = tauri::async_runtime::spawn_blocking(move || {
         Local::sample_shared(&worker.monitor, generation)
     })
     .await
     .ok()??;
     if !window.is_visible().ok()? {
         return Some(Vec::new());
+    }
+    if let Some(row) = history.first_mut() {
+        row.reduced_rate = slow_sampling(low_power(), row.cpu_percent);
     }
     (desktop.monitor.lock().ok()?.active() == Some(generation)).then_some(history)
 }
@@ -637,6 +642,48 @@ async fn desktop_tree(
         snapshot: response,
     })
 }
+fn low_power() -> bool {
+    use windows_sys::Win32::System::Power::*;
+    let mut power = SYSTEM_POWER_STATUS::default();
+    (unsafe { GetSystemPowerStatus(&mut power) != 0 })
+        && (power.SystemStatusFlag == 1 || (power.ACLineStatus == 0 && power.BatteryLifePercent <= 20))
+}
+fn slow_sampling(low: bool, cpu: Option<f64>) -> bool {
+    low || cpu.is_some_and(|p| p >= 90.0)
+}
+#[cfg(all(test, feature = "smoke"))]
+#[test]
+fn tray_sampling_is_per_grant_and_stops_on_revocation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Arc::new(Desktop::local(tmp.path().to_owned()));
+    let mut scope: wumode_core::monitor::Scope =
+        serde_json::from_str(r#"{"services":false,"performance":false}"#).unwrap();
+    assert!(!scope.background);
+    state.monitor.lock().unwrap().start_with(scope);
+    sample_hidden(&state);
+    assert!(state.background.lock().unwrap().is_none());
+    assert!(state.monitor.lock().unwrap().active().is_none());
+    scope.background = true;
+    let id = state.monitor.lock().unwrap().start_with(scope);
+    sample_hidden(&state);
+    assert!(state.background.lock().unwrap().is_some());
+    revoke_local(&state, Some(id)).unwrap();
+    sample_hidden(&state);
+    assert!(state.background.lock().unwrap().is_none());
+    assert!(Local::sample_shared(&state.monitor, id).is_none());
+    assert!(slow_sampling(true, None));
+    assert!(slow_sampling(false, Some(93.0)));
+    assert!(!slow_sampling(false, Some(25.0)));
+}
+fn tray_sampling(state: &Desktop, active: bool) {
+    if let Some(item) = state.monitor_action.get() {
+        let _ = item.set_text(if active {
+            "后台采样中 · 停止监控 / Stop background sampling"
+        } else {
+            "停止系统监控 / Stop monitoring"
+        });
+    }
+}
 // A hidden window cannot drive timers reliably. Dropping the only sender
 // wakes the sampler immediately. A stale generation cannot restart a grant.
 fn sample_hidden(state: &Arc<Desktop>) {
@@ -646,26 +693,37 @@ fn sample_hidden(state: &Arc<Desktop>) {
     if slot.is_some() {
         return;
     }
-    let Some(id) = state.monitor.lock().ok().and_then(|local| local.active()) else {
+    let Some((id, scope)) = state.monitor.lock().ok().and_then(|local| local.subscription()) else {
         return;
     };
+    if !scope.background {
+        drop(slot);
+        let _ = revoke_local(state, Some(id));
+        return;
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let weak = Arc::downgrade(state);
     if std::thread::Builder::new()
         .name("monitor-hidden".into())
         .spawn(move || {
-            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
-                rx.recv_timeout(std::time::Duration::from_secs(10))
-            {
+            let mut cpu = None;
+            loop {
+                let seconds = if slow_sampling(low_power(), cpu) { 30 } else { 10 };
+                if !matches!(rx.recv_timeout(std::time::Duration::from_secs(seconds)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)) { break; }
                 let Some(desktop) = weak.upgrade() else { break };
-                if Local::sample_shared(&desktop.monitor, id).is_none() {
-                    break;
-                }
+                let Some(rows) = Local::sample_shared(&desktop.monitor, id) else { break };
+                cpu = rows.first().and_then(|r| r.cpu_percent);
             }
         })
         .is_ok()
     {
         *slot = Some(tx);
+        drop(slot);
+        tray_sampling(state, true);
+    } else {
+        drop(slot);
+        let _ = revoke_local(state, Some(id));
     }
 }
 #[tauri::command]
@@ -1158,6 +1216,7 @@ fn end_subscription(state: &Desktop, expected: Option<u64>, notify: bool) -> Res
         local.stop();
         (id, state.revoked.lock().map_err(|_| ())?.take())
     };
+    tray_sampling(state, false);
     if notify && let Some(channel) = channel {
         let _ = channel.send(id);
     }
@@ -1701,6 +1760,8 @@ fn show(app: &AppHandle) {
             && let Ok(mut slot) = state.background.lock()
         {
             slot.take();
+            drop(slot);
+            tray_sampling(&state, false);
         }
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -2313,6 +2374,7 @@ fn main() {
             let stop_turn = item("stop_turn", "停止本次受托任务")?;
             let cancel = item("cancel", "取消当前扫描")?;
             let stop_monitor = item("stop_monitor", "停止系统监控")?;
+            let _ = app.state::<Arc<Desktop>>().monitor_action.set(stop_monitor.clone());
             let quit = item("exit", "退出 WuMode / Quit WuMode")?;
             let menu = Menu::with_items(
                 app,
@@ -2512,6 +2574,7 @@ fn main() {
             proposal::selected_answer,
             pick_scan,
             reports::patrol,
+            reports::followup_notice,
             worktree_patrol::worktree_patrol,
             worktree_patrol::worktree_manager,
             startup::login_target, startup::login_entry,

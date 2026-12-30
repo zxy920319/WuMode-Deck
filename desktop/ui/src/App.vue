@@ -3,6 +3,7 @@ import FunctionSearch from "./FunctionSearch.vue";
 import { tr, displayMessage, language } from "./messages";
 import DiscoveryHome from "./DiscoveryHome.vue";
 import type { FollowUp } from "./followUps";
+import {watchReminders} from "./reminders";
 import DiscoveryPanels from "./DiscoveryPanels.vue";
 import FeatureDirectory from "./FeatureDirectory.vue";
 import logo from "./logo.svg";
@@ -811,6 +812,11 @@ const bindingFloor = ref(0);
 const masked = computed(
   () =>
     offline.value || store.stale || store.state.sequence < bindingFloor.value,
+);
+watchReminders(
+  () => online.value && !masked.value,
+  () => grants.value.budget,
+  () => !document.hidden && (section.value==="tasks" || !!document.querySelector("dialog[open]")),
 );
 let transition = 0;
 let resumeBinding = false;

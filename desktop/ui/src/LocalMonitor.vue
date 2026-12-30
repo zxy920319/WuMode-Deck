@@ -37,6 +37,7 @@ const emit = defineEmits<{
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Activity, Square } from "@lucide/vue";
 type Reading = {
+  reduced_rate?: boolean;
   generation: number;
   device: string;
   source: string;
@@ -62,6 +63,7 @@ type Reading = {
   } | null;
 };
 const rows = ref<Reading[]>([]);
+const background = ref(false);
 const latest = computed(() => rows.value[0]);
 const enabled = ref(false),
   message = ref(""),
@@ -363,6 +365,7 @@ async function release(g: number) {
   }
 }
 function stop() {
+  background.value = false;
   cpuNotice.value = "";
   settingsSample.value = undefined;
   expanded.value = false;
@@ -428,7 +431,7 @@ async function read(token: number, g: number) {
       rows.value = history.slice(0, 30);
       scheduleExpiry(token, sample);
     }
-    timer = window.setTimeout(() => read(token, g), 2000);
+    timer = window.setTimeout(() => read(token, g), sample.reduced_rate ? 4000 : 2000);
   } catch {
     if (token === version) {
       stop();
@@ -471,6 +474,7 @@ async function start() {
       invoke<number | null>("start_local", {
         revoked,
         scope: {
+          background: background.value,
           services: services.value,
           performance: performanceCounters.value,
         },
@@ -596,7 +600,9 @@ function retainAndStop() {
     <header>
       <div>
         <h1>{{ tr('系统监控') }}</h1>
-        <span v-if="enabled">{{ t("正在采样","Sampling") }} · {{ duration }} {{ t("秒","s") }} · {{ tr('本机每 2 秒更新，隐藏到托盘后每 10 秒更新') }}</span>
+        <span v-if="enabled">{{ t("正在采样","Sampling") }} · {{ duration }} {{ t("秒","s") }} ·
+          {{ latest?.reduced_rate ? t("已降频，每 4 秒更新","Reduced rate, every 4 s") : t("每 2 秒更新","Every 2 s") }} ·
+          {{ background ? t("托盘采样已开启","Tray sampling on") : t("隐藏到托盘即停止","Stops on close to tray") }}</span>
         <span v-else-if="!stopStatus && frozen">{{ t("已停止 · 保留最后一次结果","Stopped · Last reading") }} · {{ time(frozen.at) }}</span>
         <span v-else-if="!stopStatus">{{ t("尚未开始采样","Sampling has not started") }}</span>
       </div>
@@ -884,6 +890,11 @@ function retainAndStop() {
             @click="emit('connect')"
           >{{ tr(' 连接 Hub ') }}</button>
         </p>
+        <fieldset :disabled="enabled" class="broker">
+          <label><input type="checkbox" v-model="background" data-monitor-background />
+            {{ t("本次隐藏到托盘后继续采样","Keep sampling in the tray for this session") }}</label>
+          <p>{{ t("托盘每 10 秒更新，低电量或高负载时每 30 秒更新。可从托盘停止，退出后结束。","Every 10 s in the tray, or 30 s on low battery or high load. Stop from the tray or quit.") }}</p>
+        </fieldset>
         <fieldset :disabled="enabled" class="broker">
           <label
             ><input

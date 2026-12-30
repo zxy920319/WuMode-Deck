@@ -1,4 +1,5 @@
 {
+  "请在工作台查看新提醒。": "Open the dashboard to review new reminders.",
   "保存为常用目录并开始本次只读扫描。不会登记项目。": "Save this folder and start a read-only scan. No project will be registered.",
   "该目录已受保护或排除。必须先移除原规则，不能直接改为允许。": "This directory is protected or excluded. Remove that rule before allowing it.",
   "保护范围内，跳过清理。": "Protected by a directory rule. Skipped during cleanup.",

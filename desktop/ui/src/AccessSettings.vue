@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StartPage from "./StartPage.vue";
+import ReminderSettings from "./ReminderSettings.vue";
 import RelatedFeatures from "./RelatedFeatures.vue";
 import WazaSettings from "./WazaSettings.vue";
 import { tr, displayMessage, language } from "./messages";
@@ -281,6 +282,7 @@ onUnmounted(() => {
         <StartPage />
         <LoginEntry v-if="tab === 0" mode="general" />
         <WazaSettings managed v-if="tab === 0" />
+        <ReminderSettings v-if="tab === 0" />
         <h2 class="wu-title">{{ ui.background }}</h2>
         <div class="wu-panel">
           <div class="wu-row">

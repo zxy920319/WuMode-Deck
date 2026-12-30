@@ -6,6 +6,7 @@ fn rows() -> [Reading; 3] {
         .unwrap()
         .as_millis() as u64;
     [0, 1, 2].map(|i| Reading {
+        reduced_rate: false,
         generation: 8,
         device: "local",
         source: "Win32",

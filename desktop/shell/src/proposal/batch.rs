@@ -89,6 +89,7 @@ pub fn load(d: Arc<Desktop>) {
                 rebuilding: Default::default(),
                 revoked: Mutex::default(),
                 background: Mutex::default(),
+                monitor_action: Default::default(),
                 processes: Default::default(),
                 resident: Default::default(),
                 docker: Default::default(),

@@ -333,7 +333,8 @@ onUnmounted(() => {
   clearInterval(timer);
   document.removeEventListener("visibilitychange", refresh);
 });
-const cursor = ref<number>();
+const pointer = ref<number>();
+const selectedTime = ref<number>();
 const series = computed(() => {
   const h = history.value;
   function list(points: Point[], last?: Point | null) {
@@ -419,11 +420,18 @@ const plots = computed(() =>
     return { ...s, path, dots, area };
   }),
 );
-const atCursor = computed(
-  () => now.value - span.value * (1 - (cursor.value ?? 1)),
-);
+const times = computed(() => [...new Set(series.value.flatMap(s => s.items.map(p => p.at)))].sort((a,b) => a-b));
+function resetCursor() {
+  pointer.value = selectedTime.value = undefined;
+}
+watch([hours, metric], resetCursor);
+watch(times, values => {
+  if (selectedTime.value != null && !values.includes(selectedTime.value)) resetCursor();
+});
+const cursor = computed(() => selectedTime.value == null ? pointer.value : x(selectedTime.value) / 1000);
+const atCursor = computed(() => selectedTime.value ?? now.value - span.value * (1 - (cursor.value ?? 1)));
 function nearest(items: Point[]) {
-  let distance = 22501,
+  let distance = selectedTime.value == null ? 22501 : 1,
     value: number | null = null;
   for (const p of items) {
     const d = Math.abs(p.at - atCursor.value);
@@ -435,14 +443,17 @@ function nearest(items: Point[]) {
   return format(value);
 }
 function move(e: PointerEvent) {
+  selectedTime.value = undefined;
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  cursor.value = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  pointer.value = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
 }
 function step(dir: number) {
-  cursor.value = Math.min(
-    1,
-    Math.max(0, (cursor.value ?? 1) + (dir * 16000) / span.value),
-  );
+  const stamps = times.value;
+  if (!stamps.length) return;
+  const next = dir < 0
+    ? [...stamps].reverse().find(at => at < atCursor.value)
+    : stamps.find(at => at > atCursor.value);
+  selectedTime.value = next ?? (dir < 0 ? stamps[0] : stamps.at(-1));
 }
 </script>
 <template>
@@ -537,10 +548,12 @@ function step(dir: number) {
         :aria-label="tr('{0} 历史读数，左右方向键查看数值', displayMessage(labels[metric]))"
         @keydown.left.prevent="step(-1)"
         @keydown.right.prevent="step(1)"
-        @keydown.esc="if (cursor !== undefined) { $event.preventDefault(); cursor = undefined }"
-        @blur="cursor = undefined"
+        @keydown.home.prevent="selectedTime = times[0]"
+        @keydown.end.prevent="selectedTime = times.at(-1)"
+        @keydown.esc="if (cursor !== undefined) { $event.preventDefault(); resetCursor() }"
+        @blur="resetCursor"
         @pointermove="move"
-        @pointerleave="cursor = undefined"
+        @pointerleave="pointer = undefined"
       >
         <div
           class="rule"
@@ -586,7 +599,7 @@ function step(dir: number) {
           v-if="cursor != null"
           :style="{ left: cursor * 100 + '%' }"
         >
-          <div class="tooltip" :class="{ flip: cursor > 0.5 }">
+          <div class="tooltip" role="status" aria-atomic="true" :class="{ flip: cursor > 0.5 }">
             {{ clock(atCursor) }}
             <div v-for="s in plots" :key="s.label">
               {{ displayMessage(s.label) }}　{{ displayMessage(nearest(s.items)) }}

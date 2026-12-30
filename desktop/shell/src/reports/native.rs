@@ -86,12 +86,15 @@ pub fn show_report(app: &AppHandle) {
         let _ = window.eval("window.dispatchEvent(new Event('wumode-patrol'))");
     }
 }
+pub fn followup(app: &AppHandle) -> windows::core::Result<ToastNotification> {
+    deliver(app, "WuMode", "请在工作台查看新提醒。", "followup", show)
+}
+
 pub fn toast(
     app: &AppHandle,
     level: u8,
     summary: &str,
 ) -> windows::core::Result<ToastNotification> {
-    let doc = XmlDocument::new()?;
     let title = if level == 1 {
         "Worktree 巡检"
     } else if level >= 3 {
@@ -99,6 +102,17 @@ pub fn toast(
     } else {
         "空间变化提醒"
     };
+    deliver(app, title, summary, if level == 1 { "worktrees" } else { "patrol" }, show_report)
+}
+
+fn deliver(
+    app: &AppHandle,
+    title: &str,
+    summary: &str,
+    tag: &str,
+    activate: fn(&AppHandle),
+) -> windows::core::Result<ToastNotification> {
+    let doc = XmlDocument::new()?;
     // Never put local paths on the lock screen.
     let title = crate::language::text(title)
         .replace('&', "&amp;")
@@ -113,16 +127,12 @@ pub fn toast(
         .replace('>', "&gt;");
     doc.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual></toast>"#)))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
-    toast.SetTag(&HSTRING::from(if level == 1 {
-        "worktrees"
-    } else {
-        "patrol"
-    }))?;
+    toast.SetTag(&HSTRING::from(tag))?;
     let handle = app.clone();
     toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
         move |_, _| {
             let target = handle.clone();
-            let _ = handle.run_on_main_thread(move || show_report(&target));
+            let _ = handle.run_on_main_thread(move || activate(&target));
             Ok(())
         },
     ))?;

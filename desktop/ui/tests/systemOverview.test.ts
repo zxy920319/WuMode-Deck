@@ -7,6 +7,27 @@ import { createPinia, setActivePinia } from "pinia";
 import SystemOverview from "../src/SystemOverview.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const call = vi.mocked(invoke);
+it("walks actual timestamps including gaps and resets on time-window changes",async()=>{
+  const now=Date.now();
+  call.mockResolvedValue({state:"",latest:null,hub:[],local:[
+    {at:now-1200000,cpu:97},{at:now-77000,cpu:36},
+    {at:now-60000,cpu:null},{at:now-7000,cpu:72,gap:true},
+  ]});
+  const v=mount(SystemOverview,{props:{visible:true,gpu:false,host:false,stale:true}});
+  try {
+    await flushPromises();
+    const period=async(text:string)=>v.findAll(".chart button").find(b=>b.text()===text)!.trigger("click");
+    const point=async(key:string)=>{await v.get(".plot").trigger("keydown",{key});return v.get(".tooltip").text()};
+    await period("15 分钟");
+    expect(await point("Home")).toContain("36%");
+    expect(await point("ArrowRight")).toContain("—");
+    expect(await point("End")).toContain("72%");
+    expect(await point("ArrowLeft")).toContain("—");
+    await period("1 小时");
+    expect(v.find(".tooltip").exists()).toBe(false);
+    expect(await point("Home")).toContain("97%");
+  } finally {v.unmount()}
+});
 afterEach(() => {
   vi.useRealTimers();
   call.mockReset();
