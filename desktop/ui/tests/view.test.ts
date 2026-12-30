@@ -1933,7 +1933,7 @@ it("looks up an operation without triggering another move", async () => {
         snapshot: init,
         scans: [summary],
         results: [row],
-        cleanup_records: { holds: [], rules: [], audit: [audit] },
+        cleanup_records: { holds: [], rules: [], audit: [audit, {...audit,id:82,outcome:"failed"},{...audit,id:83,outcome:"unconfirmed"}] },
         cleanup_operation: { audit, hold: 3, phase: "restored" },
       })[op as string],
   );
@@ -1941,6 +1941,7 @@ it("looks up an operation without triggering another move", async () => {
   await flushPromises();
   await v.get('.catalog-list button[data-id="cleanup"]').trigger("click");
   await flushPromises();
+  expect(v.get("[data-audit-counts]").text()).toContain("失败 1 · 待核实 1");
   await v.get("[data-operation]").trigger("click");
   await flushPromises();
   expect(v.get("[data-operation-result]").text()).toContain("隔离 #3 · 已恢复");
