@@ -263,6 +263,11 @@ onBeforeUnmount(() => {
         )
       }}
     </p>
+    <details data-review-source>
+      <summary>{{ t("在哪里取得审核快照？","Where do I get a review snapshot?") }}</summary>
+      <p>{{ t("回到发起审核的工单，打开对应版本的审核任务。如果来源提供 JSON 复制或导出，取出同一任务的 reviewId、version 和 snapshot.Ticket。普通工单链接或截图不能代替快照。","Open the matching review task in the source ticket. If JSON copy or export is available, take reviewId, version and snapshot.Ticket from that same task. Links and screenshots do not contain this snapshot.") }}</p>
+      <p>{{ t("没有结构化导出时，请向发起方索取这份 JSON。请勿粘贴密钥、私有评论或附件。下方示例只说明格式。","If export is unavailable, request the JSON from the requester. Omit keys, private comments and attachments. The example only shows the format.") }}</p>
+    </details>
     <LocalSource
       v-if="expanded"
       :key="reload"
@@ -288,6 +293,7 @@ onBeforeUnmount(() => {
       spellcheck="false"
     />
     <p v-if="inputHint" role="status">{{ inputHint }}</p>
+    <p v-if="inputHint.includes('version')" data-version-help>{{t("在最外层与 reviewId 并列填写来源的 version，保留其余字段。用双引号包住 1 至 100 个英文字母、数字、下划线或连字符，不要套用示例版本。","Keep other fields and enter the source version alongside reviewId. Use a quoted string of 1–100 letters, digits, underscores or hyphens. Do not copy the example version.")}}</p>
     <p>
       {{
         t(
