@@ -308,11 +308,18 @@ defineExpose({ sync });
       @selected="select"
       @refresh="check"
     />
-    <ProjectBrief v-if="selection && enabled && authorized && !pending && !checking && !picker?.busy && !picker?.failed" :project="selection.target.project_id" :route="selection.origin + selection.target.workspace_id + selection.target.device_id" />
+    <ProjectBrief v-if="!picker?.businessDevice && selection && enabled && authorized && !pending && !checking && !picker?.busy && !picker?.failed" :project="selection.target.project_id" :route="selection.origin + selection.target.workspace_id + selection.target.device_id" />
   </div>
   <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
     :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"
     :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()">
+    <template #brief="{ project }">
+      <ProjectBrief
+        v-if="!checking && !picker.busy && !picker.failed && picker.briefChoices.get(project)"
+        :key="project" :project="project" :route="picker.origin + picker.businessDevice"
+        :browse="picker.briefChoices.get(project)"
+      />
+    </template>
     <template #development="{ project }">
       <strong v-if="assistant?.grants?.some(g => g.project === project)" class="wu-ok">{{tr('已开启手机开发')}}</strong>
       <div v-else-if="assistant?.connected && !paused && props.check === 'verified'" class="project-enable">

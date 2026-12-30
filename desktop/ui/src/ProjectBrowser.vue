@@ -267,6 +267,8 @@ async function read(mode = "list", choice?: string) {
       <div class="wu-actions"><h3>{{ data.summary.name }}</h3>
         <button v-if="workspace" class="wu-link" :disabled="busy" @click="openBoard">{{tr('打开项目看板')}}</button>
       </div>
+      <slot v-if="workspace && !busy && data.state === 'ready' && data.summary.project_id === selected && ids.includes(selected)"
+        name="brief" :project="selected" />
       <p v-if="boardFailed" role="alert">{{tr('无法打开看板，请使用下方地址。')}}</p>
       <p v-if="!data.summary.repository">{{ tr('此项目没有绑定仓库，无需选择目录。') }}</p>
       <template v-else>
