@@ -1080,6 +1080,21 @@ async fn ai_catalog(
     run_from_main(&window, move || model_settings::catalog(&dir, remove)).await
 }
 #[tauri::command]
+async fn repair_agent(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    change: Option<model_settings::repair::Change>,
+) -> Result<model_settings::repair::View, ()> {
+    let dir = state.dir.clone();
+    require_main(&window)?;
+    let owner = window.clone();
+    run_from_main(&window, move || match change {
+        None => model_settings::repair::status(&dir),
+        Some(q) => model_settings::repair::update(&dir, q, || require_main(&owner).is_ok()),
+    }).await
+}
+
+#[tauri::command]
 async fn model_settings_read(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -2493,7 +2508,7 @@ fn main() {
             project_link::deck_project_brief,
             project_link::hub_relocation,
             project_link::workspace_access,
-            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read,
+            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read, repair_agent,
             model_settings_impact,
             model_settings_update,
             invalidate_binding,

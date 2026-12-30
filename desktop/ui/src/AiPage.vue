@@ -20,7 +20,9 @@ import { Terminal, Monitor, ListChecks, Layers, X } from "@lucide/vue";
 import { Bot } from "@lucide/vue";
 import ModelChange from "./ModelChange.vue";
 const change = ref<InstanceType<typeof ModelChange>>();
+const showRepair = ref(false);
 import ModelSettings from "./ModelSettings.vue";
+import RepairAgent from "./RepairAgent.vue";
 import InstallCheck from "./InstallCheck.vue";
 const t = (zh: string, en: string) => language() === "en-US" ? en : zh;
 const hubConfigured = inject<Ref<boolean>>("hubConfigured", ref(true));
@@ -553,6 +555,10 @@ async function choose(p: Use, source: string) {
       </div>
       <button class="wu-link" @click="open('tool')">{{ tr('管理本机工具') }}</button>
     </div>
+    <details class="repair-settings" @toggle="showRepair=($event.target as HTMLDetailsElement).open">
+      <summary>{{ t("自动修复 · 执行者与权限","Automatic repairs · Agent and permissions") }}</summary>
+      <RepairAgent v-if="showRepair" :key="saved.default?.revision" />
+    </details>
     <template v-for="r in rows" :key="r.id">
     <div class="wu-row">
       <component :is="r.icon" />
@@ -772,6 +778,7 @@ async function choose(p: Use, source: string) {
 .ai-heading + .wu-panel .wu-row { flex-wrap:wrap; gap:12px; }
 .ai-heading + .wu-panel .wu-grow { min-width:min(200px,100%); }
 
+.repair-settings summary { cursor:pointer; padding: 14px 16px; font-weight:600; }
 .model-lead .model-icon { flex-shrink:0; width:48px; height:48px; padding:10px; background:#f0ebff; border-radius:14px; color:#6545b9; margin:0 4px; }
 .use-feedback { margin-block: 10px; }
 .removal-error { flex-basis: 100%; }
