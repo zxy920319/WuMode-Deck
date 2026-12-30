@@ -175,15 +175,20 @@ const chosen = computed({
   get: () => inventory.pickedRecommendations,
   set: (v: string[]) => (inventory.pickedRecommendations = v),
 });
-const accepted = computed(() =>
-  suggested.value
-    .filter((r) => chosen.value.includes(r.path))
-    .map((r) => r.index),
-);
+const chosenRoots = computed(() => {
+  const items = suggested.value.filter(r => chosen.value.includes(r.path));
+  return items.filter((r,i) => !items.some((other,j) =>
+    (i !== j && pathKey(r.path).startsWith(pathKey(other.path))) &&
+    (pathKey(r.path) !== pathKey(other.path) || j < i)));
+});
+const accepted = computed(() => chosenRoots.value.map(r=>r.index));
+const includesSavedChild = computed(()=>chosenRoots.value.some(r =>
+  rows.value.some(saved=>saved.label && pathKey(saved.label).startsWith(pathKey(r.path)))));
+const savedPendingRefresh = ref(false);
 const failed = ref<string[]>([]);
 const canSkip = ref(false);
 const missing = ref<string[]>([]);
-const total = computed(() => selected.value.length + accepted.value.length);
+const total = computed(() => selected.value.length + suggested.value.filter(r=>chosen.value.includes(r.path)).length);
 watch(
   () => props.scanId,
   () => {
@@ -255,9 +260,8 @@ const selectionPreview = computed(() =>
   ].slice(0, pageSize),
 );
 const scanRecommendations = computed(() =>
-  suggested.value.filter(
+  chosenRoots.value.filter(
     (r) =>
-      chosen.value.includes(r.path) &&
       !selectedRows.value.some((parent) =>
         pathKey(r.path).startsWith(pathKey(parent.label!)),
       ),
@@ -394,11 +398,12 @@ async function run(
           id: props.scanId,
           indices: accepted.value,
           ...(Object.keys(classifications.value).length ? {
-            classifications: suggested.value.filter(r=>chosen.value.includes(r.path)).map(r=>classifications.value[r.path] || "")
+            classifications: chosenRoots.value.map(r=>classifications.value[r.path] || "")
           } : {}),
           save: true,
         });
         if (seq !== version) return;
+        savedPendingRefresh.value = true;
       }
       const result = await invoke<Choice[]>("scan_choices", {
         action: kind === "removemissing"
@@ -413,23 +418,15 @@ async function run(
           const row = current.get(key.join(","));
           return row ? [row.id] : [];
         });
-        if (!inventory.choicesInitialized) {
-          selected.value = [...current.values()].map((r) => r.id);
-          inventory.choicesInitialized = true;
-        } else if (kind === "save" || kind === "add" || kind === "import") {
-          selected.value = [
-            ...selected.value,
-            ...[...current.values()]
-              .filter((r) => !before.has(r.id.join()))
-              .map((r) => r.id),
-          ];
-        }
-        if (kind === "save") {
+        if (savedPendingRefresh.value) {
+          const savedPaths = new Set(chosenRoots.value.map(r=>pathKey(r.path)));
+          const added = [...current.values()].filter(r=>!before.has(r.id.join()) && savedPaths.has(pathKey(r.label!)));
+          selected.value = [...selected.value, ...added.map(r=>r.id)];
           chosen.value = [];
-          message.value =
-            "已加入 " +
-            (result.length - rows.value.length) +
-            " 个常用目录，可直接开始扫描。";
+          savedPendingRefresh.value = false;
+          message.value = reviewText(
+            "新增登记 " + added.length + " 个。已有同范围完整记录可作基线，无需重新扫描。",
+            "Saved " + added.length + ". A complete scan of the same scope can serve as the baseline.");
         }
         if (preview.value && !current.has(preview.value.root.id.join(",")))
           preview.value = undefined;
@@ -463,6 +460,7 @@ async function run(
     if (seq === version) {
       error.value =
         typeof e === "string" ? e : "操作未完成，请重新打开扫描设置。";
+      if (savedPendingRefresh.value) error.value = reviewText("已保存，清单未读出。请刷新清单。","Saved. Refresh the list to see the changes.");
       if (error.value.startsWith("unavailable:")) {
         canSkip.value = kind === "start";
         const info = JSON.parse(error.value.slice("unavailable:".length));
@@ -853,7 +851,8 @@ onBeforeUnmount(() => {
       <Feedback v-if="error || message || busy" class="feedback"
         :tone="error ? 'error' : 'info'" :urgent="!!error"
         :title="displayMessage(error) || displayMessage(message) || tr('正在核对目录…')">
-        <button v-if="error && !busy && !failed.length" class="inv-link" data-choose-instead @click="run('add')">
+        <button v-if="savedPendingRefresh && !busy" class="inv-link" data-refresh-saved @click="run('list')">{{ tr('刷新') }}</button>
+        <button v-else-if="error && !busy && !failed.length" class="inv-link" data-choose-instead @click="run('add')">
           {{ language()==="en-US" ? "Choose a folder manually" : "手动选择文件夹" }}
         </button>
         <details v-if="failed.length" open class="failed-paths">
@@ -867,6 +866,14 @@ onBeforeUnmount(() => {
         </button>
         <button v-if="failed.length && canSkip && failed.length > missingRows.length" class="inv-link" @click="skipFailed">{{ tr(' 跳过这些目录 ') }}</button>
       </Feedback>
+      <small data-scope-counts v-if="rows.length || accepted.length">
+        {{ reviewText("已登记","Saved") }} {{ rows.length }} ·
+        {{ reviewText("定时盘点","Scheduled") }} {{ inventory.stale ? "—" : inventory.state.patrol_roots ?? "—" }} ·
+        {{ reviewText("新增清理授权","New cleanup permissions") }} 0
+      </small>
+      <small v-if="includesSavedChild" data-child-impact>
+        {{ reviewText("本次按父目录计一次。已登记子目录保留，移除子目录登记才会停止其单独巡检。","Count the parent once. Saved children keep their own checks until removed.") }}
+      </small>
       <div class="selection">
         <details v-if="total">
           <summary>{{ tr('已选 {0} 个目录', total) }}</summary>
@@ -902,7 +909,7 @@ onBeforeUnmount(() => {
           class="outline"
           data-save-selected
           :disabled="
-            busy ||
+            busy || savedPendingRefresh ||
             rows.length + accepted.length > 512 ||
             catalog?.loadingSuggestions()
           "
