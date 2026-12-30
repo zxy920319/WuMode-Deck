@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectBrief from "./ProjectBrief.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -307,6 +308,7 @@ defineExpose({ sync });
       @selected="select"
       @refresh="check"
     />
+    <ProjectBrief v-if="selection && enabled && authorized && !pending && !checking && !picker?.busy && !picker?.failed" :project="selection.target.project_id" :route="selection.origin + selection.target.workspace_id + selection.target.device_id" />
   </div>
   <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
     :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"

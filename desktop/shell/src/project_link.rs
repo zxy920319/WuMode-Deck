@@ -261,6 +261,37 @@ fn active_job<'a>(
 }
 
 #[tauri::command]
+pub async fn deck_project_brief(
+    state: State<'_, Arc<Desktop>>,
+    window: tauri::WebviewWindow,
+    project: String,
+    ticket: Option<String>,
+) -> onboarding::Result<serde_json::Value> {
+    let d = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let route = || {
+            let origin = deck_hub(&d.dir).map_err(|_| "unavailable")?;
+            let j = active_job(&d, &window)?;
+            let c = &j.project_catalog;
+            let selected = c.selected.as_ref().ok_or("changed")?;
+            let row = c.projects.iter().find(|p| p.same(selected)).ok_or("changed")?;
+            if row.project_id != project || row.access_pending || row.name.is_none()
+                || origin.as_deref() != Some(row.origin.as_str()) {
+                return Err("changed");
+            }
+            Ok((c.revision, row.clone()))
+        };
+        let (version, row) = route()?;
+        let result = row.project_brief(ticket.as_deref())?;
+        let (fresh, current) = route()?;
+        if fresh != version || !current.same(&row) {
+            return Err("changed");
+        }
+        Ok(result)
+    }).await.map_err(|_| "unavailable")?
+}
+
+#[tauri::command]
 pub async fn hub_projects(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,

@@ -3,7 +3,7 @@ use wumode_core::service::{Reply, serve};
 #[derive(Default, Serialize, Clone)]
 pub(super) struct Ticket {
     pub(super) id: u64,
-    state: &'static str,
+    pub(super) state: &'static str,
     scan: Option<i64>,
 }
 impl Ticket {
