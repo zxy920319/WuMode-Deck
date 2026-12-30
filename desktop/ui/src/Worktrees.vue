@@ -4,6 +4,7 @@ import RelatedFeatures from "./RelatedFeatures.vue";
 import { tr, displayMessage, language } from "./messages";
 import { ui, locale } from "./i18n";
 import AppDataReview from "./AppDataReview.vue";
+import { driveReview } from "./driveReview";
 import StorageReview, { type StorageReport } from "./StorageReview.vue";
 import ProjectInsights, { type Project } from "./ProjectInsights.vue";
 import Feedback from "./Feedback.vue";
@@ -303,7 +304,7 @@ const folders = computed(() =>
 );
 const compilerKinds = new Set(["Rust 构建缓存","Go 构建缓存","Python 字节码"]);
 function compilerCache(r: Item) {
-  return r.cache && !r.external && !r.artifact && compilerKinds.has(r.kind ?? "");
+  return !!r.cache && !r.external && !r.artifact && compilerKinds.has(r.kind ?? "");
 }
 function categoryFor(r: Item) {
   if (r.external) return "外部检出";
@@ -362,6 +363,9 @@ const eligible = computed(() =>
       (!scopeId.value || (project.value && inProject(project.value,r))),
   ),
 );
+const byDrive = computed(() => driveReview(data.value.items.filter(r=>
+  (!cacheScope.value || cacheScope.value.tokens.has(r.token)) &&
+  (!scopeId.value || (project.value && inProject(project.value,r)))), eligible.value, compilerCache));
 const localRows = computed(() => eligible.value.filter(r => !r.external));
 const caches = computed(() => localRows.value.filter(compilerCache));
 const stale = computed(() => data.value.items.filter(r => r.registration && r.reason === "失效登记"));
@@ -1750,6 +1754,15 @@ onMounted(() => {
         <template v-if="!management || cacheScope">
         <p v-if="center && eligible.length" class="section-hint">{{ tr('只选编译缓存会保留源码、依赖包和工作树。勾选整个工作树会删除该本地副本。') }}</p>
         <p v-if="!center && eligible.some((r) => r.cache)" class="section-hint">{{ tr(' 手动清理 Rust 闲置单元无需等满 24 小时。清理后首次构建可能更慢。 ') }}</p>
+        <details v-if="byDrive.length" data-drive-review>
+          <summary>{{ language()==="en-US" ? "Review by drive · protection takes priority" : "按盘核对 · 保护优先于允许" }}</summary>
+          <p v-for="[drive,counts] in byDrive" :key="drive">
+            <b>{{ drive }}</b> · {{ language()==="en-US"
+              ? `Build caches ${counts.cache} · For review ${counts.review} · Busy or held ${counts.busy} · Protected ${counts.protected} · Unverified ${counts.unknown}`
+              : `可重建编译缓存 ${counts.cache} · 可核对 ${counts.review} · 占用或保留 ${counts.busy} · 已保护 ${counts.protected} · 待核实 ${counts.unknown}` }}
+          </p>
+          <p>{{ language()==="en-US" ? "Counts cover this workspace only. AppData is separate. Drive usage is not a cleanup estimate." : "这里只统计当前工作区。AppData 单独选择，磁盘总占用不计入清理预估。" }}</p>
+        </details>
         <div v-if="eligible.length" class="line cleanbar">
           <label
             ><input
