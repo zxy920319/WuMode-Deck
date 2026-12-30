@@ -53,6 +53,7 @@ const detail = ref<
 >(props.mapPreview?"files":null);
 const cacheHint = ref(false);
 const restoring = ref<"tree" | "deps" | null>(null);
+const treeOrigin = ref<HTMLButtonElement>();
 const restoreTarget = ref<HTMLButtonElement>();
 let restoreOrigin: HTMLElement | null = null;
 async function showRestore(kind: "tree" | "deps" | null, event?: Event) {
@@ -648,6 +649,14 @@ watch(() => inventory.latest?.id, (id, previous) => {
 });
 defineExpose({
   openWorkspace,
+  async openTreeRecovery() {
+    if (busy.value || locked.value) return;
+    quick.value?.cancelScheduledPreview();
+    detail.value = "history";
+    await nextTick();
+    restoreOrigin = treeOrigin.value ?? null;
+    await showRestore("tree");
+  },
   scopeChanged,
   rulesChanged() {
     discard();
@@ -962,7 +971,7 @@ async function act(action: string, id = 0) {
     <section v-show="detail === 'history'">
       <p>{{ tr('隔离文件可核对后恢复。永久清除无法撤销，操作记录仅供核对。') }}</p>
       <div class="tools">
-        <button data-restore-tree class="inv-link" :disabled="busy || locked" @click="showRestore('tree', $event)">{{ tr('恢复工作树') }}</button>
+        <button ref="treeOrigin" data-restore-tree class="inv-link" :disabled="busy || locked" @click="showRestore('tree', $event)">{{ tr('恢复工作树') }}</button>
         <button data-restore-deps class="inv-link" :disabled="busy || locked" @click="showRestore('deps', $event)">{{ tr('恢复依赖') }}</button>
       </div>
       <section v-if="restoring" data-restore-panel @keydown.esc.stop="showRestore(null)">

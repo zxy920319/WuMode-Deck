@@ -36,6 +36,12 @@ it("goes straight to local recovery, keeps focus and skips remote checks", async
     op === 'cleanup_records' ? {rules:[],holds:[]} : null);
   const v=mount(Cleanup,{attachTo:document.body});
   await flushPromises()
+  await v.vm.openTreeRecovery()
+  expect(v.get("[data-restore-panel]").text()).toContain("恢复工作树")
+  expect(call.mock.calls.every(([op])=>op!=="completed_tree")).toBe(true)
+  await v.get("[data-restore-panel]").trigger("keydown",{key:"Escape"})
+  await flushPromises()
+  expect(document.activeElement).toBe(v.get("[data-restore-tree]").element)
   await v.get('[data-ux="restore"]').trigger("click")
   for (const kind of ["tree","deps"]) {
     const source=v.get("[data-restore-"+kind+"]")
