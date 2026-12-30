@@ -26,6 +26,7 @@ import "./inventory-view.css";
 import StorageCenter from "./StorageCenter.vue";
 import CancelScan from "./CancelScan.vue";
 import ScanStatus from "./ScanStatus.vue";
+import { coverage } from "./scanReview";
 import "./inventory-results.css";
 import { Info, ListFilter, X } from "@lucide/vue";
 
@@ -1629,6 +1630,22 @@ onUnmounted(() => {
             v-model:ranking="ranking"
             @select="selection = $event"
           >
+            <template #review>
+              <details data-scan-review class="scan-extra" v-if="shownScan">
+                <summary>
+                  {{ coverage(shownScan,en) }}
+                  <template v-if="catalogPanel?.largest">
+                    · {{ en ? "Largest identified category" : "已识别的最大类别" }}
+                    {{ displayMessage(catalogPanel.largest.label) }} · {{ size(catalogPanel.largest.bytes) }}
+                  </template>
+                </summary>
+                <p>{{ en ? "Scan scope" : "盘点范围" }} · {{ displayMessage(rangeSummary(shownScan.ranges)) }}
+                  · {{ tr('{0} 项无法读取', shownScan.errors ?? 0) }} · {{ tr('{0} 项离线', shownScan.offline ?? 0) }}</p>
+                <p v-if="catalogPanel?.largest?.kind==='cache'">{{ en ? "Check current use and rebuild cost before reviewing caches." : "先核对缓存是否仍在使用、能否重建，再看清理候选。" }}</p>
+                <p>{{ en ? "Keep shared models and protect artwork. Track frequently changing folders in Saved folders." : "共享模型建议保留，绘画输出建议保护。需要长期关注的目录可加入常用目录。" }}</p>
+                <button v-if="!store.archived" class="inv-link" @click="scopePanel">{{ tr(' 常用目录 ') }}</button>
+              </details>
+            </template>
             <template #controls>
               <div class="result-controls">
                 <button
