@@ -37,6 +37,10 @@ type Instance = {
   lastAnswer: number | null;
   version: string | null;
   profileChanged: boolean;
+  skillEvidence?: {
+    tool:string; request:string; execution:string; name:string;
+    state:"discovered" | "loaded" | "invoked"; at:number;
+  }[];
   pendingReceipt: boolean;
   quota?: {
     status: "limited" | "later_success" | "unknown" | "unsupported";
@@ -215,6 +219,18 @@ function install(r: Instance) {
     return "已核验 PATH 命令与无头开关";
   return "未知，可在上方检查默认安装";
 }
+function skillStatus(row:Instance) {
+  const en = language()==="en-US";
+  const evidence = row.skillEvidence?.filter(e => row.execution && e.execution===row.execution &&
+    e.request===row.request && e.tool===row.agent && e.name && Number.isFinite(e.at) && e.at>0);
+  if (!evidence?.length) return en ? "Loading and use unverified. Check the original tool session." : "加载、调用待核对。请查看原工具会话。";
+  return evidence.map(e => {
+    const status = e.state==="invoked" ? (en ? "Invocation recorded" : "有调用记录")
+      : e.state==="loaded" ? (en ? "Loaded, use unverified" : "已加载，调用待核对")
+      : (en ? "Discovered only" : "仅发现目录");
+    return e.name + " · " + status + " · " + when(e.at);
+  }).join(" / ");
+}
 </script>
 <template>
   <component :is="accountOnly ? 'div' : 'details'" v-if="hubConfigured || accountOnly"
@@ -303,6 +319,8 @@ function install(r: Instance) {
           <dd>{{ r.version || tr('未知') }}</dd>
           <dt>{{ tr('当前安装') }}</dt>
           <dd>{{ displayMessage(install(r)) }}</dd>
+          <dt>Skills</dt>
+          <dd data-skill-status>{{ tools[r.agent] || r.agent }} · {{ skillStatus(r) }}</dd>
           <dt>{{ tr('登录') }}</dt>
           <dd>{{ tr('未知，未探测账号。请在工具中核对登录。') }}</dd>
           <dt>{{ tr('剩余额度') }}</dt>

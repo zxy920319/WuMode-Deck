@@ -222,7 +222,7 @@ const connectionRows = computed(() => {
     [text("Deck 接收", "Deck requests"), displayMessage(receiver.value) + (assistant.value?.checked ? " · " + assistant.value.checked : "")],
     ["Client", props.check === "verified" ? text("组件版本已核验", "Component verified") :
       displayMessage(receiverMessage(props.check)) || unknown],
-    [text("设备绑定", "Device binding"), assistant.value?.device || unknown],
+    [text("设备绑定", "Device binding"), assistant.value?.device || (assistant.value?.missing ? text("未绑定", "Not bound") : unknown)],
     ["Skills", text("在工具中核对目录。加载和调用须查看对应工具记录。", "Check folders in Tools. Verify loading and use in the tool’s own records.")],
   ];
 });
