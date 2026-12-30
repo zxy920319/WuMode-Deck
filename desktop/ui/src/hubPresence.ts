@@ -20,6 +20,15 @@ export function provideHub() {
   const repository = ref("");
   const network = ref(navigator.onLine);
   const verifiedPairing = ref(false);
+  // deck_pairing reads the local registration only. It cannot prove delivery.
+  const checkedAt = ref<number>();
+  const failed = ref(false);
+  const pairing = computed(() => ({
+    checkedAt: checkedAt.value,
+    status: restricted.value ? "restricted" : failed.value ? "unknown"
+      : paired.value === undefined ? "loading" : !paired.value ? "unpaired"
+      : !network.value ? "offline" : verifiedPairing.value ? "paired" : "loading",
+  } as const));
   const scopes = ref<string[]>([]);
   const normalize=(s:string)=>s.replace(/^https:\/\/github.com\//i,"").replace(/\.git$/i,"").toLowerCase();
   const connected=computed(()=>configured.value && network.value && verifiedPairing.value);
@@ -43,6 +52,9 @@ export function provideHub() {
     try {
       const result = await invoke<boolean>("deck_pairing");
       if (id !== current) return;
+      if (typeof result !== "boolean") throw Error();
+      checkedAt.value = Date.now();
+      failed.value = false;
       verifiedPairing.value=result===true;
       if (typeof result === "boolean") paired.value = result;
       if (connected.value) {
@@ -51,11 +63,13 @@ export function provideHub() {
         if(id===current)scopes.value=Array.isArray(keys)?keys.filter(key=>typeof key==="string" && key.trim().length>0):[];
       } else scopes.value=[];
 
-    } catch { if(id===current){scopes.value=[];verifiedPairing.value=false} }
+    } catch { if(id===current){failed.value=true;scopes.value=[];verifiedPairing.value=false} }
     if (id === current) timer = window.setTimeout(refresh, 15000);
   }
   function notice(reason: Notice) {
     // Drop the previous identity before starting the next asynchronous read.
+    checkedAt.value = undefined;
+    failed.value = false;
     verifiedPairing.value = false;
     scopes.value = [];
     if (reason === "restricted") restricted.value = true;
@@ -85,5 +99,5 @@ export function provideHub() {
     window.removeEventListener("focus", refresh);
     document.removeEventListener("visibilitychange", refresh);
   });
-  return { grants, configured, paired, restricted, refresh };
+  return { grants, configured, paired, pairing, restricted, refresh };
 }
