@@ -69,7 +69,7 @@ import type { SpaceSelection } from "./space";
 import AccessSettings from "./AccessSettings.vue";
 const settings = ref(false);
 import { provideHub } from "./hubPresence";
-const { grants, configured: hubConfigured, restricted, paired, refresh: refreshPairing } = provideHub();
+const { grants, configured: hubConfigured, restricted, paired, pairing, refresh: refreshPairing } = provideHub();
 const connected = ref<boolean>();
 const canReceive = ref(false);
 const receiverVerified = ref(false);
@@ -244,6 +244,14 @@ function inspectUnavailableRoute() {
  void go("device");
 }
 const online=computed(()=>grants.value.hub&&!offline.value);
+const pairingLabel = computed(() => ({
+  loading: en.value ? "Checking pairing" : "核对配对中",
+  restricted: en.value ? "Restricted" : "访问受限",
+  unknown: en.value ? "Pairing unknown" : "配对待核实",
+  offline: en.value ? "Network offline" : "网络离线",
+  paired: en.value ? "Hub paired" : "Hub 已配对",
+  unpaired: en.value ? "Local mode" : "独立运行",
+})[pairing.value.status]);
 const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
 let currentDestination:Destination={page:section.value as Destination["page"]};
 const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
@@ -1178,7 +1186,7 @@ onUnmounted(() => {
      <button data-access :title="ui.settings" :aria-label="ui.settings" :aria-current="activeRail()==='settings'?'page':undefined" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
      <div class="sep"></div>
      <button class="device" data-access :title="en?'This computer':'这台电脑'" :aria-label="en?'This computer':'这台电脑'" @click="goFeature('device')">
-       <Monitor/><span>{{en?'This computer':'这台电脑'}}<small><i :class="{orange:paired&&!online}"></i>{{ online ? (en?'Hub connected':'Hub 已连接') : paired ? (en?'Hub offline':'Hub 已离线') : (en?'Local mode':'独立运行') }}</small></span><ChevronRight class="tail"/>
+       <Monitor/><span>{{en?'This computer':'这台电脑'}}<small><i :class="{orange:paired&&!online}"></i>{{ pairingLabel }}</small></span><ChevronRight class="tail"/>
      </button>
      </template>
     </nav>
@@ -1191,7 +1199,7 @@ onUnmounted(() => {
       </div>
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
-      <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" @go="goFeature"/></div>
+      <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @go="goFeature"/></div>
      </div>
     </main>
     <div class="subnav" v-if="!onBase" :inert="navOpen">

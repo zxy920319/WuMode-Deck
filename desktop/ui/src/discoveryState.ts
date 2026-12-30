@@ -134,6 +134,7 @@ export const useDiscovery = windowSession(() => {
     busy: "",
     error: "",
     readError: "",
+    checkedAt: undefined as number | undefined,
     ready: false,
     loading: false,
   });
@@ -207,6 +208,7 @@ export const useDiscovery = windowSession(() => {
       state.items = data.items;
       state.choices = data.choices;
       state.tasks = [...data.tasks].sort((a, b) => b.updated - a.updated);
+      state.checkedAt = Date.now();
       state.ready = true;
       state.readError = "";
     } catch {
