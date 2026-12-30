@@ -25,6 +25,12 @@ it("never restores authority and passes only a selection id for a fresh scan", a
   await flushPromises();
   expect(call).toHaveBeenCalledTimes(1);
   expect(v.text()).toContain("示例 保存");
+  expect(v.text()).toContain("重新绑定");
+  const route=vi.fn();
+  window.addEventListener("deck-go", route, {once:true});
+  await v.get("[data-choice-protection]").trigger("click");
+  expect(route.mock.calls[0][0].detail).toBe("protection");
+  expect(call).toHaveBeenCalledTimes(1);
   await v.get(".choice button").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenLastCalledWith("scan_choice", {
@@ -38,6 +44,7 @@ it("never restores authority and passes only a selection id for a fresh scan", a
     action: { kind: "remove", id },
   });
   expect(v.text()).not.toContain("示例 保存");
+  expect(v.find("[data-no-saved]").exists()).toBe(true);
   v.unmount();
 });
 it("does not start an unreadable saved choice", async () => {
