@@ -5,6 +5,7 @@ use wumode_core::saved::{self, Choice};
 pub struct DriveChoice {
     #[serde(flatten)]
     disk: saved::disks::Disk,
+    removable: bool,
     mft: bool,
 }
 #[tauri::command]
@@ -21,9 +22,9 @@ pub async fn list_disks(
             && WORKER_CERT.is_some()
             && std::env::current_exe()
                 .is_ok_and(|exe| exe.with_file_name("WuMode-MFT.exe").is_file());
-        saved::disks::list(&d.dir)
+        saved::disks::choices(&d.dir)
             .into_iter()
-            .map(|disk| DriveChoice { disk, mft })
+            .map(|(disk, removable)| DriveChoice { disk, removable, mft: mft && !removable })
             .collect()
     })
     .await
