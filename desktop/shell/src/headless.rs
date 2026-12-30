@@ -15,6 +15,7 @@ const ACTIONS: &[&str] = &[
     "instances",
     "usage",
     "repair_agent",
+    "repair_turn",
     "repair_select",
     "waza_preferences",
     "waza_configure",
@@ -58,6 +59,7 @@ struct Query {
     cache: Option<wumode_core::cache::Kind>,
     entry: Option<i64>,
     hold: Option<i64>,
+    turn: Option<model_settings::repair::agent::Turn>,
     repair: Option<model_settings::repair::Change>,
     waza: Option<waza_library::Prefs>,
 }
@@ -106,7 +108,7 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
             | "storage_verify"
             | "cleanup_hold"
     );
-    if (q.repair.is_some() != (q.action == "repair_select")) || (q.waza.is_some() != (q.action == "waza_configure"))
+    if (q.turn.is_some() != (q.action == "repair_turn")) || (q.repair.is_some() != (q.action == "repair_select")) || (q.waza.is_some() != (q.action == "waza_configure"))
         || (q.choice.is_some()
             != matches!(
                 q.action.as_str(),
@@ -127,6 +129,7 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
         return Err("invalid_request".into());
     }
     match q.action.as_str() {
+        "repair_turn" => model_settings::repair::agent::run(dir,q.turn.ok_or("invalid_request")?,active),
         "repair_agent" => Ok(serde_json::to_value(model_settings::repair::status(dir)?)?),
         "repair_select" => {
             if !active() { return Err("denied".into()); }
@@ -549,6 +552,20 @@ mod tests {
             assert_ne!(r.code, "ok", "{v}");
             assert!(r.workspace.is_none());
         }
+    }
+    #[test]
+    #[ignore = "Needs separate owner consent for a real isolated Codex repair"]
+    fn doctor_fixture() {
+        use model_settings::repair::{Action,Change,update};
+        assert_eq!(std::env::var("DOCTOR_ISOLATED_CODEX").as_deref(),Ok("0.175.0"));
+        let root=tempfile::tempdir().unwrap();
+        let d=Arc::new(Desktop::local(root.path().into()));
+        for (i,action) in [Action::Codex,Action::AllowDay].into_iter().enumerate(){
+            let view=update(&d.dir,Change{request_id:[1+i as u8;16],revision:i as u32,action},||true).unwrap();
+            assert_eq!(view.version,Some("0.175.0"));
+        }
+        serve(d.clone()).unwrap();
+        update(&d.dir,Change{request_id:[3;16],revision:2,action:Action::Revoke},||false).unwrap();
     }
     #[test]
     fn narrow_protocol() {
