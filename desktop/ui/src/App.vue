@@ -324,6 +324,7 @@ function goFeature(id:string,projectRoot?:number[]){
  workspaceError.value=false;
  more.value=false;
  hideNav();
+ if(id==="treeRestore") return void go({page:"cleanup",id:"treeRestore"});
  if(id==="requestHistory"){discoveryPanels.value?.open("requestHistory");return}
  void go({page:id,projectRoot});
 }
@@ -420,6 +421,7 @@ async function navigate(d:Destination,back=false) {
  }
  await nextTick();
  if(version!==navigationVersion || page==="settings")return;
+ if(page==="cleanup" && d.id==="treeRestore") return cleanupPanel.value?.openTreeRecovery();
  if(!await reveal(page) && version===navigationVersion)skipToContent();
 }
 const ranking = ref(true);
