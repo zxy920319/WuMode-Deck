@@ -33,7 +33,12 @@ import DiscoveryObservers from "./DiscoveryObservers.vue";
 import FolderArt from "./DiscoveryFolderArt.vue";
 import DiscoveryQueue from "./DiscoveryQueue.vue";
 import Actions from "./DiscoveryTaskActions.vue";
-defineProps<{ online: boolean; stale?: boolean }>();
+import type { provideHub } from "./hubPresence";
+defineProps<{
+  online: boolean;
+  stale?: boolean;
+  pairing?: ReturnType<typeof provideHub>["pairing"]["value"];
+}>();
 const emit = defineEmits<{ go: [id: string] }>();
 const configured = inject<Ref<boolean>>("hubConfigured", ref(false));
 const {
@@ -123,7 +128,21 @@ watch(
         <X />
       </button>
     </div>
-    <div v-if="configured && !online" class="connection">
+    <div v-if="pairing?.status === 'restricted' || pairing?.status === 'unknown'" class="connection">
+      <CloudOff />
+      <span>
+        {{ pairing.status === 'restricted'
+          ? t("Hub 访问受限", "Hub access restricted")
+          : t("Hub 配对状态暂时无法核实", "Hub pairing unavailable") }}
+        <template v-if="pairing.checkedAt">
+          · {{ t("上次核对", "Last checked") }} {{ time(pairing.checkedAt) }}
+        </template>
+      </span>
+      <button class="text" @click="emit('go', 'device')">
+        {{ t("设备连接", "Device connections") }}
+      </button>
+    </div>
+    <div v-else-if="configured && !online && pairing?.status !== 'loading'" class="connection">
       <CloudOff />{{
         t(
           "Hub 已离线，远端请求暂停核对。本机任务仍可继续。",
@@ -136,6 +155,9 @@ watch(
     <DiscoveryQueue :online="online" :stale="stale" @pending="queue = $event" />
     <p v-if="s.readError" role="alert">
       {{ s.readError }}
+      <span v-if="s.checkedAt">
+        {{ t("显示上次读取的本机记录", "Showing local records from") }} · {{ time(s.checkedAt) }}
+      </span>
       <button class="text" :disabled="s.loading" @click="load">
         {{ t("重试", "Retry") }}
       </button>
