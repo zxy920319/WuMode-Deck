@@ -7,6 +7,7 @@ import type {Folder,ObserveAction,Observation} from "./observation";
 import StorageRelated from "./StorageRelated.vue";
 import WorkspaceQueue from "./WorkspaceQueue.vue";
 import Feedback from "./Feedback.vue";
+import FolderTrends from "./FolderTrends.vue";
 import { HardDrive, GitBranch, RefreshCw, ChartColumn } from "@lucide/vue";
 import { invoke } from "@tauri-apps/api/core";
 const props = defineProps<{
@@ -256,6 +257,9 @@ watch(
     <p v-else-if="!compact && (data?.result || (!message && data?.plan.message))" role="status">
       {{ displayMessage(data?.result || data?.plan.message) }}
     </p>
+    <FolderTrends v-if="!compact && data?.plan && data.choices?.length && !error"
+      :choices="data.choices" :plan="data.plan" :size="size"
+      @refresh="emit('refresh')" @manage="emit('manage')"/>
     <VolumeSnapshot v-if="!compact" />
     <template v-if="data && !compact">
       <nav>
