@@ -2,6 +2,8 @@
 import { tr, displayMessage } from "./messages";
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import VolumeSnapshot from "./VolumeSnapshot.vue";
+import ObservationSettings from "./ObservationSettings.vue";
+import type {Folder,ObserveAction,Observation} from "./observation";
 import StorageRelated from "./StorageRelated.vue";
 import WorkspaceQueue from "./WorkspaceQueue.vue";
 import Feedback from "./Feedback.vue";
@@ -36,9 +38,9 @@ type Row = {
   offline: number;
 };
 type View = {
-  choices: { label: string | null }[];
+  choices: Folder[];
   rows: Row[];
-  plan: { roots: unknown[]; alerts: boolean; hour?:number; limit?:number; message: string | null };
+  plan: { observation?:Observation|null; restore_unverified?:boolean; roots: unknown[]; alerts: boolean; hour?:number; limit?:number; message: string | null };
   result: string | null;
 };
 const data = ref<View>();
@@ -67,7 +69,7 @@ const active = computed(
   () => !!(data.value?.plan?.roots?.length || data.value?.plan?.alerts),
 );
 async function load(
-  kind: "read" | "enable" | "stop" | "later" | "ignore" | "export" = "read",
+  kind: "read" | "enable" | "stop" | "later" | "ignore" | "export" | ObserveAction = "read",
 ) {
   if (busy.value) return;
   if (kind === "enable" && (blocked.value || running.value)) return;
@@ -75,7 +77,7 @@ async function load(
   busy.value = true;
   error.value = "";
   const action =
-    kind === "export"
+    typeof kind==="object" ? kind : kind === "export"
       ? { kind, scan: data.value?.rows.at(-1)?.scan }
       : { kind };
   try {
@@ -83,7 +85,7 @@ async function load(
   } catch (e) {
     error.value = String(e);
   } finally {
-    if (!["read", "export"].includes(kind)) emit("refresh");
+    if (kind!=="read" && kind!=="export") emit("refresh");
     busy.value = false;
   }
 }
@@ -149,11 +151,15 @@ watch(
       </button>
     </header>
     <template v-if="!compact">
-      <p v-if="!error&&!busy&&data?.plan&&!stale">
+      <p v-if="!error&&!busy&&data?.plan&&!data.plan.restore_unverified&&!stale">
         {{tr("巡检计划")}} · {{!Array.isArray(data.plan.roots)?tr("未核对"):!data.plan.roots.length?tr("已关闭"):paused?tr("已暂停"):
         data.plan.hour==null?tr("未核对"):tr("每天 {0}:00 后盘点，工作区每小时空闲时巡检",String(data.plan.hour).padStart(2,"0"))}}
         · {{tr("空间提醒")}} · {{data.plan.alerts===false?tr("已关闭"):data.plan.alerts&&data.plan.limit?tr("可用量低于 {0} GiB 时提醒",data.plan.limit):tr("未核对")}}
       </p>
+      <p v-if="data?.plan?.restore_unverified" role="status">{{tr("未能完整读取规则，当前是否执行未知。请重新核对，勿按已关闭处理。")}}</p>
+      <ObservationSettings v-if="data?.plan && !error && !data.plan.restore_unverified"
+        :choices="data.choices" :current="data.plan.observation" :legacy="active"
+        :paused="paused" :blocked="!!(busy || stale || pending)" @apply="load"/>
       <StorageRelated/>
     </template>
     <div v-if="compact" class="patrol-row">

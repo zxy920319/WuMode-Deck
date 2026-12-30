@@ -1490,7 +1490,7 @@ fn run_selected(
     remaining.reverse();
     {
         let mut j = state.job.lock().unwrap();
-        if patrolling && !j.patrol.config.enabled() {
+        if patrolling && (j.paused || j.patrol.rule(choice).is_none()) {
             return Err("巡检已关闭".into());
         }
         j.admit_scan(grant.clone())?;
@@ -1523,7 +1523,7 @@ fn run_selected(
             // Query outside the job lock. Recheck authorization before publishing.
             let rule = {
                 let j = desktop.job.lock().unwrap();
-                j.patrol.rule(j.saved_root)
+                j.patrol.rule(j.saved_root).map(|rule| (rule,j.patrol.observed_since()))
             };
             let growth = res
                 .as_ref()
@@ -1536,7 +1536,7 @@ fn run_selected(
                         && s.links == 0
                         && grant.active()
                 })
-                .and_then(|s| rule.map(|rule| reports::evaluate(&desktop.dir, rule, s.id)));
+                .and_then(|s| rule.map(|(rule,since)| reports::evaluate(&desktop.dir, rule, s.id, since)));
             let model_list = if collecting {
                 res.as_ref().ok().and_then(|s| {
                     wumode_core::saved::ModelList::capture(&desktop.dir, &grant, s).ok()
