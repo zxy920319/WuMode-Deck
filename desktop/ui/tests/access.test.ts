@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import Access from "../src/AccessSettings.vue";
@@ -29,6 +30,7 @@ const active = {
   monitor: [4, { services: false, performance: true }],
 };
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.useFakeTimers();
   call.mockReset();
   // jsdom lacks the native dialog methods. The Windows smoke checks the actual modal.
