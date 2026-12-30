@@ -2418,6 +2418,7 @@ fn main() {
             processes::explain_process,
             processes::process_action,
             processes::close_processes,
+            processes::focus_drawing_window,
             resident::read_models,
             resident::close_models,
             model_review::model_review,

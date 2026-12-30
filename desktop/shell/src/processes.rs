@@ -2,6 +2,20 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use wumode_core::processes::{Outcome, Selection, Snapshot, scoped_snapshot};
 
+/// Focus only an existing standalone window. No URLs, launches or input.
+#[tauri::command]
+pub fn focus_drawing_window(window:tauri::WebviewWindow)->bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW,IsWindowVisible,SetForegroundWindow};
+    if !product_enabled() || window.label()!="main" || !window.is_visible().unwrap_or(false) {
+        return false;
+    }
+    let title:Vec<u16>="ComfyUI".encode_utf16().chain([0]).collect();
+    unsafe {
+        let handle=FindWindowW(std::ptr::null(),title.as_ptr());
+        !handle.is_null() && IsWindowVisible(handle)!=0 && SetForegroundWindow(handle)!=0
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Session {
     generation: AtomicU64,
