@@ -500,6 +500,18 @@ const assert = require("node:assert/strict");
     );
     p = await make(true, 1140);
     await home().locator(".requests button").first().waitFor();
+    const accessibleDialog = async (required) => {
+      const session = await p.context().newCDPSession(p);
+      try {
+        const { nodes } = await session.send("Accessibility.getFullAXTree");
+        const visible = nodes.filter(node => !node.ignored);
+        assert(visible.some(node => node.role.value === "dialog" && node.name?.value === "核对并决定"));
+        for (const term of required)
+          assert(visible.some(node => node.name?.value?.includes(term)), term);
+      } finally {
+        await session.detach();
+      }
+    };
     const queue = home().locator(".requests button");
     assert.equal(await queue.count(), 2);
 
@@ -507,6 +519,7 @@ const assert = require("node:assert/strict");
     await dialog()
       .getByText(/范围或结果去向未核实/)
       .waitFor();
+    await accessibleDialog(["范围或结果去向未核实", "仅这一次", "结果去向"]);
     assert(await btn("仅允许本次", dialog()).isDisabled());
     await close();
     await p.evaluate(() => {
@@ -519,6 +532,7 @@ const assert = require("node:assert/strict");
     await close();
     assert.equal(await queue.last().getAttribute("aria-pressed"), "true");
     await act("核对并决定");
+    await accessibleDialog(["TEST-2", "id-2", "不授权写入", "结果去向", "仅允许本次"]);
     await click("稍后处理");
     await act("核对并决定");
     await close();
