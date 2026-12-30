@@ -78,9 +78,106 @@ impl Config {
         Ok(())
     }
 }
+/// Folder reads never populate Config, which also gates workspace automation.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Observation {
+    pub roots: Vec<Rule>,
+    pub since: i64,
+    pub expires: i64,
+    pub days: u8,
+    pub idle: u8,
+}
+impl Observation {
+    pub fn valid_at(&self, t: i64) -> bool {
+        self.since >= 0
+            && self.since <= t
+            && t < self.expires
+            && self.expires - self.since <= 90 * DAY
+            && matches!(self.days, 1 | 7)
+            && matches!(self.idle, 5 | 15 | 30)
+            && (1..=saved::MAX_CHOICES).contains(&self.roots.len())
+            && self.roots.iter().enumerate().all(|(i, r)| {
+                matches!(r.threshold, 0 | 1 | 5 | 10 | 20)
+                    && !self.roots[..i].iter().any(|a| a.id == r.id)
+            })
+    }
+}
+const READ_KEY: [u8; 32] = *b"WuMode:patrol:observations:v0001";
+pub fn observe(dir: &Path, plan: Option<&Observation>, t: i64) -> Result<()> {
+    let c = store(dir)?;
+    if let Some(p) = plan {
+        if !p.valid_at(t) {
+            return Err("invalid schedule".into());
+        }
+        for r in &p.roots {
+            saved::saved_scope(dir, r.id)?;
+        }
+        let bytes = local_data(READ_KEY, &serde_json::to_vec(p)?, true)?;
+        c.execute(
+            "INSERT OR REPLACE INTO patrol_observation VALUES(1,?)",
+            [bytes],
+        )?;
+    } else {
+        c.execute("DELETE FROM patrol_observation", [])?;
+    }
+    Ok(())
+}
+pub fn observation(dir: &Path, t: i64) -> Result<Option<Observation>> {
+    let Some(bytes) = store(dir)?
+        .query_row(
+            "SELECT sealed FROM patrol_observation WHERE slot=1",
+            [],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut p: Observation = serde_json::from_slice(&local_data(READ_KEY, &bytes, false)?)?;
+    if !p.valid_at(t) {
+        return Ok(None);
+    }
+    let choices = saved::list(dir)?;
+    p.roots
+        .retain(|r| choices.iter().any(|c| c.id == r.id && c.label.is_some()));
+    Ok((!p.roots.is_empty()).then_some(p))
+}
+
+/// The first complete inventory in this consent period is the fixed baseline.
+pub fn observed_growth(
+    dir: &Path,
+    rule: &Rule,
+    since: i64,
+    scan: i64,
+) -> Result<Option<super::Growth>> {
+    if rule.threshold == 0 {
+        return Ok(None);
+    }
+    let scope = saved::saved_scope(dir, rule.id)?;
+    let c = store(dir)?;
+    let pair=c.query_row("WITH valid AS (
+      SELECT id,started,bytes,delta FROM scans JOIN baselines USING(id) JOIN scan_policy USING(id)
+      WHERE status='complete' AND policy=3 AND scope=?1 AND started>=?2 AND errors=0 AND links=0 AND offline=0
+    ) SELECT a.id,b.started-a.started,b.bytes-a.bytes FROM valid a JOIN valid b
+      ON a.id<b.id AND b.id=?3 AND b.delta IS NOT NULL
+      WHERE b.id>coalesce((SELECT through_id FROM patrol_ack WHERE root=?4),0)
+      ORDER BY a.id LIMIT 1",params![scope,since,scan,rule.id],
+      |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?;
+    Ok(pair.and_then(|(previous, elapsed, delta)| {
+        (elapsed > 0 && delta >= i64::from(rule.threshold) * (1 << 30)).then_some(super::Growth {
+            scan,
+            previous,
+            elapsed,
+            bytes: delta as u64,
+            level: 2,
+        })
+    }))
+}
+
 fn store(dir: &Path) -> Result<rusqlite::Connection> {
     let c = control(dir)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS patrol_consent(slot INTEGER PRIMARY KEY CHECK(slot=1), sealed BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS patrol_observation(slot INTEGER PRIMARY KEY CHECK(slot=1), sealed BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS patrol_ack(root BLOB PRIMARY KEY, through_id INTEGER NOT NULL);")?;
     Ok(c)
 }
@@ -176,6 +273,30 @@ pub fn trend(dir: &Path, id: Id, scan: i64) -> Result<Option<String>> {
 mod tests {
     use super::*;
     #[test]
+    fn read_schedule_has_no_workspace_consent_and_expires() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let dir = d.path();
+        let id = saved::remember(dir, root.path())?;
+        let mut p = Observation {
+            roots: vec![Rule { id, threshold: 5 }],
+            since: 10,
+            expires: 10 + 30 * DAY,
+            days: 7,
+            idle: 5,
+        };
+        assert_eq!(observation(dir, 11)?, None);
+        observe(dir, Some(&p), 11)?;
+        assert_eq!(observation(dir, 11)?, Some(p.clone()));
+        assert!(restore(dir)?.is_none());
+        assert!(observation(dir, p.expires)?.is_none());
+        p.roots.push(p.roots[0].clone());
+        assert!(observe(dir, Some(&p), 12).is_err());
+        observe(dir, None, 13)?;
+        assert!(observation(dir, 14)?.is_none());
+        Ok(())
+    }
+    #[test]
     fn consent_is_explicit_and_removal_cannot_reauthorize() -> Result<()> {
         let d = tempfile::tempdir()?;
         let p = d.path();
@@ -208,6 +329,12 @@ mod tests {
         }
         assert_eq!(last_inventory(p, id, 8 * DAY)?, Some(7 * DAY));
         assert!(trend(p, id, 2)?.is_some());
+        let mut rule = Rule { id, threshold: 5 };
+        c.execute("UPDATE baselines SET delta=? WHERE id=2", [59i64 << 30])?;
+        assert_eq!(observed_growth(p, &rule, 0, 2)?.unwrap().bytes, 59u64 << 30);
+        assert!(observed_growth(p, &rule, 1, 2)?.is_none());
+        rule.threshold = 0;
+        assert!(observed_growth(p, &rule, 0, 2)?.is_none());
         acknowledge(p, &[id])?;
         assert!(trend(p, id, 2)?.is_none());
         c.execute("UPDATE scans SET status='partial',errors=1 WHERE id=2", [])?;

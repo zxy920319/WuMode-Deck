@@ -1324,6 +1324,7 @@ onUnmounted(() => {
   <Report
     v-else-if="section === 'report'"
     @manage="section = 'files'; scopePanel()"
+    :paused="store.state.paused"
     :size="size"
     :stale="store.stale || store.state.sequence < 0"
     :notice="store.state.capacity_notice"
