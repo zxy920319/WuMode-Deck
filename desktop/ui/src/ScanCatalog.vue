@@ -59,6 +59,7 @@ const props = defineProps<{ issue?:string; id: number; size: (n: number | null) 
 const emit = defineEmits<{
   settings: [];
   saved: [];
+  modelFolders: [];
   scope: [];
   tab: [string];
   quick: [];
@@ -560,7 +561,7 @@ async function use(indices: number[], save: boolean) {
         >
       </div>
     </section>
-    <ModelLibrary v-if="tab === 'models' && !store.archived" embedded />
+    <ModelLibrary v-if="tab === 'models' && !store.archived" embedded @model-folders="emit('modelFolders')" />
     <h2 v-if="tab === 'cache'" style="margin-top: 24px">{{ tr(' 扫描发现的缓存和依赖位置 ') }}</h2>
     <div class="tools">
       <button
