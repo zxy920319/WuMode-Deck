@@ -8,6 +8,7 @@ import Publishers from "./Publishers.vue";
 import RelatedFeatures from "./RelatedFeatures.vue";
 
 const props = defineProps<{ embedded?: boolean }>();
+const emit=defineEmits<{modelFolders:[]}>();
 const store = useInventory();
 const t = (zh: string, en: string) => (language() === "en-US" ? en : zh);
 const categories: Record<string, string> = {
@@ -117,6 +118,9 @@ watch(
       }}
     </p>
     <div class="actions">
+      <button class="outline" data-model-folders @click="emit('modelFolders')">
+        {{ t("跨盘选择模型目录","Choose model folders across drives") }}
+      </button>
       <button class="outline" @click="go('scan')">
         {{ t("选择扫描目录", "Choose scan folder") }}
       </button>
@@ -127,8 +131,8 @@ watch(
     <p>
       {{
         t(
-          "文件存在只说明扫描时发现候选，无法判断服务是否运行。",
-          "A file candidate does not indicate a running service.",
+          "文件存在只说明扫描时发现候选，无法判断服务是否运行。移除登记只移除位置，卸载驻留释放内存，删除权重会移除磁盘文件。",
+          "A file candidate does not indicate a running service. Unregistering removes a location, unloading releases memory, and deleting weights removes files.",
         )
       }}
     </p>

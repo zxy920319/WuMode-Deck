@@ -210,6 +210,16 @@ function openGroupedFiles(){
   if (pane.value === "projects") pane.value = undefined;
   goFeature("files");
 }
+async function chooseModelFolders() {
+  if (section.value!=="files" && !await go({page:"files"})) return;
+  if (section.value!=="files" || store.busy) return;
+  pane.value="disk";
+  await nextTick();
+  if (diskPanel.value && activePane.value==="disk") {
+    diskPanel.value.mode="models";
+    diskPanel.value.focusScope();
+  }
+}
 async function openHomeFolders(target?: "drives" | "import") {
   if (!await go({page: "files"}) || section.value !== "files") return;
   if (target) {
@@ -1258,7 +1268,7 @@ onUnmounted(() => {
    </div>
   </div>
   <SavedAnswer ref="saved" />
-  <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" /></main>
+  <main v-if="section==='library'" class="library-page"><ModelLibrary ref="modelLibrary" @model-folders="chooseModelFolders" /></main>
   <AccessSettings
     ref="access" :start-tab="modelSettings ? 1 : settingsTab" :models="modelSettings"
     :project-label="projectScope"
@@ -1613,6 +1623,7 @@ onUnmounted(() => {
       </dialog>
       <ScanCatalog
         ref="catalogPanel"
+        @model-folders="chooseModelFolders"
         :issue="resultIssue"
         :key="catalogId"
         :id="catalogId ?? store.last.id"
