@@ -8,6 +8,36 @@ use crate::{
 use serde_json::json;
 use std::time::Instant;
 
+/// Start only a pinned Client, under the same local-only environment as
+/// snapshot reads. Neither a WebView nor a checkout can nominate an executable.
+pub fn adapter(root: &Path, pipe: &str) -> Result<std::process::Child> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    if !valid(pipe) || !root.is_absolute() {
+        return Err("invalid");
+    }
+    let home = profile().map_err(|_| "client")?;
+    let client = Client::pinned(&home, crate::names::cli_image(&home), root)?;
+    let mut env = client.env.clone();
+    env.insert(
+        "ProgramFiles".into(),
+        std::env::var("ProgramFiles").map_err(|_| "client")?,
+    );
+    Command::new(&client.image)
+        .env_clear()
+        .envs(env)
+        .args(["prompt-submit", "host", pipe])
+        .current_dir(root)
+        .creation_flags(0x08000000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "client")
+}
+
 #[derive(Clone, Deserialize)]
 struct Item {
     id: String,
@@ -260,6 +290,15 @@ impl Catalog {
         true
     }
     pub fn copy(&mut self, id: &str, version: u64, write: impl FnOnce(&str) -> bool) -> Result<()> {
+        self.copy_to(id, version, None, write)
+    }
+    pub fn copy_to(
+        &mut self,
+        id: &str,
+        version: u64,
+        session: Option<String>,
+        write: impl FnOnce(&str) -> bool,
+    ) -> Result<()> {
         let row = self
             .snapshot
             .rows
@@ -272,7 +311,7 @@ impl Catalog {
         if !self.library.copied(
             self.snapshot.workspace(),
             Some((id, version)),
-            None,
+            session,
             Instant::now(),
         ) {
             return Err("changed");

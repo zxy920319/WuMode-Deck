@@ -82,6 +82,7 @@ pub struct Panel {
 struct State {
     epoch: u64,
     generation: u64,
+    session: Option<String>,
     active: Option<(Instant, Option<Window>)>,
     data: Catalog,
     refreshed: Option<Instant>,
@@ -182,6 +183,7 @@ pub fn open(app: &AppHandle) {
         {
             let mut s = panel.state.lock().unwrap();
             if s.active.is_none() || !is_panel {
+                s.session = crate::waza_session::capture(&app, origin);
                 s.active = Some((start, origin));
                 s.epoch += 1;
             }
@@ -250,7 +252,8 @@ pub async fn quick_load(window: WebviewWindow, epoch: u64) -> Result<String> {
             s.data = Catalog::default();
             s.refreshed = None;
         })?;
-        if !s.data.replace(fresh) {
+        if !s.data.replace(fresh) || !crate::waza_session::refresh(window.app_handle(), &mut s.data)
+        {
             return Err("changed");
         }
         let at = Instant::now();
@@ -337,7 +340,10 @@ pub fn quick_finish(
                 s.refreshed = None;
                 return Err("changed");
             }
-            s.data.copy(&id, v, |body| clipboard(hwnd, body))?;
+            let session = s.session.take();
+            s.data
+                .copy_to(&id, v, session, |body| clipboard(hwnd, body))?;
+            crate::waza_session::note("copied");
         }
         s.active.take().and_then(|(_, w)| w)
     };
@@ -389,4 +395,57 @@ mod tests {
         first.stop();
         Registration::new(key, || {}).unwrap().stop()
     }
+}
+
+pub(super) fn authorized_effect(app: &AppHandle, id: &str) -> Option<wumode_core::waza::Effect> {
+    let d = app.state::<Arc<Desktop>>();
+    let panel = app.state::<Panel>();
+    let s = panel.state.lock().ok()?;
+    if s.refreshed?.elapsed() > Duration::from_secs(60) || !s.data.snapshot.current(&d.dir) {
+        return None;
+    }
+    s.data.library.items().find(|r| r.id == id)?.effect.clone()
+}
+
+pub(super) fn resolve(
+    app: &AppHandle,
+    session: &str,
+    text: &str,
+) -> Option<wumode_core::waza::Hit> {
+    let d = app.state::<Arc<Desktop>>();
+    let panel = app.state::<Panel>();
+    let mut s = panel.state.try_lock().ok()?;
+    if s.active.is_some()
+        || s.refreshed?.elapsed() > Duration::from_secs(60)
+        || !s.data.snapshot.current(&d.dir)
+    {
+        return None;
+    }
+    let ws = s.data.snapshot.workspace().to_owned();
+    match s
+        .data
+        .library
+        .resolve(&ws, session, text, true, Instant::now())
+    {
+        wumode_core::waza::Resolution::Matched(hit) => Some(hit),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "smoke")]
+pub(super) fn warm(app: &AppHandle) -> Result<()> {
+    let a = app.clone();
+    prepare(app)?;
+    let panel = app.state::<Panel>();
+    *panel.hotkey.lock().unwrap() = Some(Registration::new("Alt+W".into(), move || open(&a))?);
+    let d = app.state::<Arc<Desktop>>();
+    let _loading = panel.loading.lock().unwrap();
+    let snapshot = panel.state.lock().unwrap().data.snapshot.clone();
+    let fresh = snapshot.authorized(&d.dir)?;
+    let mut s = panel.state.lock().unwrap();
+    if !s.data.replace(fresh) || !crate::waza_session::refresh(app, &mut s.data) {
+        return Err("invalid");
+    }
+    s.refreshed = Some(Instant::now());
+    Ok(())
 }

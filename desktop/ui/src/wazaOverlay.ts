@@ -15,6 +15,7 @@ type Scene = {
   width: number;
   height: number;
   muted: boolean;
+  scale: number;
 };
 
 let engine: WazaEngine | undefined;
@@ -47,8 +48,18 @@ async function start() {
   });
   if (asset)
     engine.load(asset.text, { frames, audio, offset: asset.media.offset });
+  engine.scale = s.scale;
   engine.setVolume(s.muted ? 0 : 0.3);
+  let first = true;
   engine.onFrame = (time, playing) => {
+    if (playing && first) {
+      first = false;
+      const at = engine?.scheduledSound;
+      void invoke("waza_frame", {
+        audio: at !== undefined,
+        offset: at === undefined ? null : performance.now() - at,
+      }).catch(() => finish(false));
+    }
     if (!playing) finish(time === engine?.duration);
   };
   engine.play();

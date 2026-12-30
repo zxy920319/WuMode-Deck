@@ -75,6 +75,15 @@ pub(super) struct Window {
     thread: u32,
 }
 impl Window {
+    #[cfg(test)]
+    pub(super) fn test_identity(raw: isize) -> Self {
+        Self {
+            raw,
+            pid: 1,
+            thread: 2,
+        }
+    }
+
     fn visible(hwnd: HWND) -> Option<Self> {
         let mut pid = 0;
         // Win32 borrows the handle. Never send messages or attach to the target.
@@ -127,6 +136,7 @@ pub struct Scene {
     source: [i32; 2],
     target: [i32; 2],
     muted: bool,
+    scale: f64,
 }
 fn scene(a: [i32; 2], b: [i32; 2], muted: bool) -> Option<Scene> {
     let axis = |x: i32, y: i32, pad: i32| -> Option<(i32, i32, i32, i32)> {
@@ -144,6 +154,7 @@ fn scene(a: [i32; 2], b: [i32; 2], muted: bool) -> Option<Scene> {
         source: [x, y],
         target: [u, v],
         muted,
+        scale: 1.,
     })
 }
 fn anchor(view: &WebviewWindow, at: Option<[f64; 2]>) -> Option<[i32; 2]> {
@@ -160,6 +171,7 @@ fn anchor(view: &WebviewWindow, at: Option<[f64; 2]>) -> Option<[i32; 2]> {
 }
 
 struct Run {
+    activation: Option<String>,
     label: String,
     scene: Scene,
     bytes: Option<Vec<u8>>,
@@ -188,14 +200,23 @@ fn main_window(view: &WebviewWindow) -> Result<(), ()> {
     }
     Ok(())
 }
+pub fn stop_preview(app: &AppHandle) {
+    stop_selected(app, false)
+}
 pub fn stop(app: &AppHandle) {
+    stop_selected(app, true)
+}
+fn stop_selected(app: &AppHandle, include_live: bool) {
     let label = if let Ok(mut h) = host(app).lock() {
         h.staged = None;
         h.binding = None;
-        h.run.as_ref().map(|r| {
-            r.status.store(STOPPED, Ordering::Release);
-            r.label.clone()
-        })
+        h.run
+            .as_ref()
+            .filter(|r| include_live || r.activation.is_none())
+            .map(|r| {
+                r.status.store(STOPPED, Ordering::Release);
+                r.label.clone()
+            })
     } else {
         None
     };
@@ -269,6 +290,7 @@ fn fire(window: WebviewWindow, event: Event) -> Result<bool, ()> {
             return Err(());
         }
         h.run = Some(Run {
+            activation: None,
             label: label.clone(),
             scene: scene(a, b, event.muted).ok_or(())?,
             target: remote,
@@ -284,6 +306,89 @@ fn fire(window: WebviewWindow, event: Event) -> Result<bool, ()> {
     host(app).lock().map_err(|_| ())?.run = None;
     result.map(|_| remote.is_some())
 }
+pub(super) fn submitted(
+    app: &AppHandle,
+    id: String,
+    key: String,
+    issued: u64,
+    target: Window,
+    bytes: Vec<u8>,
+    muted: bool,
+) -> bool {
+    if !crate::waza_session::current(app, &key, target, muted)
+        || bytes.is_empty()
+        || bytes.len() > LIMIT
+        || !matches!(now().checked_sub(issued), Some(0..2000))
+    {
+        return false;
+    }
+    let Some(center) = target.center() else {
+        return false;
+    };
+    let Ok(mut h) = host(app).lock() else {
+        return false;
+    };
+    let event = Event {
+        id,
+        issued,
+        origin: Origin::Harness,
+        anchor: None,
+        target: None,
+        muted,
+        custom: true,
+    };
+    if h.run.is_some() || !h.recent.accept(&event, now(), Instant::now()) {
+        return false;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(target.raw as HWND, &mut rect) } == 0 {
+        return false;
+    }
+    let width = (rect.right - rect.left).clamp(240, 900);
+    let Some(mut view) = scene(center, center, muted) else {
+        return false;
+    };
+    view.left = center[0] - width / 2;
+    view.width = width;
+    view.source = [width / 2, 440];
+    view.target = view.source;
+    view.scale = f64::from(width.min((rect.bottom - rect.top).max(160) * 7 / 4)) / 320.;
+    let label = format!("waza-live-{}", event.id);
+    let status = Arc::new(AtomicU8::new(PLAYING));
+    h.run = Some(Run {
+        activation: Some(key),
+        label: label.clone(),
+        scene: view,
+        bytes: Some(bytes),
+        target: Some(target),
+        status: status.clone(),
+        issued,
+    });
+    drop(h);
+    let ok = present(app, &label, &status).is_ok();
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.destroy();
+    }
+    if let Ok(mut h) = host(app).lock() {
+        h.run = None
+    }
+    ok
+}
+
+fn valid_live(app: &AppHandle, run: &Run) -> bool {
+    match &run.activation {
+        None => true,
+        Some(k) => run.target.is_some_and(|t| {
+            crate::waza_session::current(app, k, t, run.scene.muted)
+                && t.center()
+                    == Some([
+                        run.scene.left + run.scene.target[0],
+                        run.scene.top + run.scene.target[1],
+                    ])
+        }),
+    }
+}
+
 fn present(app: &AppHandle, label: &str, status: &AtomicU8) -> Result<(), ()> {
     let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App("waza.html".into()))
         .title("Waza")
@@ -303,6 +408,15 @@ fn present(app: &AppHandle, label: &str, status: &AtomicU8) -> Result<(), ()> {
             ENDED => return Ok(()),
             STOPPED | FAILED => return Err(()),
             _ => {}
+        }
+        if !host(app)
+            .lock()
+            .map_err(|_| ())?
+            .run
+            .as_ref()
+            .is_some_and(|r| valid_live(app, r))
+        {
+            return Err(());
         }
         if started.elapsed() > Duration::from_secs(17) || w.hwnd().is_err() {
             return Err(());
@@ -327,7 +441,14 @@ pub fn waza_data(window: WebviewWindow) -> Result<tauri::ipc::Response, ()> {
 }
 #[tauri::command]
 pub fn waza_show(window: WebviewWindow) -> Result<Scene, ()> {
-    let (s, target, issued) = overlay(&window, |r| (r.scene, r.target, r.issued))?;
+    let (s, target, issued) = overlay(&window, |r| {
+        if !valid_live(window.app_handle(), r)
+            || r.activation.is_some() && !matches!(now().checked_sub(r.issued), Some(0..2000))
+        {
+            return Err(());
+        }
+        Ok((r.scene, r.target, r.issued))
+    })??;
     if !matches!(now().checked_sub(issued), Some(0..=TTL)) {
         return Err(());
     }
@@ -348,6 +469,31 @@ pub fn waza_show(window: WebviewWindow) -> Result<Scene, ()> {
         }
     }
     Ok(s)
+}
+#[tauri::command]
+pub fn waza_frame(window: WebviewWindow, audio: bool, offset: Option<f64>) -> Result<(), ()> {
+    overlay(&window, |r| {
+        if r.activation.is_some() {
+            let hwnd = window.hwnd().map_err(|_| ())?.0;
+            let transparent =
+                unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 };
+            let focus = valid_live(window.app_handle(), r);
+            crate::waza_session::note(&format!(
+                "frame_ms={} focus={} clickthrough={} muted={} audio_scheduled={} schedule_gap_ms={:?}",
+                now().saturating_sub(r.issued),
+                focus,
+                transparent,
+                r.scene.muted,
+                audio,
+                offset
+            ));
+            if !transparent || !focus {
+                r.status.store(STOPPED, Ordering::Release);
+                return Err(());
+            }
+        }
+        Ok(())
+    })?
 }
 #[tauri::command]
 pub fn waza_end(window: WebviewWindow, ok: bool) -> Result<(), ()> {
@@ -458,6 +604,7 @@ fn probe(app: &AppHandle) -> Result<(), i32> {
     let label = "waza-native-test";
     let status = Arc::new(AtomicU8::new(PLAYING));
     host(app).lock().map_err(|_| 13)?.run = Some(Run {
+        activation: None,
         label: label.into(),
         scene: s,
         bytes: Some(Vec::new()),
@@ -516,6 +663,7 @@ fn probe(app: &AppHandle) -> Result<(), i32> {
     ] {
         let flag = Arc::new(AtomicU8::new(PLAYING));
         host(app).lock().map_err(|_| 13)?.run = Some(Run {
+            activation: None,
             label: name.into(),
             scene: s,
             bytes: Some(data),

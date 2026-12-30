@@ -60,7 +60,9 @@ export class WazaEngine {
     }
     this.nodes.clear()
   }
+  scheduledSound?: number
   private schedule() {
+    this.scheduledSound = undefined
     this.silence()
     if (!this.volume || !globalThis.AudioContext) return
     try {
@@ -83,6 +85,7 @@ export class WazaEngine {
         }
         const now = ac.currentTime
         node.start(now + Math.max(0, offset - this.time) / 1000 / this.speed, elapsed)
+        this.scheduledSound = performance.now() + Math.max(0, offset - this.time) / this.speed
         node.stop(now + (this.duration - this.time) / 1000 / this.speed)
         return
       }
