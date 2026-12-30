@@ -1244,7 +1244,7 @@ onUnmounted(() => {
       <span v-else>{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}</span>
       <button type="button" :aria-label="en?'Dismiss notice':'关闭提示'" @click="dismissRouteAlert"><X/></button>
     </div>
-    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted"
+    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted" :paused="!store.stale && store.state.paused"
       @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
     <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>
    </div>

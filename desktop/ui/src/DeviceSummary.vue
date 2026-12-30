@@ -8,6 +8,7 @@ import { locale } from "./i18n";
 const props = defineProps<{
   online: boolean;
   paired?: boolean;
+  paused?: boolean;
   restricted: boolean;
 }>();
 defineEmits<{ dismiss: []; inspect: []; configure: [] }>();
@@ -85,6 +86,8 @@ onUnmounted(() => {
         </dl>
         <p class="note">{{ t('这里只显示上次核对的项目身份。请在设备设置中选择项目并重新核对，操作前会再次验证权限。','This is the last checked project identity. Select a project in device settings to recheck. Actions require a fresh permission check.') }}</p>
       </template>
+      <p v-if="paused" role="status">{{ t("Deck 已暂停接收新任务。可在接收设置恢复，不会重新派发旧任务。","New requests paused. Resume in reception settings without resending old work.") }}</p>
+      <p v-else-if="route?.pending">{{ t("配对保留。在设备设置中同步项目即可。","Your pairing is retained. Sync the project in device settings.") }}</p>
       <p v-if="failed" role="alert">{{ t('暂时无法读取本机记录。','Local records are unavailable.') }}
         <DeckButton kind="quiet" :busy="reading" @click="refresh"><RefreshCw />{{ t('重试','Retry') }}</DeckButton>
       </p>

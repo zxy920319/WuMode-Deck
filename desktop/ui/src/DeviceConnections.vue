@@ -193,6 +193,7 @@ async function disconnect() {
   } finally { disconnecting.value = false; }
 }
 const state = computed(() => {
+  if (connection.value === "credential_inactive" || access.value === "expired") return text("登录已过期，请在 Hub 核对授权", "Sign-in expired. Check access in Hub.");
   if (needsPair.value) return "未连接 Hub";
   if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";
@@ -308,9 +309,10 @@ defineExpose({ sync });
     <button class="outline" :disabled="disconnecting" @click="confirming = false">{{tr('取消')}}</button>
     <button class="primary" :disabled="disconnecting" @click="disconnect">{{tr(disconnecting ? '正在断开…' : '确认断开')}}</button>
   </div>
-  <div v-if="!needsPair && pending" class="wu-row project-actions">
+  <div v-if="!needsPair && (pending || picker?.pending)" class="wu-row project-actions">
     <span class="wu-grow">{{tr('项目待同步')}}</span>
-    <button v-if="picker?.pending" class="wu-link" :disabled="picker.busy" @click="picker.syncCurrent()">{{tr('同步项目')}}</button>
+    <button v-if="picker?.pending" class="wu-link" :disabled="!enabled || picker.busy" @click="picker.syncCurrent()">{{tr('同步项目')}}</button>
+    <button v-else class="wu-link" :disabled="!enabled || picker?.busy" @click="picker?.refresh()">{{ text("刷新项目列表", "Refresh project list") }}</button>
   </div>
   <div>
     <HubProjectPicker
