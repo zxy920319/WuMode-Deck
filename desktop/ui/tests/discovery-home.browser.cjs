@@ -13,7 +13,7 @@ const assert = require("node:assert/strict");
   const errors = [];
   let p;
   try {
-    const make = async (hub, width) => {
+    const make = async (hub, width, fresh = false) => {
       const page = await browser.newPage({
         locale: "zh-CN",
         viewport: { width, height: 700 },
@@ -40,7 +40,7 @@ const assert = require("node:assert/strict");
               : "text/javascript",
         });
       });
-      await page.addInitScript((hub) => {
+      await page.addInitScript(({hub, fresh}) => {
         localStorage.setItem("wumode.deck.language", "zh-CN");
         const project = {
           name: "Studio",
@@ -62,7 +62,7 @@ const assert = require("node:assert/strict");
         };
         const view = {
           items: hub ? [project] : [],
-          choices: [{ id: [2], label: "D:\\Samples" }],
+          choices: fresh ? [] : [{ id: [2], label: "D:\\Samples" }],
           tasks: hub ? [task] : [],
         };
         const row = (n) => ({
@@ -201,7 +201,7 @@ const assert = require("node:assert/strict");
             throw Error("unavailable " + op);
           },
         };
-      }, hub);
+      }, {hub, fresh});
       await page.goto("https://fixture.invalid/");
       return page;
     };
@@ -237,6 +237,25 @@ const assert = require("node:assert/strict");
           window.ops.filter(([name]) => name === op).map(([, args]) => args),
         op,
       );
+    p = await make(false, 672, true);
+    await p.setViewportSize({width: 672, height: 456});
+    await home().locator("[data-skip-folders]").press("Enter");
+    await home().locator("[data-home-folders]:focus").waitFor();
+    await overflow();
+    await p.reload();
+    await home().locator("[data-home-activity]").click();
+    await p.waitForFunction(() => window.ops.some(([op]) => op === "worktree_manager"));
+    const target = (await calls("worktree_manager")).at(-1);
+    assert.equal(JSON.parse(target.values[0]).page, "sessions");
+    await home().locator("[data-home-folders]").click();
+    await p.locator("[data-folder-scope][aria-pressed=true]:focus").waitFor();
+    await p.locator("[data-scan-choices][open] [data-add-folder]").waitFor();
+    const choices = await calls("scan_choices");
+    assert.ok(choices.length && choices.every(({action}) => action.kind === "list"));
+    assert.equal((await calls("cleanup_action")).length, 0);
+    assert.equal((await calls("pick_scan")).length, 0);
+    assert.equal((await calls("scan_disks")).length, 0);
+    await p.close();
     p = await make(false, 840);
     await home().locator(".starter").waitFor();
     assert.deepEqual(

@@ -206,6 +206,12 @@ function openGroupedFiles(){
   if (pane.value === "projects") pane.value = undefined;
   goFeature("files");
 }
+async function openHomeFolders() {
+  if (!await go({page: "files"}) || section.value !== "files") return;
+  await scopePanel();
+  if (section.value === "files" && activePane.value === "scope")
+    document.querySelector<HTMLButtonElement>("[data-folder-scope]")?.focus();
+}
 const newWindow = computed(() => en.value ? "Opens in the workspace window" : "在独立工作区窗口打开");
 const taskCount = computed(() => (store.state.batch?.length || 0) + development.active.length + development.pending.length);
 function current(page: Section | "projects" | "tools" | "device" | "settings") {
@@ -1199,7 +1205,10 @@ onUnmounted(() => {
       </div>
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
-      <div v-show="base==='home'" class="home-host"><DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @go="goFeature"/></div>
+      <div v-show="base==='home'" class="home-host">
+        <DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing"
+          :resources="monitorActive ? monitor?.overview : undefined" @folders="openHomeFolders" @go="goFeature"/>
+      </div>
      </div>
     </main>
     <div class="subnav" v-if="!onBase" :inert="navOpen">

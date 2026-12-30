@@ -184,7 +184,7 @@ it("exposes offline starters and their restrictions without starting work", asyn
   call.mockResolvedValueOnce({ items: [], choices: [], tasks: [] });
   const home = mount(DiscoveryHome, { props: { online: false } });
   await flushPromises();
-  expect(home.get(".opening h2").text()).toBe("先从这台电脑开始");
+  expect(home.get(".opening h2").text()).toBe("从常用目录开始");
   expect(home.find(".ongoing, .resume-line, [role=progressbar]").exists()).toBe(false);
   const rows = home.findAll(".start-row");
   const targets = ["monitor", "scan", "newTask"];
@@ -200,6 +200,48 @@ it("exposes offline starters and their restrictions without starting work", asyn
     [...targets, "register", "tools", "all"].map(id => [id]),
   );
   expect(call.mock.calls.map(([op]) => op)).toEqual(["project_index"]);
+  home.unmount();
+});
+
+it("skips the folder introduction without changing startup preferences or reading a drive", async () => {
+  const key = "wumode.deck.home.folders.skipped";
+  const layout = JSON.stringify({ first: 1, compact: true });
+  localStorage.setItem(pref, layout);
+  call.mockResolvedValue({ items: [], choices: [], tasks: [] });
+  const open = () => mount(DiscoveryHome, { props: { online: false } });
+  try {
+    const first = open();
+    await flushPromises();
+    await first.get("[data-skip-folders]").trigger("click");
+    expect(first.find(".first-folders").exists()).toBe(false);
+    first.unmount();
+    const home = open();
+    await flushPromises();
+    expect(home.find(".first-folders").exists()).toBe(false);
+    await home.get("[data-home-activity]").trigger("click");
+    await home.get("[data-home-folders]").trigger("click");
+    expect(home.emitted("go")).toEqual([["sessions"]]);
+    expect(home.emitted("folders")).toHaveLength(1);
+    expect(localStorage.getItem(pref)).toBe(layout);
+    expect(call.mock.calls).toEqual(Array(2).fill(["project_index", {action: {kind: "home"}}]));
+    home.unmount();
+  } finally { localStorage.removeItem(key); }
+});
+
+it("keeps measured zero separate from missing resources and drops the stopped snapshot", async () => {
+  call.mockResolvedValue({items: [], choices: [{id: [1], label: "D:/a"}], tasks: []});
+  const home = mount(DiscoveryHome, {props: {
+    online: false,
+    resources: {at: Date.now(), cpu: 0, memory: 51, free: 0, vram: null},
+  }});
+  await flushPromises();
+  expect(home.find(".first-folders").exists()).toBe(false);
+  expect(home.get(".metrics").text()).toContain("0.0 GiB");
+  expect(home.get(".metrics").text()).toContain("显存—");
+  expect(home.get(".metrics").text()).toContain("CPU0%");
+  await home.setProps({resources: undefined});
+  expect(home.find(".metrics").exists()).toBe(false);
+  expect(call).toHaveBeenCalledTimes(1);
   home.unmount();
 });
 
