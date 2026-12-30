@@ -243,6 +243,9 @@ watch(
         <ModelReview
           :key="[scan.id, offset, search].join(':')"
           shortcuts
+          :ranges="scan.ranges"
+          :partial="scan.status === 'partial'"
+          @rescan="emit('modelFolders')"
           :id="scan.id"
           :files="page"
           :content-check="scan.content_check ?? null"
