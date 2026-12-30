@@ -8,8 +8,8 @@ path and this `-Thumbprint` to both `validation/local-rc.ps1` and
 `validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
 timestamps. Use the same reviewed signed Client file for the bundled and
 standalone copies. The Client from WuMode-Cli commit
-`5d0cd39c77019365641beb74b1e4d93f451d3822` has the signed SHA-256
-`00717ace83a574325f4b98c98fb78890453a523c40390aac442c0b3dff274eac`.
+`429827cf5cca47ba7f367761e602e02a1f58095f` has the signed SHA-256
+`2c4058257b9411192f73b88853856ac376df34651ddb8a3d79fbc79e76923e1e`.
 Re-signing changes its digest. Review and register the replacement before
 building. Historical entries in the receiver policy only verify past pairs.
 
