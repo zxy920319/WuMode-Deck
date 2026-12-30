@@ -137,6 +137,8 @@ pub struct Scene {
     target: [i32; 2],
     muted: bool,
     scale: f64,
+    volume: u8,
+    reduced: bool,
 }
 fn scene(a: [i32; 2], b: [i32; 2], muted: bool) -> Option<Scene> {
     let axis = |x: i32, y: i32, pad: i32| -> Option<(i32, i32, i32, i32)> {
@@ -155,6 +157,8 @@ fn scene(a: [i32; 2], b: [i32; 2], muted: bool) -> Option<Scene> {
         target: [u, v],
         muted,
         scale: 1.,
+        volume: 30,
+        reduced: false,
     })
 }
 fn anchor(view: &WebviewWindow, at: Option<[f64; 2]>) -> Option<[i32; 2]> {
@@ -353,6 +357,19 @@ pub(super) fn submitted(
     view.source = [width / 2, 440];
     view.target = view.source;
     view.scale = f64::from(width.min((rect.bottom - rect.top).max(160) * 7 / 4)) / 320.;
+    let p = crate::waza_library::prefs(app);
+    view.scale *= f64::from(p.scale) / 100.;
+    if p.scale > 100 {
+        view.width = width * i32::from(p.scale) / 100;
+        view.left = center[0] - view.width / 2;
+        view.target[0] = view.width / 2;
+        view.source = view.target;
+    }
+    let shift = i32::from(p.position) * (rect.bottom - rect.top) / 5;
+    view.top += shift;
+    view.target[1] -= shift;
+    view.volume = p.volume;
+    view.reduced = p.reduced;
     let label = format!("waza-live-{}", event.id);
     let status = Arc::new(AtomicU8::new(PLAYING));
     h.run = Some(Run {
@@ -468,6 +485,13 @@ pub fn waza_show(window: WebviewWindow) -> Result<Scene, ()> {
             }
         }
     }
+    let mut s = s;
+    if s.source != s.target && window.label().starts_with("waza-live-") {
+        s.target = s.source;
+    }
+    let prefs = crate::waza_library::prefs(window.app_handle());
+    s.volume = prefs.volume;
+    s.reduced = prefs.reduced;
     Ok(s)
 }
 #[tauri::command]

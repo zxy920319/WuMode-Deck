@@ -62,6 +62,7 @@ mod vault;
 mod waza;
 mod quick;
 mod waza_session;
+mod waza_library;
 mod worktree_patrol;
 
 // Keep the existing flat camelCase wire format. Decode only the declared
@@ -1733,7 +1734,12 @@ fn tray_action(app: &AppHandle, action: &str) {
         "waza_quick" => quick::open(app),
         "waza_pause" => waza_session::playback(app, Some(true), None),
         "waza_resume" => waza_session::playback(app, Some(false), None),
-        "waza_mute" => waza_session::playback(app, None, Some(true)),
+        "waza_mute" => {
+            let mut p=waza_library::read(&d.dir);
+            p.muted=true;
+            let _=waza_library::write(&d.dir,p);
+            waza_session::playback(app,None,Some(true))
+        },
         "patrol" => reports::open(app),
         "scan" => {
             show(app);
@@ -2398,6 +2404,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            waza_library::waza_preferences, waza_library::waza_list, waza_library::waza_copy,
+            waza_library::waza_media, waza_library::waza_hub, waza_library::waza_clear, waza_library::waza_adapter,
             waza_session::waza_cache_session, waza_session::waza_connect, waza_session::waza_status, waza_session::waza_disconnect,
             quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active,
             waza::waza_fire, waza::waza_stop, waza::waza_stage,

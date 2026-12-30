@@ -14,6 +14,8 @@ const ACTIONS: &[&str] = &[
     "workspace_access",
     "instances",
     "usage",
+    "waza_preferences",
+    "waza_configure",
     "storage_roots",
     "storage_scan",
     "storage_status",
@@ -54,6 +56,7 @@ struct Query {
     cache: Option<wumode_core::cache::Kind>,
     entry: Option<i64>,
     hold: Option<i64>,
+    waza: Option<waza_library::Prefs>,
 }
 // A provider selection references a saved catalog row, never a URL or secret.
 fn provider_id(p: &Preference) -> wumode_core::Result<String> {
@@ -100,11 +103,12 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
             | "storage_verify"
             | "cleanup_hold"
     );
-    if (q.choice.is_some()
-        != matches!(
-            q.action.as_str(),
-            "storage_scan" | "cleanup_hold" | "cleanup_restore"
-        ))
+    if (q.waza.is_some() != (q.action == "waza_configure"))
+        || (q.choice.is_some()
+            != matches!(
+                q.action.as_str(),
+                "storage_scan" | "cleanup_hold" | "cleanup_restore"
+            ))
         || (q.entry.is_some() != (q.action == "cleanup_hold"))
         || (q.hold.is_some() != (q.action == "cleanup_restore"))
         || (q.cache.is_some()
@@ -120,6 +124,19 @@ fn data(d: &Arc<Desktop>, q: Query) -> wumode_core::Result<Value> {
         return Err("invalid_request".into());
     }
     match q.action.as_str() {
+        "waza_preferences" | "waza_configure" => {
+            if let Some(p) = q.waza {
+                if !confirmed(&format!(
+                    "Save local Waza preferences?\n{}",
+                    serde_json::to_string_pretty(&p)?
+                )) || !active()
+                {
+                    return Err("denied".into());
+                }
+                waza_library::write(dir, p)?;
+            }
+            Ok(serde_json::to_value(waza_library::read(dir))?)
+        }
         "usage" => Ok(meter::local(d, &json!({"action":"list"}))?),
         "cleanup_cache" | "cleanup_cache_apply" => {
             use wumode_core::{cache, cleanup};
@@ -480,6 +497,25 @@ pub(super) fn serve(d: Arc<Desktop>) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn waza_prefs_need_a_current_authorized_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = Arc::new(Desktop::local(dir.path().into()));
+        let epoch = frame(&d, br#"{"action":"start"}"#).epoch;
+        for v in [
+            json!({"action":"waza_preferences","epoch":epoch+1}),
+            json!({"action":"waza_configure","epoch":epoch}),
+            json!({"action":"waza_preferences","epoch":epoch,"waza":waza_library::Prefs::default()}),
+        ] {
+            let r = frame(&d, &serde_json::to_vec(&v).unwrap());
+            assert!(r.workspace.is_none());
+        }
+        let r = frame(
+            &d,
+            &serde_json::to_vec(&json!({"action":"waza_preferences","epoch":epoch})).unwrap(),
+        );
+        assert_eq!(r.workspace.unwrap()["muted"], true);
+    }
     #[test]
     fn refuse_stale_or_unscoped_changes() {
         let dir = tempfile::tempdir().unwrap();

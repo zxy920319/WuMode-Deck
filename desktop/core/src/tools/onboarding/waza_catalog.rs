@@ -72,7 +72,109 @@ pub struct Match {
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
+#[derive(Deserialize)]
+struct Part {
+    size: usize,
+    sha256: String,
+    data: String,
+}
+
+fn assemble(expected: &str, mut next: impl FnMut(usize) -> Result<Part>) -> Result<Vec<u8>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    let mut buffer = Vec::new();
+    const CHUNK: usize = 256 * 1024;
+    for index in 0..132 {
+        let part = next(index)?;
+        if part.size == 0
+            || part.size > 33 << 20
+            || part.sha256 != expected
+            || part.data.len() > 360000
+            || part.size <= buffer.len()
+        {
+            return Err("invalid");
+        }
+        // PostgreSQL encode(bytea, 'base64') wraps output at 76 columns.
+        let bytes = STANDARD
+            .decode(part.data.replace(['\r', '\n'], ""))
+            .map_err(|_| "invalid")?;
+        if bytes.len() != (part.size - buffer.len()).min(CHUNK) {
+            return Err("invalid");
+        }
+        buffer.extend_from_slice(&bytes);
+        if part.size == buffer.len() {
+            return if format!("{:x}", Sha256::digest(&buffer)) == expected {
+                Ok(buffer)
+            } else {
+                Err("digest")
+            };
+        }
+    }
+    Err("limit")
+}
+
+/// Returns only the pinned Client path for the user's project hook review.
+pub fn hook_image() -> Result<PathBuf> {
+    let home = profile().map_err(|_| "client")?;
+    let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+    let client = Client::pinned(&home, crate::names::cli_image(&home), tmp.path())?;
+    let v = client.invoke(&["prompt-submit", "capabilities"])?;
+    if !v["sources"].as_array().is_some_and(|a| {
+        a.iter().any(|r| {
+            r["source"] == "codex-desktop"
+                && r["opt_in"] == true
+                && r["binding"] == "thread_panel_v1"
+        })
+    }) {
+        return Err("unsupported");
+    }
+    Ok(client.image)
+}
+
 impl Snapshot {
+    pub fn origin(&self) -> Option<&str> {
+        self.project
+            .as_ref()
+            .map(|p| p.origin.as_str())
+            .filter(|v| trusted_origin(v))
+    }
+    pub fn effect(&self, id: &str) -> Option<&Effect> {
+        self.rows.get(id)?.effect.as_ref()
+    }
+    pub fn download(&self, dir: &Path, id: &str) -> Result<Vec<u8>> {
+        let effect = self.effect(id).ok_or("missing")?;
+        let p = self.project.as_ref().ok_or("restricted")?;
+        let thread = thread()?;
+        let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+        let client = Client::local(&thread, tmp.path())?;
+        let status = client.invoke(&p.args("status"))?;
+        let caps = client.invoke(&p.args("capabilities"))?;
+        p.check(&thread, &status, &caps)?;
+        let mut total = None;
+        assemble(&effect.sha256, |part| {
+            if !self.current(dir) {
+                return Err("changed");
+            }
+            let input =
+                serde_json::to_vec(&json!({"kind":"waza","task":{"kind":"effect_get","effect":{
+                    "id":effect.id,"version":effect.version,"part":part
+                }}}))
+                .map_err(|_| "invalid")?;
+            let mut r = parse_reply(client.run(&p.args("manage"), &input, 20)?)?;
+            if r["device_id"] != p.device_id
+                || r["session_id"] != status["session_id"]
+                || !self.current(dir)
+            {
+                return Err("changed");
+            }
+            let chunk: Part = serde_json::from_value(r["context"].take()).map_err(|_| "invalid")?;
+            if *total.get_or_insert(chunk.size) != chunk.size {
+                return Err("changed");
+            }
+            Ok(chunk)
+        })
+    }
+
     pub fn workspace(&self) -> &str {
         self.project.as_ref().map_or("", |p| &p.workspace_id)
     }
@@ -402,4 +504,50 @@ mod tests {
             )
         }
     }
+}
+
+#[test]
+fn validate_parts_before_handoff() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    let raw = vec![42u8; 256 * 1024 + 1];
+    let hash = format!("{:x}", Sha256::digest(&raw));
+    let chunk = |i: usize| Part {
+        size: raw.len(),
+        sha256: hash.clone(),
+        data: STANDARD.encode(raw.chunks(256 * 1024).nth(i).unwrap()),
+    };
+    assert_eq!(
+        assemble(&hash, |i| {
+            let mut p = chunk(i);
+            p.data = p
+                .data
+                .as_bytes()
+                .chunks(76)
+                .map(|b| std::str::from_utf8(b).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(p)
+        })
+        .unwrap(),
+        raw
+    );
+    assert_eq!(assemble(&hash, |i| Ok(chunk(i))).unwrap(), raw);
+    assert!(
+        assemble(&hash, |i| if i == 0 {
+            Ok(chunk(i))
+        } else {
+            Err("restricted")
+        })
+        .is_err()
+    );
+    assert!(assemble(&hash, |_| Ok(chunk(1))).is_err());
+    assert!(
+        assemble(&hash, |i| Ok(Part {
+            data: STANDARD.encode([99]),
+            ..chunk(i)
+        }))
+        .is_err()
+    );
+    assert!(assemble(&"0".repeat(64), |i| Ok(chunk(i))).is_err());
 }
