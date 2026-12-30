@@ -144,6 +144,21 @@ pub async fn scan_choices(
         .await
         .map_err(|_| "读取中断")?
 }
+fn review_and_save(d: &Desktop, w: &tauri::WebviewWindow, input: &[std::path::PathBuf]) -> Result<(), String> {
+    let (paths, notes) = saved::review_paths(&d.dir, input).map_err(|_| "无法核对目录，请手动选择文件夹。")?;
+    let details = notes.join("\n");
+    if paths.is_empty() {
+        return Err(format!("没有可新增的目录。\n{details}"));
+    }
+    let names = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+    let prompt = format!("保存以下 {} 个常用目录？\n{names}\n{details}\n仅保存路径，不启动扫描或恢复旧授权。已开启的自动巡检也会检查新目录，清理仍按原规则。", paths.len());
+    if !visible(w) || !cleanup::confirm_action(w, &prompt, "保存扫描目录") || !visible(w) {
+        return Err("已取消保存".into());
+    }
+    saved::remember_all(&d.dir, &paths).map_err(|_| "保存失败。请核对目录身份和数量，原清单保留。")?;
+    Ok(())
+}
+
 fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Choice>, String> {
     let _guard = d
         .candidates
@@ -213,28 +228,8 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
                 .read_to_end(&mut data)
                 .map_err(|_| "读取失败")?;
             let paths = parse_backup(&data)?;
-            if !visible(w)
-                || !cleanup::confirm_action(
-                    w,
-                    &format!(
-                        "合并以下 {} 个目录？重复路径将跳过，不会覆盖原范围、启动扫描或恢复授权。\n{}",
-                        paths.len(),
-                        paths.join("\n")
-                    ),
-                    "导入常用目录",
-                )
-                || !visible(w)
-            {
-                return Err("已取消导入".into());
-            }
-            saved::remember_all(
-                &d.dir,
-                &paths
-                    .into_iter()
-                    .map(std::path::PathBuf::from)
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(|_| "未导入。请核对目录是否可访问、身份是否变化及 512 项上限。原范围保留。")?;
+            let paths = paths.into_iter().map(std::path::PathBuf::from).collect::<Vec<_>>();
+            review_and_save(d, w, &paths)?;
         }
         Action::Add => {
             let Some(path) = rfd::FileDialog::new()
@@ -248,17 +243,7 @@ fn edit(d: &Desktop, w: &tauri::WebviewWindow, action: Action) -> Result<Vec<Cho
             if !visible(w) || name.chars().any(char::is_control) {
                 return Err("目录不可用".into());
             }
-            if cleanup::confirm_action(
-                w,
-                &format!(
-                    "为当前 Windows 用户保存以下目录？仅保存选择，不自动扫描。手动扫描需逐次确认，定时扫描须另行授权。\n{name}"
-                ),
-                "保存扫描目录",
-            ) && visible(w)
-            {
-                saved::remember(&d.dir, &path)
-                    .map_err(|_| "保存失败。请检查目录身份、保护范围和 512 项上限。")?;
-            }
+            review_and_save(d, w, &[path])?;
         }
         Action::Remove { id } => {
             let item = list()?

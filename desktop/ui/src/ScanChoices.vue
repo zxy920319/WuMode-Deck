@@ -853,6 +853,9 @@ onBeforeUnmount(() => {
       <Feedback v-if="error || message || busy" class="feedback"
         :tone="error ? 'error' : 'info'" :urgent="!!error"
         :title="displayMessage(error) || displayMessage(message) || tr('正在核对目录…')">
+        <button v-if="error && !busy && !failed.length" class="inv-link" data-choose-instead @click="run('add')">
+          {{ language()==="en-US" ? "Choose a folder manually" : "手动选择文件夹" }}
+        </button>
         <details v-if="failed.length" open class="failed-paths">
           <summary>{{ tr('查看 {0} 个不可用目录', failed.length) }}</summary>
           <p v-for="path in failed" :key="path">{{ path }}
