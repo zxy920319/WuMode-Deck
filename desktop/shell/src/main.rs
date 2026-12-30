@@ -1080,6 +1080,15 @@ async fn ai_catalog(
     run_from_main(&window, move || model_settings::catalog(&dir, remove)).await
 }
 #[tauri::command]
+async fn doctor(
+    state:State<'_,Arc<Desktop>>,window:tauri::WebviewWindow,
+    query:model_settings::assistant::doctor::Query,
+)->Result<serde_json::Value,()>{
+    let dir=state.dir.clone();
+    let owner=window.clone();
+    run_from_main(&window,move||model_settings::assistant::doctor::invoke(&dir,query,||require_main(&owner).is_ok())).await
+}
+#[tauri::command]
 async fn repair_agent(
     state: State<'_, Arc<Desktop>>,
     window: tauri::WebviewWindow,
@@ -2140,7 +2149,7 @@ fn main() {
                 let mut out = std::io::stdout().lock();
                 let _ = writeln!(
                     out,
-                    r#"{{"protocol":1,"headless_protocol":1,"ready":{ready},"reason":"{reason}","actions":["submit","status","cancel","recover"]}}"#
+                    r#"{{"protocol":1,"headless_protocol":1,"doctor_protocol":1,"ready":{ready},"reason":"{reason}","actions":["submit","status","cancel","recover"]}}"#
                 );
                 let _ = out.flush();
                 std::process::exit(if ready { 0 } else { 45 });
@@ -2191,7 +2200,8 @@ fn main() {
     if std::env::args_os().skip(1).eq(["--waza-smoke"]) {
         return waza::smoke(context);
     }
-    let headless = std::env::args_os().skip(1).eq(["--headless-service"]);
+    let doctor_only = std::env::args_os().skip(1).eq(["--doctor-service"]);
+    let headless = doctor_only || std::env::args_os().skip(1).eq(["--headless-service"]);
     if headless && (!product_enabled() || !distribution_ready()) { std::process::exit(41); }
     if headless || product_enabled() && std::env::args_os().skip(1).eq(["--workspace-cleanup"]) {
         context.config_mut().app.windows.clear();
@@ -2210,15 +2220,16 @@ fn main() {
             .push_str(&format!(".smoke-{:x}", path.finish()));
         context
     };
-    let result = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(waza::Player::default())
         .manage(waza_session::Session::default())
         .manage(crate::waza_pair::Pairing::default())
-        .manage(quick::Panel::default())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        .manage(quick::Panel::default());
+    // A one-shot Doctor pipe does not own the tray, recover tasks or attach to a running UI.
+    let builder = if doctor_only {builder} else {builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|a| matches!(a.as_str(), "--headless-service" | "--workspace-cleanup")) { show(app) }
-        }))
-        .setup(move |app| {
+        }))};
+    let result = builder.setup(move |app| {
             #[cfg(feature = "smoke")]
             let tmp = tempfile::tempdir()?;
             #[cfg(feature = "smoke")]
@@ -2244,6 +2255,14 @@ fn main() {
                     return Err(std::io::Error::other("update pending").into());
                 }
                 app.manage(gate?);
+            }
+            if doctor_only {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let result = headless::serve_doctor(Arc::new(Desktop::local(dir)));
+                    handle.exit(if result.is_ok() {0} else {1});
+                });
+                return Ok(());
             }
             let cleanup = recover_for_startup(&dir).map_err(std::io::Error::other)?;
             if task_host && std::env::args_os().skip(1).eq(["--recover-task"]) {
@@ -2508,7 +2527,7 @@ fn main() {
             project_link::deck_project_brief,
             project_link::hub_relocation,
             project_link::workspace_access,
-            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read, repair_agent,
+            show_tray_menu, codex_available, dsh_available, agy_available, grok_available, codebuddy_available, login_codex, test_ai_connection, ai_catalog, model_settings_read, repair_agent, doctor,
             model_settings_impact,
             model_settings_update,
             invalidate_binding,

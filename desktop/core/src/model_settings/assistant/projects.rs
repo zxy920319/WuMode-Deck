@@ -449,6 +449,7 @@ mod tests {
         v["repository"] = json!({"provider":"github","id":9,"full_name":"a/demo","target":"main","binding_revision":2});
         let r = safe_summary(v, "p")?.repository.unwrap();
         let mut link = Link {
+            doctor: Default::default(),
             origin: "https://h.test".into(),
             device: id()?,
             root: id()?,

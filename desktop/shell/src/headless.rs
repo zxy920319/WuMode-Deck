@@ -496,6 +496,18 @@ fn frame(d: &Arc<Desktop>, raw: &[u8]) -> Reply {
     }
     status
 }
+const DOCTOR_ACTIONS:&[&str]=&["start","repair_agent","repair_select","repair_turn"];
+fn doctor_frame(d:&Arc<Desktop>,raw:&[u8])->Reply{
+    // Reject unrelated actions before routing, even with a valid epoch.
+    let allowed=serde_json::from_slice::<Value>(raw).ok()
+        .and_then(|v| v["action"].as_str().map(|name|DOCTOR_ACTIONS.contains(&name)))==Some(true);
+    let mut reply=frame(d, if allowed {raw} else {b"{}"});
+    reply.actions=DOCTOR_ACTIONS;
+    reply
+}
+pub(super) fn serve_doctor(d:Arc<Desktop>)->std::io::Result<()>{
+    wire::serve(std::io::stdin().lock(),std::io::stdout().lock(),|raw|doctor_frame(&d,raw))
+}
 pub(super) fn serve(d: Arc<Desktop>) -> std::io::Result<()> {
     let r = wire::serve(std::io::stdin().lock(), std::io::stdout().lock(), |raw| {
         frame(&d, raw)
@@ -564,11 +576,18 @@ mod tests {
             let view=update(&d.dir,Change{request_id:[1+i as u8;16],revision:i as u32,action},||true).unwrap();
             assert_eq!(view.version,Some("0.175.0"));
         }
-        serve(d.clone()).unwrap();
+        serve_doctor(d.clone()).unwrap();
         update(&d.dir,Change{request_id:[3;16],revision:2,action:Action::Revoke},||false).unwrap();
     }
     #[test]
     fn narrow_protocol() {
+        let temp=tempfile::tempdir().unwrap();
+        let host=Arc::new(Desktop::local(temp.path().into()));
+        let start=doctor_frame(&host,br#"{"action":"start"}"#);
+        assert_eq!(start.code,"ok");
+        assert!(!start.actions.contains(&"storage_roots"));
+        let raw=json!({"action":"storage_roots","epoch":start.epoch});
+        assert_ne!(doctor_frame(&host,&serde_json::to_vec(&raw).unwrap()).code,"ok");
         let dir = tempfile::tempdir().unwrap();
         let d = Arc::new(Desktop::local(dir.path().into()));
         let epoch = frame(&d, br#"{"action":"start"}"#).epoch;

@@ -1,4 +1,5 @@
 mod automation;
+pub mod doctor;
 pub mod projects;
 mod readiness;
 pub(crate) mod relocation;
@@ -20,6 +21,8 @@ use std::sync::{
 };
 #[derive(Clone, Serialize, Deserialize)]
 struct Link {
+    #[serde(default,skip_serializing_if="HashMap::is_empty")]
+    doctor: HashMap<String,String>,
     #[serde(default)]
     development: Option<Binding>,
     #[serde(default)]
@@ -576,6 +579,7 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if hub_scope(&tx)?.is_some_and(|hub| hub != origin) { return Err("changed".into()); }
         let link = Link {
+            doctor: HashMap::new(),
             development: None,
             additional: Vec::new(),
             merge_policy: MergePolicy::default(),
@@ -692,6 +696,7 @@ pub struct Receiver {
 #[derive(Default)]
 struct ProjectWorker {
     mobile: Option<std::thread::JoinHandle<()>>,
+    doctor: Option<std::thread::JoinHandle<()>>,
     until: Arc<AtomicU64>,
     next_settle: u64,
 }
@@ -791,6 +796,7 @@ impl Receiver {
                     continue;
                 };
                 let mut register = json!({"generation":v["generation"],"transferVersion":v["transferVersion"],"automationVersion":v["automationVersion"],"version":if v["developmentVersion"]==2 {2}else{1}});
+                if v["doctorVersion"]==1 { register["doctorVersion"]=json!(1); }
                 if v["context_protocol"] == 1 {
                     register["context_protocol"] = json!(1);
                 }
@@ -811,6 +817,9 @@ impl Receiver {
                 b.advertised()
                     .is_some_and(|agent| version == 2 || agent == "codex")
             });
+            let doctor_supported=data.as_object_mut().ok_or("lease")?.remove("doctorVersion")==Some(json!(1));
+            let allow_doctor=doctor_supported && binding.is_some_and(|b|doctor::permitted(l,b));
+            if allow_doctor{data["doctorVersion"]=json!(1)}
             data["development"] = json!(binding.is_some());
             if version == 2 {
                 data["developmentAgents"] =
@@ -879,6 +888,7 @@ impl Receiver {
                     lease["context_protocol"] = json!(1);
                 }
                 let mut renewal = lease.clone();
+                if doctor_supported {renewal["doctorVersion"]=json!(1); }
                 if transfer {
                     renewal["transferVersion"] = json!(1);
                 }
@@ -898,6 +908,9 @@ impl Receiver {
                         worker.until = Arc::default();
                     }
                     worker.until.store(now() + 22, Ordering::Release);
+                    if allow_doctor && v["doctor"].is_object() && worker.doctor.as_ref().is_none_or(|j|j.is_finished()) && active(){
+                        worker.doctor=Some(doctor::receive(dir,l,b,&self.instance,&lease,&v["doctor"],worker.until.clone()));
+                    }
                     if worker.mobile.as_ref().is_none_or(|j| j.is_finished())
                         && active()
                         && let Ok(raw) = call("reserve", lease.clone())

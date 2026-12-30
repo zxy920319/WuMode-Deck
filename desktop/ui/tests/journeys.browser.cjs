@@ -32,6 +32,18 @@ const assert=require("node:assert/strict");
      if(op==="list_disks")return [{letter:"D",token:"D",total:2**40,free:2**39,mft:true}];
      if(op==="access_status")return {sequence:1};
      if(op==="cleanup_records")return {rules:[],holds:[],operations:[]};
+     if(op==="doctor"){
+      const q=args.query;
+      if(q.action==="routes")return [];
+      if(q.action==="history")return window.savedRun?[window.savedRun]:[];
+      if(q.action==="check")return {operation:q.operation,state:"attention",reason:"manifest_differs"};
+      if(q.action==="repair"){
+       window.savedRun={run_id:q.run,state:"complete",success:1,pending:0,unverified:0,updated_at:1800000000,items:[{operation:q.operation,executor:"client",state:"verified",rollback:"none"}]};
+       return window.savedRun;
+      }
+      if(q.action==="status"&&window.savedRun?.run_id===q.run)return window.savedRun;
+      throw Error("Unexpected Doctor action");
+     }
      if(op==="repair_agent"){
       const choice=args.change?.action==="codex"?"codex":"default";
       return {choice,revision:1,executor:choice==="codex"?"Codex":null,version:"0.175.0",state:choice==="codex"?"permission_required":"analysis_only"};
@@ -53,10 +65,25 @@ const assert=require("node:assert/strict");
   assert.equal(await main.locator("body").evaluate(b=>b.scrollWidth>innerWidth),false);
   await main.locator("[data-tools]:visible").first().click();
   await main.locator(".repair-settings summary").click();
+  const doctor=main.locator(".doctor");
+  await doctor.locator("button").nth(0).click();
+  await doctor.getByText(/manifest_differs/).waitFor();
+  assert.equal(await main.evaluate(()=>window.calls.some(([op,a])=>op==="doctor"&&a.query.action==="repair")),false);
+  await doctor.locator("button").nth(1).click();
+  await doctor.locator(".result").waitFor();
+  const run=await doctor.locator("code").innerText();
+  assert.equal(await doctor.evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
+  await main.locator(".repair-settings > summary").click();
+  await doctor.waitFor({state:"detached"});
+  await main.locator(".repair-settings > summary").click();
+  await doctor.locator("summary").click();
+  await doctor.locator(".record").click();
+  await doctor.locator(".result").waitFor();
+  assert.equal(await doctor.locator("code").innerText(),run);
   await main.locator(".repair-agent select").selectOption("codex");
   await main.locator(".repair-agent .details button").first().waitFor();
   assert.equal(await main.locator(".repair-agent").evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
-  assert.deepEqual(await main.evaluate(()=>window.calls.filter(([op])=>op==="repair_agent").map(([,a])=>a.change?.action||"read")),["read","codex"]);
+  assert.deepEqual(await main.evaluate(()=>window.calls.filter(([op])=>op==="repair_agent").map(([,a])=>a.change?.action||"read")),["read","read","codex"]);
   await main.keyboard.press("Escape");
   await main.locator("[data-home]").focus();
   await main.keyboard.press("Control+k");
