@@ -35,6 +35,8 @@ import { useDiscovery, t, time, useRelativeTime } from "./discoveryState";
 import DiscoveryObservers from "./DiscoveryObservers.vue";
 import FolderArt from "./DiscoveryFolderArt.vue";
 import DiscoveryQueue from "./DiscoveryQueue.vue";
+import FollowUps from "./FollowUps.vue";
+import type { FollowUp } from "./followUps";
 import Actions from "./DiscoveryTaskActions.vue";
 import type { provideHub } from "./hubPresence";
 import type LocalMonitor from "./LocalMonitor.vue";
@@ -46,7 +48,7 @@ defineProps<{
   resources?: InstanceType<typeof LocalMonitor>["overview"];
 }>();
 const inventory = useInventory();
-const emit = defineEmits<{ go: [id: string]; folders: [target?: "drives" | "import"] }>();
+const emit = defineEmits<{ go: [id: string]; follow:[item:FollowUp]; folders: [target?: "drives" | "import"] }>();
 const configured = inject<Ref<boolean>>("hubConfigured", ref(false));
 const {
   state: s,
@@ -242,6 +244,7 @@ watch(
         <Activity />{{ t("系统资源", "Resources") }}
       </button>
     </div>
+    <FollowUps :online="online" :stale="stale" @open="emit('follow',$event)" />
     <button v-if="resources && !queue" class="paper metrics" @click="emit('go', 'monitor')">
       <span class="sample">{{ t("全机采样", "System sample") }} · {{ time(resources.at) }}<ChevronRight /></span>
       <span>{{ t("内存", "RAM") }}<strong>{{ percent(resources.memory) }}</strong></span>

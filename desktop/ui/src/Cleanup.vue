@@ -106,6 +106,8 @@ const names: Record<string, string> = {
   exclude: "排除",
   allow: "白名单",
 };
+import { useFollowUps } from "./followUps";
+const followUps=useFollowUps();
 type Audit = {
   id: number;
   object: string;
@@ -628,6 +630,7 @@ async function load() {
   resetLocations();
   try {
     records.value = await invoke("cleanup_records");
+    followUps.audits = (records.value.audit ?? []).slice(0,10).map(({id,outcome})=>({id,outcome}));
     loaded.value = true;
   } catch {
     loaded.value = false;

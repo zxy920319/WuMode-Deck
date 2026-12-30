@@ -10,6 +10,8 @@ type View = [
   number,
   { name: string; digest: string; size: number; size_vram: number }[],
 ];
+import { useFollowUps } from "./followUps";
+const followUps=useFollowUps();
 const outcomes = {
   busy: "本机正在推理或释放模型，暂时无法卸载。请稍后重试。",
   cancelled: "已取消",
@@ -106,10 +108,12 @@ async function run(index?: number) {
       if (turn !== id) return;
       if (next) {view.value = next;if(result==="released") share(next);}
       else stale.value = true;
+      if(result!=="cancelled") followUps.resident=result;
       info.value = outcomes[result];
     }
   } catch {
     if (turn === id && index === undefined) failed.value = true;
+    if (turn === id && before && index!==undefined) followUps.resident="unconfirmed";
     if (turn === id && before) stale.value = true;
     if (turn === id)
       info.value =
