@@ -48,7 +48,7 @@ const shared = computed(() => {
   if (ref?.status === "unconfigured") return null;
   if (
     ref?.status === "verified" &&
-    /^reference:(wumode|wumode)-collaboration$/.test(ref.document_id ?? "") &&
+    /^reference:wumode-collaboration$/.test(ref.document_id ?? "") &&
     /^[a-f0-9]{40}$/i.test(ref.commit ?? "")
   )
     return ref;
