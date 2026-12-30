@@ -62,6 +62,19 @@ const { pathToFileURL } = require("node:url");
           currentWebview: { label: "main" },
         },
         invoke: async (c, a = {}) => {
+          if(location.search.includes("waza-case")){
+            if(c==="waza_list"){
+              if(!window.wazaOnline) throw "restricted";
+              return {space:"mock",bytes:0,cached:[],rows:[
+                {id:"one",version:1,title:"评审项目",snippet:"先核对项目的目标，再列出三个关键风险。",effect:true},
+                {id:"two",version:2,title:"整理待办",snippet:"将以下会议记录整理成任务清单。",effect:false}
+              ].filter(r=>(r.title+r.snippet).includes(a.query))};
+            }
+            if(c==="waza_copy") {window.copied=a;return}
+            if(c==="waza_preferences")return a.changes||{enabled:true,muted:true,scale:100,volume:30,reduced:false,position:0,codex:true,edits:true};
+            if(c==="waza_status")return {connected:false,muted:true};
+            if(c==="waza_adapter")throw "unsupported";
+          }
           if(c==="deck_pairing") return location.search.includes("paired");
           if (inventory) {
             const name = "model-" + "verylong".repeat(12) + ".gguf";
@@ -203,6 +216,39 @@ const { pathToFileURL } = require("node:url");
       },
       resize = async (width, height) => p.setViewportSize({ width, height });
     const assert = require("node:assert/strict");
+    if(process.env.WUMODE_WAZA_TEST){
+      for(const [w,h] of [[1140,760],[840,570],[672,456]]){
+        await resize(w,h); await load("waza-case&paired");
+        await p.keyboard.press("Control+k");
+        await p.locator(".finder input").fill("Waza");
+        await click('.finder [data-id="waza"]');
+        const page=p.locator(".waza-page");
+        await page.getByText("重试",{exact:true}).waitFor();
+        await p.evaluate(()=>{window.wazaOnline=true});
+        await page.getByText("重试",{exact:true}).click();
+        const field=page.getByRole("combobox");
+        await field.fill("项目");
+        await page.locator(".pick").first().waitFor();
+        await field.press("Enter");
+        await page.getByText("已复制完整正文").waitFor();
+        assert.deepEqual(await p.evaluate(()=>window.copied),{space:"mock",id:"one",version:1});
+        await page.locator(".pin").first().click();
+        await page.locator(".media").first().click();
+        await page.getByText(/特效不可用/).waitFor();
+        await field.fill("");
+        await page.getByText("整理待办").waitFor();
+        assert.equal(await page.locator(".results").evaluate(el=>el.firstElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),true,"first row visible");
+        if(process.env.WAZA_SHOT)await p.screenshot({path:process.env.WAZA_SHOT+w+".png"});
+        for(const name of ["我的招式","特效与偏好","会话连接"]){
+          await page.getByText(name,{exact:true}).click();
+          if(name==="特效与偏好")await page.locator(".options").waitFor();
+          if(name==="会话连接")await page.getByText(/请更新 Hub/).waitFor();
+          assert.equal(await page.evaluate(el=>el.scrollWidth>el.clientWidth+1),false,name+w);
+        }
+        console.log("Waza OK",w,h)
+      }
+      assert.deepEqual(errors,[]);return;
+    }
     let checks = 0;
     const visible = async (...selectors) => {
       await p.waitForTimeout(100);

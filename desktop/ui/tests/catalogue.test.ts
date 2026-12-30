@@ -18,7 +18,8 @@ describe("Discovery contract",()=>{
   const visible=(g:typeof independent)=>features.filter(f=>f.g && accessible(f,g));
   expect(visible(independent)).toHaveLength(40);
   expect(features.filter(f=>!f.g).map(f=>f.id)).toEqual(["home","all"]);
-  expect([1,2,3,4,5,6,7].map(g=>visible(independent).filter(f=>f.g===g).length)).toEqual([8,7,6,1,4,9,5]);
+  expect([1,2,3,4,5,6,7].map(g=>visible(independent).filter(f=>f.g===g).length)).toEqual([8,7,7,1,4,9,4]);
+  expect(visible(independent).find(f=>f.id==="waza")?.g).toBe(3);
   expect(features.filter(f=>f.workspace).map(f=>f.id)).toEqual([
     "overview","trees","pulls","cache","appdata","automation","sessions","repeat","usage","budget"
   ]);

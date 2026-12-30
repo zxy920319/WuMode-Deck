@@ -494,7 +494,7 @@ nav button[aria-pressed="true"] {
 }
 .waza-picker {
   max-width: none;
-  height: clamp(215px, calc(100dvh - 270px), 550px);
+  height: clamp(275px, calc(100dvh - 316px), 530px);
   border-radius: var(--wu-control);
 }
 .summary {
@@ -537,5 +537,61 @@ pre {
   font-size: 13px;
   padding: 12px;
   border: 1px solid var(--wu-divider);
+}
+.waza-page > section:not(.connection) {
+  background: none;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  margin: 0;
+}
+.waza-page .waza-picker {
+  padding: 0;
+  box-sizing: border-box;
+  box-shadow: none;
+}
+.waza-page :deep(.waza-picker strong) {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.waza-page :deep(.waza-picker header) {
+  padding: 6px 12px;
+  min-height: 0;
+  margin: 0;
+}
+.waza-page :deep(.waza-picker footer) {
+  padding: 6px 12px;
+  min-height: 0;
+  margin: 0;
+}
+.waza-page :deep(.waza-picker header input) {
+  height: 34px;
+  min-height: 0;
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+.waza-page :deep(.waza-picker .pick) {
+  padding: 8px 10px;
+}
+@media (max-height: 570px) {
+  .waza-page {
+    padding: 10px 18px;
+  }
+  nav {
+    margin: 6px 0;
+  }
+  .waza-page :deep(.waza-picker footer) {
+    display: none;
+  }
+  .waza-page .waza-picker {
+    height: clamp(204px, calc(100dvh - 240px), 340px);
+  }
+  .summary {
+    margin-top: 5px;
+  }
+  p {
+    margin: 6px 0;
+  }
 }
 </style>

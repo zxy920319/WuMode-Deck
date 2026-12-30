@@ -182,6 +182,12 @@ pub async fn waza_adapter(window: WebviewWindow) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
+    fn runtime_if_installed() {
+        if let Some(image) = runtime() {
+            assert!(image.ends_with(r"app\resources\codex.exe"));
+        }
+    }
+    #[test]
     fn local_only_settings() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();

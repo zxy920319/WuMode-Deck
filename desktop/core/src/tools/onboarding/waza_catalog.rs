@@ -89,12 +89,15 @@ fn assemble(expected: &str, mut next: impl FnMut(usize) -> Result<Part>) -> Resu
         if part.size == 0
             || part.size > 33 << 20
             || part.sha256 != expected
-            || part.data.len() > 350000
+            || part.data.len() > 360000
             || part.size <= buffer.len()
         {
             return Err("invalid");
         }
-        let bytes = STANDARD.decode(part.data).map_err(|_| "invalid")?;
+        // PostgreSQL encode(bytea, 'base64') wraps output at 76 columns.
+        let bytes = STANDARD
+            .decode(part.data.replace(['\r', '\n'], ""))
+            .map_err(|_| "invalid")?;
         if bytes.len() != (part.size - buffer.len()).min(CHUNK) {
             return Err("invalid");
         }
@@ -514,6 +517,21 @@ fn validate_parts_before_handoff() {
         sha256: hash.clone(),
         data: STANDARD.encode(raw.chunks(256 * 1024).nth(i).unwrap()),
     };
+    assert_eq!(
+        assemble(&hash, |i| {
+            let mut p = chunk(i);
+            p.data = p
+                .data
+                .as_bytes()
+                .chunks(76)
+                .map(|b| std::str::from_utf8(b).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(p)
+        })
+        .unwrap(),
+        raw
+    );
     assert_eq!(assemble(&hash, |i| Ok(chunk(i))).unwrap(), raw);
     assert!(
         assemble(&hash, |i| if i == 0 {

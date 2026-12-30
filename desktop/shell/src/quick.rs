@@ -261,7 +261,7 @@ pub(super) fn sync(app: &AppHandle, epoch: Option<u64>) -> Result<String> {
         s.refreshed = None;
         crate::waza_session::evict(app);
     })?;
-    if !s.data.replace(fresh) || !crate::waza_session::refresh(app, &mut s.data) {
+    if !crate::waza_session::replace(app, &mut s.data, fresh) {
         return Err("changed");
     }
     let at = Instant::now();
@@ -479,7 +479,7 @@ pub(super) fn warm(app: &AppHandle) -> Result<()> {
     let snapshot = panel.state.lock().unwrap().data.snapshot.clone();
     let fresh = snapshot.authorized(&d.dir)?;
     let mut s = panel.state.lock().unwrap();
-    if !s.data.replace(fresh) || !crate::waza_session::refresh(app, &mut s.data) {
+    if !crate::waza_session::replace(app, &mut s.data, fresh) {
         return Err("invalid");
     }
     s.refreshed = Some(Instant::now());

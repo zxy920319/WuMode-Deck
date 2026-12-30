@@ -498,6 +498,25 @@ pub(super) fn serve(d: Arc<Desktop>) -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn waza_prefs_need_a_current_authorized_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = Arc::new(Desktop::local(dir.path().into()));
+        let epoch = frame(&d, br#"{"action":"start"}"#).epoch;
+        for v in [
+            json!({"action":"waza_preferences","epoch":epoch+1}),
+            json!({"action":"waza_configure","epoch":epoch}),
+            json!({"action":"waza_preferences","epoch":epoch,"waza":waza_library::Prefs::default()}),
+        ] {
+            let r = frame(&d, &serde_json::to_vec(&v).unwrap());
+            assert!(r.workspace.is_none());
+        }
+        let r = frame(
+            &d,
+            &serde_json::to_vec(&json!({"action":"waza_preferences","epoch":epoch})).unwrap(),
+        );
+        assert_eq!(r.workspace.unwrap()["muted"], true);
+    }
+    #[test]
     fn refuse_stale_or_unscoped_changes() {
         let dir = tempfile::tempdir().unwrap();
         let d = Arc::new(Desktop::local(dir.path().into()));

@@ -416,7 +416,7 @@ const items: Entry[] = [
   ],
   [
     "waza",
-    7,
+    3,
     "Waza 桌面特效",
     Sparkles,
     "搜索招式、复制正文与管理本机特效",
@@ -1058,7 +1058,7 @@ export const related: Record<string, string[]> = {
     "inbox",
   ],
   sessions: ["repeat", "usage"],
-  tools: ["model", "library", "workflow", "check", "quota"],
+  tools: ["model", "library", "workflow", "check", "quota", "waza"],
   library: ["workflow", "scan"],
   usage: ["budget", "sessions", "repeat"],
   monitor: ["processes", "docker", "resident"],

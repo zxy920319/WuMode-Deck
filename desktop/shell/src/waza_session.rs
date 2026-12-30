@@ -157,7 +157,20 @@ pub(super) fn current(app: &AppHandle, target: &str, w: Window, muted: bool) -> 
 
 // An explicitly supplied local pack may be mapped only by the isolated smoke.
 // Normal snapshots always keep the exact version and digest issued by Hub.
-pub(super) fn refresh(app: &AppHandle, catalog: &mut Catalog) -> bool {
+pub(super) fn replace(
+    app: &AppHandle,
+    catalog: &mut Catalog,
+    snapshot: waza_catalog::Snapshot,
+) -> bool {
+    #[cfg(feature = "smoke")]
+    let mut previous = if std::env::args_os().skip(1).eq(["--waza-session-test"]) {
+        Some(std::mem::take(&mut catalog.library))
+    } else {
+        None
+    };
+    if !catalog.replace(snapshot) {
+        return false;
+    }
     #[cfg(feature = "smoke")]
     if std::env::args_os().skip(1).eq(["--waza-session-test"]) {
         let state = app.state::<Session>();
@@ -173,7 +186,14 @@ pub(super) fn refresh(app: &AppHandle, catalog: &mut Catalog) -> bool {
             return false;
         }
         item.effect = Some(asset.effect.clone());
-        return catalog.library.replace(catalog.snapshot.workspace(), rows);
+        let Some(mut library) = previous.take() else {
+            return false;
+        };
+        if !library.replace(catalog.snapshot.workspace(), rows) {
+            return false;
+        }
+        catalog.library = library;
+        return true;
     }
     let session = app.state::<Session>();
     let mut s = session.0.lock().unwrap();
@@ -430,7 +450,7 @@ pub fn waza_status(window: WebviewWindow, take: bool) -> Result<serde_json::Valu
     let mut s = state.0.lock().map_err(|_| ())?;
     let active = Window::foreground().is_some_and(|w| s.gate.target(w, now()).is_some());
     Ok(
-        serde_json::json!({"connected":s.child.is_some(),"bound":active,"muted":s.muted,
+        serde_json::json!({"connected":s.child.is_some(),"bound":active,"muted":if s.child.is_some(){s.muted}else{waza_library::prefs(window.app_handle()).muted},
         "paused":s.paused,"ready":s.url.is_some(),"panel":if take{s.url.take()}else{None}}),
     )
 }

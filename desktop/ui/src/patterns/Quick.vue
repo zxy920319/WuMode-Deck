@@ -41,6 +41,12 @@ function toggle(row: Row) {
     @pin="toggle"
     @select="result = '模拟复制 ' + $event.title"
     @cancel="result = '已取消'"
-  />
+  >
+    <template #actions="{ row }"
+      ><button v-if="row.effect" @click="result = '模拟缓存 ' + row.title">
+        缓存
+      </button></template
+    >
+  </WazaPicker>
   <p aria-live="polite">{{ result }}</p>
 </template>
