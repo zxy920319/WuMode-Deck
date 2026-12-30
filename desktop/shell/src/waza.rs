@@ -69,8 +69,8 @@ fn now() -> u64 {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Window {
-    raw: isize,
+pub(super) struct Window {
+    pub(super) raw: isize,
     pid: u32,
     thread: u32,
 }
@@ -90,10 +90,10 @@ impl Window {
             })
         }
     }
-    fn foreground() -> Option<Self> {
+    pub(super) fn foreground() -> Option<Self> {
         Self::visible(unsafe { GetForegroundWindow() })
     }
-    fn center(self) -> Option<[i32; 2]> {
+    pub(super) fn center(self) -> Option<[i32; 2]> {
         let mut r = RECT::default();
         if Self::visible(self.raw as HWND) != Some(self)
             || unsafe { GetWindowRect(self.raw as HWND, &mut r) } == 0

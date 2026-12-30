@@ -253,7 +253,7 @@ pub fn workspace_catalog(dir: &Path, thread: &str) -> onboarding::Result<Vec<Pro
     Ok(rows)
 }
 
-fn still_current(dir: &Path, row: &Project) -> bool {
+pub(crate) fn still_current(dir: &Path, row: &Project) -> bool {
     db(dir).and_then(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM deck_registration WHERE id=1 AND origin=? AND device=? AND workspace=?)",
         [&row.origin,&row.device_id,&row.workspace_id], |r| r.get::<_,bool>(0))?)).unwrap_or(false)
 }

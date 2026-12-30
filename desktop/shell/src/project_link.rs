@@ -62,6 +62,7 @@ pub fn disconnect_deck_hub(state: State<'_, Arc<Desktop>>, window: tauri::Webvie
     let mut job = state.job.lock().map_err(|_| "unavailable")?;
     if PAIRING.load(Ordering::SeqCst) != 0 { return Err("busy"); }
     set_deck_hub(&state.dir, "", device.as_deref()).map_err(|_| "changed")?;
+    crate::quick::invalidate(&window);
     job.project_catalog = Catalog { revision: job.project_catalog.revision + 1, ..Default::default() };
     job.workspace_access.invalidate();
     drop(job);
@@ -113,6 +114,7 @@ pub async fn pair_hub(
         );
         let result = result.and_then(|device| {
             set_deck_hub(&d.dir, &origin, Some(&device)).map_err(|_| "changed")?;
+            crate::quick::invalidate(&window);
             Ok(device)
         });
         PAIRING.store(0, Ordering::SeqCst);
@@ -619,6 +621,7 @@ pub async fn hub_relocation(
             can_change() && cleanup::confirm_action(&window, prompt, "WuMode Hub") && can_change()
         })?;
         if let Some(old) = outcome.moved {
+            crate::quick::invalidate(&window);
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.workspace_access.invalidate();
             let c = &mut j.project_catalog;
