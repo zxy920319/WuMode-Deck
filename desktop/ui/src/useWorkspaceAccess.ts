@@ -10,7 +10,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import type { HubSelection } from "./hubProjects";
 
-type Access = "workspace" | "legacy" | "revoked" | "expired" | "unknown";
+type Access = "workspace" | "revoked" | "expired" | "unknown";
 type Connection =
   | "online"
   | "offline"
@@ -32,7 +32,6 @@ export interface Report {
 }
 const labels: Record<Access, string> = {
   workspace: "已授权",
-  legacy: "旧版授权",
   revoked: "已撤销",
   expired: "已过期",
   unknown: "待核实",
@@ -108,8 +107,6 @@ export function useWorkspaceAccess(
     switch (access.value) {
       case "workspace":
         return "现有和未来的活跃项目都可用。换项目、开新对话无需再次授权。";
-      case "legacy":
-        return "仅原有项目范围和期限有效。在 Hub 开启工作区授权后才会替换旧限制。";
       case "revoked":
         return "请选择「连接 Hub」，并在浏览器中核对新指纹。已完成的操作保留，请另行核实本机进程。";
       case "expired":
@@ -132,7 +129,7 @@ export function useWorkspaceAccess(
   }
   function scheduleExpiry() {
     const end = snapshot.value?.expires_at;
-    if (!end || !live.value || !["legacy", "workspace"].includes(access.value))
+    if (!end || !live.value || access.value !== "workspace")
       return;
     const ms = end * 1000 - Date.now();
     if (ms <= 0) elapsed.value = true;

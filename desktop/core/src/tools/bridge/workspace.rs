@@ -70,7 +70,6 @@ impl Target {
 #[serde(rename_all = "snake_case")]
 enum Access {
     Workspace,
-    Legacy,
     Expired,
     Revoked,
     Unknown,
@@ -270,12 +269,11 @@ impl Probe {
             Some("authorized") if expires_at.is_some_and(|end| end <= now) => Access::Expired,
             Some("authorized") => match c["business_access"].as_bool() {
                 Some(true) => Access::Workspace,
-                Some(false) => Access::Legacy,
-                None => Access::Unknown,
+                _ => Access::Unknown,
             },
             _ => Access::Unknown,
         };
-        let active = matches!(access, Access::Workspace | Access::Legacy);
+        let active = matches!(access, Access::Workspace);
         Ok(Snapshot {
             access,
             checked_at: now,
@@ -300,7 +298,7 @@ impl Probe {
         }
         let session = &status["session_id"];
         let mut state = Self::snapshot(&status, Action::Unknown)?;
-        if !matches!(state.access, Access::Workspace | Access::Legacy) {
+        if !matches!(state.access, Access::Workspace) {
             return Ok(state);
         }
         if caps["status"] == "unsupported" {
@@ -457,11 +455,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_missing_fields_never_infer_workspace_access() {
+    fn false_and_missing_fields_never_infer_workspace_access() {
         let p = Monitor::default().begin(target()).unwrap();
         for (raw, expected) in [
             (Value::Null, Access::Unknown),
-            (json!(false), Access::Legacy),
+            (json!(false), Access::Unknown),
         ] {
             let state = check(&p, |op, v| {
                 if op == "status" {

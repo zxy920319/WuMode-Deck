@@ -39,7 +39,7 @@ function Assert-PreviewSigner($Signature) {
     }
 }
 if ($LocalPreview) {
-    $previewPin=Get-PreviewCertificateHash $SignerThumbprint ([bool]$Recover)
+    $previewPin=Get-PreviewCertificateHash $SignerThumbprint
     if ($InternalSigned -or $root -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WuMode Preview')) {
         throw 'Expected existing local Preview installation'
     }

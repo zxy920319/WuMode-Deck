@@ -4,72 +4,8 @@
   "protocol": 1,
   "approved": [
     {
-      "sha256": "b9cddb19e9b4a0f000fb7d30aa32a312200b5833336779b044fe897edd82f297",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "aee8da8a93b93b6257ef07d7bbdfada8a23bab2bd44877f3bd8d66adaa6102f9",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "b2a08587b88ed36aa22e74534aacb9f5037464717f6a2debf95b4d52e465ba06",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "bf1056d9bf18f3633bd8bf3eb32413b2ca16b03792dad8a0e2ee3dcfaf25ecc6",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "8949e594677ddabc547f25b7ea3ab28a2298b9c1bd598f60b563b4583719650e",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "c0b9438893d6988bba344caf7bb02d439a8d755993b8c6f7014e15a349c77de3",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "sha256": "80656946cf1b6230e70e98d0aae37636a891220edaf6a0ad071ea84ea0104aae",
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD"
-    },
-    {
-      "publisher": "75809A309210F8FA716BA6BA331E6A0A873075DD",
-      "sha256": "6b2102d1837004bdcbaee966f7af0eb1d273e4dfde6df3c39d2bd35ad57259d2"
-    },
-    {
       "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "26dbbcac3a07179c50a4e6aca858e574de3b6527a76adcba179f852dad246602"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "f9f59a1c8b8599d49422fc369256de0ccb0a8cadf042a6dfbab12dc81a1f10f8"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "c48064ef15fdbfac3bd8ce74a19fa780351f91b7a36dcd7c4d6a1d1280bc050f"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "b56aeba1c8eece4e10759a7a4ab793c7676b5af57c59c0cae2eea4996f9ad96a"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "47114daaa13a1c4175eb3be846de2d7c78c4ecae7898ae0cc52a88befe913436"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "29d49d57c4de6851332ea5aead88eddc2e0cdf32d7c76d415976fbb40f6a664b"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "feb70f3a653d28ec359bf79a3183a051708226f481ecdae33a7a6bb8c276a74c"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "00717ace83a574325f4b98c98fb78890453a523c40390aac442c0b3dff274eac"
-    },
-    {
-      "publisher": "7659F19EFED17A64E7D5FF38842D7B8823412D34",
-      "sha256": "2c4058257b9411192f73b88853856ac376df34651ddb8a3d79fbc79e76923e1e"
+      "sha256": "8a7f3adb35f5596ac5f87a7e218ae660c566c5e5ba13eb82f697341b6fd95f78"
     }
   ],
   "revoked": []

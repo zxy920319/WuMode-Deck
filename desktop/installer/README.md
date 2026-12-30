@@ -8,10 +8,10 @@ path and this `-Thumbprint` to both `validation/local-rc.ps1` and
 `validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
 timestamps. Use the same reviewed signed Client file for the bundled and
 standalone copies. The Client from WuMode-Cli commit
-`429827cf5cca47ba7f367761e602e02a1f58095f` has the signed SHA-256
-`2c4058257b9411192f73b88853856ac376df34651ddb8a3d79fbc79e76923e1e`.
+`9173600d87509560d2e0758bfd6b75466e20d05f` has the signed SHA-256
+`8a7f3adb35f5596ac5f87a7e218ae660c566c5e5ba13eb82f697341b6fd95f78`.
 Re-signing changes its digest. Review and register the replacement before
-building. Historical entries in the receiver policy only verify past pairs.
+building.
 
 The shipped 0.1.68 installer uses a different upgrade family from the
 component updater. For that version, finish or recover any pending work
@@ -30,9 +30,7 @@ To enroll the host with `wumode deck trust`, use the signed **WuMode.exe**
 SHA-256 published separately in the release notes, distinct from the MSI
 and CLI digests. Repeat enrollment for each new signed build.
 
-New internal component transactions reject the old signer. Recovery of a
-previously started LocalPreview transaction still checks its original
-signer, SHA-256 certificate pin and recorded intent. Self-signed builds
+Only the current publisher may resume an update. Self-signed builds
 remain in the test channel. Never install a certificate from the package
 automatically.
 

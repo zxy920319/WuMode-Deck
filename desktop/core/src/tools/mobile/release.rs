@@ -347,7 +347,7 @@ mod tests {
             authorization: None,
         };
         let o: Offer = serde_json::from_value(
-            json!({"ticket":id()?,"snapshot":id()?,"request":id()?,"version":3,"delivery":true}),
+            json!({"ticket":id()?,"snapshot":id()?,"request":id()?,"agent":"codex","version":3,"delivery":true}),
         )?;
         let sha = "a".repeat(40);
         let release = id()?;
