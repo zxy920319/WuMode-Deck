@@ -29,14 +29,16 @@ const assert = require("node:assert/strict");
       localStorage.setItem("wumode.deck.language",location.search.slice(1));
       const name = "example.gguf";
       const scan = { id:5, started:Math.floor(Date.now()/1000)-10, status:"complete", files:1,
-        bytes:1024000, allocated:1028100, excluded:0, links:0, offline:0, errors:0, ranges:["D:/Fixture"], available:true };
+        bytes:1024000, allocated:1028100, excluded:0, links:0, offline:1, errors:2, ranges:["D:/Fixture"], available:true };
+      scan.status = "partial";
       window.calls = [];
       window.__TAURI_INTERNALS__ = {
         metadata: {currentWindow:{label:"main"},currentWebview:{label:"main"}},
         invoke: async (op, args = {}) => {
           window.calls.push(op);
           if (op === "deck_pairing") return false;
-          if (op === "snapshot") return {sequence:1,busy:false,ready:true,paused:false,failure:false,progress:null};
+          if (op === "snapshot") return {sequence:1,busy:false,ready:true,paused:false,failure:false,progress:null,inventory_maintenance:"deferred",capacity_notice:"Fixture",disk_retry:[5,[["D","device-d"]]]};
+          if (op === "scan_disks") { window.request = args; return false; }
           if (op === "scans") return [scan];
           if (op === "space_map") return [{name,folder:false,bytes:1024000,total:1024000,items:1,files:1}];
           if (op === "results") return [{entry:1,path:name,category:"model",allocated:1028100,bytes:1024000,duplicate:false}];
@@ -52,7 +54,7 @@ const assert = require("node:assert/strict");
         },
       };
     });
-    for (const [width,height,zoom] of [[840,570,1],[840,570,1.25],[1140,760,1],[1280,800,1]]) {
+    for (const [width,height,zoom] of [[672,456,1],[840,570,1],[840,570,1.25],[1140,760,1],[1280,800,1]]) {
       await page.setViewportSize({width,height});
       for (const lang of ["zh-CN","en-US"]) {
         await page.goto("http://deck.invalid/?" + lang);
@@ -80,6 +82,8 @@ const assert = require("node:assert/strict");
         assert.equal(calls.filter(op => op === "discover").length, 2);
         assert.equal(calls.filter(op => op === "space_map").length, 1);
         assert(!calls.some(op => ["pick_scan","scan_disks","scan_suggestions","explain_local","docker_action"].includes(op)));
+        await page.locator("[data-retry-drives]").press("Enter");
+        assert.deepEqual(await page.evaluate(() => window.request.selection), [["D","device-d"]]);
       }
     }
     assert.deepEqual(failures, []);

@@ -30,11 +30,11 @@ async function retryFailed() {
     · {{ t("读取失败","Read errors") }} {{ sample.errors }}
     <template v-if="store.state.remaining_roots"> · {{ t("待处理位置","Pending locations") }} {{ store.state.remaining_roots }}</template>
   </span>
-  <div v-else-if="retry.length" class="notice">
+  <div v-else-if="retry.length" class="retry-volumes">
     <button class="outline" data-retry-drives :disabled="pending || store.stale || store.state.paused" @click="retryFailed">
       {{ t("只补扫未完整覆盖的盘","Rescan incomplete drives only") }} · {{ retry.map(([letter])=>letter).join(", ") }}
     </button>
-    {{ t("其余盘的记录保留在扫描历史。","Other results remain in scan history.") }}
+    <small>{{ t("其余盘的记录保留在扫描历史。","Other results remain in scan history.") }}</small>
     <span v-if="failed" role="alert">{{ t("无法开始，请核对原磁盘。","Could not start. Check the original drives.") }}</span>
   </div>
 </template>

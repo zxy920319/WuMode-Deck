@@ -1370,36 +1370,44 @@ onUnmounted(() => {
       :title="tr('已暂停新任务')" :detail="trayFailed ? tr('无法打开菜单，请右键点击系统托盘中的 WuMode 图标。') : tr('从托盘菜单恢复后即可扫描。')">
       <button @click="showTray">{{ tr('打开托盘菜单') }}</button>
     </Feedback>
-    <div v-if="startupText || patrolAlert || maintenance" class="inventory-reminders">
-      <div v-if="maintenance" class="reminder-row">
-        <HardDrive aria-hidden="true" />
-        <div role="status">
-          <template v-if="maintenance === 'deferred'">{{ tr('旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。') }}</template>
-          <template v-else-if="maintenance === 'complete'">{{ tr('旧索引整理完成，可查看保留的盘点明细。') }}</template>
-          <template v-else-if="maintenance === 'waiting' || store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。') }}</template>
-          <template v-else>{{ tr('正在后台整理旧盘点索引，可以继续扫描和查看历史。') }}</template>
-          <span v-if="store.state.maintenance_batches">{{ tr(' · 已处理 {0} 批', store.state.maintenance_batches) }}</span>
-          <small v-if="maintenance !== 'complete'">{{ tr(' 明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。') }}</small>
+    <div class="scan-notices">
+      <component :is="activePane === 'results' && !historyView ? 'details' : 'div'" v-if="startupText || patrolAlert || maintenance">
+        <summary v-if="activePane === 'results' && !historyView">
+          {{ en ? 'Other notices' : '其他提醒' }} · {{ [startupText, patrolAlert, maintenance].filter(Boolean).length }}
+        </summary>
+        <div class="inventory-reminders">
+          <div v-if="maintenance" class="reminder-row">
+            <HardDrive aria-hidden="true" />
+            <div role="status">
+              <template v-if="maintenance === 'deferred'">{{ tr('旧索引整理失败。可查看已保留的历史，检查磁盘空间后重启 Deck，下次启动时会重试。') }}</template>
+              <template v-else-if="maintenance === 'complete'">{{ tr('旧索引整理完成，可查看保留的盘点明细。') }}</template>
+              <template v-else-if="maintenance === 'waiting' || store.state.busy || store.state.paused">{{ tr('旧索引整理已暂停，等待前台扫描结束或恢复任务。可查看保留的历史。') }}</template>
+              <template v-else>{{ tr('正在后台整理旧盘点索引，可以继续扫描和查看历史。') }}</template>
+              <span v-if="store.state.maintenance_batches">{{ tr(' · 已处理 {0} 批', store.state.maintenance_batches) }}</span>
+              <small v-if="maintenance !== 'complete'">{{ tr(' 明细对比需要可用索引。新扫描完成后可查看新明细，已失效的旧明细不会恢复。') }}</small>
+            </div>
+            <button v-if="maintenance === 'complete'" class="inv-link" @click="maintenanceDismissed = true">{{ tr('知道了') }}</button>
+          </div>
+          <div v-if="startupText" class="reminder-row">
+            <ShieldCheck aria-hidden="true" />
+            <div role="status">{{ displayMessage(startupText) }}</div>
+            <button class="inv-link" v-if="masked || !['matched', 'checking'].includes(store.state.startup_check ?? '')"
+              @click="goFeature('device')">{{ tr('检查连接') }}</button>
+          </div>
+          <div v-if="patrolAlert" class="reminder-row">
+            <HardDrive aria-hidden="true" />
+            <div role="status">{{ store.state.capacity_notice || tr('巡检发现目录增长') }}</div>
+            <button class="inv-link" @click="openPatrol">{{ tr('查看变化和处理选项') }}</button>
+          </div>
         </div>
-        <button v-if="maintenance === 'complete'" class="inv-link" @click="maintenanceDismissed = true">{{ tr('知道了') }}</button>
-      </div>
-      <div v-if="startupText" class="reminder-row">
-        <ShieldCheck aria-hidden="true" />
-        <div role="status">{{ displayMessage(startupText) }}</div>
-        <button class="inv-link" v-if="masked || !['matched', 'checking'].includes(store.state.startup_check ?? '')"
-          @click="goFeature('device')">{{ tr('检查连接') }}</button>
-      </div>
-      <div v-if="patrolAlert" class="reminder-row">
-        <HardDrive aria-hidden="true" />
-        <div role="status">{{ store.state.capacity_notice || tr('巡检发现目录增长') }}</div>
-        <button class="inv-link" @click="openPatrol">{{ tr('查看变化和处理选项') }}</button>
-      </div>
+      </component>
+      <ScanStatus v-if="!historyView && !store.state.busy" />
     </div>
     <div class="notice" v-if="store.stale" role="status">{{ tr(' 本机任务状态未知，等待重新核对。历史记录仍可查看。 ') }}</div>
     <div class="notice" v-else-if="store.state.busy" role="status">
       <progress :aria-label="tr('扫描进度')" />{{ tr('正在扫描 · ') }}{{ store.state.progress?.files || 0 }}{{ tr(' 个文件 · ') }}{{ size(store.state.progress?.bytes || 0) }}
     </div>
-    <ScanStatus v-if="!historyView" />
+    <ScanStatus v-if="!historyView && store.state.busy" />
     <nav class="inv-tabs" v-if="!historyView" :aria-label="tr('文件盘点')">
       <button
         v-if="store.last"
@@ -1572,39 +1580,6 @@ onUnmounted(() => {
           <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
         </details>
       </div>
-      <ExplainScan
-        v-if="!store.archived && store.latest && store.latest.available !== false && !store.state.busy"
-        :key="store.latest.id"
-        :id="store.latest.id"
-        :started="store.latest.started"
-        :status="store.latest.status"
-        :scope="rangeSummary(store.latest.ranges)"
-      />
-      <details class="changes-summary" :key="currentDrive?.name ?? store.last.id">
-        <summary>{{ tr('空间变化与扫描统计') }}</summary>
-      <ScanChanges
-        v-if="store.last.id > 0"
-        :key="store.last.id"
-        :scan="store.last"
-        :size="size"
-        :label="displayMessage(rangeSummary(store.last.ranges)) || tr('扫描范围')"
-      />
-      <template v-else>
-        <ScanChanges
-          v-for="{ scan, roots } in combinedSources"
-          :key="scan.id"
-          :scan="scan"
-          :size="size"
-          :label="displayMessage(rangeSummary(scan.ranges)) || tr('扫描范围')"
-          :roots="roots"
-        />
-      </template>
-        <p v-if="shownScan">
-          {{ tr('{0}排除 {1} · 跳过链接 {2} · 离线 {3} · 无法读取 {4}', store.last.id < 0 ? tr('来源扫描 · ') : "", shownScan.excluded, shownScan.links, shownScan.offline, shownScan.errors) }}
-        </p>
-        <small>{{ tr('逻辑大小按路径累计，硬链接可能重复计入。') }}</small>
-        <p v-if="!currentDrive">{{ tr('扫描文件总数 ') }}{{store.last.files.toLocaleString(language())}}{{ tr(' · 扫描逻辑总量 ') }}{{size(store.last.bytes)}} <span v-if="store.last.allocated!=null">{{ tr(' · 扫描分配空间 {0}', size(store.last.allocated)) }}</span></p>
-      </details>
       <dialog
         ref="rangeDialog"
         class="inv-dialog range-detail"
@@ -1832,6 +1807,39 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
+      <ExplainScan
+        v-if="!store.archived && store.latest && store.latest.available !== false && !store.state.busy"
+        :key="store.latest.id"
+        :id="store.latest.id"
+        :started="store.latest.started"
+        :status="store.latest.status"
+        :scope="rangeSummary(store.latest.ranges)"
+      />
+      <details class="changes-summary" :key="currentDrive?.name ?? store.last.id">
+        <summary>{{ tr('空间变化与扫描统计') }}</summary>
+      <ScanChanges
+        v-if="store.last.id > 0"
+        :key="store.last.id"
+        :scan="store.last"
+        :size="size"
+        :label="displayMessage(rangeSummary(store.last.ranges)) || tr('扫描范围')"
+      />
+      <template v-else>
+        <ScanChanges
+          v-for="{ scan, roots } in combinedSources"
+          :key="scan.id"
+          :scan="scan"
+          :size="size"
+          :label="displayMessage(rangeSummary(scan.ranges)) || tr('扫描范围')"
+          :roots="roots"
+        />
+      </template>
+        <p v-if="shownScan">
+          {{ tr('{0}排除 {1} · 跳过链接 {2} · 离线 {3} · 无法读取 {4}', store.last.id < 0 ? tr('来源扫描 · ') : "", shownScan.excluded, shownScan.links, shownScan.offline, shownScan.errors) }}
+        </p>
+        <small>{{ tr('逻辑大小按路径累计，硬链接可能重复计入。') }}</small>
+        <p v-if="!currentDrive">{{ tr('扫描文件总数 ') }}{{store.last.files.toLocaleString(language())}}{{ tr(' · 扫描逻辑总量 ') }}{{size(store.last.bytes)}} <span v-if="store.last.allocated!=null">{{ tr(' · 扫描分配空间 {0}', size(store.last.allocated)) }}</span></p>
+      </details>
     </div>
     <section class="empty" v-else-if="store.state.busy">
       <FolderSearch />
