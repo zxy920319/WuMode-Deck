@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectBrief from "./ProjectBrief.vue";
 import { invoke } from "@tauri-apps/api/core";
 import { inject, type Ref, ref, watch, onBeforeUnmount } from "vue";
 import { tr, language } from "./messages";
@@ -263,6 +264,7 @@ onBeforeUnmount(reset);
             </li>
           </ul>
         </details>
+        <ProjectBrief v-if="hubConfigured && view.local.pointer && !['offline', 'unknown', 'revoked'].includes(view.remote.status)" :project="view.local.pointer.project_id" :ticket="view.local.pointer.ticket_id" :route="view.local.execution" />
         <p v-if="view.local.delivery">
           {{
             tr(
