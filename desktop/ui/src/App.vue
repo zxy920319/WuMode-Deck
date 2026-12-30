@@ -206,8 +206,16 @@ function openGroupedFiles(){
   if (pane.value === "projects") pane.value = undefined;
   goFeature("files");
 }
-async function openHomeFolders() {
+async function openHomeFolders(target?: "drives" | "import") {
   if (!await go({page: "files"}) || section.value !== "files") return;
+  if (target) {
+    pane.value = "disk";
+    await nextTick();
+    if (section.value !== "files" || activePane.value !== "disk") return;
+    if (target === "drives") return diskPanel.value?.focusScope();
+    const button = document.querySelector<HTMLButtonElement>("[data-import-list]");
+    if (button) return button.focus();
+  }
   await scopePanel();
   if (section.value === "files" && activePane.value === "scope")
     document.querySelector<HTMLButtonElement>("[data-folder-scope]")?.focus();
@@ -1442,6 +1450,7 @@ onUnmounted(() => {
           <button class="outline" @click="diskPanel?.focusScope()">{{ tr('组合扫描 · 选磁盘与目录') }}</button>
           <button
             class="outline"
+            data-import-list
             @click="
               pane = 'scope';
               savedPanel?.importFolders();
@@ -1838,6 +1847,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+[data-import-list]:focus, :deep(.disk-scan select:focus) {
+  outline: 2px solid var(--wu-accent);
+  outline-offset: 3px;
+}
 main.inventory-view:has(.inv-tabs){padding-top:24px}
 main.inventory-view:has(.inv-tabs)>header{margin-bottom:10px;min-height:60px}
 main.inventory-view .inv-tabs{margin-bottom:14px}

@@ -203,6 +203,19 @@ it("exposes offline starters and their restrictions without starting work", asyn
   home.unmount();
 });
 
+it("offers three folder routes with no automatic scan, import or save", async () => {
+  call.mockResolvedValue({ items: [], choices: [], tasks: [] });
+  const home = mount(DiscoveryHome, {props: {online: false}});
+  await flushPromises();
+  await home.get("[data-find-folders]").trigger("click");
+  await home.get("[data-choose-folder]").trigger("click");
+  await home.get("[data-import-folders]").trigger("click");
+  expect(home.emitted("folders")).toEqual([["drives"], ["import"]]);
+  expect(home.emitted("go")).toEqual([["scan"]]);
+  expect(call.mock.calls).toEqual([["project_index", {action: {kind: "home"}}]]);
+  home.unmount();
+});
+
 it("skips the folder introduction without changing startup preferences or reading a drive", async () => {
   const key = "wumode.deck.home.folders.skipped";
   const layout = JSON.stringify({ first: 1, compact: true });
