@@ -26,6 +26,7 @@ it("offers local actions, retains layout drafts and never covers other pages",as
  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
  await flushPromises();
  expect(v.find(".ws-layout").exists()).toBe(false);
+ expect(v.get("[data-layout-draft]").text()).toContain("未保存");
  await v.findAll("button").find(b=>b.text()==="继续编辑布局")!.trigger("click");
  expect((v.get('[data-tile="trees"]').element as HTMLInputElement).checked).toBe(false);
  await v.setProps({active:false});
