@@ -148,6 +148,7 @@ function keys(e: KeyboardEvent) {
       <div class="flow">
         <button
           v-for="word of en ? ['Duplicates','VRAM','Auto delete'] : ['重复文件', '显存不足', '自动删除']"
+          :key="word"
           class="text"
           @click="
             q = word;
@@ -155,6 +156,9 @@ function keys(e: KeyboardEvent) {
           "
         >
           {{ word }}
+        </button>
+        <button class="text" data-clear-search @click="q = ''; field?.focus()">
+          <X />{{ en ? "Clear search" : "清空搜索" }}
         </button>
       </div>
     </div>
