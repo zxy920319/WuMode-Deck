@@ -834,7 +834,11 @@ fn run(
                 let ids: Vec<_> = j.patrol.rules().iter().map(|r| r.id).collect();
                 plan::acknowledge(&d.dir, &ids).map_err(|_| "无法更新比较基线")?;
                 j.patrol.dismiss();
-                result = Some("已忽略本次异常，以最新完整扫描为基线");
+                result = Some(if j.patrol.observation.is_some() {
+                    "已忽略本次提醒，仍与保存设置后首次完整盘点比较。"
+                } else {
+                    "已忽略本次异常，以最新完整扫描为基线"
+                });
             }
             j.sequence += 1;
         }

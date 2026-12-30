@@ -1533,6 +1533,8 @@ onUnmounted(() => {
             compact
             :size="size"
             :enabled="store.state.patrol_enabled"
+            :observing="store.state.patrol_observing"
+            @observe="openPatrol"
             :stale="store.stale || store.state.sequence < 0"
             :paused="store.state.paused"
             :notice="store.state.capacity_notice"
