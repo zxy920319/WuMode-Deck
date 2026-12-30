@@ -54,6 +54,23 @@ it("keeps a reply across navigation and resolves only a matching newer event", a
   expect(summary()).toContain("等我回复 —");
   v.unmount();
 });
+it("filters by reply and project, including unlinked sessions, then clears on scope change",async()=>{
+  const question={...create(1),project:"",turn:3,request:"abc",waitingFor:"user"};
+  const items=[question, create(2)];
+  const v=mount(OverviewSessions,{props:{...props,data:{scope:"a",items}}});
+  await v.get("[data-session-project]").setValue(":unlinked");
+  await v.get("[data-attention-filter]").setValue("reply");
+  expect(v.findAll(".summary")).toHaveLength(1);
+  await v.get(".summary").trigger("click");
+  expect(v.get("[data-summary-only]").text()).toContain("问题正文");
+  expect((v.get("[data-session-fallback]").element as HTMLInputElement).value).toBe("abc");
+  await v.setProps({data:{scope:"b",items}});
+  expect(v.findAll(".summary")).toHaveLength(2);
+  expect(v.find("[data-session-fallback]").exists()).toBe(false);
+  await v.get("[data-attention-filter]").setValue("check");
+  expect(v.findAll(".summary")).toHaveLength(1);
+  v.unmount();
+});
 describe("Recent sessions", () => {
   it("only sends the selected project and ticket to the authorized opener", async () => {
     const r = {
