@@ -32,7 +32,6 @@ const emit = defineEmits<{
   stopping: [string, boolean];
   inventory: [boolean, boolean?];
 }>();
-defineExpose({ stop });
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Activity, Square } from "@lucide/vue";
 type Reading = {
@@ -242,6 +241,19 @@ const expired = computed(
       (observedAt.value - perf.value.at_ms >= 15000 ||
         latest.value.at_ms < perf.value.at_ms)),
 );
+// Share only the current, already-authorized aggregates with the workbench.
+const overview = computed(() => {
+  const row = latest.value;
+  if (!enabled.value || !row || stale.value) return;
+  return {
+    at: row.at_ms,
+    cpu: sampleValue(row, "cpu"),
+    memory: sampleValue(row, "memory"),
+    vram: expired.value ? null : perf.value?.dedicated_bytes ?? null,
+    free: volume.value?.free ?? null,
+  };
+});
+defineExpose({ stop, overview });
 const visibleRows = computed(() => rows.value.slice(0, range.value));
 const points = computed(() => {
   const series: { at: number; value: number | null }[] = [];
