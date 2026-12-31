@@ -162,7 +162,6 @@ type Confirmation = {
   keep: string[];
   recovery: string;
   warning: string;
-  expiresInSeconds: number;
 };
 type AnalysisModel = {
   id: string;
@@ -2214,7 +2213,7 @@ onMounted(() => {
             <progress :max="progress.total" :value="progress.done"></progress>
             <div :title="progress.folder">{{ short(progress.folder) }}</div>
           </div>
-          <span v-else class="confirm-expiry">{{ tr(' 预览有效期约 {0} 分钟。取消不会改动文件。 ', Math.max(1, Math.floor(confirmation.expiresInSeconds / 60))) }}</span>
+          <span v-else class="confirm-expiry">{{ tr('执行前会核对所选对象。取消不会改动文件。') }}</span>
           <div class="confirm-actions">
             <button
               v-if="confirmBusy && progress?.batch"

@@ -26,17 +26,12 @@ function revoke(message = "已清除本次索引。") {
   rows.value = [];
   note.value = message;
 }
-function visible() {
-  if (document.hidden) revoke();
-}
-document.addEventListener("visibilitychange", visible);
 window.addEventListener("pagehide", visibleExit);
 function visibleExit() {
   revoke();
 }
 onBeforeUnmount(() => {
   revoke();
-  document.removeEventListener("visibilitychange", visible);
   window.removeEventListener("pagehide", visibleExit);
 });
 const alias = /^[1-9][0-9]{0,8}$/;
@@ -97,7 +92,7 @@ function preview() {
 }
 </script>
 <template>
-  <details data-ux="external-index" @toggle="!($event.target as HTMLDetailsElement).open && revoke('')">
+  <details data-ux="external-index">
     <summary>{{ tr('核对外部会话索引') }}</summary>
     <p role="status">{{ rows.length
       ? language()==="en-US" ? "Imported into this preview only" : "仅导入本窗口预览"

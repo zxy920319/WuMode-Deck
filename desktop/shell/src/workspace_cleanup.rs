@@ -36,7 +36,7 @@ impl Batch {
     }
     fn status(&self) -> Value {
         json!({"plan":self.plan,"state":self.state,"cursor":self.results.len(),
-               "total":self.rows.len(),"results":self.results,"expires":self.issued+CONFIRM_TTL.as_secs()})
+               "total":self.rows.len(),"results":self.results})
     }
 }
 fn allowed(dir: &Path, row: &Value) -> bool {
@@ -187,11 +187,6 @@ fn request(d: &Desktop, req: Request) -> R<Value> {
         status["duplicate_or_stale"] = json!(true);
         return Ok(status);
     }
-    if !matches!(now()?.checked_sub(b.issued),Some(n) if n < CONFIRM_TTL.as_secs()) {
-        b.state = "expired".into();
-        b.save(dir)?;
-        return Ok(b.status());
-    }
     if !live() {
         return Err("busy".into());
     }
@@ -303,12 +298,11 @@ mod tests {
         );
         assert_eq!(confirm(&plan)["duplicate_or_stale"], true);
         let expired = preview();
+        let id = preview();
         let mut b: Batch =
             serde_json::from_value(review::cleanup_checkpoint(&state, None)?.unwrap())?;
         b.issued = 0;
         b.save(&state)?;
-        assert_eq!(confirm(&expired)["state"], "expired");
-        let id = preview();
         assert_eq!(confirm(&expired)["error"], "superseded");
         let first = confirm(&id);
         assert_eq!(first["state"], "paused", "{first}");

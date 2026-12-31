@@ -871,15 +871,18 @@ fn run_checked(
     // Only a read may be retried. Never repeat a model, apply or receipt
     // operation because its reply was lost.
     let read_poll = |g: Grant, permit: &crate::delegation::Permit| -> Result<(Instant, Vec<u8>)> {
-        for attempt in 0..3 {
+        let mut delay=250;
+        loop {
             if ui.cancelled() || !permit.valid() {
                 break;
             }
             let sent = Instant::now();
             match client.exchange("poll", &g, || !ui.cancelled() && permit.valid()) {
                 Ok(bytes) => return Ok((sent, bytes)),
-                Err(err) if attempt == 2 => return Err(err),
-                Err(_) => sleep(Duration::from_millis(250)),
+                Err(_) => {
+                    sleep(Duration::from_millis(delay));
+                    delay=(delay*2).min(1000);
+                }
             }
         }
         Err("poll stopped".into())

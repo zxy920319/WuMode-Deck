@@ -6,7 +6,7 @@ const t=(a:string,b:string)=>language()==="en-US"?b:a;
 const props=defineProps<{choices:Folder[], current?:Observation|null, blocked:boolean, legacy:boolean, paused?:boolean}>();
 const emit=defineEmits<{apply:[action:ObserveAction]}>();
 const selected=ref<string[]>([]);
-const days=ref(1),idle=ref(5),duration=ref(30),threshold=ref(0);
+const days=ref(1),idle=ref(5),duration=ref(0),threshold=ref(0);
 const dialog=ref<HTMLDialogElement>();
 const folders=computed(()=>props.choices.filter((c):c is Folder & {id:number[],label:string}=>!!c.label && c.id?.length===16));
 const chosen=computed(()=>folders.value.filter(f=>selected.value.includes(f.id.join())));
@@ -16,7 +16,7 @@ watch(()=>props.current,p=>{
   threshold.value=p?.roots[0]?.threshold??0;
   days.value=p?.days??1;
   idle.value=p?.idle??5;
-  duration.value=p?(p.expires-p.since)/86400:30;
+  duration.value=p && p.expires!==253402214400 ?(p.expires-p.since)/86400:0;
 },{immediate:true});
 const unavailable=computed(()=>props.blocked || props.legacy || (!chosen.value.length && !props.current));
 function apply(){
@@ -34,7 +34,7 @@ const go=()=>window.dispatchEvent(new CustomEvent("deck-go",{detail:"policies"})
       <button class="wu-link" type="button" @click="go">{{t("逐项核对项目授权","Review project grants")}}</button>
     </p>
     <p v-if="legacy">{{t("原巡检已开启。若只想观察，请先在常用目录关闭原巡检。","The original schedule is on. To switch to read-only checks, turn it off under Saved folders first.")}}</p>
-    <p v-if="current">{{ t("生效范围","Active scope") }} · {{ current.roots.length }} · {{ current.days===1?t("每天","Daily"):t("每周","Weekly") }} · {{current.idle}} min · {{ current.roots[0]?.threshold ? current.roots[0].threshold+" GiB": t("不提醒","No alerts") }} · {{ t("到期","Expires") }} {{new Date(current.expires*1000).toLocaleString()}}</p>
+    <p v-if="current">{{ t("生效范围","Active scope") }} · {{ current.roots.length }} · {{ current.days===1?t("每天","Daily"):t("每周","Weekly") }} · {{current.idle}} min · {{ current.roots[0]?.threshold ? current.roots[0].threshold+" GiB": t("不提醒","No alerts") }} · {{ current.expires===253402214400?t("直到撤销","Until revoked"):new Date(current.expires*1000).toLocaleString() }}</p>
     <fieldset :disabled="legacy || blocked">
       <legend>{{t("范围与提醒","Scope and alerts")}}</legend>
       <div class="folders">
@@ -44,7 +44,7 @@ const go=()=>window.dispatchEvent(new CustomEvent("deck-go",{detail:"policies"})
       <div class="options">
         <label>{{t("频率","Frequency")}} <select v-model="days"><option :value="1">{{t("每天","Daily")}}</option><option :value="7">{{t("每周","Weekly")}}</option></select></label>
         <label>{{t("空闲","Idle")}} <select v-model="idle"><option v-for="m in [5,15,30]" :key="m" :value="m">{{m}} min</option></select></label>
-        <label>{{t("有效天数","Days valid")}} <select v-model="duration"><option v-for="d in [7,30,90]" :key="d" :value="d">{{d}}</option></select></label>
+        <label>{{t("有效天数","Days valid")}} <select v-model="duration"><option :value="0">{{t("直到撤销","Until revoked")}}</option><option v-for="d in [7,30,90]" :key="d" :value="d">{{d}}</option></select></label>
         <label>{{t("增长提醒","Growth alert")}} <select v-model="threshold"><option :value="0">{{t("不提醒","Off")}}</option><option v-for="g in [1,5,10,20]" :key="g" :value="g">{{g}} GiB</option></select></label>
       </div>
       <p>{{ t("以保存后首次完整盘点为基线。只在工作台提醒。全部取消后保存即停止。","Compare with the first complete scan after saving. Dashboard alerts only. Clear all folders and save to stop.") }}</p>
@@ -52,7 +52,7 @@ const go=()=>window.dispatchEvent(new CustomEvent("deck-go",{detail:"policies"})
     </fieldset>
     <dialog ref="dialog" aria-labelledby="review-read-plan">
       <h2 id="review-read-plan">{{chosen.length?t("替换全部只读巡检范围","Replace the entire read-only scope"):t("停止只读巡检","Stop read-only checks")}}</h2>
-      <p v-if="chosen.length">{{days===1?t("每天","Daily"):t("每周","Weekly")}} · {{t("空闲","Idle")}} {{idle}} min · {{duration}} {{t("天","days")}} · {{threshold?threshold+" GiB":t("不提醒","No alerts")}}</p>
+      <p v-if="chosen.length">{{days===1?t("每天","Daily"):t("每周","Weekly")}} · {{t("空闲","Idle")}} {{idle}} min · {{duration ? duration+t("天"," days"):t("直到撤销","Until revoked")}} · {{threshold?threshold+" GiB":t("不提醒","No alerts")}}</p>
       <ul><li v-for="f of chosen" :key="f.id.join()">{{f.label}}</li></ul>
       <p>{{t("不更改项目授权，不恢复自动删除。","Project grants are unchanged. Automatic deletion stays off.")}}</p>
       <button type="button" class="outline" autofocus @click="dialog?.close()">{{t("取消","Cancel")}}</button>

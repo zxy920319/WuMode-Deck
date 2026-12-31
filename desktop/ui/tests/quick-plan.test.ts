@@ -618,7 +618,7 @@ it("reuses a native Docker report during cleanup and marks the plan stale after 
     mock.mockResolvedValueOnce([44,docker[1]]);
     await v.get("[data-docker]").trigger("click");
     await flushPromises();
-    expect(v.text()).toContain("预览已过期");
+    expect(v.text()).toContain("执行前会重新核对");
     expect(v.find("[data-quick-run]").exists()).toBe(false);
   }finally{v.unmount();}
 });

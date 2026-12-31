@@ -40,7 +40,7 @@ it("keeps agent choice, local consent and revocation separate", async () => {
   });
   await w.findAll("button")[1].trigger("click");
   await flushPromises();
-  expect(call.mock.calls[2][1].change.action).toBe("allow_day");
+  expect(call.mock.calls[2][1].change.action).toBe("allow_continuous");
   await w.findAll("button")[1].trigger("click");
   await flushPromises();
   expect(call.mock.calls[3][1].change).toMatchObject({

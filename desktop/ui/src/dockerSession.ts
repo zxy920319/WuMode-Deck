@@ -32,12 +32,9 @@ function createSession() {
   const readAt = ref(0);
   const stale = ref(false);
   const before = ref<string[][]>([]);
-  let expiresAt = 0;
-  let turn = 0,
-    timer = 0;
+  let turn = 0;
   function reset() {
     ++turn;
-    clearTimeout(timer);
     if (view.value || busy.value)
       void Promise.resolve(invoke("close_docker")).catch(() => {});
     view.value = undefined;
@@ -48,20 +45,15 @@ function createSession() {
     page.value = 0;
   }
   function invalidate() {
-    clearTimeout(timer);
     if (view.value) stale.value = true;
   }
   function publish(next: Report, keepPage = false) {
     view.value = next;
     if (!keepPage) page.value = 0;
     readAt.value = Date.now();
-    expiresAt = readAt.value + 120000;
     stale.value = false;
-    clearTimeout(timer);
-    timer = window.setTimeout(invalidate, 120000);
   }
   function current() {
-    if (Date.now() >= expiresAt) invalidate();
     return stale.value ? undefined : view.value;
   }
   let pending: Promise<Report | null> | undefined;
@@ -154,15 +146,9 @@ function createSession() {
       busy.value = false;
     }
   }
-  function hide() {
-    if (document.hidden) invalidate();
-  }
   function dispose() {
     ++turn;
-    clearTimeout(timer);
-    document.removeEventListener("visibilitychange", hide);
   }
-  document.addEventListener("visibilitychange", hide);
   return {
     view,
     busy,

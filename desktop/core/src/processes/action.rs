@@ -51,14 +51,6 @@ pub(super) fn history(dir: &Path, rows: &[Row]) -> Result<Vec<Receipt>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 impl Snapshot {
-    fn confirmation_start(&self) -> std::time::Instant {
-        if self.created.elapsed().as_secs() < 60 {
-            self.created
-        } else {
-            std::time::Instant::now()
-        }
-    }
-
     fn find(&self, key: &Selection) -> Result<&Row> {
         if key.birth.is_empty() {
             return Err("refresh required".into());
@@ -109,8 +101,7 @@ impl Snapshot {
         if !matches() {
             return Err("identity changed".into());
         }
-        let start = self.confirmation_start();
-        if !confirm(path) || start.elapsed().as_secs() >= 60 {
+        if !confirm(path) {
             return Ok(false);
         }
         if !matches() {
@@ -137,7 +128,6 @@ impl Snapshot {
         if !live() || keys.is_empty() || keys.len() > 10 {
             return Err("invalid selection".into());
         }
-        let start = self.confirmation_start();
         let mut unique = BTreeSet::new();
         let mut rows = Vec::new();
         let mut names = Vec::new();
@@ -185,16 +175,9 @@ impl Snapshot {
             }
             return Ok(result);
         }
-        if start.elapsed().as_secs() >= 60 {
-            result.extend(rows.iter().map(|r| Outcome {
-                pid: r.pid,
-                status: "timeout",
-            }));
-            return Ok(result);
-        }
         let conn = db(dir)?;
         for row in rows {
-            let ready = || live() && start.elapsed().as_secs() < 60;
+            let ready = &live;
             let status = stop_one(&conn, row, ready).unwrap_or("unconfirmed");
             result.push(Outcome {
                 pid: row.pid,

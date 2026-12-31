@@ -72,8 +72,7 @@ const view = ref<View>(),
 const filter = ref(""),
   group = ref("all"),
   page = ref(0);
-let turn = 0,
-  timer = 0;
+let turn = 0;
 const stale = ref(false);
 const chosen = computed(() =>
   rows.value.filter((r) => selected.value.includes(key(r))),
@@ -187,7 +186,6 @@ function reset(notify = true) {
   stopPolling();
   asking.value = undefined;
   ++turn;
-  clearTimeout(timer);
   stale.value = false;
   detail.value = "";
   if (notify && (busy.value || view.value))
@@ -230,11 +228,7 @@ async function refresh(resume: boolean | MouseEvent = false) {
     },10000);
     asking.value = undefined;
     view.value = next;
-    clearTimeout(timer);
     stale.value = false;
-    timer = window.setTimeout(() => {
-      stale.value = true;
-    }, 60000);
     stamp.value = new Date().toLocaleTimeString(language());
     selected.value = rows.value
       .filter((r) => !r.reason && !!r.birth && prior.includes(key(r)))
@@ -325,8 +319,7 @@ async function act(row?: Row) {
 function hide() {
   if (document.hidden) {
     if(continuous.value) return reset();
-    asking.value=undefined;
-    if(view.value) stale.value=true;
+
   }
 }
 document.addEventListener("visibilitychange", hide);

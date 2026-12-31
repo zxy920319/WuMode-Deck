@@ -59,11 +59,9 @@ const options = {
   scope: ["ask", "strict"],
   parallel: ["independent", "review"],
 };
-let generation = 0,
-  timer: ReturnType<typeof setTimeout>;
+let generation = 0;
 function clear() {
   generation++;
-  clearTimeout(timer);
   busy.value = false;
   data.value = undefined;
   level.value = "";
@@ -71,15 +69,10 @@ function clear() {
   failed.value = false;
   emit("update", undefined);
 }
-function visibility() {
-  if (document.hidden) clear();
-}
-document.addEventListener("visibilitychange", visibility);
 window.addEventListener("offline", clear);
 watch(() => props.run, clear);
 onBeforeUnmount(() => {
   clear();
-  document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("offline", clear);
 });
 function edit() {
@@ -120,7 +113,6 @@ async function load(save = false) {
     if (generation !== id) return;
     data.value = result;
     emit("update", result);
-    timer = setTimeout(clear, 60000);
   } catch {
     if (generation === id) failed.value = true;
   } finally {

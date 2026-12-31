@@ -74,7 +74,7 @@ it("queries on demand, handles outages and submits just the selected slot once",
   v.unmount();
 });
 
-it("retains models across cancellation and only removes a confirmed release, keeping the deadline", async () => {
+it("retains models across cancellation and only removes a confirmed release, across elapsed time", async () => {
   vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
   const v = mount(Resident, {props: {size: String}});
   try {
@@ -95,6 +95,6 @@ it("retains models across cancellation and only removes a confirmed release, kee
     expect(v.text()).not.toContain("left-model");
     expect(v.text()).toContain("right-model");
     await vi.advanceTimersByTimeAsync(15001);
-    expect(v.get("[data-unload]").attributes("disabled")).toBeDefined();
+    expect(v.get("[data-unload]").attributes("disabled")).toBeUndefined();
   } finally { v.unmount(); vi.useRealTimers(); }
 });

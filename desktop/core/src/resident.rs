@@ -25,8 +25,6 @@ struct Report {
 #[derive(Serialize)]
 pub struct Loaded {
     pub models: Vec<Resident>,
-    #[serde(skip)]
-    at: Instant,
 }
 const LIMIT: usize = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(3);
@@ -118,7 +116,6 @@ fn list(addr: SocketAddr) -> Result<Loaded> {
     }
     Ok(Loaded {
         models,
-        at: Instant::now(),
     })
 }
 fn endpoint() -> SocketAddr {
@@ -150,7 +147,7 @@ impl Loaded {
         if gate.try_write().is_err() {
             return Ok("busy");
         }
-        let allowed = || active() && self.at.elapsed().as_secs() < 60;
+        let allowed = &active;
         if !allowed() || !confirm(row) || !allowed() {
             return Ok("cancelled");
         }

@@ -786,7 +786,7 @@ fn run(
                 since,
                 days,
                 idle,
-                expires: since + i64::from(duration) * DAY,
+                expires: if duration==0 {253402214400} else {since + i64::from(duration) * DAY},
             };
             if !p.valid_at(since) {
                 return Err("请核对目录、期限和提醒设置".into());

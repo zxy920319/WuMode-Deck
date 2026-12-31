@@ -244,7 +244,6 @@ fn locks_survive_restart_and_require_confirmation() -> Result<()> {
         rows: vec![item],
         totals: vec![],
         engine: "fake".into(),
-        at: Instant::now(),
     };
     snap.load_protection(dir.path())?;
     assert!(snap.rows[0].protected);

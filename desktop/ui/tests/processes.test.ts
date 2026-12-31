@@ -211,8 +211,8 @@ it("retains filters, selections, details and sibling panels across expiry and re
   await vi.advanceTimersByTimeAsync(120001);
   await tabs[0].trigger("click");
   await read(v);
-  expect(v.get("[data-unload]").attributes("disabled")).toBeDefined();
-  expect(v.get("[data-prune]").attributes("disabled")).toBeDefined();
+  expect(v.get("[data-unload]").attributes("disabled")).toBeUndefined();
+  expect(v.get("[data-prune]").attributes("disabled")).toBeUndefined();
   expect(v.get("button.name").attributes("aria-expanded")).toBe("true");
   expect(v.get("[data-stop-selected]").text()).toContain("1");
   expect(v.text()).toContain("fixture");

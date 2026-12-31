@@ -1,5 +1,5 @@
 //! Same-PC Hub copy receipts. No playback command, prompt text, clipboard
-//! reader, persistent key or window identity is available on this transport.
+//! reader or window identity is available on this transport.
 use crate::quick;
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use uuid::Uuid;
 use wumode_core::{tools::onboarding::Result, waza::Library};
 
-const HOST: &str = "127.0.0.1:49371";
+const HOST: &str = "127.0.0.1:27431";
 const PATH: &str = "/v1/waza/copy";
 const STOP: u8 = 0;
 const WAIT: u8 = 1;
@@ -68,7 +68,17 @@ fn required<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
+#[derive(Serialize, Deserialize)]
+struct Registration {
+    origin: String,
+    space: String,
+    device: String,
+    pair: String,
+    key: [u8; 32],
+    seq: u64,
+}
 struct Channel {
+    saved: Option<(std::path::PathBuf, Registration)>,
     origin: String,
     space: String,
     pair: String,
@@ -87,6 +97,7 @@ impl Channel {
         let code = format!("waza1.{pair}.{}", URL_SAFE_NO_PAD.encode(key));
         (
             Self {
+                saved: None,
                 origin,
                 space,
                 pair,
@@ -102,7 +113,7 @@ impl Channel {
         )
     }
     fn live(&self) -> bool {
-        Instant::now() < self.until && now() < self.expires && self.seen.len() < 2048
+        self.seq > 0 || (Instant::now() < self.until && now() < self.expires)
     }
     fn receive(&mut self, bytes: &[u8], library: &mut Library) -> Option<Vec<u8>> {
         let packet: Envelope = serde_json::from_slice(bytes).ok()?;
@@ -143,13 +154,19 @@ impl Channel {
             _ => return None,
         };
         // One serial receiver reserves a request before touching shared state.
+        if let Some((dir, reg)) = &mut self.saved {
+            reg.seq = r.seq;
+            wumode_core::waza::set_browser_key(dir, Some(&serde_json::to_vec(reg).ok()?)).ok()?;
+        }
+        // The persisted monotonic counter prevents replay even after restart.
+        if self.seen.len() >= 2048 {
+            self.seen.clear();
+            self.ivs.clear();
+        }
         self.seq = r.seq;
         self.seen.insert(r.nonce.clone());
         self.ivs.insert(iv);
-        if r.kind == "pair" {
-            self.until = Instant::now() + Duration::from_secs(600);
-            self.expires = now() + 600000;
-        } else {
+        if r.kind != "pair" {
             let at = Instant::now();
             if !library.copied(&self.space, item, None, at) {
                 // Even a version mismatch after a successful authenticated copy
@@ -160,7 +177,7 @@ impl Channel {
             }
             self.last = Some(at);
         }
-        let receipt=serde_json::to_vec(&serde_json::json!({"ok":true,"origin":self.origin,"workspace_id":self.space,"nonce":r.nonce,"seq":r.seq,"expires":self.expires})).ok()?;
+        let receipt=serde_json::to_vec(&serde_json::json!({"ok":true,"origin":self.origin,"workspace_id":self.space,"nonce":r.nonce,"seq":r.seq,"persistent":true})).ok()?;
         let aad = format!("waza1/{}/receipt", self.pair);
         let mut iv = [0; 12];
         OsRng.fill_bytes(&mut iv);
@@ -294,6 +311,56 @@ pub fn shutdown(app: &AppHandle) {
         stop(&mut p.0.lock().unwrap())
     }
 }
+pub fn resume(app: &AppHandle) {
+    let Some(p) = app.try_state::<Pairing>() else {
+        return;
+    };
+    let Ok(mut slot) = p.0.try_lock() else { return };
+    if slot
+        .as_ref()
+        .is_some_and(|job| job.state.load(SeqCst) != STOP)
+    {
+        return;
+    }
+    stop(&mut slot);
+    let dir = app.state::<Arc<crate::Desktop>>().dir.clone();
+    let Ok(Some(bytes)) = wumode_core::waza::browser_key(&dir) else {
+        return;
+    };
+    let Ok(r) = serde_json::from_slice::<Registration>(&bytes) else {
+        return;
+    };
+    if quick::catalog(app, |c| {
+        if r.seq == 0
+            || c.snapshot.origin() != Some(&r.origin)
+            || c.snapshot.workspace() != r.space
+            || c.snapshot.device() != Some(&r.device)
+        {
+            return Err("changed");
+        }
+        Ok(())
+    })
+    .is_err()
+    {
+        return;
+    }
+    let Ok(listener) = TcpListener::bind(HOST) else {
+        return;
+    };
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
+    let (mut channel, _) = Channel::new(r.origin.clone(), r.space.clone());
+    channel.pair = r.pair.clone();
+    channel.seq = r.seq;
+    channel.key = Aes256Gcm::new((&r.key).into());
+    channel.saved = Some((dir, r));
+    let state = Arc::new(AtomicU8::new(PAIRED));
+    let flag = state.clone();
+    let a = app.clone();
+    let worker = thread::spawn(move || run(a, flag, channel, listener));
+    *slot = Some(Job { state, worker });
+}
 fn run(app: AppHandle, state: Arc<AtomicU8>, mut channel: Channel, listener: TcpListener) {
     let origin = channel.origin.clone();
     let mut refresh = Instant::now();
@@ -304,7 +371,8 @@ fn run(app: AppHandle, state: Arc<AtomicU8>, mut channel: Channel, listener: Tcp
             let s = state.clone();
             let space = channel.space.clone();
             thread::spawn(move || {
-                if s.load(SeqCst) != STOP && quick::sync(&a, None).as_deref() != Ok(space.as_str())
+                if s.load(SeqCst) != STOP
+                    && quick::sync(&a, None).is_ok_and(|current| current != space)
                 {
                     s.store(STOP, SeqCst);
                 }
@@ -317,6 +385,10 @@ fn run(app: AppHandle, state: Arc<AtomicU8>, mut channel: Channel, listener: Tcp
                         if state.load(SeqCst) == STOP
                             || c.snapshot.origin() != Some(&origin)
                             || c.snapshot.workspace() != channel.space
+                            || channel
+                                .saved
+                                .as_ref()
+                                .is_none_or(|(_, r)| c.snapshot.device() != Some(&r.device))
                         {
                             return Err("changed");
                         }
@@ -365,25 +437,48 @@ pub async fn waza_pair(
             String::new(),
         ));
     }
+    let dir = app.state::<Arc<crate::Desktop>>().dir.clone();
     if action == "stop" {
         stop(&mut slot);
+        wumode_core::waza::set_browser_key(&dir, None).map_err(|_| "storage")?;
         return Ok((STOP, String::new(), String::new()));
     }
     if action != "start" || !window.is_focused().unwrap_or(false) {
         return Err("closed");
     }
-    let (origin, space) = quick::catalog(app, |c| {
+    let (origin, space, device) = quick::catalog(app, |c| {
         let origin = c
             .snapshot
             .origin()
             .filter(|o| o.starts_with("https://"))
             .ok_or("origin")?;
-        Ok((origin.to_owned(), c.snapshot.workspace().to_owned()))
+        Ok((
+            origin.to_owned(),
+            c.snapshot.workspace().to_owned(),
+            c.snapshot.device().ok_or("device")?.to_owned(),
+        ))
     })?;
     stop(&mut slot);
     let listener = TcpListener::bind(HOST).map_err(|_| "port")?;
     listener.set_nonblocking(true).map_err(|_| "port")?;
-    let (channel, code) = Channel::new(origin.clone(), space);
+    let (mut channel, code) = Channel::new(origin.clone(), space.clone());
+    let key = URL_SAFE_NO_PAD
+        .decode(code.rsplit('.').next().unwrap())
+        .map_err(|_| "key")?
+        .try_into()
+        .map_err(|_| "key")?;
+    wumode_core::waza::set_browser_key(&dir, None).map_err(|_| "storage")?;
+    channel.saved = Some((
+        dir,
+        Registration {
+            origin: origin.clone(),
+            space,
+            device,
+            pair: channel.pair.clone(),
+            key,
+            seq: 0,
+        },
+    ));
     let state = Arc::new(AtomicU8::new(WAIT));
     let flag = state.clone();
     let a = app.clone();
@@ -519,8 +614,8 @@ mod tests {
         m["seq"] = json!(3);
         assert!(c.receive(&seal(&c, &m), &mut l).is_none());
         c.until = Instant::now();
-        assert!(c.receive(&seal(&c, &message(3)), &mut l).is_none());
-        assert!(!hit(&mut l, EDIT));
+        assert!(c.receive(&seal(&c, &message(3)), &mut l).is_some());
+        assert!(hit(&mut l, EDIT));
     }
     #[test]
     fn replace_suppress_revoke_and_preserve_newer_picker_copy() {
@@ -553,6 +648,46 @@ mod tests {
         assert!(l.copied(W, Some((A, 1)), None, at));
         l.forget_copy(at - Duration::from_secs(1));
         assert!(hit(&mut l, EDIT));
+    }
+    #[test]
+    fn registration_survives_restart_without_replay() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let (mut c, code) = Channel::new(O.into(), W.into());
+        let key = URL_SAFE_NO_PAD
+            .decode(code.rsplit('.').next().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        c.saved = Some((
+            dir.into(),
+            Registration {
+                origin: O.into(),
+                space: W.into(),
+                device: A.into(),
+                pair: c.pair.clone(),
+                key,
+                seq: 0,
+            },
+        ));
+        let mut l = library();
+        c.receive(&seal(&c, &message(1)), &mut l).unwrap();
+        let packet = seal(&c, &message(2049));
+        c.receive(&packet, &mut l).unwrap();
+        drop(c);
+        let saved = wumode_core::waza::browser_key(dir).unwrap().unwrap();
+        let r: Registration = serde_json::from_slice(&saved).unwrap();
+        let (mut resumed, _) = Channel::new(r.origin, r.space);
+        resumed.pair = r.pair;
+        resumed.key = Aes256Gcm::new((&r.key).into());
+        resumed.seq = r.seq;
+        resumed.until = Instant::now();
+        assert!(resumed.receive(&packet, &mut l).is_none());
+        resumed
+            .receive(&seal(&resumed, &message(2050)), &mut l)
+            .unwrap();
+        wumode_core::waza::set_browser_key(dir, None).unwrap();
+        assert!(wumode_core::waza::browser_key(dir).unwrap().is_none());
     }
     // Explicit, isolated interoperability run. No project data or real secret.
     #[test]

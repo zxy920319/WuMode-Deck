@@ -92,7 +92,7 @@ impl Observation {
         self.since >= 0
             && self.since <= t
             && t < self.expires
-            && self.expires - self.since <= 90 * DAY
+            && (self.expires == 253402214400 || self.expires - self.since <= 90 * DAY)
             && matches!(self.days, 1 | 7)
             && matches!(self.idle, 5 | 15 | 30)
             && (1..=saved::MAX_CHOICES).contains(&self.roots.len())

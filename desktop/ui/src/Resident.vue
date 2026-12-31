@@ -61,11 +61,9 @@ watch(names,(next)=>{
   if(view.value && next && (view.value[1].length!==next.names.length ||
     view.value[1].some(m=>!next.names.includes(m.name)))) stale.value=true;
 });
-let turn = 0,
-  timer = 0;
+let turn = 0;
 function clear() {
   turn++;
-  clearTimeout(timer);
   if (view.value || busy.value)
     void Promise.resolve(invoke("close_models")).catch(() => {});
   view.value = undefined;
@@ -82,7 +80,6 @@ async function run(index?: number) {
   const before = view.value;
   try {
     if (index === undefined) {
-      clearTimeout(timer);
       if (before) stale.value = true;
       const next = await invoke<View | null>("read_models");
       if (id !== turn) return;
@@ -99,12 +96,6 @@ async function run(index?: number) {
       target.value = "";
       view.value = next;
       share(next);
-      timer = window.setTimeout(() => {
-        if (view.value) {
-          stale.value = true;
-          info.value = "当前为历史数据，请重新读取后再操作。";
-        }
-      }, 60000);
     } else if (before) {
       const [result, next] = await invoke<[keyof typeof outcomes, View | null]>("unload_model", {
         generation: before[0],
@@ -131,20 +122,15 @@ async function run(index?: number) {
     if (turn === id && (index === undefined || stale.value || !view.value?.[1].length)) void returnToQuery();
   }
 }
-function hide() {
-  if (document.hidden && view.value) stale.value=true;
-}
-document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
   clear();
-  document.removeEventListener("visibilitychange", hide);
 });
 </script>
 <template>
   <section :data-ux="monitor ? 'resident' : undefined">
     <h2>{{ tr('本机 Ollama') }}</h2>
     <p v-if="!monitor && !busy && !view && !info">{{ t("尚未读取当前状态。快照只列出已加载的模型及占用，不会启动 Ollama。","Current status not read. A snapshot lists loaded models and their memory without starting Ollama.") }}</p>
-    <p>{{ tr('驻留仅代表占用内存，不代表正在推理。60 秒后转为只读。') }}</p>
+    <p>{{ tr('驻留仅代表占用内存，不代表正在推理。卸载前会再次核对模型。') }}</p>
     <p>{{ t("卸载只释放运行实例，保留磁盘权重。共享服务的其他任务可能需要重新加载模型。","Unloading keeps the weights on disk. Other users of the service may need to reload the model.") }}</p>
     <p v-if="measurement" data-unload-effect role="status">
       {{ t("驻留显存合计","Resident VRAM") }} · {{ new Date(measurement.started).toLocaleTimeString(language()) }} {{ size(measurement.before) }}

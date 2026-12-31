@@ -3,6 +3,35 @@
 use std::time::{Duration, Instant};
 use unicode_normalization::UnicodeNormalization;
 
+// One current browser registration per Windows profile. Only the pairing
+// material and replay counter are persisted, never a prompt or a candidate.
+fn pairing_db(dir: &std::path::Path) -> crate::Result<rusqlite::Connection> {
+    let c = crate::store::control(dir)?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS waza_browser (slot INTEGER PRIMARY KEY CHECK(slot=1), sealed BLOB NOT NULL)")?;
+    Ok(c)
+}
+pub fn browser_key(dir: &std::path::Path) -> crate::Result<Option<Vec<u8>>> {
+    use rusqlite::OptionalExtension;
+    let data: Option<Vec<u8>> = pairing_db(dir)?
+        .query_row("SELECT sealed FROM waza_browser WHERE slot=1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    data.map(|b| crate::coordinator::local_data(*b"wumode-waza-browser-registration", &b, false))
+        .transpose()
+}
+pub fn set_browser_key(dir: &std::path::Path, value: Option<&[u8]>) -> crate::Result<()> {
+    let c = pairing_db(dir)?;
+    if let Some(bytes) = value {
+        let sealed =
+            crate::coordinator::local_data(*b"wumode-waza-browser-registration", bytes, true)?;
+        c.execute("INSERT OR REPLACE INTO waza_browser VALUES(1,?)", [sealed])?;
+    } else {
+        c.execute("DELETE FROM waza_browser", [])?;
+    }
+    Ok(())
+}
+
 const TTL: Duration = Duration::from_secs(300);
 const BUDGET: Duration = Duration::from_millis(35);
 

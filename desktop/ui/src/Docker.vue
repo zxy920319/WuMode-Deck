@@ -93,7 +93,7 @@ const days=ref(props.initialDays || 30);
         class="outline"
         @click="run({ kind: 'prune_cache', ...(days === 30 ? {} : { days }) })"
       >{{ tr(' 清理超过 {0} 天未用的构建缓存 ', days) }}</button>
-      <p>{{ tr('{0} 项 · 快照保留 2 分钟', view[1].rows.length) }}</p>
+      <p>{{ tr('{0} 项 · 操作前核对实例', view[1].rows.length) }}</p>
       <table>
         <thead>
           <tr>

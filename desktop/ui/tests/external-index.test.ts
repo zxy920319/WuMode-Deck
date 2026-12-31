@@ -67,7 +67,7 @@ it("fails closed on a mixed scope, ambiguous link, raw content or overflow", asy
   }
   expect(invoke).not.toHaveBeenCalled();
 });
-it("keeps the window grant across days and clears drafts when collapsed", async () => {
+it("keeps the window grant across days and keeps drafts when collapsed", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     const v = await start();
@@ -82,7 +82,7 @@ it("keeps the window grant across days and clears drafts when collapsed", async 
     await next.get("textarea").setValue(a);
     next.get("details").element.open = false;
     await next.get("details").trigger("toggle");
-    expect(next.find("textarea").exists()).toBe(false);
+    expect((next.get("textarea").element as HTMLTextAreaElement).value).toBe(a);
     next.unmount();
   } finally {
     vi.useRealTimers();

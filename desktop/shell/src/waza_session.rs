@@ -615,8 +615,10 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
             }
             if quick::sync(&watcher, None).is_ok() {
                 warm_assets(&watcher, generation);
+                thread::sleep(std::time::Duration::from_secs(32));
+            } else {
+                thread::sleep(std::time::Duration::from_secs(3));
             }
-            thread::sleep(std::time::Duration::from_secs(32));
         }
     });
     let a = app.clone();
