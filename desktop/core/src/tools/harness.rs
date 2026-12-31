@@ -432,6 +432,7 @@ pub(super) fn checkout_turn(
     for k in ["TMP", "TEMP"] {
         env.insert(k.into(), temp.path().to_str().ok_or("invalid temp")?.into());
     }
+    temp.environment(&mut env);
     if !args.contains(&"--ephemeral") {
         env.insert(
             "PATH".into(),
@@ -839,6 +840,7 @@ pub(super) fn dsh_turn(
     }
     args.push("-");
     let mut env = environment(&super::package::profile()?)?;
+    scratch.environment(&mut env);
     for k in ["TMP", "TEMP"] {
         env.insert(
             k.into(),
@@ -1085,6 +1087,7 @@ pub(super) fn agy_turn(
     }))?;
     input.push(b'\n');
     let mut env = environment(&super::package::profile()?)?;
+    temp.environment(&mut env);
     for k in ["TMP", "TEMP"] {
         env.insert(k.into(), temp.path().to_str().ok_or("invalid temp")?.into());
     }
@@ -1273,7 +1276,8 @@ pub(super) fn grok_turn(
     }
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
     let scratch = TurnTemp::new()?;
-    let env = grok_env(scratch.path())?;
+    let mut env = grok_env(scratch.path())?;
+    scratch.environment(&mut env);
     let result = Run {
         single_process: false,
         image: package.executable(),

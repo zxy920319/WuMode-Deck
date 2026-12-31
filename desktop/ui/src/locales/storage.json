@@ -1395,5 +1395,9 @@
   "预计 {0} · 卷可用空间变化 {1}": "Estimated {0} · Volume free space change {1}",
   "永久删除不经过回收站。共享文件、同时写入或部分删除会影响实测值。盘点快照未更新。": "Permanent deletion bypasses the Recycle Bin. Shared files, concurrent writes or partial deletions can affect the measurement. The scan is unchanged.",
   "未执行": "Skipped",
-  "失败或未全部删除": "Failed or partially deleted"
+  "失败或未全部删除": "Failed or partially deleted",
+  "一次性测试输出": "Disposable test outputs",
+  "测试日志和截图": "Test logs and screenshots",
+  "一次性测试输出在该轮结束时回收，日志和截图遵循以上留存设置。": "Disposable outputs are cleared when the turn ends. Logs and screenshots follow the retention settings above.",
+  "开发任务仍在使用共享缓存": "A development task is using this shared cache."
 }

@@ -18,14 +18,16 @@ pub struct Settings {
     pub automatic: bool,
 }
 impl Settings {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         matches!(self.hours, 24 | 72 | 168)
             && self.keep <= 10000
             && (!self.automatic || !self.types.is_empty())
-            && self
-                .types
-                .iter()
-                .all(|v| matches!(v.as_str(), RUST | GO | PYTHON))
+            && self.types.iter().all(|v| {
+                matches!(
+                    v.as_str(),
+                    RUST | GO | PYTHON | "一次性测试输出" | "测试日志和截图"
+                )
+            })
     }
     fn exceeded(&self, g: &Value) -> Vec<&'static str> {
         let mut flags = vec![];
@@ -71,7 +73,7 @@ pub fn configure(
                 return Err("项目身份变化，请重新扫描".into());
             }
             if !confirm(&format!(
-                "仅清理 {} 已完工的 Deck 受托输出。类型为 {}，完工并闲置满 {} 小时，每种保留最新 {} 个任务版本。巡检时永久删除，无法撤销。",
+                "仅清理 {} 已完工的 Deck 受托输出。类型为 {}。选中的一次性测试输出在该轮结束时永久删除。其余类型完工并闲置满 {} 小时，每种保留最新 {} 个任务版本，巡检时永久删除。无法撤销。",
                 text(&g["repo"]),
                 l.types.join("、"),
                 l.hours,
@@ -263,6 +265,10 @@ pub fn patrol(
                 || now().saturating_sub(number(&g["time"])) > 3600
             {
                 continue;
+            }
+            let retired = appdata::agent_temp::tasks::sweep(state, text(&g["id"]), &active)?;
+            if retired > 0 {
+                notes.push(format!("已回收 {retired} 个任务临时文件"))
             }
             for row in due(&l, &g, rows, now()) {
                 if !active() {

@@ -526,7 +526,10 @@ fn prepare_in(
         Type::Agent => agent_temp::collect(&mut plan, &t.path, commit, live)?,
         Type::Smoke => profiles::collect(&mut plan, state, &t.path, commit, live)?,
         Type::Update => updates::collect(&mut plan, local, &t.path, commit)?,
-        Type::Tool(i) => tools::collect(&mut plan, t, i, tools::policy(state, i)?, commit, live)?,
+        Type::Tool(i) => {
+            if agent_temp::tasks::shared_busy(state,&t.path)?{return Err("开发任务仍在使用共享缓存".into())}
+            tools::collect(&mut plan, t, i, tools::policy(state, i)?, commit, live)?
+        },
         Type::Database => {
             (plan.bytes, plan.evidence) = compact::estimate(&t.path)?;
             plan.detail = "只整理空闲页，核对历史快照与文件定位。整理期间暂时锁定此库".into();
