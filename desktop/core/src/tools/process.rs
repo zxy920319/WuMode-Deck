@@ -325,23 +325,7 @@ pub(super) fn classify(bytes: &[u8]) -> Diagnostic {
         Diagnostic::SkillConflict
     } else if s.contains("no package identity") {
         Diagnostic::PackageIdentity
-    } else if [
-        "authentication",
-        "api key",
-        "api_key",
-        "login required",
-        "not logged in",
-        "invalid_grant",
-        "token expired",
-        "login expired",
-        "401 unauthorized",
-        "unauthenticated",
-    ]
-    .iter()
-    .any(|x| s.contains(x))
-    {
-        Diagnostic::Authentication
-    } else if ["timed out", "deadline exceeded", "etimedout"]
+    } else if ["timed out", "timeout", "deadline exceeded", "etimedout"]
         .iter()
         .any(|marker| s.contains(marker))
     {
@@ -363,6 +347,26 @@ pub(super) fn classify(bytes: &[u8]) -> Diagnostic {
     .any(|marker| s.contains(marker))
     {
         Diagnostic::Offline
+    } else if [
+        "authentication required",
+        "authentication failed",
+        "invalid api key",
+        "missing api key",
+        "api key is required",
+        "api_key is required",
+        "invalid_api_key",
+        "login required",
+        "not logged in",
+        "invalid_grant",
+        "token expired",
+        "login expired",
+        "401 unauthorized",
+        "unauthenticated",
+    ]
+    .iter()
+    .any(|x| s.contains(x))
+    {
+        Diagnostic::Authentication
     } else if s.contains("permission mode") || s.contains("permission preset") {
         Diagnostic::Permissions
     } else if s.contains("unexpected argument") || s.contains("usage:") {

@@ -273,7 +273,7 @@ pub(crate) fn execute(
             if !matches!(
                 check_native(p)?,
                 Preflight::Codex {
-                    authenticated: true,
+                    login_error: None,
                     flags: true,
                     diag: Diagnostic::None
                 }

@@ -653,7 +653,7 @@ pub fn codex_available() -> Result<bool> {
     Ok(matches!(
         check_native(&package)?,
         Preflight::Codex {
-            authenticated: true,
+            login_error: None,
             flags: true,
             ..
         }
@@ -677,7 +677,7 @@ pub(crate) fn context_codex_ready() -> bool {
         && matches!(
             check_native(&package),
             Ok(Preflight::Codex {
-                authenticated: true,
+                login_error: None,
                 flags: true,
                 ..
             })
@@ -1586,7 +1586,7 @@ fn codex_args() -> Vec<&'static str> {
 #[derive(Debug)]
 pub enum Preflight {
     Codex {
-        authenticated: bool,
+        login_error: Option<&'static str>,
         flags: bool,
         diag: Diagnostic,
     },
@@ -1596,6 +1596,41 @@ pub enum Preflight {
         diag: Diagnostic,
     },
 }
+fn login_failure(code: u32, diagnostic: Diagnostic) -> Option<&'static str> {
+    match (code, diagnostic) {
+        (0, _) => None,
+        (_, Diagnostic::Authentication) => Some("login"),
+        (_, other) => Some(analysis_failure(other)),
+    }
+}
+
+pub(crate) fn probe_failure(error: Box<dyn std::error::Error + Send + Sync>) -> &'static str {
+    if error.downcast_ref::<super::process::Interrupted>().is_some_and(|stop| stop.1) {
+        return "timeout";
+    }
+    if let Some(closed) = error.downcast_ref::<super::process::ClosedInput>() {
+        return login_failure(closed.0, closed.1).unwrap_or("provider");
+    }
+    "provider"
+}
+
+#[test]
+fn login_failure_requires_explicit_evidence() {
+    use super::process::classify;
+    assert_eq!(login_failure(0, Diagnostic::Other), None);
+    for (text, reason) in [
+        ("Not logged in", "login"),
+        ("authentication required", "login"),
+        ("authentication failed: timed out", "timeout"),
+        ("api key check: connection refused", "offline"),
+        ("authentication service unavailable", "provider"),
+        ("API_KEY environment variable read error", "provider"),
+        ("", "provider"),
+    ] {
+        assert_eq!(login_failure(1, classify(text.as_bytes())), Some(reason));
+    }
+}
+
 pub fn check_native(p: &Package) -> Result<Preflight> {
     let w = Workspace::new()?;
     match p.tool() {
@@ -1606,7 +1641,7 @@ pub fn check_native(p: &Package) -> Result<Preflight> {
             let test = w.probe(p, &args)?;
             let login = w.run(p, &["login", "status"], true, b"", |_| Ok(()), || true)?;
             Ok(Preflight::Codex {
-                authenticated: login.code == 0,
+                login_error: login_failure(login.code, login.diagnostic),
                 flags: test.code == 0,
                 diag: test.diagnostic,
             })
@@ -1746,7 +1781,7 @@ fn run_sample(
         && (!matches!(
             check_native(p)?,
             Preflight::Codex {
-                authenticated: true,
+                login_error: None,
                 flags: true,
                 diag: Diagnostic::None
             }

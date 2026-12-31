@@ -159,7 +159,7 @@ function effective(p: Use) {
 const { probing, results, installed } = useChecks();
 const probeMessages: Record<string,string> = {
   ok: "连接成功",
-  login: "登录已失效，请重新登录",
+  login: "请在本机工具中登录后重试",
   missing: "未找到程序，请检查安装位置",
   installation: "无法核验程序来源或安装文件，请检查安装",
   unsupported: "当前工具缺少所需命令，请检查安装",
