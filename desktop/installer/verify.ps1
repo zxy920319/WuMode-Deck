@@ -1,77 +1,47 @@
 #requires -Version 7.2
-# Only run against local output from package.ps1, never an untrusted installer.
+# Extract a local, approved versioned MSI into a new directory without installing.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Msi, [string]$SignerThumbprint, [string]$InternalVerifier)
+param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$SignerThumbprint)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/publisher.ps1"
+Assert-WuModePublisher $SignerThumbprint
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
-function Test-PackageSigner([string]$Path) {
-    if ($InternalVerifier) {
-        & "$PSScriptRoot/check-internal.ps1" $Path $SignerThumbprint $InternalVerifier
-        return
-    }
-    $sig = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
-        $sig.SignerCertificate.Thumbprint -ne $SignerThumbprint) { throw 'Package signature mismatch' }
-}
-if ($InternalVerifier -and (!$SignerThumbprint -or !$Msi.EndsWith('-internal.msi'))) {
-    throw 'Specify an internal MSI and the expected signer'
-}
-if ($SignerThumbprint) {
-    Test-PackageSigner $Msi
-} elseif (!$Msi.EndsWith('-rehearsal.msi')) {
-    throw 'Supply the expected release SignerThumbprint'
-}
+Assert-WuModeFile $Msi
 $out = Split-Path -Parent $Msi
-$payload = Join-Path $out 'payload'
+$payload = $out
 $inventory = Get-Content -LiteralPath (Join-Path $payload 'components.json') -Raw | ConvertFrom-Json
 $images = @('WuMode.exe','WuMode-File-Worker.exe')
 $includeMft = $inventory.components.path -ccontains 'WuMode-MFT.exe'
 if ($includeMft) { $images += 'WuMode-MFT.exe' }
-& "$PSScriptRoot/check-layout.ps1" -Msi $Msi -Version $inventory.version -IncludeMft:$includeMft
+& "$PSScriptRoot/check-layout.ps1" -Msi $Msi -Version $inventory.version
 $root = Join-Path $out ('自检 空间 ' + [guid]::NewGuid().ToString('N'))
 $log = "$root.log"
 $task = Start-Process -FilePath msiexec.exe -ArgumentList "/a `"$Msi`" /qn /norestart TARGETDIR=`"$root`" /L*v `"$log`"" -PassThru -WindowStyle Hidden -Wait
 if ($task.ExitCode) { throw "Administrative extraction failed ($($task.ExitCode))" }
 $files = @(Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object Extension -ne '.msi')
-$expected = $images + @('components.json','ThirdPartyNotices.txt','Recovery.txt')
-if (Compare-Object $files.Name $expected) { throw 'Unexpected package contents' }
+$expected = $images + @('wumode.exe','components.json','ThirdPartyNotices.txt','Recovery.txt')
+if (Compare-Object $files.Name $expected -CaseSensitive) { throw 'Unexpected package contents' }
 $dir = ($files | Where-Object Name -eq 'components.json').DirectoryName
 foreach ($file in $files) {
-    $reference = Join-Path $payload $file.Name
-    if ($file.DirectoryName -ne $dir -or (Get-FileHash -LiteralPath $reference).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+    $relative = if ($file.Name -ceq 'wumode.exe' -and $file.DirectoryName -eq (Join-Path $dir 'cli')) { 'cli/wumode.exe' } else { $file.Name }
+    $reference = Join-Path $payload $relative
+    if ($file.FullName -ne (Join-Path $dir $relative) -or (Get-FileHash -LiteralPath $reference).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
         throw 'Layout mismatch'
     }
 }
 $manifest = Get-Content -LiteralPath (Join-Path $dir 'components.json') -Raw | ConvertFrom-Json
 if ($manifest.components.Count -ne $images.Count -or $manifest.source_commit -notmatch '^[a-f0-9]{40}$') { throw 'Invalid inventory' }
-if ($manifest.rehearsal -ne (!$SignerThumbprint -or [bool]$InternalVerifier) -or
-    ($manifest.PSObject.Properties['internal_signed'] -and $manifest.internal_signed -ne [bool]$InternalVerifier)) {
-    throw 'Wrong distribution mode'
-}
-if (Compare-Object $manifest.components.path $images -CaseSensitive) {
-    throw 'Unexpected inventory paths'
-}
-$expectedCode = 0
+if (Compare-Object $manifest.components.path $images -CaseSensitive) {throw 'Unexpected inventory paths'}
 foreach ($component in $manifest.components) {
     $path = Join-Path $dir $component.path
-    if ($SignerThumbprint) {
-        Test-PackageSigner $path
-        if ($component.signer -ne $SignerThumbprint) { throw 'Unexpected inventory signer' }
-    }
-    # Windows trust can change after packaging. Internal signatures and their
-    # timestamps were checked independently above against the requested signer.
-    $currentStatus = (Get-AuthenticodeSignature -LiteralPath $path).Status.ToString()
-    if ($currentStatus -ne 'Valid') { $expectedCode = 22 }
-    if ($component.sha256 -ne (Get-FileHash -LiteralPath $path).Hash -or
-        (!$InternalVerifier -and $component.signature -ne $currentStatus)) {
-        throw 'Invalid component metadata'
-    }
+    Assert-WuModeFile $path
+    if ($component.signer -ne $SignerThumbprint -or
+        $component.sha256 -ne (Get-FileHash -LiteralPath $path).Hash) {throw 'Invalid component metadata'}
 }
-if ($SignerThumbprint -and !$InternalVerifier) {
-    . "$PSScriptRoot/receiver-gate.ps1"
-    Assert-TaskReceiver $dir $manifest
-}
+Assert-DeckHost "$dir/WuMode.exe" $manifest.version
+Assert-WuModeFile "$dir/cli/wumode.exe"
+Assert-TaskReceiver $dir $manifest
 function Test-DesktopCheck([string]$Exe,[int]$ExpectedCode) {
     $result = & $Exe --self-check | ConvertFrom-Json
     if ($LASTEXITCODE -ne $ExpectedCode -or $result.exit_code -ne $ExpectedCode -or
@@ -87,14 +57,7 @@ $oldPath = $env:PATH
 Push-Location $isolated
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-    Test-DesktopCheck $exe $expectedCode
-    $client = & $exe --client-check | ConvertFrom-Json
-    foreach ($signal in 'vault_startup','disksense_startup','session_desktop') {
-        if ($client.legacy.$signal -notin 'present','absent','unknown') { throw 'Invalid legacy diagnostic' }
-    }
-    if ($LASTEXITCODE -notin 0,40 -or $client.changes -ne 0 -or $null -ne $client.installation.path_entry -or $client.tool_trust -ne 'not_granted') {
-        throw 'Independent Client check failed'
-    }
+    Test-DesktopCheck $exe 0
     Test-DesktopCheck $copy 21
     [IO.File]::WriteAllText((Join-Path $isolated 'WuMode-File-Worker.exe'),'invalid fixture')
     Test-DesktopCheck $copy 21

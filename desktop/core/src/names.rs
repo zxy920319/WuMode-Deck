@@ -10,7 +10,6 @@ pub const PREVIEW_ID: &str = "app.wumode.desktop.preview";
 pub const LOCALRC_ID: &str = "app.wumode.desktop.localrc";
 pub const WORKTREE042_ID: &str = "app.wumode.desktop.worktree042";
 pub const CLI_EXE: &str = "wumode.exe";
-pub const CLIENT_EXE: &str = "wumode-client.exe";
 pub const SKILL_DIR: &str = "wumode";
 pub const URI_SCHEME: &str = "wumode-core";
 pub const WORKER_VERSION_PREFIX: &str = "wumode-file-worker";
@@ -67,20 +66,19 @@ pub fn parked_path(path: &Path) -> PathBuf {
 }
 
 pub fn cli_image(home: &Path) -> PathBuf {
-    // Side-by-side Deck packages can carry their own pinned CLI. All callers
-    // still verify the build digest before launch, including project refresh.
+    // The MSI always uses its bundled CLI. Standalone tools can use the user installation.
     if let Some(bundled) = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("cli").join(CLI_EXE)))
-        .filter(|path| path.is_file())
+        .and_then(|exe| exe.parent().map(bundled_cli))
+        .filter(|path| cfg!(feature = "local-rc") || path.is_file())
     {
         return bundled;
     }
 
     home.join(".local").join("bin").join(CLI_EXE)
 }
-pub fn client_image(dir: &Path) -> PathBuf {
-    dir.join(CLIENT_EXE)
+pub fn bundled_cli(dir: &Path) -> PathBuf {
+    dir.join("cli").join(CLI_EXE)
 }
 pub fn skill_file(home: &Path) -> PathBuf {
     home.join(".agents/skills").join(SKILL_DIR).join("SKILL.md")

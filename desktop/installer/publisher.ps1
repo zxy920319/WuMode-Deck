@@ -1,4 +1,4 @@
-# New Windows builds only. Historical verification keeps its own release pins.
+# Shared by the versioned Windows build and verification scripts.
 . "$PSScriptRoot/receiver-gate.ps1"
 
 function Assert-WuModeFile([string]$Path) {

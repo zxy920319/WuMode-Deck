@@ -1669,7 +1669,7 @@ mod tests {
 #[ignore]
 fn live_project_discovery() -> Result<()> {
     let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join("app.wumode.desktop.localrc");
+        .join(crate::names::PREVIEW_ID);
     let l = load(&dir)?.ok_or("no link")?;
     let rows: Vec<String> =
         serde_json::from_value(l.call(&id()?, &l.root, "projects", json!({}))?)?;

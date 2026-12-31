@@ -76,7 +76,7 @@ def main(exe, old, target, old_pin, target_pin):
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
     host, worker = "WuMode.exe", "WuMode-File-Worker.exe"
-    names = (host, worker, "components.json")
+    names = (host, worker, "components.json", "cli/wumode.exe")
     idle = dict(scans=0, transfers=0, holds=0, delegations=0, approvals=0, receipts=0, unknown=False)
 
     def snapshot():
@@ -122,7 +122,7 @@ def main(exe, old, target, old_pin, target_pin):
             }
 
     before = snapshot()
-    assert before[2] == old_pin.lower() and before[5] == target_pin.lower()
+    assert before[2] == old_pin.lower() and before[6] == target_pin.lower()
     compare("no_update", new=old)
     pair = compare("staged_self_check_required")
     assert pair["changed"] == [host, worker]
@@ -189,7 +189,7 @@ def main(exe, old, target, old_pin, target_pin):
             actions = request("manual_reconciliation", **evidence)["actions"]
             assert actions == ["preserve_changed_databases", "reconcile_file_and_task_effects",
                                "retain_pending_receipts", "review_compatible_repair"]
-            assert [digest(old / name) for name in names] == before[:3]
+            assert [digest(old / name) for name in names] == before[:4]
             compare("no_update", new=old, pin=old_pin)
             runtime(old, pair["current"], 0)
             choose("previous")
@@ -212,7 +212,8 @@ def main(exe, old, target, old_pin, target_pin):
         # A partial transfer must not affect the current pair or be mistaken
         # for a compatible package even if a complete inventory arrived first.
         shutil.copyfile(target / "components.json", root / "components.json")
-        for component in (host, worker):
+        (root / "cli").mkdir()
+        for component in (host, worker, "cli/wumode.exe"):
             with (target / component).open("rb") as stream:
                 (root / component).write_bytes(stream.read(4096))
             compare("verification_failed", new=root, pin=target_pin)
@@ -223,7 +224,7 @@ def main(exe, old, target, old_pin, target_pin):
         for i, folder in enumerate((old, target)):
             for name in names:
                 shutil.copyfile(folder / name, root / name)
-            assert [digest(root / name) for name in names] == before[i * 3:i * 3 + 3]
+            assert [digest(root / name) for name in names] == before[i * 4:i * 4 + 4]
             runtime(root, pair["target" if i else "current"], 0)
         print("PASS both staged host and worker versions, protocol and embedded pins")
         inventory = root / "components.json"
@@ -245,7 +246,7 @@ def main(exe, old, target, old_pin, target_pin):
         next(c for c in manifest["components"] if c["path"] == host)["sha256"] = before[0]
         inventory.write_text(json.dumps(manifest), encoding="utf-8")
         compare("worker_requires_matching_host", new=root)
-        assert digest(root / host) == before[0] and digest(root / worker) == before[4]
+        assert digest(root / host) == before[0] and digest(root / worker) == before[5]
         runtime(root, pair["current"], 21)
         shutil.copyfile(target / host, root / host)
         inventory.write_bytes(data)
@@ -257,7 +258,7 @@ def main(exe, old, target, old_pin, target_pin):
         inventory.write_text(json.dumps(manifest), encoding="utf-8")
         # A re-described pair of genuine binaries still needs the host pin check.
         compare("staged_self_check_required", new=root)
-        assert digest(root / worker) == before[1] and digest(root / host) == before[3]
+        assert digest(root / worker) == before[1] and digest(root / host) == before[4]
         runtime(root, pair["target"], 21)
         print("PASS genuine mismatched Worker refused by staged host")
         damaged = bytearray((root / worker).read_bytes())
@@ -277,7 +278,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="版本 样本 ") as scratch:
         copies = [Path(scratch) / label for label in ("current", "target")]
         for folder, source in zip(copies, sources):
-            folder.mkdir()
-            for name in ("components.json", "WuMode.exe", "WuMode-File-Worker.exe"):
+            (folder / "cli").mkdir(parents=True)
+            for name in ("cli/wumode.exe", "components.json", "WuMode.exe", "WuMode-File-Worker.exe"):
                 shutil.copyfile(source / name, folder / name)
         main(exe, *copies, *sys.argv[4:])

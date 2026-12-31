@@ -53,7 +53,7 @@ Run `python -I -B validation/model_catalog.py ../WuMode-Vault` from the reposito
 
 ## Desktop debug checks
 
-Run the following from the checkout root after building the UI. The shell embeds the digest of the Worker available at build time. Rebuild the shell after any separate Worker build. A mixed pair should fail the runtime check. The optional Client check uses the same fixed sibling filename and compile-time SHA-256 pin as delegated execution. For Client verification, first stage the reviewed build as `target/debug/wumode-client.exe` and set `WUMODE_CLIENT_SHA256` to its independently verified digest before building. Do not derive the trusted value from the file being tested.
+Run the following from the checkout root after building the UI. The shell embeds the digest of the Worker available at build time. Rebuild the shell after any separate Worker build. A mixed pair should fail the runtime check. The optional Client check uses the same fixed sibling filename and compile-time SHA-256 pin as delegated execution. For Client verification, first stage the reviewed build as `target/debug/cli/wumode.exe` and set `WUMODE_DESKTOP_RPC_V1_SHA256` to its independently verified digest before building. Do not derive the trusted value from the file being tested.
 
 ```powershell
 cargo build --locked -p wumode-file-worker &&

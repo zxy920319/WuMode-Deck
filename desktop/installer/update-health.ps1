@@ -52,8 +52,11 @@ function Invoke-Probe([string]$Name,[string]$Argument) {
 try {
     Lock-Component 'components.json' $ManifestSha256
     $manifest=Get-Content -LiteralPath (Join-Path $root 'components.json') -Raw | ConvertFrom-Json
-    if ($manifest.version -cne $Version -or $manifest.rehearsal -ne [bool]$InternalSigned -or
+    if ($manifest.version -cne $Version -or $manifest.internal_signed -ne [bool]$InternalSigned -or
+        $manifest.client -cne 'cli/wumode.exe' -or
         $manifest.components.Count -notin @(2,3)) { throw 'Wrong version or channel' }
+    Lock-Component 'cli/wumode.exe' $manifest.desktop_rpc_sha256
+    Lock-Component 'ThirdPartyNotices.txt' $manifest.notices_sha256
     $images = @('WuMode.exe','WuMode-File-Worker.exe')
     if ($manifest.components.Count -eq 3) { $images += 'WuMode-MFT.exe' }
     foreach ($name in $images) {
@@ -76,7 +79,7 @@ try {
         ($worker -cne "wumode-file-worker $Version WF01")) {
         throw 'Runtime and package disagree'
     }
-    $checkReceiver = !$InternalSigned -and !$PreviousVersion
+    $checkReceiver = !$PreviousVersion
     if ($checkReceiver) {
         . "$PSScriptRoot/receiver-gate.ps1"
         Assert-TaskReceiver $root $manifest

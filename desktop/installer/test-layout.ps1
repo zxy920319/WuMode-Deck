@@ -1,17 +1,17 @@
 #requires -Version 7.2
 # Modify only disposable MSI copies. Never invoke installer actions.
-param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$Version, [switch]$IncludeMft)
+param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $check = Join-Path $PSScriptRoot 'check-layout.ps1'
-& $check $Msi $Version -IncludeMft:$IncludeMft
+& $check $Msi $Version
 $original = (Get-FileHash -LiteralPath $Msi).Hash
 $cases = @(
-    ,@("UPDATE ``Shortcut`` SET ``Target``='[#Companion]'", 'Unexpected shortcut')
+    ,@("UPDATE ``Shortcut`` SET ``Target``='[#Worker]'", 'Unexpected shortcut')
     ,@("UPDATE ``Shortcut`` SET ``Arguments``='--unexpected'", 'Unexpected shortcut')
     ,@("UPDATE ``Shortcut`` SET ``WkDir``='ProgramMenuFolder'", 'Unexpected shortcut')
-    ,@("UPDATE ``File`` SET ``Component_``='Worker' WHERE ``File``='Host'", 'Unexpected file ownership')
-    ,@("UPDATE ``Component`` SET ``Attributes``=4 WHERE ``Component``='Desktop'", 'Unexpected component ownership')
+    ,@("UPDATE ``File`` SET ``Component_``='BundledCli' WHERE ``File``='Desktop'", 'Unexpected file ownership')
+    ,@("UPDATE ``Component`` SET ``Attributes``=4 WHERE ``Component``='Candidate'", 'Unexpected component ownership')
 )
 $engine = New-Object -ComObject WindowsInstaller.Installer
 try {
@@ -27,7 +27,7 @@ try {
                 finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) }
                 [void]$db.Commit()
             } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db) }
-            try { & $check $copy $Version -IncludeMft:$IncludeMft; throw 'Unexpected acceptance' }
+            try { & $check $copy $Version; throw 'Unexpected acceptance' }
             catch { if (!$_.Exception.Message.StartsWith($case[1])) { throw } }
         } finally { Remove-Item -LiteralPath $copy }
     }

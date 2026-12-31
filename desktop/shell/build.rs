@@ -36,8 +36,7 @@ fn main() {
             "no smoke builds in candidate"
         );
         assert!(
-            pin("WUMODE_CLIENT_SHA256")
-                .is_some(),
+            pin("WUMODE_DESKTOP_RPC_V1_SHA256").is_some(),
             "missing Client pin"
         );
     }
