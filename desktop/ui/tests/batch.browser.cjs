@@ -32,6 +32,12 @@ const assert = require("node:assert/strict");
       assert.equal(await box.count(), 0);
       await section.locator("button").first().press("Enter");
       assert(!(await box.isChecked()));
+      await box.press("Space");
+      await section.getByText("永久删除所选项").click();
+      await section.getByText("成功 1 · 失败 0 · 未执行 0").waitFor();
+      await section
+        .getByText("预计 50 GiB · 卷可用空间变化 无法测量")
+        .waitFor();
       console.log(width, height, "selection, keyboard, reset ok");
       await p.close();
     }
