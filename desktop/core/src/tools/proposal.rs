@@ -394,32 +394,14 @@ impl std::fmt::Display for InvalidClientSignature {
 impl std::error::Error for InvalidClientSignature {}
 
 fn pinned_client(pins: &mut Pins) -> Result<std::path::PathBuf> {
-    let (image, digest) = if cfg!(debug_assertions)
-        || (cfg!(feature = "local-rc")
-            && option_env!(
-                "WUMODE_DESKTOP_RPC_V1_SHA256"
-            )
-            .is_none())
-    {
-        (
-            crate::names::client_image(std::env::current_exe()?.parent().ok_or("client")?),
-            option_env!("WUMODE_CLIENT_SHA256"),
-        )
+    let digest = option_env!("WUMODE_DESKTOP_RPC_V1_SHA256").ok_or("missing client protocol pin")?;
+    let image = if cfg!(debug_assertions) {
+        crate::names::bundled_cli(std::env::current_exe()?.parent().ok_or("client")?)
     } else {
-        (
-            crate::names::cli_image(&profile()?),
-            option_env!(
-                "WUMODE_DESKTOP_RPC_V1_SHA256"
-            ),
-        )
+        crate::names::cli_image(&profile()?)
     };
-    let file = pins.file(&image, digest.ok_or("missing client protocol pin")?)?;
-    if !cfg!(debug_assertions)
-        && option_env!(
-            "WUMODE_DESKTOP_RPC_V1_SHA256"
-        )
-        .is_some()
-    {
+    let file = pins.file(&image, digest)?;
+    if !cfg!(debug_assertions) {
         super::package::signed(&image, &file).map_err(|_| InvalidClientSignature)?;
     }
     Ok(image)
@@ -439,7 +421,7 @@ pub fn check_staged_rpc() -> Result<()> {
     if digest != super::bridge::CLIENT_SHA256 {
         return Err("discovery and RPC client differ".into());
     }
-    let image = std::env::current_exe()?.with_file_name("wumode-client.exe");
+    let image = crate::names::bundled_cli(std::env::current_exe()?.parent().ok_or("client")?);
     let mut pins = Pins::default();
     let file = pins.file(&image, digest)?;
     super::package::signed(&image, &file)

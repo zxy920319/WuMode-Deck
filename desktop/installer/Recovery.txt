@@ -1,9 +1,9 @@
-WuMode Preview for Windows x64
+WuMode Deck for Windows x64
 
-This package is for testing. If the installer or executable signatures are
-missing, use an isolated test machine only. Scanning stays disabled until the
-host and its pinned worker pass verification. No third-party CLI, login,
-trust grant, updater, startup item or background service is installed.
+Use the original signed MSI for this version. Verify its digest, timestamp
+and publisher before repair. The current-user installation contains the
+desktop, Worker and cli/wumode.exe. The independent CLI and user data
+remain outside the program directory.
 
 Run WuMode.exe --self-check with stdout redirected. Code 0 means the
 runtime and signed pair passed. Code 20 requires the Microsoft Edge WebView2
@@ -16,20 +16,9 @@ Never substitute a worker or lower the signature policy.
 Keep the original MSI for repair. A different build of the same version
 cannot be installed alongside it. Use a newer version to upgrade.
 
-Select an empty, user-writable installation directory. Keep user data outside
-it. This preview leaves existing WuMode Client, PATH, Skills, URI handlers and
-legacy data in place. Configure models separately in device settings. No model
-or pairing is required for basic monitoring.
-
-Run WuMode.exe --client-check to check the independent Client.
-The command reports the position of its expected folder in PATH and whether
-the current user's wumode-core URI command points there. It never executes
-the handler or rewrites user Skills. Code 40 means the pinned Client could
-not be confirmed. Code 41 means the check itself failed. Login and pairing
-require separate confirmation.
-The legacy section reports the presence of the two known HKCU startup
-entries and the current session's desktop mutex. Unknown results require
-manual reconciliation. A closed window does not imply a stopped writer.
+Run WuMode.exe --local-client-info with redirected output. Verify that
+protocol 1 reports ready before submitting tasks. An upgrade only follows
+the exact versioned startup command and leaves other entries unchanged.
 
 Before rollback, stop new dispatches and review pending tasks. Keep the
 original data, outstanding receipts, quarantine files and new changes together.

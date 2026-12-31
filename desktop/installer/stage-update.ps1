@@ -19,7 +19,6 @@ if ($InternalSigned) {
     . "$PSScriptRoot/receiver-gate.ps1"
     Assert-WuModePublisher $SignerThumbprint
     if (!$OfflineMsi) { throw 'Internal packages must be supplied offline' }
-    $name = "WuMode-$Version-x64-internal.msi"
 }
 $limit = 512MB
 function Receive-Package([IO.Stream]$Source, [IO.Stream]$Destination, [Threading.CancellationToken]$Token) {
@@ -87,7 +86,7 @@ try {
         $sig = Get-AuthenticodeSignature -LiteralPath $part
         if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
             $sig.SignerCertificate.Thumbprint -ne $SignerThumbprint) { throw 'Package publisher mismatch' }
-        & (Join-Path $PSScriptRoot 'check-layout.ps1') $part $Version -IncludeMft:(!$InternalSigned)
+        & (Join-Path $PSScriptRoot 'check-layout.ps1') $part $Version
     } finally { $lock.Dispose() }
     if (!$InternalSigned -and $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer) {
         throw 'Self-signed package requires explicit internal mode'

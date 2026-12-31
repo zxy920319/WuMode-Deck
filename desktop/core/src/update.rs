@@ -44,9 +44,8 @@ struct Inventory {
     source: String,
     source_commit: String,
     version: String,
-    rehearsal: bool,
-    #[serde(default)]
     internal_signed: bool,
+    desktop_rpc_sha256: String,
     components: Vec<Component>,
     client: String,
     migration: String,
@@ -133,14 +132,20 @@ fn inspect_directory(root: PathBuf, expected: Option<&str>) -> Result<Snapshot> 
         || (m.source != SOURCE)
         || !hex(&m.source_commit, 40)
         || !matches!(m.components.len(), 2 | 3)
-        || m.rehearsal != m.internal_signed
-        || m.client != "independent"
+        || m.client != "cli/wumode.exe"
         || m.migration != "no automatic cutover"
     {
         return Err("unknown inventory".into());
     }
     let version = version(&m.version)?;
     let signer = m.components[0].signer.to_ascii_lowercase();
+    let cli = crate::names::bundled_cli(&root);
+    let mut bundled = scan::open(&cli, false)?;
+    if !binary(&mut bundled)?.eq_ignore_ascii_case(&m.desktop_rpc_sha256) {
+        return Err("unverified bundled CLI".into());
+    }
+    verify_signature(&cli, &bundled, Some(&signer))?;
+    pins.push(bundled);
     let mut hashes: [String; 3] = Default::default();
     for (index, name) in NAMES.iter().take(m.components.len()).enumerate() {
         let protocol = if index == 2 { "MFT1" } else { "WF01" };
@@ -177,11 +182,18 @@ fn inspect_directory(root: PathBuf, expected: Option<&str>) -> Result<Snapshot> 
     })
 }
 fn compare(current: &Snapshot, target: &Snapshot, pending: Option<Pending>) -> Value {
-    let changed: Vec<_> = NAMES
+    let mut changed: Vec<_> = NAMES
         .iter()
         .enumerate()
         .filter_map(|(i, name)| (current.hashes[i] != target.hashes[i]).then_some(*name))
         .collect();
+    if !current
+        .inventory
+        .desktop_rpc_sha256
+        .eq_ignore_ascii_case(&target.inventory.desktop_rpc_sha256)
+    {
+        changed.push("cli/wumode.exe");
+    }
     let decision = if current.signer != target.signer
         || current.inventory.internal_signed != target.inventory.internal_signed
     {
@@ -393,10 +405,10 @@ mod tests {
                 source: SOURCE.into(),
                 source_commit: "a".repeat(40),
                 version: v.into(),
-                rehearsal: false,
                 internal_signed: false,
                 components: vec![],
-                client: "independent".into(),
+                client: "cli/wumode.exe".into(),
+                desktop_rpc_sha256: "c".repeat(64),
                 migration: "no automatic cutover".into(),
             },
             version: version(v).unwrap(),
@@ -433,6 +445,9 @@ mod tests {
         next.hashes[1] = current.hashes[1].clone();
         next.hashes[0] = "d".repeat(64);
         assert_eq!(decide(&next), "staged_self_check_required");
+        next.inventory.desktop_rpc_sha256 = "e".repeat(64);
+        assert!(compare(&current, &next, None)["changed"]
+            .as_array().unwrap().contains(&json!("cli/wumode.exe")));
         assert_eq!(compare(&current, &next, None)["decision"], "defer");
         next.signer = "0".repeat(40);
         assert_eq!(decide(&next), "review_source");

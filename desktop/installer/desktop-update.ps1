@@ -11,6 +11,10 @@ function Confirm([string]$message) {
 $desktop=Get-Process -Id $DesktopPid
 $exe=Join-Path $Directory 'WuMode.exe'
 $current=Join-Path $Directory 'components.json'
+if (!(Test-Path -LiteralPath $current -PathType Leaf)) {
+    Notify '当前安装缺少组件清单。请使用已核验的新版 MSI 完成升级。原有设置会保留。'
+    exit 1
+}
 $from=(Get-Content -LiteralPath $current -Raw | ConvertFrom-Json).version
 $r=Get-Content -LiteralPath $Release -Raw | ConvertFrom-Json
 $publisher=(Get-AuthenticodeSignature -LiteralPath $exe).SignerCertificate.Thumbprint
@@ -41,6 +45,10 @@ try {
     if (!$desktop.WaitForExit(60000)) { throw 'Desktop still running' }
     $result=& "$PSScriptRoot/switch-update.ps1" @params -Package $staged.path | ConvertFrom-Json
     $result | ConvertTo-Json | Set-Content -LiteralPath "$PSScriptRoot/result.json"
+    if ($result.decision -ne 'previous_version_verified') {
+        $Directory=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Programs/WuMode $($r.version)"
+        $exe=Join-Path $Directory 'WuMode.exe'
+    }
     $message=if ($result.decision -eq 'previous_version_verified') {
         "安装未成功，已确认恢复到 $from。"
     } else { "已更新到 $($r.version)。" }

@@ -14,7 +14,6 @@ param(
     [Parameter(Mandatory,ParameterSetName='Switch')][string]$Package,
     [Parameter(Mandatory,ParameterSetName='Recover')][switch]$Recover,
     [Parameter(ParameterSetName='Recover')][string]$RepairPackage,
-    [switch]$LocalPreview,
     [switch]$InternalSigned
 )
 $ErrorActionPreference='Stop'
@@ -23,47 +22,47 @@ if (![Environment]::Is64BitProcess -or $To -le $From -or
     $To.Revision -ne -1 -or $From.Revision -ne -1 -or $From.Build -lt 0 -or $To.Build -lt 0) {
     throw 'Expected a newer three-part version and x64 PowerShell'
 }
-$root=(Resolve-Path -LiteralPath $Directory).Path
+$programs=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
+$root=Join-Path $programs "WuMode $From"
+$targetRoot=Join-Path $programs "WuMode $To"
+if ([IO.Path]::GetFullPath($Directory).TrimEnd('\') -ne $root) { throw 'Unexpected source directory' }
 $dataRoot=[Environment]::GetFolderPath('LocalApplicationData')
 $data=Join-Path $dataRoot 'app.wumode.desktop.preview'
 $marker=Join-Path $data 'update.pending'
-$manifest=Join-Path $root 'components.json'
-$exe=Join-Path $root 'WuMode.exe'
 . "$PSScriptRoot/receiver-gate.ps1"
-if ($InternalSigned -and !$Recover) { Assert-WuModePublisher $SignerThumbprint }
-function Assert-PreviewSigner($Signature) {
+Assert-WuModePublisher $SignerThumbprint
+$publisherPin=Get-PreviewCertificateHash $SignerThumbprint
+function Assert-DeckSigner($Signature) {
     if ($Signature.Status -ne 'Valid' -or !$Signature.TimeStamperCertificate -or
         $Signature.SignerCertificate.Thumbprint -ne $SignerThumbprint -or
-        $Signature.SignerCertificate.GetCertHashString('SHA256') -ne $previewPin) {
-        throw 'Local Preview publisher mismatch'
+        $Signature.SignerCertificate.GetCertHashString('SHA256') -ne $publisherPin) {
+        throw 'Deck publisher mismatch'
     }
-}
-if ($LocalPreview) {
-    $previewPin=Get-PreviewCertificateHash $SignerThumbprint
-    if ($InternalSigned -or $root -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WuMode Preview')) {
-        throw 'Expected existing local Preview installation'
-    }
-    Assert-PreviewSigner (Get-AuthenticodeSignature -LiteralPath $exe)
 }
 function Assert-Health([version]$Version,[string]$Digest) {
-    $result=& "$PSScriptRoot/update-health.ps1" -Directory $root -Version $Version.ToString() -ManifestSha256 $Digest -SignerThumbprint $SignerThumbprint -Baseline $Baseline -InternalSigned:$InternalSigned -PreviousVersion:($Version -eq $From) | ConvertFrom-Json
-    if ($Version -eq $To -and !$InternalSigned -and !$result.receiver_verified) { throw 'Receiver not verified' }
+    $installed=if ($Version -eq $To) { $targetRoot } else { $root }
+    Assert-LocalFolder $installed
+    Assert-DeckSigner (Get-AuthenticodeSignature -LiteralPath (Join-Path $installed 'WuMode.exe'))
+    $result=& "$PSScriptRoot/update-health.ps1" -Directory $installed -Version $Version.ToString() -ManifestSha256 $Digest -SignerThumbprint $SignerThumbprint -Baseline $Baseline -InternalSigned:$InternalSigned -PreviousVersion:($Version -eq $From) | ConvertFrom-Json
+    if ($Version -eq $To -and !$result.receiver_verified) { throw 'Receiver not verified' }
     if (!$result.runtime_verified -or !$result.registration_verified) { throw 'Unconfirmed runtime or registration' }
 }
 # Inspect the actual locked MSI before recording an installation or repair.
 function Assert-TargetPackage([string]$Path) {
-    & "$PSScriptRoot/check-layout.ps1" $Path $To.ToString() -IncludeMft:(!$InternalSigned)
-    if ($InternalSigned) { return }
+    & "$PSScriptRoot/check-layout.ps1" $Path $To.ToString()
     $extract = Join-Path ([IO.Path]::GetTempPath()) ("preflight-" + [guid]::NewGuid().ToString('N'))
     $argsList = '/a "' + $Path + '" /qn /norestart TARGETDIR="' + $extract + '"'
     $proc = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'msiexec.exe') -ArgumentList $argsList -Wait -PassThru -WindowStyle Hidden
     if ($proc.ExitCode) { throw "Preflight extraction failed ($($proc.ExitCode))" }
     $dirs = @(Get-ChildItem -LiteralPath $extract -Filter components.json -File -Recurse)
     if ($dirs.Count -ne 1) { throw 'Expected one target inventory' }
-    $result = & "$PSScriptRoot/update-health.ps1" -Directory $dirs[0].DirectoryName -Version $To.ToString() -ManifestSha256 $ToManifest -SignerThumbprint $SignerThumbprint -PayloadOnly | ConvertFrom-Json
+    $result = & "$PSScriptRoot/update-health.ps1" -Directory $dirs[0].DirectoryName -Version $To.ToString() -ManifestSha256 $ToManifest -SignerThumbprint $SignerThumbprint -InternalSigned:$InternalSigned -PayloadOnly | ConvertFrom-Json
     if (!$result.receiver_verified) { throw 'Receiver preflight failed' }
 }
 function Get-ColdCheckpoint([string]$Pin) {
+    $installed=if ($Pin -eq $ToManifest) { $targetRoot } else { $root }
+    $exe=Join-Path $installed 'WuMode.exe'
+    $manifest=Join-Path $installed 'components.json'
     $lock=[IO.File]::Open($exe,'Open','Read','Read')
     try {
         $inventoryBytes=[IO.File]::ReadAllBytes($manifest)
@@ -100,7 +99,7 @@ function Save-Record([string]$Path,$Body) {
     } finally { $stream.Dispose() }
     [IO.File]::Move($pending,$Path)
 }
-Assert-LocalFolder $root
+Assert-LocalFolder $programs
 Assert-LocalFolder $data
 if (!(Test-Path -LiteralPath (Join-Path $data 'wumode.db') -PathType Leaf)) { throw 'Missing desktop state' }
 $gate=[IO.File]::Open((Join-Path $data 'update.lock'),'Open','ReadWrite','None')
@@ -115,10 +114,8 @@ try {
         package=$PackageSha256; publisher=$SignerThumbprint; internal=[bool]$InternalSigned
         baseline=(Get-FileHash -LiteralPath $Baseline).Hash
     }
-    if ($LocalPreview) { $intent['localPreviewPin']=$previewPin }
     if ($Recover) {
         $record=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-        if (!$LocalPreview -and $record.PSObject.Properties['localPreviewPin']) { throw 'Expected LocalPreview recovery' }
         foreach ($key in $intent.Keys) {
             if ($record.$key -ne $intent[$key]) { throw 'Recovery inputs differ from the original operation' }
         }
@@ -139,7 +136,9 @@ try {
             # A new boot fences the prior process. Infer only the installed state,
             # never an installer exit code. Health and data checks still follow.
             $code=$null
-            $observed=(Get-FileHash -LiteralPath $manifest).Hash
+            $registered=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\WuMode\WuMode042' -Name Version
+            $installed=if ($registered -eq $To.ToString()) { $targetRoot } elseif ($registered -eq $From.ToString()) { $root } else { throw 'Unrecognized installed version' }
+            $observed=(Get-FileHash -LiteralPath (Join-Path $installed 'components.json')).Hash
             if ($observed -notin $FromManifest,$ToManifest) { throw 'Neither approved installation is present' }
         } else {
             $code=(Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json).exit
@@ -155,10 +154,10 @@ try {
         try {
             if ((Get-FileHash -InputStream $packageLock).Hash -ne $PackageSha256) { throw 'MSI changed' }
             $sig=Get-AuthenticodeSignature -LiteralPath $path
-            if ($LocalPreview) { Assert-PreviewSigner $sig }
+            Assert-DeckSigner $sig
             if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
                 $sig.SignerCertificate.Thumbprint -ne $SignerThumbprint -or
-                (!$InternalSigned -and !$LocalPreview -and $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer)) {
+                (!$InternalSigned -and $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer)) {
                 throw 'Untrusted installer'
             }
             Assert-TargetPackage $path
@@ -215,24 +214,24 @@ try {
             $lock=[IO.File]::Open($path,'Open','Read','Read')
             try {
                 $sig=Get-AuthenticodeSignature -LiteralPath $path
-                if ($LocalPreview) { Assert-PreviewSigner $sig }
+                Assert-DeckSigner $sig
                 if ((Get-FileHash -InputStream $lock).Hash -ne $PackageSha256 -or
                     $sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
                     $sig.SignerCertificate.Thumbprint -ne $SignerThumbprint -or
-                    (!$InternalSigned -and !$LocalPreview -and $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer)) {
+                    (!$InternalSigned -and $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer)) {
                     throw 'Repair source mismatch'
                 }
                 Assert-TargetPackage $path
                 $engine=New-Object -ComObject WindowsInstaller.Installer
-                $products=@($engine.RelatedProducts('{ECA12882-FCC1-4D25-BA99-425069625DCC}') | ForEach-Object { $_ })
+                $products=@($engine.RelatedProducts('{C0A1322D-4F85-48F9-8939-37AB03B32920}') | ForEach-Object { $_ })
                 $db=$engine.OpenDatabase($path,0)
                 $view=$db.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
                 try { [void]$view.Execute(); $product=$view.Fetch().StringData(1) }
                 finally { [void]$view.Close() }
-                $location=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\WuMode\DesktopPreview' -Name InstallLocation
+                $registeredVersion=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\WuMode\WuMode042' -Name Version
                 if ($products.Count -ne 1 -or $products[0] -ne $product -or
                     $engine.ProductState($product) -ne 5 -or $engine.ProductInfo($product,'VersionString') -ne $To.ToString() -or
-                    $location.TrimEnd('\') -ne $root.TrimEnd('\')) { throw 'Repair requires the registered target' }
+                    $registeredVersion -ne $To.ToString()) { throw 'Repair requires the registered target' }
                 Save-Record $repair @{boot=Get-BootStamp;product=$product}
                 $argsList='/fa "'+$path+'" /qn /norestart REBOOT=ReallySuppress /Lwe "'+$repair+'.log"'
                 $proc=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'msiexec.exe') -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru

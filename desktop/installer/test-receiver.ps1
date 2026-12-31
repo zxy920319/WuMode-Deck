@@ -40,14 +40,9 @@ Expect-Rejection { Assert-ClientPolicy $policy $client $current } 'REVOKED'
 $policy.revoked = @()
 $sample = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
 try {
-    Set-Content -LiteralPath "$sample/wumode-client.exe" -Value 'client'
-    Expect-Rejection { Assert-LocalReceiver $sample.FullName -StageOnly } 'Bundled CLI'
-    $null = New-Item -ItemType Directory -Path "$sample/cli"
-    Set-Content -LiteralPath "$sample/cli/wumode.exe" -Value 'mismatch'
-    Expect-Rejection { Assert-LocalReceiver $sample.FullName -StageOnly } 'Bundled CLI'
+    Expect-Rejection { Assert-LocalReceiver $sample.FullName } 'Bundled CLI'
 } finally {
-    Remove-Item -LiteralPath "$sample/cli/wumode.exe", "$sample/wumode-client.exe" -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath "$sample/cli", $sample.FullName -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $sample.FullName
 }
 Expect-Rejection { Assert-ClientPolicy $policy ('a'*64) $signer } 'NOT_APPROVED'
 Expect-Rejection { Assert-ClientPolicy $policy $hash ('b'*40) } 'NOT_APPROVED'
@@ -61,5 +56,4 @@ Expect-Rejection { Assert-ReceiverReport $ok 45 } 'unavailable'
 foreach ($bad in @($ok.Replace('true','false'), $ok.Replace('true','"true"'), $ok.Replace('1','2'), $ok.Replace('"ready"}','"client"}'))) {
     Expect-Rejection { Assert-ReceiverReport $bad 0 } 'unavailable'
 }
-Expect-Rejection { & "$PSScriptRoot/package.ps1" -ClientHash $hash -DesktopRpcHash '' } 'DesktopRpcHash'
-'PASS receiver policy, revocation, startup protocol, readiness and missing RPC pin'
+'PASS receiver policy, revocation, startup protocol, readiness and missing bundled CLI'

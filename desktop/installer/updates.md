@@ -16,7 +16,7 @@ pending marker and repair receipts. After restart use plain -Recover.
 Missing receipts require a new boot. A failed repair requires manual review.
 Neither path restores history or authorizations.
 
-The **组件版本** section of **设备与权限** opens a native folder picker on a verified installation. Select a local directory containing the extracted host, Worker and components.json. Desktop compares it to its own directory, checks its own running version and embedded Worker pin, and reports changed components. The directory selection does not establish a release source. The UI leaves new versions deferred while release evidence and task state remain unknown.
+The **组件版本** section of **设备与权限** opens a native folder picker on a verified installation. Select a local directory containing the extracted host, Worker, cli/wumode.exe, optional MFT helper and components.json. Desktop compares it to its own directory, checks its own running version and embedded Worker pin, and reports changed components. The directory selection does not establish a release source. The UI leaves new versions deferred while release evidence and task state remain unknown.
 
 The UI samples live scan, copy, cleanup and delegated work plus a read-only transaction on the local coordination database. It displays categories only. A missing or unreadable database, incomplete ledger or unresolved outcome is marked unknown. This snapshot cannot authorize a switch or stop a writer.
 
@@ -69,7 +69,7 @@ Supply observations from check-machine.ps1, the installed inventory and actual p
 
 ## Reproduce the signed fixture matrix
 
-Use the two previously verified 051 lab payloads in ascending version order. The test driver runs only copies of the supplied lab binaries. Verify their source and supply the recorded inventory digests before running it. Do not pass an arbitrary download.
+Use the two verified versioned payloads with the bundled CLI and no optional MFT helper in ascending version order. The test driver runs only copies of the supplied lab binaries. Verify their source and supply the recorded inventory digests before running it. Do not pass an arbitrary download.
 
 ```powershell
 cargo build --locked --offline -p wumode-file-worker
@@ -126,37 +126,8 @@ $switch = @{
 ./switch-update.ps1 @switch -Package $stagedMsi
 ```
 
-For a manually built local WuMode Preview update on the existing WuMode
-development machine, use the reviewed checkout's coordinator directly with
-`./switch-update.ps1 @switch -LocalPreview -Package $verifiedLocalMsi`.
-First run verify.ps1 and independently check the expected commit, MSI digest,
-manifest and publisher. Use the same switch for recovery. This mode requires
-the existing per-user Preview path, a valid timestamped Windows signature
-and the developer certificate SHA-256 pin on both the installed host and MSI.
-It retains the full release layout, cold checkpoint and receiver checks.
-It cannot be combined with InternalSigned. Never apply this option to a
-download or use it for distribution. Online staging stays unchanged.
+For a self-signed package, use the offline file and pass -InternalSigned consistently for staging, baseline, switch and recovery. Verify the versioned target folder, bundled CLI, inventory and registered product. The source folder may disappear after a successful transaction.
 
 The controller holds the startup gate while it checks the installed product, fingerprints closed databases and runs a single Windows Installer transaction. A pending marker prevents normal startup after an interruption. Only a verified target or a verified original installation with unchanged data clears the marker. Failure after MSI commit is not permission to uninstall or downgrade. Keep the current databases, original packages, update record and installer log for recovery.
 
 If an installer exit needs reconciliation, use `./switch-update.ps1 @switch -Recover` with the original inputs. This path does not invoke msiexec. A restart request or missing exit receipt requires a new Windows boot before recovery. The updater compares the recorded process ID and creation time to distinguish an active installer. After a reboot without an exit receipt it reports only the verified installed state and leaves the exit code null. Changed data, an unknown manifest or a failed health probe keeps startup blocked pending manual reconciliation. Never clear a pending marker to force startup.
-
-## Rehearsal results
-
-The Windows x64 rehearsal used WF01 with the signed 0.1.0 host from 8192514 and the disposable 0.1.1 fixture from 9df0a2f. No package was published.
-
-| Case | Expected and observed |
-|---|---|
-| Current and target versions | Each verified host and Worker reports its corresponding version |
-| Isolated two-slot fallback | Select 0.1.0, then 0.1.1. Remove the candidate executable from its temporary slot and observe Windows error 2. Verify and reselect 0.1.0. The checker still requires reconciliation for the newer database, uncertain operation and pending receipt |
-| Partial host or Worker transfer | Local 4096-byte copies rejected with 50. Retry with original complete bytes accepted for staging only |
-| Signed Worker from another version | Staged host exits 21 in either direction. A Worker-only change cannot reuse the old host |
-| Forged hash after editing signed bytes | Windows signature verification fails even with a recomputed manifest digest |
-| Scan, copy, hold, delegation, approval or unacknowledged receipt | Each simulated pending field defers the update |
-| Process interrupted just after SQLite WAL commit | Two reads preserve the database and WAL digests. New values and schema survive reopening |
-| Registration mismatch, missing launch receipt and unknown file outcome | Retain pending events and inspect effects before retry. Do not infer success from a process ID |
-| Missing Client or differing Skill | Local checks stay available. Preserve existing files and show the difference |
-
-The slot marker, registration evidence and SQLite history are fixtures. The signed host and Worker run their real self-checks without opening the test history. The drill verifies the database digest, newer schema, pending event and revoked grant after fallback. It does not establish that the older application can use the newer schema.
-
-Remaining gates include independent release authorization, atomic work draining, UI and database compatibility, post-switch health, safe receipt reconciliation and installed rollback after new writes. Keep both versions and the current data when effects are unknown. Do not reinstall the old database, restore grants or retry a task to infer its outcome.

@@ -1,63 +1,26 @@
-# Windows x64 installation rehearsal
+# Versioned Windows installer
 
-## WuMode signing transition
+Use the [local build procedure](../local-release.md). The single WiX source is WuMode.wxs. The upgrade family C0A1322D-4F85-48F9-8939-37AB03B32920 and HKCU/Software/WuMode/WuMode042 identify this per-user installation. The name of this registry key is permanent. The desktop, Worker, optional MFT helper and bundled cli/wumode.exe belong to one version. A separate CLI, the user profile, custom Skill files and grants remain untouched.
 
-New self-signed builds use the WuMode certificate `7659F19EFED17A64E7D5FF38842D7B8823412D34`.
-For the versioned per-user MSI, pass the absolute Microsoft SDK `-SignTool`
-path and this `-Thumbprint` to both `validation/local-rc.ps1` and
-`validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
-timestamps. Use the same reviewed signed Client file for the bundled and
-standalone copies. The Client from WuMode-Cli commit
-`d84b947d021466509f21aba041606a49b061c3c6` has the signed SHA-256
-`45e088a68ca81c8c85da59f9ee16b2e81533a05ba400f97ed7c98990f32a88d5`.
-Re-signing changes its digest. Review and register the replacement before
-building.
+## Before installation
 
-The shipped 0.1.68 installer uses a different upgrade family from the
-component updater. For that version, finish or recover any pending work
-with its original installer first. Keep the old MSI, configuration backup
-and standalone Client. Verify the newer per-user MSI against its independent
-SHA-256, Windows trust, timestamp and WuMode pin before running it with
-Deck closed. Never alter the old updater to accept a different publisher.
-Use Windows Installer rollback for a failed transaction. After success,
-check registration, all three signed images, startup settings and `doctor`.
-The versioned MSI materializes `cli/wumode.exe` from the exact same
-cabinet entry as `wumode-client.exe`. Check their digests match and
-`--local-client-info` reports ready. The independent CLI stays untouched.
-After installation, run `./validation/test-installed-deck.ps1` with Deck
-closed, then repeat with `-ExpectedProcess running` after launching Deck.
-Both the bundled and standalone Client verify the official Deck publisher,
-signed product metadata and registered version automatically. Check that
-`wumode deck status` reports `verified: true` and `wumode deck agent status`
-can contact the local service. Upgrades do not grant any additional access.
-Repair a failed identity check using the official MSI. Never bypass it.
+Check the full source commit, version, independently approved package and inventory SHA-256, Windows trust, RFC 3161 timestamp and publisher. The current local certificate thumbprint is 7659F19EFED17A64E7D5FF38842D7B8823412D34. Use self-signed builds only for internal offline verification. Do not install a certificate from a package. Re-signing a CLI changes its digest and requires review. Inspect the matching Client and embedded Skill approvals before building.
 
-Only the current publisher may resume an update. Self-signed builds
-remain in the test channel. Never install a certificate from the package
-automatically.
-
-Run PowerShell 7.2+ from a clean checkout with the Rust MSVC toolchain, Windows SDK, Node and the locked Cargo and npm dependencies cached. These are build prerequisites only. The first command downloads WiX 3.14.1 from its upstream release if absent. The SHA-256 pin matches the [Tauri MSI bundler](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/windows/msi/mod.rs). For offline use supply the same archive with `-WixArchive`.
+From the repository root run these checks against local build output on a test account.
 
 ```powershell
-./desktop/installer/package.ps1 -DownloadWix -Rehearsal
-./desktop/installer/verify.ps1 -Msi '<full path printed by package.ps1>'
+./desktop/installer/test-receiver.ps1
+./desktop/installer/test-layout.ps1 -Msi $msi -Version $version
+./desktop/installer/verify.ps1 -Msi $msi -SignerThumbprint $thumbprint
 ```
 
-The MSI is for the current user. The wizard supports a custom installation folder. User state stays in the Tauri profile outside the program directory. The package adds a Start menu shortcut. There are no PATH, URI, service, startup task or Skill mutations. A pre-existing independent Client remains external. The package neither installs nor authenticates any AI tool.
+The layout test works on disposable copies. Verification extracts the package, checks signed files against the build, checks receiver readiness, and exercises the host with missing and damaged workers. The release descriptor supplies package and inventory digests for independent review. An unsigned descriptor alone cannot establish trust.
 
-The manifest records relative paths under INSTALLFOLDER, the source commit, version, architecture, hashes, protocol bounds, Authenticode results, dependency notices and recovery instructions. Rehearsal permits unsigned files for testing but cannot authorize scanning. The project license is unspecified. Confirm redistribution terms and review notices before release.
+## Installation and recovery
 
-For a trusted build, pass -ClientHash with the independently reviewed SHA-256 of the supported Client. Also supply -DesktopRpcHash (or WUMODE_DESKTOP_RPC_V1_SHA256) for the separately approved signed task Client. Follow the [mandatory receiver checks](#receiver-release-checks) below. Rehearsal and internal verification packages remain diagnostic-only. On the authorized signing machine omit `-Rehearsal` and supply `-SignTool` (absolute Windows SDK signtool.exe path), `-SignerThumbprint` (current user's code signing certificate) and `-TimestampServer` (approved RFC 3161 endpoint). Signing requires timestamp service connectivity. The Preview build signs a staged worker and optional-use WuMode-MFT.exe before compiling the host against those exact bytes, then signs the staged host and finally the MSI. Cargo outputs stay unsigned. Pass the independently expected `-SignerThumbprint` to verify.ps1 as well. Verification checks the MSI before extraction and all packaged executables before launch.
+Close Deck before an approved manual MSI upgrade. For a machine without an installed inventory, use the current signed MSI for the first upgrade. Check the versioned directory, registration, shortcut, exact startup target and unchanged Windows startup preference. Run WuMode.exe doctor and --local-client-info. Protocol 1 must report ready. From the checkout, run ./validation/test-installed-deck.ps1 with Deck closed and repeat with -ExpectedProcess running after launch. Verify the Hub connection and task receiver without creating new grants.
 
-Both packaging and verification inspect the compiled MSI tables with Windows Installer in read-only mode. The original MSI supports maintenance. A separate build with the same version must be blocked to prevent duplicate registrations. Increment the three-part version for upgrades. The checks cover upgrade ranges, downgrade protection, the order of removal within the rollback transaction, per-user registry entries and absence of service or environment tables.
-
-Verification opens a disposable administrative image with Windows Installer /a. It checks the payload against the build output, then runs the extracted host under a restricted PATH, including negative controls for absent and damaged companions. It does not install or uninstall a product. Inspect Recovery.txt for exit codes.
-
-## Internally signed rehearsal
-
-For a self-signed test certificate use the signing parameters above and add `-InternalVerifier <absolute path to osslsigncode.exe>` to both package.ps1 and verify.ps1. The verifier is pinned to the executable from the [2.16 Windows amd64 release](https://github.com/mtrojnar/osslsigncode/releases/tag/2.16), archive SHA256 `125903750deb7b633c57a81fe3c6ae945a271c30e382b9413a2af4e4d6248ee3`. Obtain the signer thumbprint independently. The verifier uses only the matching public certificate for the code signature and a Windows-trusted timestamp chain for the RFC 3161 check. It writes public PEM files under target/installer. No certificate is installed.
-
-The resulting -internal.msi is marked as a rehearsal. Keep it local. Successful isolated verification does not imply Windows trust. On an untrusted machine the desktop must still return 22 and prevent scanning. After the test account trusts the signer, verify.ps1 expects 0 for the same binaries. The inventory records trust at build time. For installed internal builds pass -InternalSigned to check-machine.ps1 along with the expected version and signer. It still requires valid Windows signatures and timestamps. The normal release path continues to require Windows trust.
+For future updates use [update preparation and recovery](updates.md). Preserve the previous signed installer for recovery. A failed transaction should be checked against the original registration and data. For an interrupted switch keep the marker and receipts until recovery verifies either installation. Uninstallation leaves the profile in place.
 
 ## Read-only migration
 
@@ -77,89 +40,3 @@ For flat quarantine stores, explicitly supply a `hold` path on the vault source.
 For a repeat check retain the first report outside both data stores. Add its 64-character `checkpoint` as `expected_checkpoint` to the same selection, preserving source and exclusion order. Exit 32 with `matches_checkpoint: false` takes precedence over pending rows. Stop recovery and reconcile both states. Never silently replace the first checkpoint. Invalid checkpoints or unreadable sources return 31. A match can still return 30. This compares the selected roots, inputs, staged records and quarantine counts across runs. It cannot detect writes outside the import coverage, attest to the target database, lock writers or authorize restoration.
 
 For the two disposable datasets, build the release example with `cargo build --offline --locked --release -p wumode-core --example migrate`. Run the [legacy staging rehearsal](../README.md#legacy-staging-rehearsal) with `--desktop <extracted host>` appended. Only the fixture driver uses Python and pywin32.
-
-## Independent Client rehearsal
-
-On the Windows build machine run `python -I validation/client.py` from the repository root with the pinned Client already installed. This copies the Client into a temporary directory, verifies its digest against the native bridge pin and sets a disposable profile for the child process. It checks first and repeated Skill sync, refusal to overwrite local edits and rejection of malformed and unavailable resume actions. It neither registers the URI scheme nor exercises a live session. Python is only a validation dependency.
-
-## Clean-machine checkpoints
-
-Copy check-machine.ps1, check-shortcut.ps1, receiver-gate.ps1 and update-health.ps1 together to the disposable test machine. Use 64-bit PowerShell 7.2 or newer under the same test account throughout. Keep the baseline outside the installation directory. The health check runs the signature-checked desktop and worker probes and reads registration. It never installs, repairs or uninstalls.
-
-Run `./test-layout.ps1 -Msi $msi -Version $version` with PowerShell 7.2 or newer for offline regression. It verifies the original and rejects five modified temporary copies covering the shortcut target, arguments, working directory, component attributes and host file ownership. These checks do not exercise Windows Installer rollback.
-
-```powershell
-$dir = Join-Path $env:LOCALAPPDATA 'WuMode test installation'
-$baseline = Join-Path $PWD 'before.json'
-./check-machine.ps1 Before $dir | Set-Content -Encoding utf8 -LiteralPath $baseline
-# After each signed install, repair, upgrade or rollback, use the expected release values.
-./update-health.ps1 -Directory $dir -Baseline $baseline -Version $version -SignerThumbprint $thumbprint -ManifestSha256 $approvedManifestHash
-# After uninstall
-./check-machine.ps1 Removed $dir -Baseline $baseline
-```
-
-Check the original installer in maintenance mode, a blocked same-version rebuild, a newer installer, a blocked downgrade and an interrupted upgrade in separate VM snapshots. After each blocked or interrupted operation check for the previous working version. Run the signed host's `--self-check` separately to confirm the actual runtime version. The baseline fingerprints the user, destination, user PATH, HKCU Run values, Client executable, WuMode Skill entry file and URI command. For optional Client installation take a separate baseline after Client setup. These fingerprints do not cover scheduled tasks, all Skills or running instances. A clean Removed result by itself cannot demonstrate that an install or uninstall took place.
-
-Check the Windows Installer registration, the version in the program directory and the actual running version together. An outer multi-package transaction rollback can restore the old files while leaving the newer product registered. Do not wrap this MSI in a multi-package transaction for deployment. Test failure injection only on a disposable VM snapshot. If registration disagrees with the files, stop and retain the log. Do not delete Installer registry keys or shared components.
-
-## Still gated
-
-A signed clean-machine lifecycle test must check install, repair, upgrade, interruption, rollback and uninstall with no Client, an existing Client and optional Client installation. Verify WebView2 recovery, single-instance behavior and preservation of independent user settings. Before activation, reconcile physical holds, live services, binding ownership, startup entries, pending receipts, disk space and post-freeze writes. The rehearsal never grants activation, even when counts balance.
-
-### Independent Client build pins
-
-For a separately reviewed CLI build, set both
-`WUMODE_INDEPENDENT_CLIENT_SHA256` (the signed wumode.exe) and
-`WUMODE_EMBEDDED_SKILL_SHA256` (the exact wumode/SKILL.md emitted by that
-CLI into an empty disposable profile) to lowercase SHA-256 values before
-building. Only diagnostic builds may omit both. A partial or malformed
-pair fails compilation. Do not derive trust from PATH or an existing user Skill.
-These pins control CLI identity for inspection, native bridge, Skill sync and
-URI registration. Desktop RPC approval and the adjacent package Client retain
-their separate pins. Test the approved pair with
-`cargo test -p wumode-core --lib temporary_skill_sync -- --ignored`.
-
-## Receiver release checks
-
-A release candidate must pass all of these steps. Keep the results with the
-ticket and identify the source commit, MSI digest and target environment.
-Diagnostic packages cannot qualify. Do not promote a candidate on MSI exit
-code or local readiness alone.
-
-1. Review the exact Client image for desktop RPC v1 and CLI discovery.
-   Review the embedded Skill separately. Record the approved SHA-256 and
-   signer thumbprint in client-policy.json by PR. The Client has no reliable
-   semantic version, so the exact build digest identifies the allowed build.
-   An entry in revoked always wins. The minimum accepted protocol is 1.
-   Set both discovery variables described above and pass the two reviewed
-   package hashes. Never learn approvals from PATH or a detected file.
-2. Run test-receiver.ps1, then package.ps1 with the approved signer and
-   timestamp service. The production build probes the signed host before
-   packaging. Its selected RPC hash and policy are included in components.json
-   inside the signed MSI. The adjacent release JSON is only a handoff.
-   Changes and revocations require a new signed build. An edit on disk
-   cannot change the compiled pin or revoke copies already distributed.
-3. On the target test account verify.ps1 must pass against the original MSI
-   and payload with the independently approved SignerThumbprint. For updates,
-   switch-update.ps1 checks the locked MSI by administrative extraction
-   before changing the registration. Use this revision of the coordinator
-   when upgrading from a host that predates the checks. The old host embeds
-   its own scripts. A direct MSI launch bypasses the coordinator.
-4. After installation use update-health.ps1 with the original baseline and
-   independently approved manifest digest as shown above. Require all three
-   booleans runtime_verified, registration_verified and receiver_verified.
-   The probe must exit 0 with protocol 1, boolean ready=true and reason ready.
-   Never use PayloadOnly as installed evidence. PreviousVersion is only for
-   source inspection and rollback. Neither counts as target acceptance.
-5. On an authorized test Hub use a non-sensitive test ticket. Confirm the
-   matching device code once, check the project count and review model,
-   dispatch one approved review, and verify the same ticket and a single
-   result on Hub and Desktop. Restart and confirm no duplicate delivery.
-   Record the ticket ID, result, version and time without tokens or codes.
-   An offline Hub, missing consent, missing model or absent result leaves
-   live acceptance pending. Do not auto-pair or submit real work to test it.
-
-If a check fails, stop promotion. Missing RPC configuration requires a new
-Desktop build. Missing, mismatched or untrusted Client images require the
-approved signed Client. Preserve device state. For an interrupted update
-follow [recovery](updates.md) before any further installation.

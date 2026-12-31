@@ -6,17 +6,12 @@ identifies an unavailable distribution, WebView2 or Client. No Hub permission
 or remote protocol support is implied. Existing handles can still query or
 cancel their live host if the installed Client subsequently disappears.
 
-Release builds require a separately approved lowercase SHA-256 at build time
-in WUMODE_DESKTOP_RPC_V1_SHA256 for a signed .local\bin\wumode.exe under
-the Windows profile implementing the desktop RPC contract. Leave it unset
-until a compatible Client ships. Never substitute a discovery or fixture pin.
-Debug builds use the adjacent wumode-client.exe and WUMODE_CLIENT_SHA256.
-A local RC without the independent RPC pin retains the approved adjacent Client
-for the existing native task workflow. Its standalone submission interface
-reports unavailable. With an RPC pin, failure of independent Client validation
-never causes a fallback to the adjacent executable.
-The host reopens and pins the executable for use. The launcher supplies the
-canonical plan on stdin. Native approval remains with the Desktop user.
+The versioned installer includes one signed cli/wumode.exe. Desktop RPC uses
+WUMODE_DESKTOP_RPC_V1_SHA256. The build checks that discovery and RPC approve
+the same CLI. Missing or modified bundled files stop the affected operation.
+The independent CLI in the user profile remains untouched. For debug builds,
+place the reviewed CLI under target/debug/cli and set the RPC digest before
+building the host.
 
 Use task.ps1 submit -NewPlan -OperationId <execution UUID> -Desktop <path>
 -DesktopSha256 <digest> with the canonical plan on stdin. The launcher

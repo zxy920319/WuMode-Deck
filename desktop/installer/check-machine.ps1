@@ -29,17 +29,26 @@ function Get-RegistryDigest([string]$Subkey) {
     if (!$key) { return 'absent' }
     try {
         $entries = foreach ($name in ($key.GetValueNames() | Sort-Object)) {
-            @($name, $key.GetValueKind($name), $key.GetValue($name,$null,'DoNotExpandEnvironmentNames')) |
+            $value = $key.GetValue($name,$null,'DoNotExpandEnvironmentNames')
+            if ($Subkey -eq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
+                $name -ceq 'WuMode Desktop' -and $key.GetValueKind($name) -eq 'String' -and
+                $value -ceq ('"' + $dir + '\WuMode.exe"')) {
+                $value = @('versioned MSI', 'WuMode.exe')
+            }
+            @($name, $key.GetValueKind($name), $value) |
                 ConvertTo-Json -Compress
         }
         Get-Digest ($entries -join "`n")
     } finally { $key.Dispose() }
 }
+$programs = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
+if ($Version -and $dir -ne (Join-Path $programs "WuMode $Version")) {throw 'Unexpected versioned path'}
 $state = [ordered]@{
     user = Get-Digest ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    directory = Get-Digest $dir.ToUpperInvariant()
+    directory = Get-Digest $programs.ToUpperInvariant()
     path = Get-Digest ([Environment]::GetEnvironmentVariable('Path','User'))
     startup = Get-RegistryDigest 'Software\Microsoft\Windows\CurrentVersion\Run'
+    startupApproval = Get-RegistryDigest 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
     uri = Get-RegistryDigest 'Software\Classes\wumode-core\shell\open\command'
     skill = Get-FileDigest (Join-Path $HOME '.agents\skills\wumode\SKILL.md')
     client = Get-FileDigest (Join-Path $HOME '.local\bin\wumode.exe')
@@ -58,14 +67,14 @@ if ($Stage -notin 'Before','BeforeUpdate') {
     }
 }
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$products = @($installer.RelatedProducts('{ECA12882-FCC1-4D25-BA99-425069625DCC}') | ForEach-Object { $_ })
+$products = @($installer.RelatedProducts('{C0A1322D-4F85-48F9-8939-37AB03B32920}') | ForEach-Object { $_ })
 # A rolled-back MSI can leave an advertised product outside RelatedProducts.
 # Check the current user's registration independently, without a repair query.
 $productRoot = 'HKCU:\Software\Microsoft\Installer\Products'
 $registrations = @(
     if (Test-Path -LiteralPath $productRoot) {
         Get-ChildItem -LiteralPath $productRoot | Where-Object {
-            $_.GetValue('ProductName') -in @('WuMode Preview')
+            $_.GetValue('ProductName') -match '^WuMode \d+\.\d+\.\d+$'
         } | ForEach-Object { $_.PSChildName }
     }
 )
@@ -82,17 +91,16 @@ if ($products.Count -eq 1) {
         throw 'Unexpected product identity or incomplete Windows Installer registration'
     }
 }
-$keyPath = 'HKCU:\Software\WuMode\DesktopPreview'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'WuMode Preview.lnk'
-$files = 'WuMode.exe','WuMode-File-Worker.exe','components.json','Recovery.txt','ThirdPartyNotices.txt'
+$keyPath = 'HKCU:\Software\WuMode\WuMode042'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "WuMode $Version.lnk"
+$files = 'WuMode.exe','WuMode-File-Worker.exe','components.json','Recovery.txt','ThirdPartyNotices.txt','cli/wumode.exe'
 if ($Stage -in 'Installed','BeforeUpdate','Updated') {
     if (!$Version -or $SignerThumbprint -notmatch '^[0-9a-f]{40}$' -or $products.Count -ne 1) {
         throw 'Expected version, signer and exactly one installed product'
     }
     $values = Get-ItemProperty -LiteralPath $keyPath
     if ($installer.ProductInfo($products[0],'VersionString') -ne $Version -or
-        $values.InstallLocation.TrimEnd('\') -ne $dir -or $values.Worker -ne $Version -or
-        $values.Manifest -ne $Version -or !(Test-Path -LiteralPath $shortcut -PathType Leaf)) {
+        $values.Version -ne $Version -or $values.CliVersion -ne $Version -or !(Test-Path -LiteralPath $shortcut -PathType Leaf)) {
         throw 'Installed version, location or shortcut mismatch'
     }
     & (Join-Path $PSScriptRoot 'check-shortcut.ps1') $shortcut $dir
@@ -111,8 +119,9 @@ if ($Stage -in 'Installed','BeforeUpdate','Updated') {
         }
     }
     $manifest = Get-Content -LiteralPath (Join-Path $dir 'components.json') -Raw | ConvertFrom-Json
-    $internal = $manifest.PSObject.Properties['internal_signed'] -and $manifest.internal_signed
-    if ($manifest.rehearsal -ne [bool]$InternalSigned -or $internal -ne [bool]$InternalSigned -or
+    if ($manifest.internal_signed -ne [bool]$InternalSigned -or
+        $manifest.client -cne 'cli/wumode.exe' -or
+        $manifest.desktop_rpc_sha256 -ne (Get-FileDigest (Join-Path $dir 'cli/wumode.exe')) -or
         $manifest.version -ne $Version -or
         (Compare-Object $images $manifest.components.path -CaseSensitive)) { throw 'Invalid inventory' }
     foreach ($component in $manifest.components) {
