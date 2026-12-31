@@ -32,7 +32,7 @@ fn present(key: &RegKey, name: &str, cmd: &str) -> io::Result<bool> {
 }
 
 // Only follow the exact old per-user MSI command. Never create consent,
-// reinterpret arguments, change legacy entries or clear Windows' disabled bit.
+// reinterpret arguments, change unrelated entries or clear Windows' disabled bit.
 #[cfg(any(feature = "local-rc", test))]
 fn migrate_registered(
     key: &RegKey,
@@ -40,13 +40,17 @@ fn migrate_registered(
     old: &str,
     current: &str,
 ) -> io::Result<bool> {
-    let Some(patch) = old.strip_prefix("0.1.").and_then(|v| v.parse::<u16>().ok()) else {
+    fn msi_version(value: &str) -> Option<(u8, u8, u16)> {
+        let mut parts = value.split('.');
+        let major = parts.next()?.parse::<u8>().ok()?;
+        let minor = parts.next()?.parse::<u8>().ok()?;
+        let build = parts.next()?.parse::<u16>().ok()?;
+        (value == format!("{major}.{minor}.{build}")).then_some((major, minor, build))
+    }
+    let (Some(before), Some(after)) = (msi_version(old), msi_version(current)) else {
         return Ok(false);
     };
-    let current_patch = current
-        .strip_prefix("0.1.")
-        .and_then(|v| v.parse::<u16>().ok());
-    if patch < 42 || old != format!("0.1.{patch}") || current_patch.is_none_or(|v| patch >= v) {
+    if before >= after {
         return Ok(false);
     }
     let target = |version: &str| {
@@ -293,6 +297,41 @@ mod tests {
             r#""C:\Profile\Programs\WuMode 0.1.49\WuMode.exe""#
         )?);
         assert!(!migrate("0.1.48")?);
+        tx.rollback()
+    }
+    #[test]
+    fn upgrade_across_msi_versions_preserves_exact_choice() -> io::Result<()> {
+        let tx = Transaction::new()?;
+        let (key, _) = HKCU.create_subkey_transacted(
+            format!("Software\\WuModeVersionTest{}", std::process::id()),
+            &tx,
+        )?;
+        let programs = std::path::Path::new(r"C:\Profile\Programs");
+        let cmd = |v: &str| format!(r#""C:\Profile\Programs\WuMode {v}\WuMode.exe""#);
+        for (old, next) in [("0.1.80", "0.2.0"), ("0.9.9", "1.0.0"), ("1.0.9", "1.0.10")] {
+            key.set_value(NAME, &cmd(old))?;
+            assert!(migrate_registered(&key, programs, old, next)?);
+            assert!(present(&key, NAME, &cmd(next))?);
+            assert!(!migrate_registered(&key, programs, next, old)?);
+        }
+        let custom = format!("{} --custom", cmd("1.0.0"));
+        key.set_value(NAME, &custom)?;
+        assert!(!migrate_registered(&key, programs, "1.0.0", "2.0.0")?);
+        assert!(present(&key, NAME, &custom)?);
+        for invalid in [
+            "01.1.0",
+            "1.1",
+            "1.1.0.0",
+            "1.1.0-rc",
+            "256.0.0",
+            "1.256.0",
+            "1.0.65536",
+        ] {
+            key.set_value(NAME, &cmd(invalid))?;
+            assert!(!migrate_registered(&key, programs, invalid, "2.0.0")?);
+            key.set_value(NAME, &cmd("0.1.80"))?;
+            assert!(!migrate_registered(&key, programs, "0.1.80", invalid)?);
+        }
         tx.rollback()
     }
     #[test]
