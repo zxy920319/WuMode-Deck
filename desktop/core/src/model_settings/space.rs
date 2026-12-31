@@ -241,20 +241,21 @@ fn cache(
     scan: i64,
     path: &str,
     folder: bool,
-) -> crate::Result<(rusqlite::Connection, String)> {
+) -> crate::Result<(rusqlite::Connection, Option<String>)> {
     let db = store::control(dir)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS space_answers(item TEXT PRIMARY KEY,record TEXT NOT NULL)",
     )?;
-    // Legacy scans without a root identity must never share answers across scans.
-    let scope: Vec<u8> = db
+    let scope: Option<Vec<u8>> = db
         .query_row("SELECT scope FROM baselines WHERE id=?", [scan], |r| {
             r.get(0)
         })
-        .optional()?
-        .unwrap_or_else(|| scan.to_le_bytes().to_vec());
+        .optional()?;
+    let Some(scope) = scope.filter(|s| !s.is_empty()) else {
+        return Ok((db, None));
+    };
     let key = Sha256::digest(serde_json::to_vec(&(scope, path, folder))?);
-    Ok((db, format!("{key:x}")))
+    Ok((db, Some(format!("{key:x}"))))
 }
 fn fingerprint(subject: &Subject) -> String {
     format!("{:x}", Sha256::digest(subject.prompt.as_bytes()))
@@ -262,12 +263,12 @@ fn fingerprint(subject: &Subject) -> String {
 pub fn panel(dir: &Path, scan: i64, path: &str, folder: bool) -> crate::Result<Panel> {
     store::browse(dir, scan, false, |_| Ok(()))?;
     let (db, key) = cache(dir, scan, path, folder)?;
-    if path.starts_with(':') {
+    let Some(key) = key.filter(|_| !path.starts_with(':')) else {
         return Ok(Panel {
             choices: choices(dir)?,
             cached: None,
         });
-    }
+    };
     let raw: Option<String> = db
         .query_row(
             "SELECT record FROM space_answers WHERE item=?",
@@ -358,9 +359,9 @@ pub fn explain_selected(
         fingerprint,
         stale: false,
     };
-    if live_item {
+    let Some(key) = key.filter(|_| !live_item) else {
         return Ok(record);
-    }
+    };
     let raw = serde_json::to_string(&record).map_err(|_| "cache")?;
     db.execute(
         "INSERT INTO space_answers VALUES(?,?) ON CONFLICT(item) DO UPDATE SET record=excluded.record",
@@ -381,6 +382,7 @@ fn file_question_uses_technical_context_only() -> crate::Result<()> {
         [path],
     )?;
     db.execute_batch("INSERT INTO checkpoint VALUES(1,1,4096)")?;
+    assert!(cache(dir.path(), 1, path, false)?.1.is_none());
     let subject = evidence(dir.path(), 1, path, false)?;
     assert!(subject.prompt.contains(r#"["tensorflow","python","util"]"#));
     assert!(subject.prompt.contains("_pywrap_checkpoint_reader.pyd"));

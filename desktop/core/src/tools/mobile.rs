@@ -671,10 +671,8 @@ fn rubric_result(text: &str) -> Result<Option<Value>> {
         "D" | "F" | "T" | "U" | "B" | "I" | "X" => {
             let mut decision = v.clone();
             decision["summary"] = json!(reason);
-            let q = question(&decision.to_string()).unwrap_or_else(|_| {
-                json!({"text":"还有哪些必要条件需要补充？","context":"请核对任务说明，回答中请勿填写密码或密钥。"})
-            });
-            Ok(Some(q))
+            field(&decision, "question")?;
+            question(&decision.to_string()).map(Some)
         }
         _ => Err("invalid rubric decision".into()),
     }

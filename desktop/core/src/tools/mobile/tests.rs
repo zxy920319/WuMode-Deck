@@ -493,7 +493,11 @@ fn rubric_only_explicit_ready_allows_execution() -> Result<()> {
     assert!(rubric_result(r#"{"status":"R","reason":"ok"}"#)?.is_none());
     for code in ["D", "T", "F", "B", "U", "I", "X"] {
         assert!(
-            rubric_result(&json!({"status":code,"reason":"missing target"}).to_string())?.is_some()
+            rubric_result(
+                &json!({"status":code,"reason":"missing target","question":"Which target?"})
+                    .to_string()
+            )?
+            .is_some()
         );
     }
     let q = rubric_result(r#"{"status":"D","reason":"决定后续能否访问。","question":"保留入口吗？","options":["保留","移除","保留","token=secret"],"recommended":"保留"}"#)?.unwrap();
@@ -501,10 +505,11 @@ fn rubric_only_explicit_ready_allows_execution() -> Result<()> {
         q,
         json!({"text":"保留入口吗？","context":"决定后续能否访问。","options":["保留","移除"],"recommended":"保留"})
     );
-    let legacy = rubric_result(r#"{"status":"D","reason":"请提供目标目录"}"#)?.unwrap();
-    assert_eq!(legacy["text"], "请提供目标目录");
-    let unsafe_q = rubric_result(r#"{"status":"D","reason":"token=secret"}"#)?.unwrap();
-    assert!(!unsafe_q.to_string().contains("secret"));
+    assert!(rubric_result(r#"{"status":"D","reason":"missing question"}"#).is_err());
+    assert!(
+        rubric_result(r#"{"status":"D","reason":"token=secret","question":"Which target?"}"#)
+            .is_err()
+    );
     assert!(rubric_result(r#"{"status":"ready"}"#).is_err());
     Ok(())
 }

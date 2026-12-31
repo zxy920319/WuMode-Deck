@@ -378,11 +378,18 @@ pub fn history(state: &Path) -> crate::Result<Vec<Value>> {
 }
 pub fn activity(state: &Path) -> crate::Result<Vec<Value>> {
     let db = removals(state)?;
-    let mut stmt = db.prepare("SELECT body FROM tree_removals ORDER BY id DESC")?;
+    let mut stmt = db.prepare("SELECT id,body FROM tree_removals ORDER BY id DESC")?;
     let mut out = Vec::new();
-    for bytes in stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))? {
-        let mut row = serde_json::from_slice(&local_data(SECRET, &bytes?, false)?)?;
+    for result in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
+        let (id, bytes) = result?;
+        let mut row: Value = serde_json::from_slice(&local_data(SECRET, &bytes, false)?)?;
         journal::reconcile(&mut row);
+        // Standalone events have their own stable group, independent of sort order.
+        let batch = match row["task"].as_str() {
+            Some(task) if !task.is_empty() => format!("task/{task}"),
+            _ => format!("event/{id}"),
+        };
+        row["batch"] = json!(batch);
         out.push(row);
     }
     Ok(out)

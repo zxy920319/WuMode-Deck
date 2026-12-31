@@ -69,7 +69,7 @@ type RecordRow = {
   failed?: boolean;
   skipped?: boolean;
   reason?: string;
-  task?: string;
+  batch: string;
   manual?: boolean;
   kind?: string;
   target?: string;
@@ -451,9 +451,9 @@ const total = (rows: RecordRow[]) =>
   format(rows.reduce((n, r) => n + r.bytes, 0));
 const batches = computed(() => {
   const map = new Map<string, RecordRow[]>();
-  data.value.history.forEach((r, i) => {
+  data.value.history.forEach((r) => {
     if (r.pending && !r.failed) return;
-    const id = r.task || "legacy-" + i;
+    const id = r.batch;
     const list = map.get(id) || [];
     list.push(r);
     map.set(id, list);
@@ -1943,7 +1943,7 @@ onMounted(() => {
           >
             <summary>
               {{ fmtTime(g.first.time) }} ·
-              {{ g.first.manual ? tr('手动清理') : g.first.task ? tr('自动清理') : tr('历史清理') }}
+              {{ g.first.manual ? tr('手动清理') : g.first.manual === false ? tr('自动清理') : tr('历史清理') }}
               <span class="batch-counts">
                 {{ g.ok.length }}{{ tr(' 个已清理 · ') }}{{ g.fail.length }}{{ tr(' 个跳过 ') }}
                 <b v-if="g.errors.length" class="failure-count">{{ tr(' · {0} 个失败', g.errors.length) }}</b>
