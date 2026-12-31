@@ -796,8 +796,7 @@ fn run(
                     .map_err(|_| "目录身份已变化，请刷新")?;
             }
             let mut j = d.job.lock().unwrap();
-            if j.patrol.config.enabled()
-                || j.patrol.restore_unverified
+            if j.patrol.restore_unverified
                 || j.patrol.running
                 || j.quitting
                 || !visible()

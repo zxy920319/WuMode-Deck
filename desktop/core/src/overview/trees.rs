@@ -509,7 +509,6 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
     let mut roots = vec![];
     let mut grants = vec![];
     let mut repos = BTreeMap::new();
-    let mut saved_paths = BTreeMap::new();
     for choice in saved::list(dir).map_err(|_| "常用目录暂不可读")? {
         let mut p = PathBuf::new();
         let Ok(grant) = saved::authorize(dir, choice.id, false, |path| {
@@ -523,7 +522,6 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
             continue;
         }
         roots.push(normal(&p));
-        saved_paths.insert(choice.id, normal(&p));
         grants.push((choice.id, grant));
         if p.join(".git").is_dir() {
             repos.insert(normal(&p), p);
@@ -626,19 +624,8 @@ fn inventory(dir: &Path, name: Option<&str>) -> Result<Value, String> {
                     // A location-only project is selectable without a scan grant.
                     // Resolve its pinned identity only after inventory. Never add it
                     // to the roots we enumerate, or inspect a .git directory here.
-                    let location;
-                    let path = if project.location.is_some() {
-                        let Ok(p) = crate::projects::resolve(dir, &project) else {
-                            view.partial = true;
-                            continue;
-                        };
-                        location = normal(&p);
-                        &location
-                    } else if let Some(path) = saved_paths.get(&project.root) {
-                        path
-                    } else {
-                        continue;
-                    };
+                    let Ok(p)=crate::projects::resolve(dir,&project) else {view.partial=true;continue};
+                    let path=&normal(&p);
                     let tree = view.items.iter().find(|row| row["error"].is_null()
                         && normal(Path::new(text(&row["path"]))) == *path);
                     let repo = tree.and_then(|t| t["github"].as_str());

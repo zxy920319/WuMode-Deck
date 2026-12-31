@@ -19,7 +19,7 @@ const hasRoot = computed(
     ),
 );
 type Revision = { id: number[]; version: number };
-type Project = Revision & { location?:string; name: string; root: number[]; archived: boolean };
+type Project = Revision & { location?:string; scoped?:boolean; name: string; root: number[]; archived: boolean };
 type Page = {
   files: { path: string; bytes: number; duplicate: boolean }[];
   folders: { name: string; files: number; bytes: number }[];
@@ -53,7 +53,7 @@ const unchanged = computed(
         p.name === name.value,
     ),
 );
-const separate = computed(()=>data.value?.items.find(p=>p.location&&p.id.join()===rev.value?.id.join()&&p.root.join()===root.value?.join())?.location);
+const separate = computed(()=>data.value?.items.find(p=>!p.scoped&&p.location&&p.id.join()===rev.value?.id.join()&&p.root.join()===root.value?.join())?.location);
 let generation = 0;
 const section = ref<HTMLDetailsElement>();
 const pick = ref<HTMLButtonElement>();
@@ -128,7 +128,7 @@ async function run(kind: string, start = 0, scanAfter = false) {
   reset();
   const action =
     kind === "save"
-      ? { kind, name: name.value, root: root.value, rev: rev.value }
+      ? { kind:"register", scoped:true, name: name.value, root: root.value, rev: rev.value }
       : kind === "archive"
         ? { kind, rev: rev.value }
         : kind === "search"

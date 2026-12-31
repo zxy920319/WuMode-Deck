@@ -29,11 +29,8 @@ struct Definition {
 }
 #[derive(Serialize, Deserialize)]
 struct Criterion {
-    #[serde(alias = "ID")]
     id: String,
-    #[serde(alias = "Text")]
     text: String,
-    #[serde(alias = "Required")]
     required: bool,
 }
 #[derive(Serialize, Deserialize)]
@@ -212,7 +209,7 @@ fn run(
 mod tests {
     use super::*;
     fn sample() -> Value {
-        json!({"reviewId":"r","version":"v","snapshot":{"Ticket":{"Title":"Export preview","internal":"private","Definition":{"Description":"预览导出","Acceptance":[{"ID":"AC1","Text":"导出应该很快","Required":true,"secret":"private"}]}}}})
+        json!({"reviewId":"r","version":"v","snapshot":{"Ticket":{"Title":"Export preview","internal":"private","Definition":{"Description":"预览导出","Acceptance":[{"id":"AC1","text":"导出应该很快","required":true,"secret":"private"}]}}}})
     }
     fn good() -> Value {
         json!({"issues":[],"impact":[],"suggestions":[],"unverified":[],"evidence":["导出应该很快"]})

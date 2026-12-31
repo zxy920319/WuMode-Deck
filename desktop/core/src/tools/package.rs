@@ -32,9 +32,8 @@ use windows_sys::Win32::{
 // Trust anchors are native constants, never supplied by the UI.
 const CODEX: &str = "69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403";
 const DSH_PUBLISHER: &str = "7053603b8526e028fc7a8290fc758413ded1cd24d3cdd7c9673dba9d598c92b8";
-const HOST: &str = "d7a480e68dd9577b48ffd57d6bf3989af00d7e9843f523caae09e7f375a5a0c1";
+const HOST: &str = "f651678719f4edae0818f335a720086628ffc20bbde6104aded83e040baf5f3c";
 const WRAPPER: &str = "c6c38be7f9f66a7bfb96d5ac9490618f9713df5ffb552cb7e66b831affb20ab9";
-const ARCHIVE: &str = "dcba596dba0a2658307a1565ff0bce2b01303d826e6b8fe52d977cff6eda4e96";
 const CLI: &str = "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js";
 // Additional host files are local release pins, not covered by the ASAR header.
 const RUNTIME: &[(&str, &str)] = &[
@@ -483,7 +482,6 @@ impl Pins {
                 CODEX => "codex",
                 HOST => "host",
                 WRAPPER => "wrapper",
-                ARCHIVE => "archive",
                 _ => "external",
             };
             return Err(DigestMismatch(component, self.files.len()).into());
@@ -581,8 +579,8 @@ impl Package {
                 let root = programs.join("DeepSeek Harness");
                 pins.file(&root.join(r"resources\runtime\cli\bin\dsh.cmd"), WRAPPER)?;
                 let exe = root.join("DeepSeek Harness.exe");
-                pins.standalone(&exe, HOST, DSH_PUBLISHER)?;
-                let legacy = pins.origins.last().is_some_and(|(_, h)| h == HOST);
+                let host = pins.file(&exe, HOST)?;
+                verify_pinned_signature(&exe, &host, Some(digest_bytes(DSH_PUBLISHER)))?;
                 let anchor = header_anchor(&exe)?;
                 let path = root.join(r"resources\app.asar");
                 // Pin the open archive while verifying every entry against the
@@ -595,15 +593,12 @@ impl Package {
                 let mut digest = Sha256::new();
                 io::copy(&mut ar, &mut digest)?;
                 let actual = format!("{:x}", digest.finalize());
-                if legacy && actual != ARCHIVE {
-                    return Err("archive changed".into());
-                }
                 ar.rewind()?;
                 pins.origins.push((path.clone(), actual));
                 pins.files.push(ar.try_clone()?);
                 for (file, digest) in RUNTIME {
                     let file = root.join(file);
-                    if !legacy && file.extension().is_some_and(|v| v == "dll") {
+                    if file.extension().is_some_and(|v| v == "dll") {
                         match pins.file(&file, digest) {
                             Ok(_) => {}
                             Err(e) if e.is::<DigestMismatch>() => {
@@ -708,7 +703,6 @@ fn archive(ar: &mut File, anchor: &str, external: &Path, pins: &mut Pins) -> Res
         return Err("signed header mismatch".into());
     }
     let tree: Value = serde_json::from_slice(&data)?;
-    let legacy = pins.origins.iter().any(|(_, h)| h == HOST);
     let mut todo = vec![(PathBuf::new(), &tree)];
     let mut cli = false;
     while let Some((parent, node)) = todo.pop() {
@@ -734,22 +728,14 @@ fn archive(ar: &mut File, anchor: &str, external: &Path, pins: &mut Pins) -> Res
             let size = item["size"].as_u64().ok_or("size")?;
             if item["unpacked"] == true {
                 let path = external.join(&rel);
-                if let Some((_, len, digest)) =
+                if let Some((_, _, digest)) =
                     NATIVE.iter().find(|(name, _, _)| Path::new(name) == rel)
                 {
-                    if legacy {
-                        let f = pins.file(&path, digest)?;
-                        if f.metadata()?.len() != *len {
-                            return Err("native module size".into());
-                        }
-                        signed(&path, &f)?;
-                    } else {
-                        pins.standalone(&path, digest, DSH_PUBLISHER)?;
-                    }
+                    pins.standalone(&path, digest, DSH_PUBLISHER)?;
                 } else if pins.file(&path, hash)?.metadata()?.len() != size {
                     return Err("external size".into());
                 }
-            } else if !legacy || rel == Path::new(CLI) {
+            } else {
                 let offset = item["offset"].as_str().ok_or("offset")?.parse::<u64>()?;
                 ar.seek(SeekFrom::Start(
                     (8 + word(4) as u64).checked_add(offset).ok_or("overflow")?,
@@ -850,6 +836,12 @@ fn local_component_hex_case_does_not_change_trust() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "reads the installed Windows DeepSeek package without executing it"]
+fn current_deepseek_package() {
+    let package = Package::verify(Tool::Dsh).unwrap();
+    assert!(package.baseline());
+}
 #[test]
 #[ignore = "reads installed agent packages and runs only version/help commands"]
 fn installed_connection_probes() {

@@ -12,13 +12,11 @@ pub enum Action {
     Register {
         name: String,
         root: [u8; 16],
+        rev: Option<Revision>,
+        #[serde(default)]
+        scoped: bool,
     },
     Pick,
-    Save {
-        rev: Option<Revision>,
-        name: String,
-        root: [u8; 16],
-    },
     Archive {
         rev: Revision,
     },
@@ -85,7 +83,12 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
                 .lock()
                 .map_err(|_| "请重新选择目录")? = Some(entry);
         }
-        Action::Register { name, root } => {
+        Action::Register {
+            name,
+            root,
+            rev: None,
+            scoped: false,
+        } => {
             let mut selected = d
                 .local_task
                 .candidate
@@ -137,7 +140,13 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
             }
             picked = Some(saved::remember(dir, &path).map_err(|_| directory_error(&path))?);
         }
-        Action::Save { rev, name, root } => {
+        Action::Register { scoped: false, .. } => return Err("请重新选择目录".into()),
+        Action::Register {
+            rev,
+            name,
+            root,
+            scoped: true,
+        } => {
             let path = saved::path(dir, root).map_err(|_| "登记已失效，请重新选择目录。")?;
             let mut declined = false;
             projects::update(dir, rev, Some((name, root)), |n, p| {

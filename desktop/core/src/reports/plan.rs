@@ -34,17 +34,6 @@ pub struct Config {
     pub since: i64,
     #[serde(default)]
     pub hour: u8,
-    #[serde(default)]
-    pub worktrees: Vec<crate::worktrees::patrol::Policy>,
-    // Directory-only consent never authorizes local branch deletion.
-    #[serde(
-        default,
-        rename = "recycle",
-        alias = "recycle_verified",
-        alias = "recycle_local_merged",
-        skip_serializing
-    )]
-    pub legacy_recycle: bool,
     #[serde(default, rename = "workspace_recycle_v1")]
     pub recycle: bool,
 }
@@ -104,7 +93,7 @@ impl Observation {
 }
 const READ_KEY: [u8; 32] = *b"WuMode:patrol:observations:v0001";
 pub fn observe(dir: &Path, plan: Option<&Observation>, t: i64) -> Result<()> {
-    let c = store(dir)?;
+    let mut c = store(dir)?;
     if let Some(p) = plan {
         if !p.valid_at(t) {
             return Err("invalid schedule".into());
@@ -113,10 +102,13 @@ pub fn observe(dir: &Path, plan: Option<&Observation>, t: i64) -> Result<()> {
             saved::saved_scope(dir, r.id)?;
         }
         let bytes = local_data(READ_KEY, &serde_json::to_vec(p)?, true)?;
-        c.execute(
+        let tx = c.transaction()?;
+        tx.execute(
             "INSERT OR REPLACE INTO patrol_observation VALUES(1,?)",
             [bytes],
         )?;
+        tx.execute("DELETE FROM patrol_consent WHERE slot=1", [])?;
+        tx.commit()?;
     } else {
         c.execute("DELETE FROM patrol_observation", [])?;
     }
@@ -204,16 +196,45 @@ pub fn restore(dir: &Path) -> Result<Option<Config>> {
     else {
         return Ok(None);
     };
-    let mut cfg: Config = serde_json::from_slice(&local_data(KEY, &bytes, false)?)?;
+    let plain = local_data(KEY, &bytes, false)?;
+    let mut raw: serde_json::Value = serde_json::from_slice(&plain)?;
+    let obj = raw.as_object_mut().ok_or("invalid patrol rules")?;
+    let old = [
+        "recycle",
+        "recycle_verified",
+        "recycle_local_merged",
+        "worktrees",
+    ];
+    let migrate = old.iter().any(|key| obj.contains_key(*key));
+    if migrate {
+        let mut restricted = false;
+        for key in old {
+            if let Some(value) = obj.remove(key) {
+                restricted |= if key == "worktrees" {
+                    !value.as_array().ok_or("invalid policies")?.is_empty()
+                } else {
+                    value.as_bool().ok_or("invalid opt-in")?
+                };
+            }
+        }
+        if restricted {
+            obj.insert("workspace_recycle_v1".to_owned(), false.into());
+        }
+    }
+    let mut cfg: Config = serde_json::from_value(raw)?;
     cfg.validate()?;
     if !cfg.persistent {
         return Err("not persistent".into());
     }
-    // A previous per-repository opt-in must never authorize all saved folders.
-    if cfg.legacy_recycle || !cfg.worktrees.is_empty() {
-        cfg.legacy_recycle = false;
-        cfg.worktrees.clear();
-        cfg.recycle = false;
+    if migrate {
+        let next = local_data(KEY, &serde_json::to_vec(&cfg)?, true)?;
+        if c.execute(
+            "UPDATE patrol_consent SET sealed=? WHERE slot=1 AND sealed=?",
+            params![next, bytes],
+        )? != 1
+        {
+            return Err("patrol changed".into());
+        }
     }
     let had_roots = !cfg.roots.is_empty();
     let choices = saved::list(dir)?;
@@ -272,6 +293,29 @@ pub fn trend(dir: &Path, id: Id, scan: i64) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_patrol_once_without_new_deletion_rights() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let dir = d.path();
+        let db = store(dir)?;
+        for old in ["recycle", "recycle_verified", "recycle_local_merged"] {
+            let mut raw = serde_json::json!({"alerts":true,"roots":[],"volumes":[],"since":10,"hour":1,"limit":5,"delta":5,"persistent":true,"worktrees":[]});
+            raw[old] = true.into();
+            let bytes = local_data(KEY, &serde_json::to_vec(&raw)?, true)?;
+            db.execute("INSERT OR REPLACE INTO patrol_consent VALUES(1,?)", [bytes])?;
+            assert!(!restore(dir)?.unwrap().recycle);
+            let current = || {
+                db.query_row("SELECT sealed FROM patrol_consent", [], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })
+            };
+            let converted = current()?;
+            let _: Config = serde_json::from_slice(&local_data(KEY, &converted, false)?)?;
+            assert!(!restore(dir)?.unwrap().recycle);
+            assert_eq!(converted, current()?);
+        }
+        Ok(())
+    }
     #[test]
     fn read_schedule_has_no_workspace_consent_and_expires() -> Result<()> {
         let d = tempfile::tempdir()?;
