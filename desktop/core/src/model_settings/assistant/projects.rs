@@ -253,11 +253,9 @@ fn resolve_rows(dir:&Path,mut rows:Vec<Project>,failures:&[onboarding::Issue])->
 
 pub fn workspace_catalog(dir: &Path, thread: &str) -> onboarding::Result<Vec<Project>> {
     if deck_hub(dir).map_err(|_| "unavailable")?.as_deref() == Some("") { return Err("unconfigured"); }
+    onboarding::relocation::resume_pending(dir)?;
     let live=onboarding::catalog(thread)?;
-    let mut rows=match resolve_rows(dir,live.routes.clone(),&live.failures){
-        Err("unavailable"|"offline") if !live.routes.is_empty() && onboarding::relocation::resume_pending(dir,&live.routes)? => resolve_rows(dir,live.routes,&live.failures)?,
-        result=>result?,
-    };
+    let mut rows=resolve_rows(dir,live.routes,&live.failures)?;
     if let Some(anchor) = rows.iter().find(|p| p.business_access && p.access_pending) {
         anchor.verify(thread, true)?;
         let now=onboarding::catalog(thread)?;

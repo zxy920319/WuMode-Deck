@@ -16,6 +16,7 @@ interface Report {
   origin: string;
   remembered: boolean;
   partial?: boolean;
+  remaining?: number;
   hub?: string;
   project?: string;
   products?: Record<string, string>;
@@ -159,16 +160,17 @@ async function run(kind: Action) {
         <p>{{ tr("上次成功核对项目 {0}", new Date(route.checked * 1000).toLocaleString(language())) }}</p>
         <div class="controls">
           <button class="outline" :disabled="busy || disabled" @click="run('check')">{{ tr("重新核对连接") }}</button>
-          <button v-if="!report?.remembered" class="wu-link" :disabled="busy || disabled" @click="run('remember')">{{ tr("保存 Hub 身份") }}</button>
+          <button class="wu-link" :disabled="busy || disabled" @click="run('remember')">{{ tr("保存 Hub 身份") }}</button>
         </div>
         <label>{{ tr("新 Hub 地址") }}
           <input ref="addressInput" v-model="target" type="url" autocomplete="off" spellcheck="false" placeholder="https://hub.example.com" :disabled="busy" @input="reset"/>
         </label>
-        <p>{{ tr("仅同步此项目已有的连接，不会增加权限。") }}</p>
+        <p>{{ tr("仅同步同一设备、工作区和 Hub 下已核对的项目，不会增加权限。") }}</p>
         <button ref="submit" class="outline" :disabled="!target.trim() || busy || disabled" @click="run('apply')">{{ tr("预览并确认换址") }}</button>
         <div v-if="report" ref="resultPanel" role="status" tabindex="-1">
           <p>{{ report.remembered ? tr("已保存 Hub 身份") : tr("未保存 Hub 身份") }}</p>
-          <p v-if="report.partial" class="wu-warn">{{ tr("CLI 已换址。请核对项目连接并重试未完成的同步。") }}</p>
+          <p v-if="report.remaining" class="wu-warn">{{ tr("还有 {0} 个项目未完成同步", report.remaining) }}</p>
+          <p v-else-if="report.partial" class="wu-warn">{{ tr("CLI 已换址。请核对项目连接并重试未完成的同步。") }}</p>
           <dl>
             <template v-if="report.hub"><dt>Hub</dt><dd>{{ describe(report.hub) }}</dd></template>
             <template v-if="report.project"><dt>{{ tr("项目连接") }}</dt><dd>{{ describe(report.project) }}</dd></template>

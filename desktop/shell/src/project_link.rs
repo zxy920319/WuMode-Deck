@@ -415,7 +415,7 @@ fn execute(
                 }
                 Err(e) => return Err(e),
             };
-            if let Some(hub) = &scope {
+            if let Some(hub) = &deck_hub(&d.dir).map_err(|_| "unavailable")? {
                 projects.retain(|p| p.origin == *hub);
                 if projects.is_empty() { return Err("empty"); }
             }
@@ -625,7 +625,8 @@ pub async fn hub_relocation(
             let mut j = d.job.lock().map_err(|_| "unavailable")?;
             j.workspace_access.invalidate();
             let c = &mut j.project_catalog;
-            c.projects.retain(|p| !old.same(p));
+            c.projects.retain(|p| !(old.same(p) || (old.business_access && p.business_access
+                && p.origin == old.origin && p.device_id == old.device_id && p.workspace_id == old.workspace_id)));
             if c.selected.as_ref().is_some_and(|p| old.same(p)) {
                 c.selected = outcome.refreshed.clone();
             }

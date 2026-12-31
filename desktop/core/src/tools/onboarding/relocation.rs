@@ -2,6 +2,7 @@
 //! The pinned CLI must re-read its own slot and verify the Hub on every try.
 use super::*;
 use crate::coordinator::local_data;
+use crate::model_settings::assistant::projects;
 use crate::{model_settings::assistant::relocation as assistant, store};
 use rusqlite::{Connection, params};
 use serde_json::json;
@@ -104,12 +105,8 @@ pub fn preferred(dir: &Path, projects: &[Project]) -> Option<usize> {
 pub fn observed(dir: &Path, p: &Project, selected: bool) -> Result<()> {
     let now = time::OffsetDateTime::now_utc();
     let mut r = match read(dir, Some(slot(p)))?.pop() {
-        Some(mut old) if old.project.same(p) || old.pending.as_ref() == Some(&p.origin) => {
-            if old.project.origin != p.origin {
-                old.previous = Some(old.project.origin);
-                old.pending = None;
-                old.key = thread()?;
-            }
+        Some(old) if old.pending.is_some() => return Ok(()),
+        Some(mut old) if old.project.same(p) => {
             old.project = p.clone();
             old
         }
@@ -245,13 +242,88 @@ pub fn run(
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<Outcome> {
     let mut r = route(dir, key)?;
+    let source = r.project.clone();
+    if matches!(action, Action::Remember) && source.business_access {
+        let thread = thread()?;
+        let rows = list(&thread)?;
+        if !rows
+            .iter()
+            .any(|row| row.same(&source) && row.business_access && !row.access_pending)
+        {
+            return Err("changed");
+        }
+        let group: Vec<_> = rows
+            .into_iter()
+            .filter(|row| sibling(&source, row))
+            .collect();
+        if !confirm(&format!(
+            "保存此设备在当前工作区的 Hub 身份？共 {} 个已授权项目。\\n{}\\n{}\\n{}",
+            1 + group.len(),
+            source.origin,
+            source.workspace_id,
+            source.device_id
+        )) {
+            return Err("cancelled");
+        }
+        let mut out = single(dir, &mut r, Action::Remember, |_| true)?;
+        let mut remaining = 0;
+        for mut row in group {
+            let result = (|| -> Result<()> {
+                row.name = Some(row.verify(&thread, false)?);
+                observed(dir, &row, false)?;
+                let mut other = read(dir, Some(slot(&row)))?.pop().ok_or("changed")?;
+                single(dir, &mut other, Action::Remember, |_| true)?;
+                Ok(())
+            })();
+            if result.is_err() {
+                remaining += 1;
+            }
+        }
+        out.view["remaining"] = json!(remaining);
+        return Ok(out);
+    }
+    let apply = matches!(action, Action::Apply { .. });
+    let mut out = single(dir, &mut r, action, confirm)?;
+    if apply && let Some(target) = out.view["target"].as_str() {
+        let mut remaining = usize::from(r.pending.is_some());
+        for mut other in routes(dir)?
+            .into_iter()
+            .filter(|x| sibling(&source, &x.project) && x.pending.as_deref() == Some(target))
+        {
+            if retry(dir, &mut other).is_err() {
+                remaining += 1
+            }
+        }
+        out.view["remaining"] = json!(remaining);
+        if remaining > 0 {
+            out.view["partial"] = json!(true);
+        }
+    }
+    Ok(out)
+}
+
+fn sibling(source: &Project, row: &Project) -> bool {
+    source.business_access
+        && row.business_access
+        && !row.access_pending
+        && row.project_id != source.project_id
+        && source.workspace_id == row.workspace_id
+        && source.device_id == row.device_id
+        && source.origin == row.origin
+}
+fn single(
+    dir: &Path,
+    r: &mut Route,
+    action: Action,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Result<Outcome> {
     let thread = thread()?;
     let tmp = tempfile::tempdir().map_err(|_| "directory")?;
     let client = Client::local(&thread, tmp.path())?;
     let p = r.project.clone();
     execute(
         dir,
-        &mut r,
+        r,
         action,
         confirm,
         |args| {
@@ -286,20 +358,48 @@ fn finish_move(
     Ok(())
 }
 
-// On the next live catalogue read, resume only the exact pending, verified slot.
-pub(crate) fn resume_pending(dir: &Path, rows: &[Project]) -> Result<bool> {
-    for route in routes(dir)?.into_iter().filter(|r| r.pending.is_some()) {
-        let mut target = route.project.clone();
-        target.origin = route.pending.unwrap();
-        if rows
-            .iter()
-            .any(|row| row.same(&target) && row.business_access)
-        {
-            let recovered = run(dir, &route.key, Action::Check, |_| false)?;
-            return Ok(recovered.refreshed.is_some());
+// A pending destination records the exact accepted move. Recheck the
+// registration and require fresh CLI proof before touching each slot.
+fn retry(dir: &Path, r: &mut Route) -> Result<()> {
+    let target = r.pending.clone().ok_or("changed")?;
+    let mut next = r.project.clone();
+    next.origin = target.clone();
+    if !projects::still_current(dir, &r.project) && !projects::still_current(dir, &next) {
+        return Err("changed");
+    }
+    let current = route(dir, &r.key)?;
+    if !current.project.same(&r.project) || current.pending != r.pending {
+        return Err("changed");
+    }
+    let result = single(dir, r, Action::Apply { target }, |_| true)?;
+    if result.refreshed.is_none() || r.pending.is_some() {
+        return Err("pending");
+    }
+    Ok(())
+}
+pub(crate) fn resume_pending(dir: &Path) -> Result<bool> {
+    let mut changed = false;
+    for mut r in routes(dir)?.into_iter().filter(|r| r.pending.is_some()) {
+        if retry(dir, &mut r).is_ok() {
+            changed = true;
         }
     }
-    Ok(false)
+    Ok(changed)
+}
+fn stage(dir: &Path, r: &mut Route, group: &mut [Route], target: &str) -> Result<()> {
+    let mut c = db(dir)?;
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| "storage")?;
+    assistant::check_scope(&tx, &r.project, &r.project.origin, target).map_err(|_| "changed")?;
+    for entry in std::iter::once(r).chain(group.iter_mut()) {
+        if entry.pending.as_deref().is_some_and(|p| p != target) {
+            return Err("changed");
+        }
+        entry.pending = Some(target.into());
+        save_in(&tx, entry)?;
+    }
+    tx.commit().map_err(|_| "storage")
 }
 
 fn execute(
@@ -449,13 +549,25 @@ fn execute(
     if !apply {
         return Ok(out);
     }
+    let mut group = if only.is_none() && r.pending.is_none() {
+        routes(dir)?
+            .into_iter()
+            .filter(|x| sibling(&p, &x.project))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let title = match only {
         Some("memory") => "仅重试 Memory 同步？",
         Some("cli") => "仅重试 Deck 接单连接？",
-        _ => "更改此项目的 Hub 地址并同步已有连接？",
+        _ => "同步当前设备在同一工作区内已核验项目的 Hub 地址？",
     };
     let mut prompt = format!("{title}\n{source} → {target}\n{identity}");
     if only.is_none() {
+        prompt.push_str(&format!(
+            "\\n共 {} 个项目，逐项核对已有连接。",
+            1 + group.len()
+        ));
         for name in ["cli", "memory", "vault"] {
             let state = match out.view["products"][name].as_str() {
                 Some("verified_preview") => "预览通过",
@@ -494,8 +606,7 @@ fn execute(
         (None, "not_selected")
     };
     if only.is_none() {
-        r.pending = Some(target.into());
-        save(dir, r)?;
+        stage(dir, r, &mut group, target)?;
     }
     args.push("--confirm");
     out.view["products"] = products(&p, source, target, true, &cli(&args)?)?;
@@ -728,6 +839,89 @@ mod tests {
         assert!(matches!(outcome, Err("changed")));
         assert_eq!(calls, ["location", "products", "products"]);
         assert!(routes(dir.path()).unwrap()[0].pending.is_none());
+    }
+    #[test]
+    fn workspace_move_stages_exact_siblings_before_first_write() {
+        let _guard = MOVE_TEST.lock().unwrap();
+        use crate::model_settings::assistant::{projects::workspace_rows, set_deck_hub};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let first = project();
+        let second = Project {
+            project_id: thread().unwrap(),
+            ..first.clone()
+        };
+        let target = "https://new.invalid";
+        set_deck_hub(dir, &first.origin, Some(&first.device_id)).unwrap();
+        workspace_rows(dir, vec![first.clone(), second.clone()]).unwrap();
+        for row in [
+            first.clone(),
+            second.clone(),
+            Project {
+                device_id: thread().unwrap(),
+                ..project()
+            },
+            Project {
+                workspace_id: thread().unwrap(),
+                ..second.clone()
+            },
+        ] {
+            observed(dir, &row, false).unwrap();
+        }
+        let mut a = read(dir, Some(slot(&first))).unwrap().pop().unwrap();
+        let apply = |r: &mut Route, interrupt: bool| {
+            let p = r.project.clone();
+            execute(
+                dir,
+                r,
+                Action::Apply {
+                    target: target.into(),
+                },
+                |_| true,
+                |args| {
+                    if args[0] == "location" {
+                        return Ok(local(&p));
+                    }
+                    let mut proof = preview(&p, target);
+                    if args.last() == Some(&"--confirm") {
+                        if interrupt {
+                            return Err("offline");
+                        }
+                        proof["confirmed"] = json!(true);
+                        proof["products"]["cli"] = json!("applied");
+                    }
+                    Ok(proof)
+                },
+                |row| Ok(row.clone()),
+            )
+        };
+        assert!(apply(&mut a, true).is_err());
+        assert_eq!(
+            routes(dir)
+                .unwrap()
+                .iter()
+                .filter(|r| r.pending.is_some())
+                .count(),
+            2
+        );
+        let mut b = read(dir, Some(slot(&second))).unwrap().pop().unwrap();
+        let moved_b = apply(&mut b, false).unwrap().refreshed.unwrap();
+        assert_eq!(
+            routes(dir)
+                .unwrap()
+                .iter()
+                .filter(|r| r.pending.is_some())
+                .count(),
+            1
+        );
+        assert!(projects::still_current(dir, &moved_b));
+        let mut resumed = read(dir, Some(slot(&first))).unwrap().pop().unwrap();
+        let moved_a = apply(&mut resumed, false).unwrap().refreshed.unwrap();
+        assert_eq!(
+            workspace_rows(dir, vec![moved_a, moved_b]).unwrap().len(),
+            2
+        );
+        assert!(routes(dir).unwrap().iter().all(|r| r.pending.is_none()));
     }
     #[test]
     fn registered_move_survives_reopen_and_never_switches_authority() {
