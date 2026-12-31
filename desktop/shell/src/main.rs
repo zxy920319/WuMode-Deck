@@ -2485,15 +2485,11 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if let Some(state) = w.try_state::<Arc<Desktop>>() {
-                    state.local_task.stop();
-                }
-                if let Some(state) = w.try_state::<Arc<Desktop>>() {
                     state.processes.clear();
                     state.resident.clear();
                     state.docker.clear();
                     state.activity.stop();
                     state.explain.clear();
-                    state.editor.clear();
                 }
                 if w.hide().is_ok()
                     && let Some(state) = w.try_state::<Arc<Desktop>>()

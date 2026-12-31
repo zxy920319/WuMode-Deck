@@ -142,14 +142,12 @@ const id = ref<number>(),
   text = ref(""),
   location = ref(""),
   status = ref("");
-let seq = 0,
-  timer = 0;
+let seq = 0;
 function end(note = "授权已结束。工作树与分支保留。") {
   const active = busy.value || id.value !== undefined || !!selection.value;
   selection.value = undefined;
   readiness.value = "";
   ++seq;
-  clearTimeout(timer);
   busy.value = false;
   id.value = undefined;
   prompt.value = "";
@@ -163,14 +161,7 @@ function end(note = "授权已结束。工作树与分支保留。") {
       () => (status.value = "请关闭应用以确保授权结束。"),
     );
 }
-function hide() {
-  if (document.hidden) end();
-}
-document.addEventListener("visibilitychange", hide);
-onBeforeUnmount(() => {
-  document.removeEventListener("visibilitychange", hide);
-  end();
-});
+onBeforeUnmount(() => end());
 async function run(
   review = false,
   operation?: "install" | "remove_tree" | "codex" | "dsh" | "agy" | "grok" | "codebuddy" | "latest_codex",
@@ -225,10 +216,6 @@ async function run(
       selection.value=undefined;
       id.value = result.id;
       location.value = result.message;
-      timer = window.setTimeout(
-        () => end("授权到期，请重新建立任务。"),
-        900000,
-      );
     } else {
       status.value = result.message;
       if (operation) return;
@@ -238,6 +225,10 @@ async function run(
     }
   } catch (e) {
     if (token === seq) {
+      if (!starting && task.value && operation !== "remove_tree") {
+        status.value = typeof e === "string" ? e : "操作未完成，请核对工作树后重试。";
+        return;
+      }
       end(typeof e==="string" ? e : "未确认操作，授权已结束。请核对目录、Git 登记和备份。");
       void restoreFocus(() => beginButton.value);
     }
@@ -252,7 +243,7 @@ async function run(
 }
 </script>
 <template>
-  <details ref="panel" data-local-task @toggle="!($event.target as HTMLDetailsElement).open && end()">
+  <details ref="panel" data-local-task>
     <summary>{{ tr('新建本机任务') }}</summary>
     <button v-if="id===undefined && !selection" type="button" :disabled="busy" @click="createCopy">{{ language()==="en-US" ? "Create a separate working copy" : "创建独立工作副本" }}</button>
     <p>{{ tr(' 从可信仓库的当前提交创建独立分支。可手动编辑，或另行授权 Codex、 DeepSeek Harness、Antigravity、Grok 或 CodeBuddy 在新工作树中执行一次任务。 ') }}</p>
@@ -266,7 +257,7 @@ async function run(
         <label
           >{{ tr('文件操作授权 ') }}<select ref="duration" v-model="task">
             <option :value="false">{{ tr('仅一次') }}</option>
-            <option :value="true">{{ tr('本次任务期间允许，最长 15 分钟') }}</option>
+            <option :value="true">{{ tr('允许至本次任务结束') }}</option>
           </select></label
         >
         <p>{{ tr(' 选择主仓库下已有的 ') }}<code>.wumode/worktrees</code>{{ tr(' 目录可建立受托工作树。此操作仅建树，不授权删除。 ') }}</p>

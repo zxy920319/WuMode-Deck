@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
-import { inject,type Ref,ref, shallowRef, computed, nextTick, onMounted, watch } from "vue";
+import { inject,type Ref,ref, shallowRef, computed, nextTick, onMounted, onActivated, onDeactivated, watch } from "vue";
 import Feedback from "./Feedback.vue";
 import DevelopmentRun from "./DevelopmentRun.vue";
 import { useDevelopment, runTool, toolNames } from "./development";
@@ -27,6 +27,13 @@ const localRowsShown = computed(() => expanded.value ? local.state.tasks : local
 function refreshLocal() {
   if (!local.state.loading && !local.state.busy) void local.load();
 }
+let suspended = false;
+onDeactivated(() => { suspended = true; });
+onActivated(() => {
+  if (!suspended) return;
+  suspended = false;
+  refreshPage();
+});
 onMounted(refreshLocal);
 function beginGitTask() {
   window.dispatchEvent(new CustomEvent("deck-go",{detail:"new-task"}));
@@ -198,6 +205,7 @@ const filtered = computed(() =>
 watch([query, tool, filter], () => (page.value = 0));
 let generation = 0;
 async function refresh() {
+  if (suspended) return;
   const turn = ++generation;
   loading.value = true;
   tasks.value = [];
@@ -267,7 +275,7 @@ watch(
 );
 let ticks = 0;
 const clock = useTaskClock(1000, undefined, () => {
-  if (online.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
+  if (!suspended && online.value && ++ticks % 3 === 0 && view.value !== 3) void dev.refresh();
 });
 const { hubConfigured, current, localRows, label: sourceLabel, last, known } = useTaskCounts(clock);
 const visible = computed(() => localRows(view.value === 0));

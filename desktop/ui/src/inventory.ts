@@ -271,7 +271,9 @@ export const useInventory = defineStore("inventory", () => {
       }
       else {
         state.value.maintenance_batches = next.maintenance_batches;
+        // Polls renew review leases without changing the execution phase.
         if (previous.proposal || next.proposal) state.value.proposal = next.proposal;
+        if (previous.batch || next.batch) state.value.batch = next.batch;
       }
       const needsHistory = changed && (previous.sequence < 0 || !next.busy);
       if (readingHistory) {

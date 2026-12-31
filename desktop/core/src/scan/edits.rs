@@ -169,7 +169,6 @@ fn allowed(dir: &Path, grant: &Grant, path: &Path) -> Result<()> {
 }
 pub struct Session {
     batch: Batch,
-    opened: std::time::Instant,
     reviewed: bool,
 }
 impl Session {
@@ -236,7 +235,6 @@ impl Session {
         Ok((
             Self {
                 batch,
-                opened: std::time::Instant::now(),
                 reviewed: false,
             },
             draft,
@@ -244,10 +242,7 @@ impl Session {
     }
     pub fn preview(&mut self, dir: &Path, key: Key, changes: Vec<String>) -> Result<Note> {
         self.reviewed = false;
-        if self.batch.key != key
-            || self.opened.elapsed().as_secs() >= 900
-            || changes.len() != self.batch.items.len()
-        {
+        if self.batch.key != key || changes.len() != self.batch.items.len() {
             return Err("stale".into());
         }
         for (r, new) in self.batch.items.iter_mut().zip(changes) {
@@ -275,7 +270,6 @@ impl Session {
     ) -> Result<Note> {
         if self.batch.key != key
             || !self.reviewed
-            || self.opened.elapsed().as_secs() >= 900
             || !self
                 .batch
                 .items
@@ -285,13 +279,7 @@ impl Session {
         {
             return Err("stale".into());
         }
-        execute(
-            dir,
-            &mut self.batch,
-            false,
-            |s| confirm(s) && self.opened.elapsed().as_secs() < 900,
-            live,
-        )
+        execute(dir, &mut self.batch, false, confirm, live)
     }
 }
 

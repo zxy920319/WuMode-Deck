@@ -145,6 +145,7 @@ BEGIN SELECT RAISE(ABORT,'parked checkout'); END;",
         };
         let proof = bound.commitment(after)?;
         let frame = serde_json::to_vec(req)?;
+        let until = self.live_until(&k);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -154,7 +155,7 @@ BEGIN SELECT RAISE(ABORT,'parked checkout'); END;",
             JOIN desktop_requests d USING(execution)
             JOIN turn_events e USING(execution)
             WHERE t.execution=?4 AND t.digest=?5 AND t.phase='applying'
-            AND t.expires>unixepoch() AND d.frame=?6
+            AND ?7>unixepoch() AND d.frame=?6
             AND e.kind='apply_intent' AND e.ack=1 AND e.proof=?3",
             params![
                 physical.workspace,
@@ -162,7 +163,8 @@ BEGIN SELECT RAISE(ABORT,'parked checkout'); END;",
                 proof,
                 k.execution,
                 k.digest,
-                frame
+                frame,
+                until
             ],
         )?;
         if n != 1 || !live() {

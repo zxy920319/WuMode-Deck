@@ -688,6 +688,9 @@ impl Preview {
             permit: permit.clone(),
         })
     }
+    pub fn sync_lease(&mut self) {
+        self.expires = self.permit.live_until();
+    }
     pub fn accepts(&self, proof: &str) -> bool {
         self.proof == proof && self.live()
     }
@@ -865,32 +868,64 @@ fn run_checked(
     if baseline != plan.baseline || ui.cancelled() {
         return Err("unconfirmed baseline".into());
     }
-    let offer = desk.offer(plan.capability)?;
-    let g: Grant = canonical(&client.exchange("offer", &offer, || !ui.cancelled())?)?;
-    let permit = desk.accept(g)?;
-    let req = plan.request(g);
+    // Only a read may be retried. Never repeat a model, apply or receipt
+    // operation because its reply was lost.
+    let read_poll = |g: Grant, permit: &crate::delegation::Permit| -> Result<(Instant, Vec<u8>)> {
+        for attempt in 0..3 {
+            if ui.cancelled() || !permit.valid() {
+                break;
+            }
+            let sent = Instant::now();
+            match client.exchange("poll", &g, || !ui.cancelled() && permit.valid()) {
+                Ok(bytes) => return Ok((sent, bytes)),
+                Err(err) if attempt == 2 => return Err(err),
+                Err(_) => sleep(Duration::from_millis(250)),
+            }
+        }
+        Err("poll stopped".into())
+    };
+    // Before delivery there is no local execution to recover. A sleeping
+    // machine can offer a new challenge for the same verified plan. Hub
+    // refuses a normal offer if dispatch won the race with disconnection.
+    let open = |desk: &mut Desktop| -> Result<_> {
+        let offer = desk.offer(plan.capability)?;
+        let g: Grant = canonical(&client.exchange("offer", &offer, || !ui.cancelled())?)?;
+        Ok((g, desk.accept(g)?))
+    };
+    let (mut g, mut permit) = open(&mut desk)?;
+    let mut req = plan.request(g);
     let work = (|| -> Result<Phase> {
         ui.display(Phase::Waiting);
         loop {
             if ui.cancelled() {
                 return Ok(Phase::Withdrawn);
             }
-            if !permit.valid() {
-                return Err("expired".into());
-            }
-            let b = client.exchange("poll", &g, || !ui.cancelled())?;
+            let (sent, b) = match read_poll(g, &permit) {
+                Ok(reply) => reply,
+                Err(_) if !ui.cancelled() && !permit.valid() => {
+                    // Our conservative clock can expire before Hub's. Retire
+                    // that generation if it is still known to Hub.
+                    let _ = client.withdraw(&mut desk, g);
+                    check()?;
+                    (g, permit) = open(&mut desk)?;
+                    req = plan.request(g);
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             if let Ok(status) = canonical::<Status>(&b) {
                 if status.epoch != g.epoch
                     || !status.available
                     || status.cancel_requested
                     || status.phase != "offered"
+                    || !permit.heartbeat(sent)
                 {
                     return Err("unavailable".into());
                 }
                 sleep(Duration::from_millis(250));
                 continue;
             }
-            if !permit.confirm_delivery(&req, Ok(b)) {
+            if !permit.confirm_delivery(&req, Ok(b)) || !permit.heartbeat(sent) {
                 return Err("wrong delivery".into());
             }
             break;
@@ -905,8 +940,13 @@ fn run_checked(
             preview: Preview::new(&req, &permit, package.tool(), package.hash(), prompt)?,
             prompt: prompt.map(str::to_owned),
         });
-        let poll =
-            || permit.confirm_delivery(&req, client.exchange("poll", &g, || !ui.cancelled()));
+        let poll = || match read_poll(g, &permit) {
+            Ok((sent, bytes)) => permit.confirm_delivery(&req, Ok(bytes)) && permit.heartbeat(sent),
+            Err(_) => {
+                permit.invalidate();
+                false
+            }
+        };
         let mut when = Instant::now();
         while !ui.approved() {
             if ui.cancelled() {
@@ -1106,6 +1146,50 @@ mod tests {
             baseline: [12; 32],
             input: dsh::fixture_digest(),
         }
+    }
+    #[test]
+    fn online_poll_extends_only_its_live_intent() -> Result<()> {
+        use crate::coordinator::Event;
+        let dir = tempfile::tempdir()?;
+        let p = sample();
+        let mut desk = Desktop::open(dir.path(), p.target)?;
+        let mut ledger = Ledger::open(dir.path())?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        let g = Grant {
+            offer: desk.offer(p.capability)?,
+            epoch: 1,
+            lease: [21; 16],
+            issued: now - 117,
+            expires: now + 3,
+        };
+        let permit = desk.accept(g)?;
+        let r = p.request(g);
+        let mut view = Preview::new(&r, &permit, Tool::Dsh, [1; 32], None)?;
+        let sent = Instant::now();
+        assert!(permit.confirm_delivery(&r, Ok(serde_json::to_vec(&r)?)));
+        assert!(permit.heartbeat(sent));
+        view.sync_lease();
+        assert!(view.expires > g.expires);
+        sleep(Duration::from_secs(3));
+        assert!(view.accepts(&view.proof));
+        assert!(matches!(
+            desk.admit(&mut ledger, &r, true, |_| true)?,
+            crate::delegation::Accepted::New { .. }
+        ));
+        let k = r.intent()?;
+        let mut offline = Ledger::open(dir.path())?;
+        assert!(
+            offline
+                .record(&k, Event::Approved, [1; 32], || true)
+                .is_err()
+        );
+        ledger.record(&k, Event::Approved, [1; 32], || permit.valid())?;
+        desk.revoke(g)?;
+        assert!(!permit.heartbeat(Instant::now()));
+        assert!(!view.accepts(&view.proof));
+        Ok(())
     }
     #[test]
     fn preview_is_scoped_to_delivery_package_and_live_lease() -> Result<()> {
@@ -1308,6 +1392,8 @@ mod tests {
         };
         let permit = desk.accept(grant)?;
         assert!(permit.valid());
+        assert!(permit.heartbeat(Instant::now()));
+        assert_eq!(permit.live_until(), grant.expires);
         desk.disconnect()?;
         assert!(!permit.valid());
         let next = desk.offer(Capability::Snapshot)?;

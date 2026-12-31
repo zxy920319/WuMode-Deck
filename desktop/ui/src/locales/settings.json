@@ -38,7 +38,7 @@
   "已有本机结果。仅已验证的原连接可接续。": "Local result available. Only a verified original connection can resume.",
   "原进程仍在运行，只需观察。": "Original process still running. Observe only.",
   "已有更新的执行，请查看新记录。": "A newer run exists. Check the latest record.",
-  "授权或记录已过期，需重新核对。": "Authorization or record expired. Recheck before proceeding.",
+  "这是历史记录，当前状态待核对。": "Historical record. The current status has not been verified.",
   "已自行补齐回执，无需续跑。": "Receipts reconciled automatically. No restart needed.",
   "已有完成记录，无需续跑。": "Completion recorded. No restart needed.",
   "已记录本机进展，验收需单独核对。": "Local progress recorded. Check acceptance separately.",

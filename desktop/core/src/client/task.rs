@@ -158,7 +158,6 @@ pub fn serve(
         }
         File::from_raw_handle(h)
     };
-    let expires = Instant::now() + Duration::from_secs(900);
     if let Some(reply) = attached {
         reply.send(serde_json::to_value(&key)?)?;
     } else {
@@ -174,12 +173,11 @@ pub fn serve(
         } {
             return Err("task channel closed".into());
         }
+        let mut retire = false;
         if let Some(client) = peer(&pipe, None) {
             let call = read(&mut pipe).and_then(|b| serde_json::from_slice::<Call>(&b).ok());
+            let call_matches = call.as_ref().is_some_and(|c| c.handle == key);
             let response = match call {
-                Some(c) if c.handle == key && Instant::now() >= expires => {
-                    json!({"error":"expired"})
-                }
                 Some(c) if c.handle == key => match perform(c.action) {
                     Ok(progress) => {
                         json!({"operationId":key.operation_id,"requestId":key.request_id,
@@ -192,6 +190,10 @@ pub fn serve(
                 _ => json!({"error":"denied"}),
             };
             if send(&mut pipe, &response).is_some() {
+                // Retire only once the owner has received the terminal reply.
+                retire = response["finished"] == true
+                    || matches!(response["error"].as_str(), Some("denied" | "expired"))
+                        && call_matches;
                 // SAFETY: the peer process handle remains owned for the bounded wait.
                 unsafe {
                     WaitForSingleObject(client.as_raw_handle(), 500);
@@ -201,7 +203,7 @@ pub fn serve(
         unsafe {
             DisconnectNamedPipe(h);
         }
-        if Instant::now() >= expires {
+        if retire {
             return Ok(());
         }
     }

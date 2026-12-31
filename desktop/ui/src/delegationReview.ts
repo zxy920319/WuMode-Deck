@@ -13,7 +13,7 @@ export const reasons: Record<string, string> = {
   ready: "已有本机结果。仅已验证的原连接可接续。",
   running: "原进程仍在运行，只需观察。",
   newer: "已有更新的执行，请查看新记录。",
-  historical: "授权或记录已过期，需重新核对。",
+  historical: "这是历史记录，当前状态待核对。",
   recovered: "已自行补齐回执，无需续跑。",
   done: "已有完成记录，无需续跑。",
   recorded: "已记录本机进展，验收需单独核对。",

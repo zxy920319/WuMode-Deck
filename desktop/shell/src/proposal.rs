@@ -68,6 +68,8 @@ impl Card {
             || !self.preview.as_ref().is_some_and(Preview::live)
         {
             view.preview = None;
+        } else if let Some(preview) = view.preview.as_mut() {
+            preview.sync_lease();
         }
         if self.phase != Phase::Review || view.preview.is_none() {
             view.prompt = None;

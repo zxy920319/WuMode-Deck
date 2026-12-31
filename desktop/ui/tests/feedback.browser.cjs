@@ -834,7 +834,12 @@ const { pathToFileURL } = require("node:url");
       }
       await click("[data-local-task] > summary");
       await enter("[data-choose]", "[data-local-task] select");
+      await p.locator("[data-local-task] select").selectOption({ index: 1 });
       await enter("[data-begin]", "fieldset:has([data-codex-task]) label:first-of-type select");
+      await click("[data-home]");
+      await click("[data-tasks]");
+      await p.waitForSelector("[data-local-task] [data-end]");
+      assert.match(await p.locator("[data-local-task]").innerText(), /D:\/Demo\/test/);
       await enter("[data-end]", "[data-choose]");
       await click(".wu-tabs button:nth-child(3)");
       const prev = ".history footer button:first-child", next = ".history footer button:last-child";

@@ -176,12 +176,17 @@ fn evaluate(
     let mut slot = scope.current.try_lock().map_err(|_| "另有操作进行中")?;
     let live = || {
         scope.generation.load(Ordering::Acquire) == epoch
-            && window.is_visible().unwrap_or(false)
             && d.job.lock().is_ok_and(|j| !j.paused && !j.quitting)
     };
     let confirm = |msg: &str| {
-        live() && cleanup::confirm_action(&window, msg, "本机任务 · 核对授权") && live()
+        live()
+            && window.is_visible().unwrap_or(false)
+            && cleanup::confirm_action(&window, msg, "本机任务 · 核对授权")
+            && live()
     };
+    if !window.is_visible().unwrap_or(false) {
+        return Err("请先打开桌面窗口".into());
+    }
     if !live() {
         return Err("授权已结束".to_owned());
     }
@@ -299,12 +304,11 @@ fn evaluate(
             if codex && pending.is_some() {
                 return Err("已有等待执行的工具任务，请先处理或改为手动。".into());
             }
-            if codex != once
-                || (codex
-                    && (!confirm("仅为这一次任务核验本机 Codex 登录？此时不执行任务。")
-                        || !codex_ready()))
-            {
+            if codex != once {
                 return Err("请重新核验本次工具授权或切回手动编辑。".into());
+            }
+            if codex && !codex_ready() {
+                return Err("无法核验 Codex 登录，请检查安装和登录，或切回手动编辑。".into());
             }
             let mut selected = scope.draft.lock().map_err(|_| "请重新选择仓库")?;
             let draft = selected
@@ -374,12 +378,11 @@ fn evaluate(
         Request::Execute { branch, updated } => {
             let active = || live() && d.job.lock().is_ok_and(|j| !j.delegated());
             let mut pending = scope.pending.lock().map_err(|_| "请稍后重试")?;
-            if !pending.as_ref().is_some_and(|(key, _)| key == &branch)
-                || !active()
-                || !confirm("开始前再次核验本机 Codex 登录状态？仍需单独确认执行范围。")
-                || !codex_ready()
-            {
-                return Err("本次授权已失效或无法核验登录，可改为手动编辑。".into());
+            if !pending.as_ref().is_some_and(|(key, _)| key == &branch) || !active() {
+                return Err("任务已变化或仍在使用".into());
+            }
+            if !codex_ready() {
+                return Err("无法核验 Codex 登录，请检查安装和登录，或切回手动编辑。".into());
             }
             let (_, tree) = pending.take().ok_or("授权已结束")?;
             book::execute(&d.dir, &tree, &branch, updated, confirm, active)
@@ -432,29 +435,27 @@ fn evaluate(
             let message = match request {
                 Request::Codex { prompt, .. } => tree
                     .codex(&d.dir, &prompt, confirm, active)
-                    .map_err(|_| "调用未确认，请核对本机工作树")?,
+                    .map_err(|_| "调用未确认，请核对本机工作树"),
                 Request::Dsh { prompt, .. } => tree
                     .dsh(&d.dir, &prompt, confirm, active)
-                    .map_err(|_| "调用未确认，请核对本机工作树")?,
+                    .map_err(|_| "调用未确认，请核对本机工作树"),
                 Request::Agy { prompt, .. } => tree
                     .agy(&d.dir, &prompt, confirm, active)
-                    .map_err(|_| "调用未确认，请核对本机工作树")?,
+                    .map_err(|_| "调用未确认，请核对本机工作树"),
                 Request::Grok { prompt, .. } => tree
                     .grok(&d.dir, &prompt, confirm, active)
-                    .map_err(|_| "调用未确认，请核对本机工作树")?,
+                    .map_err(|_| "调用未确认，请核对本机工作树"),
                 Request::Codebuddy { prompt, .. } => tree
                     .codebuddy(&d.dir, &prompt, confirm, active)
-                    .map_err(|_| "调用未确认，请核对本机工作树")?,
-                _ => tree
-                    .install(confirm, active)
-                    .map_err(|_| "依赖安装未确认")?,
+                    .map_err(|_| "调用未确认，请核对本机工作树"),
+                _ => tree.install(confirm, active).map_err(|_| "依赖安装未确认"),
             };
-            if task && active() {
+            if task && live() {
                 *slot = Some((key, task, tree))
             }
             Ok(Reply {
                 id,
-                message,
+                message: message?,
                 ended: !task,
             })
         }
@@ -569,7 +570,7 @@ fn evaluate(
                 });
             }
             let policy = if task {
-                "本次任务期间允许，最长 15 分钟"
+                "允许至本次任务结束"
             } else {
                 "仅允许一次文件操作"
             };
@@ -606,8 +607,7 @@ fn evaluate(
             if id != epoch {
                 return Err("旧任务已失效".into());
             }
-            let (key, task, tree) = slot.take().ok_or("任务已结束")?;
-            if key != id {
+            if slot.as_ref().is_none_or(|(key, _, _)| *key != id) {
                 return Err("任务已变化".into());
             }
             let origin = || -> Result<String, String> {
@@ -628,6 +628,7 @@ fn evaluate(
                 ))
             };
             let label = origin()?;
+            let (key, task, tree) = slot.take().ok_or("任务已结束")?;
             let approve = |msg: &str| {
                 confirm(&format!("{label}{msg}")) && origin().is_ok_and(|new| new == label)
             };
