@@ -777,7 +777,7 @@ mod tests {
         assert!(routes(dir).unwrap()[0].project.same(&moved));
         let mut revoked = moved.clone();
         revoked.business_access = false;
-        assert_eq!(workspace_rows(dir, vec![revoked]), Err("inactive"));
+        assert_eq!(workspace_rows(dir, vec![revoked]), Err("restricted"));
         set_deck_hub(dir, "", None).unwrap();
         assert!(assistant::check_scope(&db(dir).unwrap(), &moved, &p.origin, target).is_err());
     }

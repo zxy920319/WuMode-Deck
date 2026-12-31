@@ -169,12 +169,18 @@ impl<'a> Client<'a> {
         Self::new(&profile().map_err(|_| "client")?, thread, cwd)
     }
 
+    fn catalog(&self) -> Result<Catalog> {
+        let mut v=self.invoke(&["projects","--catalog"])?;
+        Ok(Catalog {
+            routes:parse_routes(v["routes"].take())?,
+            failures:serde_json::from_value(v["failures"].take()).map_err(|_|"invalid")?,
+        })
+    }
+
     fn projects(&self) -> Result<Vec<Project>> {
-        let rows = parse_routes(self.invoke(&["projects", "--access-read-only"])?)?;
-        if rows.is_empty() {
-            return Err(empty_reason(&self.invoke(&["projects", "--diagnostics"])?));
-        }
-        Ok(rows)
+        let live=self.catalog()?;
+        if live.routes.is_empty(){return Err(missing_reason(&live.failures,None))}
+        Ok(live.routes)
     }
 
     fn binding(&self) -> Result<Option<Binding>> {
@@ -268,19 +274,43 @@ pub(crate) fn context_preview(t: crate::delegation::Target, budget: usize) -> Re
 }
 
 // An empty route array alone never proves that the workspace has no projects.
-fn empty_reason(d: &Value) -> &'static str {
-    let f = &d["failures"];
-    if f["timeout"].as_u64().unwrap_or(0) > 0 || f["probe_failed"].as_u64().unwrap_or(0) > 0 {
-        "offline"
-    } else if f["revoked_or_invalid"].as_u64().unwrap_or(0) > 0 {
-        "inactive"
-    } else if f["access_denied"].as_u64().unwrap_or(0) > 0 {
-        "restricted"
-    } else if d["state"] == "unconfigured" {
-        "unconfigured"
-    } else {
-        "unavailable"
+#[derive(Deserialize)]
+pub(crate) struct Issue {
+    origin:String,
+    device_id:Option<String>,
+    workspace_id:Option<String>,
+    reason:String,
+}
+pub(crate) struct Catalog {
+    pub routes:Vec<Project>,
+    pub failures:Vec<Issue>,
+}
+
+pub(crate) fn catalog(thread:&str)->Result<Catalog>{
+    let dir=tempfile::tempdir().map_err(|_|"directory")?;
+    Client::local(thread, dir.path())?.catalog()
+}
+
+pub(crate) fn missing_reason(issues:&[Issue], pin:Option<(&str,&str,&str)>)->&'static str {
+    if issues.is_empty() && pin.is_none(){return "unconfigured"}
+    let mut matching=Vec::new();
+    let mut unknown=false;
+    for issue in issues{
+        if let Some((origin,device,workspace))=pin{
+            if issue.origin!=origin || issue.workspace_id.as_deref().is_some_and(|id|!workspace.is_empty() && id!=workspace){continue}
+            if issue.device_id.is_none(){
+                unknown|=matches!(issue.reason.as_str(),"timeout"|"probe_failed");
+                continue
+            }
+            if issue.device_id.as_deref()!=Some(device){continue}
+        }
+        matching.push(issue.reason.as_str());
     }
+    if matching.is_empty(){return if unknown {"offline"}else{"unavailable"}}
+    if matching.iter().any(|r|matches!(*r,"timeout"|"probe_failed")){"offline"}
+    else if matching.iter().all(|r|*r=="credential_inactive"){"inactive"}
+    else if matching.iter().any(|r|matches!(*r,"access_denied"|"unauthorized")){"restricted"}
+    else{"unavailable"}
 }
 
 fn parse_routes(value: Value) -> Result<Vec<Project>> {
@@ -580,19 +610,14 @@ mod tests {
         }
     }
     #[test]
-    fn empty_does_not_infer_absent_projects() {
-        for (d, expected) in [
-            (json!({"state":"unconfigured"}), "unconfigured"),
-            (
-                json!({"state":"unconfigured","failures":{"timeout":1}}),
-                "offline",
-            ),
-            (json!({"failures":{"revoked_or_invalid":1}}), "inactive"),
-            (json!({"failures":{"access_denied":1}}), "restricted"),
-            (json!({}), "unavailable"),
-        ] {
-            assert_eq!(empty_reason(&d), expected);
-        }
+    fn only_a_matching_registration_can_report_inactive(){
+        let pin=Some(("https://h.test","a","w"));
+        let issue=|id:&str,reason:&str| Issue{origin:"https://h.test".into(),device_id:Some(id.into()),workspace_id:Some("w".into()),reason:reason.into()};
+        assert_eq!(missing_reason(&[],None),"unconfigured");
+        assert_eq!(missing_reason(&[issue("b","timeout"),issue("a","credential_inactive")],pin),"inactive");
+        assert_eq!(missing_reason(&[issue("a","timeout"),issue("b","credential_inactive")],pin),"offline");
+        assert_eq!(missing_reason(&[issue("b","credential_inactive")],pin),"unavailable");
+        assert_eq!(missing_reason(&[issue("a","unauthorized")],pin),"restricted");
     }
     #[test]
     fn retry_on_original_route_without_creation_or_binding() {

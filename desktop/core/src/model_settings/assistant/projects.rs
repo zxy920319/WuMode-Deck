@@ -202,7 +202,11 @@ use crate::tools::onboarding::{self, Project};
 
 // Resolve one registration on first use, then keep it even if another device
 // later has access to more projects. Revocation must never select a fallback.
-pub fn workspace_rows(dir: &Path, mut rows: Vec<Project>) -> onboarding::Result<Vec<Project>> {
+#[cfg(test)]
+pub fn workspace_rows(dir:&Path,rows:Vec<Project>)->onboarding::Result<Vec<Project>>{
+    resolve_rows(dir,rows,&[])
+}
+fn resolve_rows(dir:&Path,mut rows:Vec<Project>,failures:&[onboarding::Issue])->onboarding::Result<Vec<Project>>{
     let linked = load(dir).map_err(|_| "unavailable")?;
     let c = db(dir).map_err(|_| "unavailable")?;
     let tx = c.unchecked_transaction().map_err(|_| "unavailable")?;
@@ -212,12 +216,17 @@ pub fn workspace_rows(dir: &Path, mut rows: Vec<Project>) -> onboarding::Result<
     let saved: Option<(String,String,String)> = tx.query_row("SELECT origin,device,workspace FROM deck_registration WHERE id=1", [],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|_| "unavailable")?;
     if let Some((origin,device,workspace)) = &saved {
+        let visible=rows.iter().any(|p|p.origin==*origin && p.device_id==*device && (workspace.is_empty() || p.workspace_id==*workspace));
         rows.retain(|p| p.origin == *origin && p.device_id == *device && (workspace.is_empty() || p.workspace_id == *workspace) && p.business_access);
-        if rows.is_empty() { return Err("inactive"); }
+        if rows.is_empty() {
+            if visible{return Err("restricted")}
+            return Err(onboarding::missing_reason(failures,Some((origin,device,workspace))));
+        }
     } else {
         if let Some(origin) = scope.as_deref().or_else(|| linked.as_ref().map(|l| l.origin.as_str())) {
             rows.retain(|p| p.origin == origin);
         }
+        if rows.is_empty(){return Err(onboarding::missing_reason(failures,None))}
         if !rows.iter().any(|p| p.business_access) { return Ok(rows); }
         rows.retain(|p| p.business_access);
         let first = &rows[0];
@@ -244,14 +253,15 @@ pub fn workspace_rows(dir: &Path, mut rows: Vec<Project>) -> onboarding::Result<
 
 pub fn workspace_catalog(dir: &Path, thread: &str) -> onboarding::Result<Vec<Project>> {
     if deck_hub(dir).map_err(|_| "unavailable")?.as_deref() == Some("") { return Err("unconfigured"); }
-    let live = onboarding::list(thread)?;
-    let mut rows = match workspace_rows(dir, live.clone()) {
-        Err("inactive") if !live.is_empty() && onboarding::relocation::resume_pending(dir, &live)? => workspace_rows(dir, live)?,
-        result => result?,
+    let live=onboarding::catalog(thread)?;
+    let mut rows=match resolve_rows(dir,live.routes.clone(),&live.failures){
+        Err("unavailable"|"offline") if !live.routes.is_empty() && onboarding::relocation::resume_pending(dir,&live.routes)? => resolve_rows(dir,live.routes,&live.failures)?,
+        result=>result?,
     };
     if let Some(anchor) = rows.iter().find(|p| p.business_access && p.access_pending) {
         anchor.verify(thread, true)?;
-        rows = workspace_rows(dir, onboarding::list(thread)?)?;
+        let now=onboarding::catalog(thread)?;
+        rows=resolve_rows(dir,now.routes,&now.failures)?;
         if rows.iter().any(|p| p.access_pending) { return Err("pending"); }
     }
     Ok(rows)
@@ -272,10 +282,18 @@ fn business_catalog_stays_on_one_registration_until_disconnect() -> Result<()> {
     assert_eq!(rows.len(),2);
     assert!(rows.iter().all(|r| r.device_id=="b"));
     assert_eq!(workspace_rows(d,vec![row("b","new")]).unwrap()[0].project_id,"new");
-    assert_eq!(workspace_rows(d,vec![row("a","p")]),Err("inactive"));
+    assert_eq!(workspace_rows(d,vec![row("a","p")]),Err("unavailable"));
+    for (reason,expected) in [("timeout","offline"),("unauthorized","restricted"),("credential_inactive","inactive")] {
+        let failures:Vec<onboarding::Issue>=serde_json::from_value(serde_json::json!([
+            {"origin":"https://h.test","device_id":"b","workspace_id":"one","reason":reason},
+            {"origin":"https://h.test","device_id":"c","reason":"timeout"}
+        ]))?;
+        assert_eq!(resolve_rows(d,vec![row("a","p")],&failures),Err(expected));
+        assert!(still_current(d,&rows[0]));
+    }
     let mut revoked = row("b","p");
     revoked.business_access=false;
-    assert_eq!(workspace_rows(d,vec![revoked]),Err("inactive"));
+    assert_eq!(workspace_rows(d,vec![revoked]),Err("restricted"));
     set_deck_hub(d,"",None)?;
     assert!(!still_current(d,&rows[0]));
     assert_eq!(workspace_rows(d,vec![row("b","p")]),Err("unconfigured"));
