@@ -268,8 +268,8 @@ defineExpose({ open });
           {{
             task.codex
               ? t(
-                  "开始时重新核验登录并单独确认。本次授权不随重启恢复。",
-                  "Starting requires a fresh login check and confirmation. Authorization expires on restart.",
+                  "仅限这次执行。开始时核对工作副本和登录状态。重启后不会自动执行。",
+                  "This run only. The copy and sign-in are checked at start. Restarting does not launch the task.",
                 )
               : t(
                   "手动编辑。开始、暂停和完成只更新这条工作记录，不启动或停止外部程序。",

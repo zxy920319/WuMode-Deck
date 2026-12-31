@@ -201,10 +201,10 @@ watch(
     </div>
     <button
       data-stop
-      v-else-if="running && !hasFolders && !busy"
+      v-else-if="running && !busy"
       :disabled="busy || stale"
       @click="load('stop')"
-    >{{ tr(' 关闭旧版巡检与提醒 ') }}</button>
+    >{{ tr(' 关闭巡检与提醒 ') }}</button>
     <button v-if="!compact" class="patrol-manage" @click="openTrees">{{ tr('核对项目授权与最近回收') }}</button>
     <button v-if="!compact && data && !error" class="patrol-manage" @click="emit('manage')">{{ tr(' 在常用目录中管理自动巡检 ') }}</button>
     <p v-if="!compact && data && !hasFolders && !running && !error">{{ tr(' 在「文件盘点」保存常用目录后，就能开启自动巡检。 ') }}</p>

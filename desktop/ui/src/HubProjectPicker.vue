@@ -31,6 +31,8 @@ const busy = ref(false),
   message = ref(""),
   failed = ref(false),
   retry = ref(false);
+let reconnect: number | undefined;
+let backoff = 2000;
 const dialog = ref<HTMLDialogElement>(),
   binding = ref(false),
   index = ref(-1);
@@ -89,6 +91,7 @@ async function request(
   switching = false,
 ) {
   if (busy.value || !props.enabled) return false;
+  clearTimeout(reconnect);
   const seq = ++generation;
   const args =
     kind === "list" || kind === "folder"
@@ -106,6 +109,7 @@ async function request(
   try {
     const { access, ...result } = await invoke<Catalog & { access?: Report }>("hub_projects", { request: args });
     if (seq !== generation) return false;
+    backoff = 2000;
     view.value = result;
     if (kind === "list" || kind === "sync") index.value = current.value;
     if (kind === "sync")
@@ -135,7 +139,15 @@ async function request(
     }
     if (kind === "list" || kind === "sync" || kind === "select")
       emit("refresh");
-    if (kind === "list") view.value.projects = [];
+    if (kind === "list") {
+      view.value.projects = [];
+      if (props.autoload && ["offline", "unavailable", "busy"].includes(code)) {
+        reconnect = window.setTimeout(() => {
+          if (seq === generation && !document.hidden && props.enabled) void refresh();
+        }, backoff);
+        backoff = Math.min(30000, backoff * 2);
+      }
+    }
     if (
       kind === "bind" &&
       ["unconfirmed", "changed", "directory"].includes(code)
@@ -190,6 +202,8 @@ watch(
   () => props.enabled,
   (enabled) => {
     generation++;
+    clearTimeout(reconnect);
+    backoff = 2000;
     busy.value = false;
     if (!enabled) {
       dialog.value?.close();
@@ -204,6 +218,7 @@ onMounted(() => {
   returned();
 });
 onBeforeUnmount(() => {
+  clearTimeout(reconnect);
   generation++;
   document.removeEventListener("visibilitychange", visibilityChanged);
   window.removeEventListener("focus", returned);

@@ -47,8 +47,12 @@ const states: Record<string, string> = {
   pending: "有待同步写入，请先核对原任务记录。", changed: "连接已变化，请重新核对。",
   busy: "有任务正在运行，请稍后重试。", assistant: "未能验证接单设备，请检查原设备授权。",
   cancelled: "已取消，未更改连接。", probe: "无法验证目标，请检查网络、证书与 Hub 版本。",
-  compatibility_conflict: "保险库绑定冲突，已保留原配置。",
-  retry_compatibility: "兼容连接尚未同步，请仅重试保险库。",
+  verification_unavailable: "暂时无法核实目标连接，请检查网络。",
+  unsafe_path: "配置路径未通过核验，已保留原配置。",
+  incompatible_profile: "无法读取当前配置，请核对设备与项目。",
+  concurrent_change: "配置已变化，请刷新后再试。",
+  write_failed: "未能写入新地址，请核对配置文件。",
+  verify_disk: "无法确认写入结果，请重新读取配置。",
   vault_verified: "原授权可用，本次只读核对。",
 };
 function describe(state: string) {

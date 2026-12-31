@@ -360,3 +360,22 @@ it("browses workspace projects without a receiver or a per-project switch", asyn
   expect(v.text()).not.toContain(project.name);
   v.unmount();
 });
+
+it("recovers a temporary access check and stops retrying on explicit revocation", async () => {
+  vi.useFakeTimers({ toFake: ["Date","setTimeout","clearTimeout"] });
+  const read=vi.fn().mockRejectedValueOnce(Error("offline"))
+    .mockReturnValueOnce(report("workspace")).mockReturnValue(report("revoked"));
+  const v=open(read);
+  try {
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("待核实");
+    await vi.advanceTimersByTimeAsync(2000);
+    await flushPromises();
+    expect(v.get(".access-state").text()).toBe("已授权");
+    v.getComponent({ name: "HubProjectPicker" }).vm.$emit("refresh");
+    await flushPromises();
+    expect(v.get(".access-state").text()).toContain("撤销");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally { v.unmount(); vi.useRealTimers(); }
+});

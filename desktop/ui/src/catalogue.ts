@@ -174,7 +174,7 @@ const items: Entry[] = [
     "检查重复动作",
     History,
     "按会话核对反复执行的步骤",
-    "AI一直重复|重复执行|重复行为|重复动作检查|repeated activity",
+    "AI一直重复|重复执行|重复行为|重复动作检查|AI repeats|repeated activity",
     "W",
   ],
   [
@@ -239,7 +239,7 @@ const items: Entry[] = [
     "核对工作流依赖",
     Workflow,
     "需选择模型目录与工作流",
-    "缺少模型|工作流检查|检查工作流缺失模型|ComfyUI|workflow",
+    "缺少模型|工作流检查|检查工作流缺失模型|missing model|ComfyUI|workflow",
   ],
   [
     "quota",
@@ -247,7 +247,7 @@ const items: Entry[] = [
     "查看 AGY 账号额度",
     CircleGauge,
     "需登录，手动查询",
-    "余额|额度|查额度|还剩多少额度|还有多少钱|balance|credits|check quota",
+    "余额|查看余额|额度|查额度|还剩多少额度|还有多少钱|balance|credits|check quota",
   ],
   [
     "usage",
@@ -338,7 +338,7 @@ const items: Entry[] = [
     "恢复文件与记录",
     Undo2,
     "查看回收记录和可恢复范围",
-    "恢复|恢复文件|找回|还原|回收站|回收记录|restore files",
+    "恢复|恢复文件|找回|还原|回收站|回收记录|recover|restore files",
   ],
   [
     "cleanup",
@@ -423,332 +423,6 @@ const items: Entry[] = [
     "桌面特效|Waza|桌面宠物|招式|Alt+W",
   ],
 ];
-const legacy: Record<string,string[]> = {
-  "quota": [
-    "查看 AGY 账号额度",
-    "AGY account quota",
-    "余额 查看余额 AGY额度 还有多少钱 balance credits allowance remaining",
-    "余额",
-    "查看余额",
-    "AGY额度",
-    "还有多少钱",
-    "balance",
-    "credits",
-    "allowance",
-    "remaining",
-    "AGY quota"
-  ],
-  "usage": [
-    "查看 AI 用量与费用",
-    "AI usage & cost",
-    "AI花了多少钱 花费 token spend cost how much did ai spend spending",
-    "AI花了多少钱",
-    "花费",
-    "token",
-    "spend",
-    "cost",
-    "how",
-    "much",
-    "did",
-    "ai",
-    "spend",
-    "spending",
-    "AI cost",
-    "AI 花了多少钱"
-  ],
-  "library": [
-    "查找本机模型文件",
-    "Find model files",
-    "找模型 GGUF 查找模型 模型库 search models find models safetensors",
-    "找模型",
-    "GGUF",
-    "查找模型",
-    "模型库",
-    "search",
-    "models",
-    "find",
-    "models",
-    "safetensors",
-    "find models"
-  ],
-  "monitor": [
-    "检查显存和系统资源",
-    "GPU memory & system monitor",
-    "显存不够 显卡 GPU VRAM low vram out of memory memory cpu 内存",
-    "显存不够",
-    "显卡",
-    "GPU",
-    "VRAM",
-    "low",
-    "vram",
-    "out",
-    "of",
-    "memory",
-    "memory",
-    "cpu",
-    "内存",
-    "low VRAM"
-  ],
-  "policies": [
-    "查看自动删除规则",
-    "Review automatic cleanup",
-    "自动删除 自动清理 定时 巡检 auto delete automatic deletion scheduled cleanup",
-    "自动删除",
-    "自动清理",
-    "定时",
-    "巡检",
-    "auto",
-    "delete",
-    "automatic",
-    "deletion",
-    "scheduled",
-    "cleanup"
-  ],
-  "restore": [
-    "恢复文件与记录",
-    "Restore files",
-    "恢复文件 找回 回收站 还原 隔离 restore files recover trash recycle bin",
-    "恢复文件",
-    "找回",
-    "回收站",
-    "还原",
-    "隔离",
-    "restore",
-    "files",
-    "recover",
-    "trash",
-    "recycle",
-    "bin"
-  ],
-  "repeat": [
-    "排查会话重复行为",
-    "Investigate repeated activity",
-    "AI一直重复 重复执行 循环 AI repeats repeating stuck loop repeated requests",
-    "AI一直重复",
-    "重复执行",
-    "循环",
-    "AI",
-    "repeats",
-    "repeating",
-    "stuck",
-    "loop",
-    "repeated",
-    "requests",
-    "AI repeats"
-  ],
-  "workflow": [
-    "检查工作流缺失模型",
-    "Missing workflow models",
-    "缺少模型 缺失模型 缺权重 missing models missing model weights workflow comfyui",
-    "缺少模型",
-    "缺失模型",
-    "缺权重",
-    "missing",
-    "models",
-    "missing",
-    "model",
-    "weights",
-    "workflow",
-    "comfyui",
-    "missing model"
-  ],
-  "home": [
-    "工作台",
-    "Home",
-    "最近变化 最近工作 dashboard recent work",
-    "最近变化",
-    "最近工作",
-    "dashboard",
-    "recent",
-    "work"
-  ],
-  "register": [
-    "登记本机项目",
-    "Register local project",
-    "添加仓库 登记目录 add project repository folder",
-    "添加仓库",
-    "登记目录",
-    "add",
-    "project",
-    "repository",
-    "folder"
-  ],
-  "trees": [
-    "项目与工作区",
-    "Projects & workspaces",
-    "工作树 资源 缓存 worktrees cache",
-    "工作树",
-    "资源",
-    "缓存",
-    "worktrees",
-    "cache",
-    "管理工作树",
-    "Manage worktrees",
-    "合并 merged branches",
-    "合并",
-    "merged",
-    "branches"
-  ],
-  "sessions": [
-    "查看会话",
-    "Sessions",
-    "会话记录 conversations",
-    "会话记录",
-    "conversations"
-  ],
-  "tasks": [
-    "任务中心",
-    "Tasks",
-    "会话与任务 任务历史 task history",
-    "会话与任务",
-    "任务历史",
-    "task",
-    "history"
-  ],
-  "newTask": [
-    "新建本机任务",
-    "New local task",
-    "创建任务 local cli",
-    "创建任务",
-    "local",
-    "local cli"
-  ],
-  "tools": [
-    "配置工具与模型",
-    "Tools & models",
-    "登录 分析服务 codex dsh grok codebuddy login provider api",
-    "登录",
-    "分析服务",
-    "codex",
-    "dsh",
-    "grok",
-    "codebuddy",
-    "login",
-    "provider",
-    "api"
-  ],
-  "external": [
-    "核对外部会话",
-    "Check external sessions",
-    "导入 索引 import index",
-    "导入",
-    "索引",
-    "import",
-    "index"
-  ],
-  "reviewTicket": [
-    "本机工单审核",
-    "Local ticket review",
-    "粘贴审核 reviewId",
-    "粘贴审核",
-    "reviewId"
-  ],
-  "scan": [
-    "扫描文件夹",
-    "Scan a folder",
-    "直扫 盘点 磁盘 disk scan directory",
-    "直扫",
-    "盘点",
-    "磁盘",
-    "disk",
-    "scan",
-    "directory"
-  ],
-  "scanHistory": [
-    "扫描历史",
-    "Scan history",
-    "历史结果 snapshots",
-    "历史结果",
-    "snapshots"
-  ],
-  "protection": [
-    "保护清单",
-    "Protection list",
-    "白名单 exclusions whitelist",
-    "白名单",
-    "exclusions",
-    "whitelist"
-  ],
-  "cleanup": [
-    "清理与恢复",
-    "Cleanup",
-    "释放空间 clean files",
-    "释放空间",
-    "clean",
-    "files"
-  ],
-  "processes": [
-    "本机进程",
-    "Processes",
-    "进程列表 process list",
-    "进程列表",
-    "process",
-    "list"
-  ],
-  "resident": [
-    "查询驻留模型",
-    "Resident models",
-    "驻留 ollama resident models",
-    "驻留",
-    "ollama",
-    "resident",
-    "models"
-  ],
-  "report": [
-    "巡检与报告",
-    "Reports",
-    "巡检报告 patrol",
-    "巡检报告",
-    "patrol"
-  ],
-  "inbox": [
-    "需处理",
-    "Inbox",
-    "待处理 待确认 pending",
-    "待处理",
-    "待确认",
-    "pending"
-  ],
-  "device": [
-    "设备与连接",
-    "Device connections",
-    "连接 配对 connect pair hub",
-    "连接",
-    "配对",
-    "connect",
-    "pair",
-    "hub"
-  ],
-  "settings": [
-    "设置",
-    "Settings",
-    "语言 启动页 language startup",
-    "语言",
-    "启动页",
-    "language",
-    "startup"
-  ],
-  "budget": [
-    "执行预算",
-    "Execution budget",
-    "预算 上限 spending limit",
-    "预算",
-    "上限",
-    "spending",
-    "limit"
-  ],
-  "terminal": [
-    "远程终端",
-    "Remote terminal",
-    "手机 远程 terminal",
-    "手机",
-    "远程",
-    "terminal"
-  ],
-  "overview": [
-    "Projects & workspaces"
-  ]
-};
 const english:Record<string,string[]> = {
   "home": [
     "Home",
@@ -938,7 +612,7 @@ export const features = items.map(
     title,
     icon,
     hint,
-    aliases: [...new Set([...aliases.split("|"), ...(legacy[id]||[]), english[id][0],title])],
+    aliases: [...new Set([...aliases.split("|"), english[id][0],title])],
     kind,
     workspace: kind === "W" || kind === "B",
   }),

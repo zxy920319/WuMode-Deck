@@ -177,7 +177,7 @@ it("opens only the matching scan and shows the true catch-up interval", async ()
   v.unmount();
 });
 
-it("allows stopping an older disk-only plan without offering to enable one", async () => {
+it("can revoke current disk alerts with no remaining folder choices", async () => {
   const call = vi
     .mocked(invoke)
     .mockReset()
