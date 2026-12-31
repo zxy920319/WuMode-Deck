@@ -650,14 +650,11 @@ fn checkout_stream_never_crosses_agents_sessions_or_terminal_events() {
 /// Fixed one-shot text route. No shell, arbitrary arguments, or inherited working directory.
 pub fn codex_available() -> Result<bool> {
     let package = Package::verify(Tool::Codex)?;
-    Ok(matches!(
-        check_native(&package)?,
-        Preflight::Codex {
-            login_error: None,
-            flags: true,
-            ..
-        }
-    ))
+    match check_native(&package)? {
+        Preflight::Codex { login_error: Some("login"), .. } => Ok(false),
+        Preflight::Codex { login_error: None, flags: true, .. } => Ok(true),
+        _ => Err("Codex availability could not be verified".into()),
+    }
 }
 pub(crate) fn codex_json(prompt: &str, active: impl Fn() -> bool) -> Result<String> {
     Ok(codex_json_metered(prompt, active)?.0)
@@ -1620,6 +1617,10 @@ fn login_failure_requires_explicit_evidence() {
     assert_eq!(login_failure(0, Diagnostic::Other), None);
     for (text, reason) in [
         ("Not logged in", "login"),
+        ("token expired", "provider"),
+        ("401 unauthorized", "provider"),
+        ("authentication failed", "provider"),
+        ("invalid_grant", "login"),
         ("authentication required", "login"),
         ("authentication failed: timed out", "timeout"),
         ("api key check: connection refused", "offline"),
