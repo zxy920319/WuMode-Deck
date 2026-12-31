@@ -73,7 +73,7 @@ const { pathToFileURL } = require("node:url");
             if(c==="waza_copy") {window.copied=a;return}
             if(c==="waza_preferences")return a.changes||{enabled:true,muted:true,scale:100,volume:30,reduced:false,position:0,codex:true,edits:true};
             if(c==="waza_status")return {connected:false,muted:true};
-            if(c==="waza_adapter")throw "unsupported";
+            if(c==="waza_connect")throw "unsupported";
           }
           if(c==="deck_pairing") return location.search.includes("paired");
           if (inventory) {
@@ -239,10 +239,10 @@ const { pathToFileURL } = require("node:url");
         await page.getByText("整理待办").waitFor();
         assert.equal(await page.locator(".results").evaluate(el=>el.firstElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),true,"first row visible");
         if(process.env.WAZA_SHOT)await p.screenshot({path:process.env.WAZA_SHOT+w+".png"});
-        for(const name of ["我的招式","特效与偏好","会话连接"]){
+        for(const name of ["我的招式","特效与偏好","自动播放"]){
           await page.getByText(name,{exact:true}).click();
           if(name==="特效与偏好")await page.locator(".options").waitFor();
-          if(name==="会话连接")await page.getByText(/请更新 Hub/).waitFor();
+          if(name==="自动播放"){await page.getByText("启用自动播放").click();await page.getByText(/请更新 Hub/).waitFor();}
           assert.equal(await page.evaluate(el=>el.scrollWidth>el.clientWidth+1),false,name+w);
         }
         console.log("Waza OK",w,h)

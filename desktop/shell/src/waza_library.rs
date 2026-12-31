@@ -5,7 +5,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Manager, WebviewWindow};
-use wumode_core::tools::onboarding::{Result, waza_catalog};
+use wumode_core::tools::onboarding::Result;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -123,7 +123,7 @@ pub fn waza_hub(window: WebviewWindow) -> Result<()> {
 #[tauri::command]
 pub fn waza_clear(window: WebviewWindow) -> Result<()> {
     allow(&window)?;
-    session::evict(window.app_handle());
+    session::clear_cache(window.app_handle());
     waza::stop(window.app_handle());
     Ok(())
 }
@@ -162,22 +162,6 @@ pub async fn waza_media(
     .await
     .map_err(|_| "unavailable")?
 }
-#[tauri::command]
-pub async fn waza_adapter(window: WebviewWindow) -> Result<String> {
-    if runtime().is_none() {
-        return Err("runtime");
-    }
-    allow(&window)?;
-    tauri::async_runtime::spawn_blocking(|| {
-        waza_catalog::hook_image()?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| "client")
-    })
-    .await
-    .map_err(|_| "unavailable")?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

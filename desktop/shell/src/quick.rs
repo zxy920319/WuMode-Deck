@@ -82,7 +82,6 @@ pub struct Panel {
 struct State {
     epoch: u64,
     generation: u64,
-    session: Option<String>,
     active: Option<(Instant, Option<Window>)>,
     data: Catalog,
     refreshed: Option<Instant>,
@@ -186,7 +185,6 @@ pub fn open(app: &AppHandle) {
         {
             let mut s = panel.state.lock().unwrap();
             if s.active.is_none() || !is_panel {
-                s.session = crate::waza_session::capture(&app, origin);
                 s.active = Some((start, origin));
                 s.epoch += 1;
             }
@@ -377,9 +375,8 @@ pub fn quick_finish(
                 s.refreshed = None;
                 return Err("changed");
             }
-            let session = s.session.take();
             s.data
-                .copy_to(&id, v, session, |body| clipboard(hwnd, body))?;
+                .copy_to(&id, v, None, |body| clipboard(hwnd, body))?;
             crate::waza_session::note("copied");
         }
         s.active.take().and_then(|(_, w)| w)
