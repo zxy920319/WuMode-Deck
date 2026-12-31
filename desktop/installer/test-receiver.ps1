@@ -21,7 +21,7 @@ foreach ($field in $identity.Keys) {
 $hash = 'b'*64
 $signer = '75809A309210F8FA716BA6BA331E6A0A873075DD'
 $current = '7659F19EFED17A64E7D5FF38842D7B8823412D34'
-$client = '45e088a68ca81c8c85da59f9ee16b2e81533a05ba400f97ed7c98990f32a88d5'
+$client = '001b39234ca6d0d88d69dd6e297020d8e3c4e1ef3277a1ab2fd8123389552b06'
 Assert-ClientPolicy $policy $client $current
 Expect-Rejection { Assert-ClientPolicy $policy $client $signer } 'NOT_APPROVED'
 Expect-Rejection { Assert-ClientPolicy $policy $hash $current } 'NOT_APPROVED'
