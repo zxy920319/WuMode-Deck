@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 
@@ -82,7 +83,11 @@ export function provideHub() {
     if (e.key !== channel || !e.newValue) return;
     try { notice(JSON.parse(e.newValue)[0]); } catch { void refresh(); }
   }
+  let restored: Promise<() => void> | undefined;
   onMounted(() => {
+    if ("__TAURI_INTERNALS__" in window) {
+      restored = listen("hub-connection-restored", () => notice("verified")).catch(() => () => {});
+    }
     window.addEventListener("offline",connectivity);window.addEventListener("online",connectivity);
     window.addEventListener(channel, receive);
     window.addEventListener("storage", storage);
@@ -91,6 +96,7 @@ export function provideHub() {
     void refresh();
   });
   onUnmounted(() => {
+    void restored?.then(stop => stop());
     current++;
     clearTimeout(timer);
     window.removeEventListener("offline",connectivity);window.removeEventListener("online",connectivity);
