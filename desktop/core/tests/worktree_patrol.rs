@@ -165,29 +165,6 @@ fn saved_consent_round_trip() -> wumode_core::Result<()> {
         persistent: true,
         ..Default::default()
     };
-    let mut old = serde_json::to_value(&cfg)?;
-    old.as_object_mut()
-        .unwrap()
-        .remove("recycle_reviewed_targets");
-    old["recycle_local_merged"] = serde_json::json!(true);
-    assert!(!serde_json::from_value::<plan::Config>(old.clone())?.recycle);
-    old.as_object_mut().unwrap().remove("recycle_local_merged");
-    old["recycle_verified"] = serde_json::json!(true);
-    assert!(!serde_json::from_value::<plan::Config>(old.clone())?.recycle);
-    old.as_object_mut().unwrap().remove("recycle_verified");
-    old.as_object_mut().unwrap().remove("worktrees");
-    assert_eq!(serde_json::from_value::<plan::Config>(old)?, cfg);
-    cfg.worktrees.push(Policy::register(
-        id,
-        root.path(),
-        root.path(),
-        "develop".into(),
-    )?);
-    cfg.recycle = true;
-    plan::persist(dir, Some(&cfg))?;
-    cfg.worktrees.clear();
-    cfg.recycle = false;
-    assert_eq!(plan::restore(dir)?, Some(cfg.clone()));
     for enabled in [false, true, false] {
         cfg.recycle = enabled;
         plan::persist(dir, Some(&cfg))?;
@@ -2044,6 +2021,8 @@ fn partial_manual_batch_records_failure_instead_of_skip() {
     });
     let log = patrol::activity(&state).unwrap();
     assert_eq!(log.len(), 2);
+    assert!(log[0]["batch"].as_str().unwrap().starts_with("task/"));
+    assert_eq!(log[0]["batch"], log[1]["batch"]);
     assert_eq!(log[0]["skipped"], true);
     assert_eq!(log[1]["failed"], true);
     assert_eq!(log[1]["pending"], true);

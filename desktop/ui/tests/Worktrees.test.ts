@@ -33,6 +33,7 @@ const data = {
   history: [
     {
       repo: "repo",
+      batch: "event/3",
       path: "D:/removed",
       branch: "feature",
       time: 123,
@@ -419,7 +420,7 @@ it("cleans only selected eligible tokens while automatic cleanup is off", async 
 it("reports completed batches and skips without counting failures or expired bytes", async () => {
   const record = {
     ...data.history[0],
-    task: "new",
+    batch: "task/new",
     time: Math.floor(Date.now() / 1000),
     manual: true,
   };
@@ -842,7 +843,7 @@ it("separates stale registrations and external checkouts from local bulk selecti
 });
 
 it("shows measured drive changes without counting interrupted operations as released", async () => {
-  const log = { ...data.history[0], task: "batch", drive: "D:", freeBefore: 1024, freeAfter: 2048,
+  const log = { ...data.history[0], batch: "task/batch", drive: "D:", freeBefore: 1024, freeAfter: 2048,
     pathAfter: false, registeredBefore: true, registeredAfter: false };
   call.mockResolvedValueOnce({ ...data, items: [], history: [
     { ...log, path: "E:/failed", drive: "E:", failed: true, pending: true, reason: "清理中断", freeAfter: null },
