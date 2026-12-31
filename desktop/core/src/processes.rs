@@ -41,8 +41,6 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct Snapshot {
-    #[serde(skip)]
-    created: std::time::Instant,
     history: Vec<action::Receipt>,
     rows: Vec<Row>,
     pub ports_complete: bool,
@@ -400,7 +398,6 @@ pub fn scoped_snapshot(dir: &Path, with_ports: bool, with_chain: bool, live: imp
     resources::populate(dir, &mut rows, with_chain, live)?;
     rows.sort_by_key(|r| std::cmp::Reverse(r.memory));
     Ok(Snapshot {
-        created: std::time::Instant::now(),
         history: if with_chain { action::history(dir, &rows)? } else { Vec::new() },
         rows,
         ports_complete,
@@ -499,7 +496,6 @@ mod tests {
             [None, Some(25), None, None, None]
         );
         let snap = Snapshot {
-            created: std::time::Instant::now(),
             history: vec![],
             rows,
             ports_complete: true,

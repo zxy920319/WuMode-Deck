@@ -74,14 +74,12 @@ impl Drop for Scanning {
     }
 }
 
-const CONFIRM_TTL: Duration = Duration::from_secs(300);
 #[derive(Debug)]
 struct ConfirmIntent {
     id: String,
     action: String,
     tokens: Vec<String>,
     expected: String,
-    created: Instant,
 }
 static CONFIRM: Mutex<Option<ConfirmIntent>> = Mutex::new(None);
 static CONFIRM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -96,23 +94,15 @@ fn remember_confirm(action: &str, tokens: &[String], expected: &str) -> String {
         action: action.to_string(),
         tokens: tokens.to_vec(),
         expected: expected.to_string(),
-        created: Instant::now(),
     });
     id
 }
 
 fn take_confirm(id: &str) -> Result<ConfirmIntent, String> {
     let mut slot = CONFIRM.lock().unwrap();
-    let expired = slot
-        .as_ref()
-        .is_some_and(|intent| intent.created.elapsed() > CONFIRM_TTL);
-    if expired {
-        *slot = None;
-    }
     match slot.as_ref() {
         Some(intent) if intent.id == id => Ok(slot.take().expect("checked intent")),
         Some(_) => Err("确认已失效，请重新核对后再试。".into()),
-        None if expired => Err("确认已过期，请关闭后重新核对。".into()),
         None => Err("确认已失效，请重新核对后再试。".into()),
     }
 }
@@ -183,7 +173,6 @@ fn confirmation_json(
         "keep": keep,
         "recovery": recovery,
         "warning": warning,
-        "expiresInSeconds": CONFIRM_TTL.as_secs(),
     })
 }
 
@@ -1409,12 +1398,6 @@ fn confirmation_intents_are_scoped_single_use_and_expire() {
     let second_taken = take_confirm(&second).expect("mismatched id must not consume");
     assert_eq!(second_taken.action, "discard");
 
-    let stale = remember_confirm("clean", &["three".into()], "preview three");
-    CONFIRM.lock().unwrap().as_mut().unwrap().created =
-        Instant::now() - CONFIRM_TTL - Duration::from_secs(1);
-    assert!(take_confirm(&stale).unwrap_err().contains("过期"));
-    assert!(CONFIRM.lock().unwrap().is_none());
-
     let cancelled = remember_confirm("clean", &[], "preview four");
     assert!(cancel_confirm(&cancelled));
     assert!(!cancel_confirm(&cancelled));
@@ -1479,7 +1462,6 @@ fn confirmation_preview_uses_the_same_display_size_as_the_queue() {
     assert_eq!(preview["totalBytes"], 2048);
     assert_eq!(preview["items"][0]["bytes"], 2048);
     assert_eq!(preview["items"][0]["local"], 1);
-    assert_eq!(preview["expiresInSeconds"], CONFIRM_TTL.as_secs());
 }
 
 #[test]

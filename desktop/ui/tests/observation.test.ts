@@ -19,7 +19,7 @@ it("previews the complete scope, saves only selected IDs and stops when cleared"
   expect(v.emitted("apply")).toBeUndefined();
   await v.get("[data-save-observation]").trigger("click");
   const config={roots:[{id:folder.id,threshold:5}],days:7,idle:5};
-  expect(v.emitted("apply")?.[0]).toEqual([{kind:"observe",duration:30,...config}]);
+  expect(v.emitted("apply")?.[0]).toEqual([{kind:"observe",duration:0,...config}]);
   await v.setProps({current:{...config,since:0,expires:30*86400}});
   await v.get("input").setValue(false);
   await v.get("[data-review-observation]").trigger("click");

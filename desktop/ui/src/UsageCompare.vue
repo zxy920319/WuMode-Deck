@@ -108,11 +108,9 @@ const date = (v?: number) =>
   v ? new Date(v * 1000).toLocaleString(language()) : "—";
 const members = (s: Side) =>
   props.data.items.filter((r) => s.members.includes(r.ref));
-let generation = 0,
-  timer: ReturnType<typeof setTimeout>;
+let generation = 0;
 function clear() {
   generation++;
-  clearTimeout(timer);
   busy.value = false;
   error.value = false;
   result.value = undefined;
@@ -147,7 +145,6 @@ async function compare() {
     });
     if (id === generation) {
       result.value = value;
-      timer = setTimeout(clear, 30000);
     }
   } catch {
     if (generation === id) error.value = true;

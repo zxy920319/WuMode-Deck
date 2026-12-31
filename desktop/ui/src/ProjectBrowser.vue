@@ -117,11 +117,9 @@ const errors: Record<string, string> = {
   offline: "暂时无法连接 Hub，项目状态未知。",
   unavailable: "查询暂不可用，请核对本机目录和连接。",
 };
-let seq = 0,
-  expiry: ReturnType<typeof setTimeout>;
+let seq = 0;
 function clear() {
   ++seq;
-  clearTimeout(expiry);
   busy.value = false;
   data.value = undefined;
 }
@@ -134,13 +132,8 @@ function forget() {
   ticket.value = "";
   operation.value = "manual";
 }
-function hide() {
-  if (document.hidden) forget();
-}
-document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
   forget();
-  document.removeEventListener("visibilitychange", hide);
 });
 function resetCheck(keep = false) {
   if(keep!==true) inventory.value={};
@@ -213,7 +206,6 @@ async function read(mode = "list", choice?: string) {
   } finally {
     if (id === seq) {
       busy.value = false;
-      expiry = setTimeout(forget, 60000);
     }
   }
 }

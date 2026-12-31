@@ -33,6 +33,7 @@ pub enum Action {
     Disable,
     Revoke,
     AllowDay,
+    AllowContinuous,
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,7 +201,9 @@ pub fn status(dir: &Path) -> Result<View> {
     Ok(project(&b, &r, now()))
 }
 fn commit(dir: &Path, change: Change, owner: bool, r: &Route, at: u64) -> Result<()> {
-    if change.request_id == [0; 16] || change.action == Action::AllowDay && !owner {
+    if change.request_id == [0; 16]
+        || matches!(change.action, Action::AllowDay | Action::AllowContinuous) && !owner
+    {
         return Err("denied".into());
     }
     let mut c = connection(dir)?;
@@ -229,12 +232,16 @@ fn commit(dir: &Path, change: Change, owner: bool, r: &Route, at: u64) -> Result
         Action::Codex => b.choice = Choice::Codex,
         Action::Disable => b.choice = Choice::Disabled,
         Action::Revoke => {}
-        Action::AllowDay => {
+        Action::AllowDay | Action::AllowContinuous => {
             if !r.codex || b.choice == Choice::Disabled {
                 return Err("denied".into());
             }
             b.grant = Some(Grant {
-                until: at + 86400,
+                until: if change.action == Action::AllowContinuous {
+                    253402214400
+                } else {
+                    at + 86400
+                },
                 account: r.account.ok_or("denied")?,
                 default_revision: r.default_revision,
                 version: version().into(),
@@ -259,7 +266,7 @@ fn commit(dir: &Path, change: Change, owner: bool, r: &Route, at: u64) -> Result
 }
 pub fn update(dir: &Path, change: Change, owner_confirmed: impl FnOnce() -> bool) -> Result<View> {
     let b = load(dir, &connection(dir)?)?;
-    let granting = change.action == Action::AllowDay;
+    let granting = matches!(change.action, Action::AllowDay | Action::AllowContinuous);
     let r = route(dir, b.choice, granting)?;
     commit(dir, change, granting && owner_confirmed(), &r, now())?;
     status(dir)

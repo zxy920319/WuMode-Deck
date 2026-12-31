@@ -5,7 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 const CLI: &str = r"C:\Program Files\Docker\Docker\resources\bin\docker.exe";
 const PIN: &str = "4726a71db9216b18ca4b7608dfcd49b9ef403c2f1c15e6f576d4c4a2db2bac1e";
@@ -87,8 +87,6 @@ pub struct Inventory {
     pub totals: Vec<[String; 4]>,
     #[serde(skip)]
     engine: String,
-    #[serde(skip)]
-    at: Instant,
 }
 fn engine(q: &Query) -> Result<String> {
     let id = q(&["info", "--format", "{{.ID}}"])?.trim().to_owned();
@@ -115,7 +113,6 @@ fn fields(s: &str) -> Result<[String; 4]> {
     cells.try_into().map_err(|_| "invalid table".into())
 }
 fn inspect(q: &Query) -> Result<Inventory> {
-    let at = Instant::now();
     let server = engine(q)?;
     let mut rows = Vec::new();
     for (kind, args) in [
@@ -201,7 +198,6 @@ fn inspect(q: &Query) -> Result<Inventory> {
         rows,
         totals,
         engine: server,
-        at,
     })
 }
 pub fn inventory(active: impl Fn() -> bool) -> Result<Inventory> {
@@ -260,9 +256,6 @@ impl Inventory {
         confirm: impl FnOnce(&str) -> bool,
     ) -> Result<&'static str> {
         let r = self.rows.get(index).ok_or("missing")?;
-        if self.at.elapsed().as_secs() >= 120 {
-            return Err("expired".into());
-        }
         if !confirm(&format!(
             "{} {} 的保护设置？对象 {}。此操作不移除任何资源。",
             if locked { "开启" } else { "解除" },
@@ -337,7 +330,7 @@ impl Inventory {
         active: &dyn Fn() -> bool,
         confirm: impl FnOnce(&str) -> bool,
     ) -> Result<Maintenance> {
-        let valid = || active() && self.at.elapsed().as_secs() < 120;
+        let valid = active;
         if !valid() || engine(q)? != self.engine {
             return Err("expired".into());
         }

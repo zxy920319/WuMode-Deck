@@ -132,6 +132,9 @@ pub fn hook_image() -> Result<PathBuf> {
 }
 
 impl Snapshot {
+    pub fn device(&self) -> Option<&str> {
+        self.project.as_ref().map(|p|p.device_id.as_str())
+    }
     pub fn origin(&self) -> Option<&str> {
         self.project
             .as_ref()

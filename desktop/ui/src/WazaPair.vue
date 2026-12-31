@@ -56,7 +56,7 @@ onUnmounted(() => {
       <strong>{{ tr("Hub 配对") }}</strong>
       <button ref="back" @click="$emit('back')">{{ tr("返回") }}</button>
     </header>
-    <p>{{ tr("配对后 10 分钟内，网页复制会向本机登记招式编号和版本。") }}</p>
+    <p>{{ tr("配对后持续使用，直到断开。网页复制只登记招式编号和版本。") }}</p>
     <p v-if="failed" role="alert">
       {{ tr("请检查工作区授权和本机端口后重试") }}
     </p>

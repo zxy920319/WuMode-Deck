@@ -64,7 +64,7 @@ it("requires a fresh read per action and keeps cleanup separate from removal", a
   v.unmount();
 });
 
-it("follows a neighboring resource after removal, then disables stale actions", async () => {
+it("follows a neighboring resource after removal, then rechecks on action", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const v = mount(Docker);
   try {
@@ -97,14 +97,14 @@ it("follows a neighboring resource after removal, then disables stale actions", 
     expect(v.text()).toContain("img-31");
     expect(v.text()).not.toContain("img-29");
     await vi.advanceTimersByTimeAsync(120001);
-    expect(v.get("[data-remove]").element.hasAttribute("disabled")).toBe(true);
+    expect(v.get("[data-remove]").element.hasAttribute("disabled")).toBe(false);
   } finally {
     v.unmount();
     vi.useRealTimers();
   }
 });
 
-it("keeps the same Docker page through protection and cancellation without extending expiry", async () => {
+it("keeps the same Docker page through protection and cancellation across elapsed time", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const call = vi.mocked(invoke).mockReset();
   const v = mount(Docker);
@@ -139,11 +139,11 @@ it("keeps the same Docker page through protection and cancellation without exten
     expect(v.text()).toContain("container-30");
     expect(call).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(30001);
-    expect(v.get("[data-protect]").attributes("disabled")).toBeDefined();
+    expect(v.get("[data-protect]").attributes("disabled")).toBeUndefined();
   } finally { v.unmount(); vi.useRealTimers(); }
 });
 
-it("shares in-flight reads across remounts and retains previous rows and expiry on cancel or failure",async()=>{
+it("shares in-flight reads across remounts and retains previous rows on cancel or failure",async()=>{
   vi.useFakeTimers();
   const call=vi.mocked(invoke).mockReset();
   let resolve!:(r:unknown)=>void;
@@ -163,7 +163,7 @@ it("shares in-flight reads across remounts and retains previous rows and expiry 
       expect(v.get("[data-remove]").attributes("disabled")).toBeUndefined();
     }
     await vi.advanceTimersByTimeAsync(10001);
-    expect(v.get("[data-remove]").attributes("disabled")).toBeDefined();
+    expect(v.get("[data-remove]").attributes("disabled")).toBeUndefined();
     expect(v.text()).toContain("persist");
     await v.setData({show:true});
     expect(call).toHaveBeenCalledTimes(3);

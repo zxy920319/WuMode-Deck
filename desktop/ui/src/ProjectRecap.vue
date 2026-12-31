@@ -48,23 +48,16 @@ defineEmits<{
 const data = ref<Recap>(),
   busy = ref(false),
   failed = ref(false);
-let seq = 0,
-  timer: ReturnType<typeof setTimeout>;
+let seq = 0;
 function clear() {
   seq++;
   busy.value = false;
   data.value = undefined;
   failed.value = false;
-  clearTimeout(timer);
 }
-function hide() {
-  if (document.hidden) clear();
-}
-document.addEventListener("visibilitychange", hide);
 watch(() => props.projectId, clear);
 onBeforeUnmount(() => {
   clear();
-  document.removeEventListener("visibilitychange", hide);
 });
 async function load() {
   clear();
@@ -77,7 +70,6 @@ async function load() {
     if (id !== seq) return;
     if (result?.project !== props.projectId) throw Error();
     data.value = result;
-    timer = setTimeout(clear, 60000);
   } catch {
     if (id === seq) failed.value = true;
   } finally {

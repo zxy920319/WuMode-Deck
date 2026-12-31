@@ -22,11 +22,9 @@ type Result = {
 const result = ref<Result>(),
   busy = ref(false),
   failed = ref(false);
-let generation = 0,
-  timer: ReturnType<typeof setTimeout>;
+let generation = 0;
 function clear() {
   generation++;
-  clearTimeout(timer);
   result.value = undefined;
   busy.value = false;
   failed.value = false;
@@ -34,12 +32,10 @@ function clear() {
 const hide = () => {
   if (document.hidden) clear();
 };
-document.addEventListener("visibilitychange", hide);
 window.addEventListener("offline", clear);
 watch(() => props.run, clear);
 onBeforeUnmount(() => {
   clear();
-  document.removeEventListener("visibilitychange", hide);
   window.removeEventListener("offline", clear);
 });
 async function check(board = false) {
@@ -52,14 +48,13 @@ async function check(board = false) {
     const view = await invoke<Result>("token_meter", {
       request: { action: "scope_review", request, execution, turn },
     });
-    if (id !== generation || document.hidden) return;
+    if (id !== generation) return;
     if (board) {
       const { scope, project, ticket } = view;
       await invoke("workspace_board", { scope, project, ticket });
       return;
     }
     result.value = view;
-    timer = setTimeout(clear, 60000);
   } catch {
     if (generation === id) {
       failed.value = true;

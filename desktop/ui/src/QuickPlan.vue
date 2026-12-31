@@ -475,8 +475,7 @@ function showDetails() {
 const step = ref("");
 const progress = ref("");
 let touchedFiles = false;
-let epoch = 0,
-  timer = 0;
+let epoch = 0, refreshBuilds = 0;
 function cancelRead() {
   if (!pending.value || running.value) return;
   clear();
@@ -485,11 +484,11 @@ function cancelRead() {
   issues.value = ["已取消预览，没有执行清理。"];
 }
 function clear() {
+  clearTimeout(refreshBuilds);
   if (pending.value) {
     void invoke("clear_installed").catch(() => {});
   }
   epoch++;
-  clearTimeout(timer);
   clearTimeout(debounce);
   if (report.value?.files)
     void invoke("cleanup_discard", { number: report.value.files.number }).catch(
@@ -524,30 +523,7 @@ watch([sharedDocker.view,sharedDocker.stale],()=>{
   // Row indices only identify targets in the snapshot shown during selection.
   if(!running.value && docker.value && sharedDocker.current()?.[0]!==docker.value[0]) expired.value=true;
 });
-function hide() {
-  if(document.hidden && review.value && !running.value){
-    expired.value=true;
-    return;
-  }
-  if (document.hidden && !running.value) {
-    if (review.value && !pending.value) {
-      // The visible selection survives minimization, the old execution
-      // permission does not. Revalidate before asking for confirmation.
-      expired.value = true;
-      permanent.value = eraseTrees.value = allowUnmerged.value = false;
-      return;
-    }
-    const interrupted = pending.value;
-    const previous = issues.value;
-    clear();
-    issues.value = interrupted ? ["已取消预览。返回窗口后请重新检查。"] : previous;
-    pending.value = false;
-    emit("lock", false);
-  }
-}
-document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
-  document.removeEventListener("visibilitychange", hide);
   clear();
 });
 const whole = (id: string) => ["trees", "tools", "images"].includes(id);
@@ -869,10 +845,13 @@ async function preview(pickRepo = false) {
       if (targetIds.value.length !== previousTargets.size)
         issues.value.push("部分已选目录发生变化，已取消勾选，请核对。");
     }
-    timer = window.setTimeout(
-      () => (expired.value = true),
-      docker.value ? Math.max(0,sharedDocker.readAt.value+120000-Date.now()) : 270000,
-    );
+    // Refresh build size estimates before native confirmation without
+    // expiring unrelated selections or losing the selected identities.
+    clearTimeout(refreshBuilds);
+    refreshBuilds = window.setTimeout(() => {
+      if (onlyBuilds.value && !running.value) expired.value = true;
+    }, 270000);
+
   } finally {
     if (n === epoch) {
       pending.value = false;
@@ -927,7 +906,6 @@ async function execute() {
   const log = (s: string) => {
     if (n === epoch) results.value.push(s);
   };
-  clearTimeout(timer);
   const live = () => n === epoch && !document.hidden && !expired.value;
   progress.value = "";
   try {
@@ -1532,7 +1510,7 @@ async function execute() {
       <div v-else>
         <b>{{ tr('已选 {0} 项', countSelected) }}</b>
         <small v-if="needsPreview">{{ tr('新增类别尚未检查，已有结果仍可选择。') }}</small>
-        <small v-if="expired">{{ tr('预览已过期，请重新核对后继续确认。') }}</small>
+        <small v-if="expired">{{ tr('执行前会重新核对所选内容。') }}</small>
         <small v-if="files.length"
           >{{ permanent ? tr('永久清除') : tr('可恢复隔离') }} {{ amount
           }}{{ permanent ? "" : tr(' · 不释放空间') }}</small

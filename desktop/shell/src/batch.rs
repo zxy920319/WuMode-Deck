@@ -21,14 +21,11 @@ pub(super) struct Batch {
     partial: bool,
     notes: Vec<&'static str>,
     #[serde(skip)]
-    at: std::time::Instant,
-    #[serde(skip)]
     generation: u64,
 }
 impl Batch {
     fn valid(&self, d: &Desktop, revision: u64) -> bool {
         self.revision == revision
-            && self.at.elapsed().as_secs() < 270
             && self.generation == d.app_generation.load(std::sync::atomic::Ordering::Acquire)
     }
 }
@@ -217,7 +214,6 @@ pub async fn quick_sources(
             trees: list, targets,
             partial: !notes.is_empty(),
             notes,
-            at: std::time::Instant::now(),
             generation,
         };
         let mut response = serde_json::json!(&b);

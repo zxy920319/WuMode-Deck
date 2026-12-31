@@ -255,7 +255,12 @@ pub(super) fn sync(app: &AppHandle, epoch: Option<u64>) -> Result<String> {
     if s.generation != generation {
         return Err("closed");
     }
-    // Even when the panel has been dismissed, revoke a stale snapshot on error.
+    // A transport failure does not invalidate a still-current local grant.
+    // Keep the last checked catalog within its freshness window and recheck soon.
+    if matches!(result,Err("unavailable")) && previous.current(&d.dir)
+        && s.refreshed.is_some_and(|at|at.elapsed()<Duration::from_secs(60)) {
+        return Err("unavailable");
+    }
     let fresh = result.inspect_err(|_| {
         s.data = Catalog::default();
         s.refreshed = None;
@@ -266,8 +271,9 @@ pub(super) fn sync(app: &AppHandle, epoch: Option<u64>) -> Result<String> {
     }
     let at = Instant::now();
     s.refreshed = Some(at);
-    let app = app.clone();
+    let expiry_app = app.clone();
     thread::spawn(move || {
+        let app=expiry_app;
         thread::sleep(Duration::from_secs(300));
         let p = app.state::<Panel>();
         let mut s = p.state.lock().unwrap();
@@ -280,7 +286,10 @@ pub(super) fn sync(app: &AppHandle, epoch: Option<u64>) -> Result<String> {
     if let Some(e) = epoch {
         s.check(e)?;
     }
-    Ok(s.data.snapshot.workspace().to_owned())
+    let workspace=s.data.snapshot.workspace().to_owned();
+    drop(s);
+    crate::waza_pair::resume(app);
+    Ok(workspace)
 }
 pub(super) fn catalog<T>(app: &AppHandle, op: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
     let d = app.state::<Arc<Desktop>>();

@@ -67,11 +67,9 @@ const remaining = computed(() => {
       ),
   );
 });
-let generation = 0,
-  timer: ReturnType<typeof setTimeout>;
+let generation = 0;
 function clear() {
   generation++;
-  clearTimeout(timer);
   busy.value = false;
   failed.value = false;
   value.value = undefined;
@@ -90,13 +88,9 @@ watch(
   },
 );
 window.addEventListener("offline", clear);
-window.addEventListener("blur", clear);
-document.addEventListener("visibilitychange", clear);
 onBeforeUnmount(() => {
   clear();
   window.removeEventListener("offline", clear);
-  window.removeEventListener("blur", clear);
-  document.removeEventListener("visibilitychange", clear);
 });
 async function check() {
   clear();
@@ -116,7 +110,6 @@ async function check() {
     )
       throw Error();
     value.value = result;
-    timer = setTimeout(clear, 30000);
   } catch {
     if (generation === id) failed.value = true;
   } finally {

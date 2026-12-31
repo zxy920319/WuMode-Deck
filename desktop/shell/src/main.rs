@@ -299,12 +299,13 @@ impl Job {
     fn expire_pairing(&mut self) {
         if self.pairing.as_ref().is_some_and(|p| p.expired()) {
             self.invalidate_binding();
+            self.client_revoked = true;
             self.startup_check = Some(Observation::Expired);
         }
     }
     fn invalidate_binding(&mut self) -> u64 {
         self.workspace_access.invalidate();
-        self.client_revoked = true;
+        // Connection changes invalidate the display, not the user grant.
         // A task-only launch has no startup check, but its old approval
         // must still fail and both polling streams need a new sequence.
         if let Some(card) = self.card.as_mut() {
@@ -329,6 +330,11 @@ impl Job {
     ) {
         self.inspecting = false;
         if !self.quitting && epoch == self.binding_epoch {
+            match result.0 {
+                Observation::Matched if result.1.is_some() => self.client_revoked=false,
+                Observation::Mismatch | Observation::Expired => self.client_revoked=true,
+                _=>{}
+            }
             self.startup_check = Some(result.0);
             self.pairing = result.1;
             self.expire_pairing();
@@ -1716,6 +1722,7 @@ fn offline_invalidates_inflight_checks_without_stopping_local_work() {
     let mut unbound = Job::default();
     assert_eq!(unbound.invalidate_binding(), 1);
     assert_eq!(unbound.invalidate_binding(), 2);
+    assert!(!unbound.client_revoked);
     assert!(unbound.startup_check.is_none());
     let mut job = Job {
         inspecting: true,
@@ -1736,6 +1743,7 @@ fn offline_invalidates_inflight_checks_without_stopping_local_work() {
     assert!(job.cancel_scan(scan));
     job.finish_inspection(job.binding_epoch, (Observation::Mismatch, None));
     assert!(job.startup_check == Some(Observation::Mismatch));
+    assert!(job.client_revoked);
 }
 
 #[cfg(all(test, feature = "smoke"))]

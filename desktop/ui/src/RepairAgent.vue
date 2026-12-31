@@ -117,7 +117,8 @@ onMounted(() => refresh());
             "Uses local sign-in. Redacted evidence goes to OpenAI and may use your quota. Only authorized folder references can change. No remote actions.",
           )
         }}
-        <span v-if="current.expires_at && current.state === 'authorized'"
+        <span v-if="current.expires_at === 253402214400">{{ t("持续使用，直到撤销","Until revoked") }}</span>
+        <span v-else-if="current.expires_at && current.state === 'authorized'"
           >{{ t("有效期至 ", "Expires ")
           }}{{ new Date(current.expires_at * 1000).toLocaleString() }}</span
         >
@@ -129,6 +130,9 @@ onMounted(() => refresh());
           current.state === 'identity_changed'
         "
         :disabled="busy"
+        @click="refresh('allow_continuous')"
+        >{{ t("持续允许修复引用", "Allow reference repairs until revoked") }}</DeckButton>
+      <DeckButton v-if="['permission_required','expired','identity_changed'].includes(current.state)" :disabled="busy"
         @click="refresh('allow_day')"
         >{{
           t("允许修复引用 24 小时", "Allow reference repairs for 24 hours")
