@@ -1,6 +1,8 @@
 //! User-selected, content-verified moves and separately confirmed disposal.
 #[path = "activity.rs"]
 pub mod activity;
+#[path = "cleanup_coverage.rs"]
+pub mod coverage;
 #[path = "leftovers.rs"]
 pub mod leftovers;
 #[path = "preference.rs"]
@@ -233,7 +235,10 @@ fn rule_change(c: &Connection, g: &Grant, kind: &str) -> Result<RuleChange> {
         Some(r) => ("排除范围内，跳过清理。", r.path.clone()),
         None if kind == "protect" => ("保护该目录及子目录，跳过清理。", path.clone()),
         None if kind == "exclude" => ("排除该目录及子目录，跳过清理。", path.clone()),
-        None => ("允许列为清理候选。仍需核验具体文件，本次不清理。", path.clone()),
+        None => (
+            "允许列为清理候选。仍需核验具体文件，本次不清理。",
+            path.clone(),
+        ),
     };
     Ok(RuleChange {
         effect,
@@ -371,6 +376,7 @@ pub struct TempPage {
     pub skipped: Vec<(String, &'static str, Option<u64>)>,
 }
 pub struct Preview {
+    pub coverage: coverage::Coverage,
     cursor: Option<fs::ReadDir>,
     visited: u64,
     grant: Grant,
@@ -435,6 +441,7 @@ impl Preview {
         Ok(Self {
             grant,
             id: 0,
+            coverage: coverage::Coverage::default(),
             temp_at: None,
             cursor,
             visited: 0,
@@ -548,6 +555,7 @@ impl Preview {
             return Err("wrong root".into());
         }
         let rs = rules(&database(dir)?)?;
+        let mut coverage = coverage::Coverage::default();
         let rows = crate::store::published(dir, id, |tx| {
             // Restrict before sorting and before the 200-candidate cap.
             let (exact, prefix) = match scope_item {
@@ -555,6 +563,22 @@ impl Preview {
                 Some((path, false)) => (Some(path), None),
                 None => (None, None),
             };
+            // Account for entries excluded by the existing preview query without
+            // opening any extra files or sorting rows without a verified digest.
+            let mut skipped=tx.prepare(
+                "SELECT l.advice,e.bytes,e.allocated
+                 FROM entries e LEFT JOIN locations l ON l.run=e.run AND l.entry=e.rowid
+                 WHERE e.run=?1 AND (length(e.digest) IS NOT 32 OR l.advice IS NULL OR l.advice='protect')
+                 AND (?2 IS NULL OR e.path=?2) AND (?3 IS NULL OR instr(e.path,?3)=1)")?;
+            let mut missing = skipped.query(rusqlite::params![id, exact, prefix])?;
+            while let Some(row) = missing.next()? {
+                coverage.snapshot(
+                    row.get_ref(0)?.as_str_or_null()?,
+                    false,
+                    row.get(1)?,
+                    row.get(2)?,
+                );
+            }
             let mut s = tx.prepare(
                 "SELECT e.rowid,e.path,e.bytes,l.stamp,e.digest,e.allocated
                  FROM entries e JOIN locations l ON l.run=e.run AND l.entry=e.rowid
@@ -565,19 +589,43 @@ impl Preview {
             let mut cursor = s.query(rusqlite::params![id, exact, prefix])?;
             let mut rows = Vec::new();
             while let Some(r) = cursor.next()? {
+                let bytes: u64 = r.get(2)?;
+                let allocated: Option<u64> = r.get(5)?;
+                if rows.len() == 200 {
+                    coverage.beyond_limit.add(bytes, allocated);
+                    continue;
+                }
                 let relative: String = r.get(1)?;
                 let Ok(p) = relative_path(&grant, &relative) else {
+                    coverage.outside_rules.add(bytes, allocated);
                     continue;
                 };
                 let Ok(_pins) = local_directory(p.parent().ok_or("parent")?) else {
+                    coverage.unavailable.add(bytes, allocated);
                     continue;
                 };
-                let Ok(f) = open(&p, false) else { continue };
+                let f = match open(&p, false) {
+                    Ok(file) => file,
+                    Err(e) => {
+                        if matches!(e.raw_os_error(), Some(32 | 33)) {
+                            coverage.busy.add(bytes, allocated)
+                        } else {
+                            coverage.unavailable.add(bytes, allocated)
+                        }
+                        continue;
+                    }
+                };
                 let Some(kind) = eligible(dir, &p, &rs, &f) else {
+                    coverage.outside_rules.add(bytes, allocated);
                     continue;
                 };
                 let stamp = r.get::<_, [u8; 32]>(3)?;
                 if location_stamp(&f, &relative)? == stamp {
+                    if kind == "low" {
+                        coverage.candidate.add(bytes, allocated)
+                    } else {
+                        coverage.review.add(bytes, allocated)
+                    }
                     let metadata = f.metadata()?;
                     let seconds = |t: std::io::Result<std::time::SystemTime>| {
                         t.ok()?.elapsed().ok().map(|d| d.as_secs())
@@ -595,14 +643,14 @@ impl Preview {
                         stamp,
                         digest: r.get(4)?,
                     });
-                }
-                if rows.len() == 200 {
-                    break;
+                } else {
+                    coverage.changed.add(bytes, allocated);
                 }
             }
             Ok(rows)
         })?;
         Ok(Self {
+            coverage,
             grant,
             id,
             temp_at: None,
@@ -844,8 +892,7 @@ impl Recovery {
             return Err("wrong root".into());
         }
         let path = leftovers::recovery_path(grant, &self.relative)?;
-        let folder =
-            crate::names::vault_hold_path(path.parent().ok_or("parent")?);
+        let folder = crate::names::vault_hold_path(path.parent().ok_or("parent")?);
         Ok((path, folder))
     }
 
@@ -966,8 +1013,16 @@ mod recovery_tests {
         save_rule(&db, &nested, "allow", Some(&next))?;
         assert_eq!(records(&db)?.rules.len(), 2);
         add(&db, &root, "exclude")?;
-        assert!(preview_rule(&db, &nested, "allow")?.effect.contains("排除范围"));
-        assert!(preview_rule(&db, &root, "allow")?.effect.contains("不能直接"));
+        assert!(
+            preview_rule(&db, &nested, "allow")?
+                .effect
+                .contains("排除范围")
+        );
+        assert!(
+            preview_rule(&db, &root, "allow")?
+                .effect
+                .contains("不能直接")
+        );
         assert!(add(&db, &root, "allow").is_err());
         Ok(())
     }

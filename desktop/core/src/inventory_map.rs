@@ -66,16 +66,38 @@ pub fn inventory_map(
         return Err("invalid scope".into());
     }
     let multi = store::ranges(dir, id)?.len() > 1;
+    // Counts describe the entire run. Never infer the sizes of paths the
+    // scanner did not read or charge the same gap to each filtered subset.
+    let limits = if group.is_none() && filter == "all" {
+        Some(store::control(dir)?.query_row(
+            "SELECT status,excluded,links,offline,errors FROM scans WHERE id=?",
+            [id],
+            |r| {
+                Ok(json!({
+                    "status":r.get::<_,String>(0)?,
+                    "excluded":r.get::<_,u64>(1)?,
+                    "links":r.get::<_,u64>(2)?,
+                    "offline":r.get::<_,u64>(3)?,
+                    "errors":r.get::<_,u64>(4)?
+                }))
+            },
+        )?)
+    } else {
+        None
+    };
     store::browse(dir, id, true, |tx| {
         let mut projects = project_markers(tx, id)?;
         let mut markers=tx.prepare("SELECT parent FROM discovery_markers WHERE run=? AND kind IN ('Git 仓库','Git 工作树或子模块') LIMIT 16001")?;
         for entry in markers.query_map([id], |r| r.get::<_, String>(0))? {
             projects.insert(entry?);
         }
+        let mut coverage = crate::cleanup::coverage::Coverage::default();
         let mut totals = BTreeMap::new();
         let mut members = vec![];
         let mut query = tx.prepare(if group.is_none() {
-            "SELECT path,bytes,category FROM entries WHERE run=? ORDER BY path"
+            "SELECT e.path,e.bytes,e.category,e.allocated,l.advice,length(e.digest) IS 32
+             FROM entries e LEFT JOIN locations l ON l.run=e.run AND l.entry=e.rowid
+             WHERE e.run=? ORDER BY e.path"
         } else {
             "SELECT path,bytes,category FROM entries WHERE run=? ORDER BY bytes DESC,path"
         })?;
@@ -99,6 +121,14 @@ pub fn inventory_map(
                 continue;
             };
             let bytes: u64 = row.get(1)?;
+            if group.is_none() {
+                coverage.snapshot(
+                    row.get_ref(4)?.as_str_or_null()?,
+                    row.get(5)?,
+                    bytes,
+                    row.get(3)?,
+                );
+            }
             let pair = totals.entry(key).or_insert((0u64, 0u64));
             if group == Some(key) && pair.0 >= offset && members.len() < 50 {
                 members.push(json!({"path":path,"bytes":bytes}));
@@ -112,6 +142,7 @@ pub fn inventory_map(
             .into_iter()
             .map(|(key, (count, bytes))| json!({"key":key,"count":count,"bytes":bytes}))
             .collect::<Vec<_>>();
-        Ok(json!({"id":id,"groups":groups,"rows":members}))
+        Ok(json!({"id":id,"groups":groups,"rows":members,
+           "coverage":group.is_none().then(||json!({"total":coverage.total(),"snapshot":coverage,"limits":limits}))}))
     })
 }

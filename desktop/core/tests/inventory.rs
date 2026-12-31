@@ -302,6 +302,11 @@ fn offline_entry_does_not_replace_checkpoint() -> Result<()> {
     let h = history(state.path())?;
     assert_eq!((&*h[0].status, h[1].id), ("partial", baseline.id));
     assert_eq!(page(state.path(), partial.id, "", 0)?[0].path, "online");
+    let map = wumode_core::discovery::inventory_map(state.path(), partial.id, "all", None, 0)?;
+    assert_eq!(map["coverage"]["limits"]["status"], "partial");
+    assert_eq!(map["coverage"]["limits"]["offline"], 1);
+    assert_eq!(map["coverage"]["total"]["files"], 1);
+    assert_eq!(map["coverage"]["total"]["bytes"], partial.bytes);
     let rows = wumode_core::space_page(state.path(), partial.id, "", "", false, 0)?;
     assert_eq!(
         (rows.len(), rows[0].name.as_str(), rows[0].total),
@@ -661,6 +666,14 @@ fn recorded_folder_checks_and_map_never_cross_scopes() -> Result<()> {
             .page(dir, 0)?;
         assert_eq!((result.stats.groups, result.stats.matched), (1, 2));
         assert!(result.rows.iter().all(|r| r.path.contains(key)));
+        let totals = inventory_map(dir, s.id, "all", None, 0)?;
+        assert_eq!(totals["coverage"]["total"]["files"], s.files);
+        assert_eq!(totals["coverage"]["total"]["bytes"], s.bytes);
+        assert_eq!(totals["coverage"]["total"]["unknown_allocations"], s.files);
+        assert_eq!(
+            totals["coverage"]["snapshot"]["missing_location"]["files"],
+            s.files
+        );
         let map = inventory_map(dir, s.id, "all", Some("projects"), 0)?;
         assert_eq!(map["rows"][0]["bytes"], 7);
         assert!(map["rows"][0]["path"].as_str().unwrap().contains(key));

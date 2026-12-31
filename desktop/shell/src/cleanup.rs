@@ -18,6 +18,8 @@ pub struct Session {
 }
 #[derive(Serialize)]
 pub struct List {
+    #[serde(skip_serializing_if="Option::is_none")]
+    coverage: Option<api::coverage::Coverage>,
     free_delta: Option<i64>,
     number: u64,
     rows: Vec<Candidate>,
@@ -88,7 +90,7 @@ pub async fn quick_inventory(
                 let from = preview.rows.len();
                 report.page = Some(preview.next_temp(&d.dir, live).map_err(|_| ())?);
                 report.files = Some(List {
-                    free_delta: None,
+                    coverage: None, free_delta: None,
                     number,
                     rows: preview.rows[from..].to_vec(),
                 });
@@ -256,7 +258,7 @@ pub async fn cleanup_pick(
         if action == "preview" {
             let preview = Preview::inspect(&d.dir, &path, id).map_err(|_| "invalid root")?;
             s.number += 1;
-            let list = List { free_delta: None,
+            let list = List { coverage: Some(preview.coverage), free_delta: None,
                 number: s.number,
                 rows: preview.rows.clone(),
             };
@@ -265,7 +267,7 @@ pub async fn cleanup_pick(
         }
         if action=="recover_weight"{
             let done=api::weight::recovery::recover(&d.dir,&path,id,&image()?,|msg|check(&window,&d)&&confirm_action(&window,msg,"确认模型下载与恢复"),&||check(&window,&d)).map_err(|_|"unconfirmed")?;
-            return Ok(done.then_some(List{ free_delta: None,number:s.number,rows:vec![]}))
+            return Ok(done.then_some(List{ coverage: None, free_delta: None,number:s.number,rows:vec![]}))
         }
         if matches!(action.as_str(),"purge"|"expire"){
             let (mode,reason)=if action=="expire"{(api::Mode::Expired,"已隔离至少 30 天")}else{(api::Mode::Held,"手动选择")};
@@ -277,7 +279,7 @@ pub async fn cleanup_pick(
             }
             let space=Space::start([path.as_path()]);
             ticket.confirmed(&image()?,||check(&window,&d)).map_err(|_|"not confirmed")?;
-            return Ok(Some(List{free_delta:space.and_then(Space::delta),number:s.number,rows:vec![]}))
+            return Ok(Some(List{coverage: None, free_delta:space.and_then(Space::delta),number:s.number,rows:vec![]}))
         }
         let rule = if matches!(action.as_str(), "allow" | "protect" | "exclude") {
             Some(api::preview_rule(&d.dir, &path, &action).map_err(|_| "invalid rule")?)
@@ -319,7 +321,7 @@ pub async fn cleanup_pick(
             _ => api::save_rule(&d.dir, &path, &action, rule.as_ref()),
         };
         result.map_err(|e| if rule.is_some() && e.to_string() == "changed" { "rule changed" } else { "rejected" })?;
-        Ok(Some(List { free_delta: None,
+        Ok(Some(List { coverage: None, free_delta: None,
             number: s.number,
             rows: vec![],
         }))
@@ -932,7 +934,7 @@ pub async fn space_preview(
             .map_err(|_| "scope")?;
         session.number += 1;
         let list = List {
-            free_delta: None,
+            coverage: Some(preview.coverage), free_delta: None,
             number: session.number,
             rows: preview.rows.clone(),
         };
