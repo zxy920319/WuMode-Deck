@@ -100,7 +100,9 @@ fn usage_separates_authentication_from_unavailable_without_returning_account_det
     for (message, auth) in [
         ("not logged in", true),
         ("login required", true),
-        ("token expired", true),
+        ("token expired", false),
+        ("401 Unauthorized", false),
+        ("invalid_grant", true),
         ("network unreachable", false),
         ("deadline exceeded", false),
         ("", false),

@@ -92,9 +92,6 @@ pub fn worker_version_line(version: &str) -> String {
 pub fn worker_version_matches(line: &str, version: &str) -> bool {
     line == worker_version_line(version)
 }
-pub fn preview_dir(parent: &Path) -> PathBuf {
-    parent.join(PREVIEW_ID)
-}
 #[cfg(test)]
 mod tests {
     use super::*;

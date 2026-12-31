@@ -22,34 +22,6 @@ fn anonymous(p: Preference) -> Saved {
     }
 }
 
-// The signed workspace preview has a separate data directory. Read only the
-// user's existing preview catalog, never its credentials, grants or task data.
-fn previous(dir: &Path) -> Vec<Saved> {
-    let dir_name = dir.file_name().and_then(|v| v.to_str());
-    if dir_name != Some(crate::names::WORKTREE042_ID)
-    {
-        return vec![];
-    }
-    let Some(parent) = dir.parent() else {
-        return vec![];
-    };
-    let preview = crate::names::preview_dir(parent);
-    let path=crate::names::db_path(&preview);
-    let Ok(db) =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
-        return vec![];
-    };
-    let Ok(mut q)=db.prepare("SELECT preference FROM model_preferences WHERE purpose IN ('default','explain') UNION ALL SELECT preference FROM ai_catalog")else{return vec![]};
-    let Ok(rows) = q.query_map([], |r| r.get::<_, String>(0)) else {
-        return vec![];
-    };
-    rows.flatten()
-        .filter_map(|s| serde_json::from_str::<Preference>(&s).ok())
-        .filter(|p| matches!(p.credential, Credential::Anonymous) && p.validate().is_ok())
-        .map(anonymous)
-        .collect()
-}
 fn local_port(p: &Preference) -> Option<u16> {
     let url = url::Url::parse(&p.endpoint).ok()?;
     if url.scheme() != "http" || !matches!(url.host_str(), Some("localhost" | "127.0.0.1")) {
@@ -115,9 +87,6 @@ fn bound(dir: &Path) -> crate::Result<Vec<Route>> {
     let ticket = super::read(dir, Use::TicketReview)?;
     if ticket.slot.is_none() {
         add(&mut out, "saved", ticket)
-    }
-    for saved in previous(dir) {
-        add(&mut out, "preview", saved)
     }
     add(
         &mut out,
@@ -313,42 +282,6 @@ pub(crate) fn analyze(
 mod tests {
     use super::*;
 
-    #[test]
-    fn preview_catalog_is_read_only_and_never_imports_slots() -> crate::Result<()> {
-        let base = tempfile::tempdir()?;
-        let preview = base.path().join("app.wumode.desktop.preview");
-        let dir = base.path().join("app.wumode.desktop.worktree042");
-        std::fs::create_dir(&preview)?;
-        std::fs::create_dir(&dir)?;
-        super::super::update(
-            &preview,
-            Use::Default,
-            0,
-            local(8080, "qwen".into()).preference,
-        )?;
-        let mut secret = local(1234, "private".into()).preference.unwrap();
-        secret.credential = Credential::ProtectedSlot;
-        super::super::update(&preview, Use::Explain, 0, Some(secret))?;
-        let routes = bound(&dir)?;
-        assert_eq!(routes.iter().filter(|r| r.port == Some(8080)).count(), 1);
-        assert!(!routes.iter().any(|r| r.port == Some(1234)));
-        assert!(super::super::catalog(&dir, None)?.is_empty());
-        assert!(super::super::read(&dir, Use::Default)?.preference.is_none());
-        let id = routes
-            .iter()
-            .find(|r| r.port == Some(8080))
-            .unwrap()
-            .id
-            .clone();
-        super::super::update(&preview, Use::Default, 1, None)?;
-        assert!(
-            analyze(&dir, Some(&id), "mock".into(), 1, &|| true, |_| panic!(
-                "stale choice"
-            ))
-            .is_err()
-        );
-        Ok(())
-    }
     #[test]
     fn codex_approval_names_openai_and_cancel_sends_nothing() -> crate::Result<()> {
         let dir = tempfile::tempdir()?;

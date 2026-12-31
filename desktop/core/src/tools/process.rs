@@ -349,7 +349,6 @@ pub(super) fn classify(bytes: &[u8]) -> Diagnostic {
         Diagnostic::Offline
     } else if [
         "authentication required",
-        "authentication failed",
         "invalid api key",
         "missing api key",
         "api key is required",
@@ -358,10 +357,6 @@ pub(super) fn classify(bytes: &[u8]) -> Diagnostic {
         "login required",
         "not logged in",
         "invalid_grant",
-        "token expired",
-        "login expired",
-        "401 unauthorized",
-        "unauthenticated",
     ]
     .iter()
     .any(|x| s.contains(x))

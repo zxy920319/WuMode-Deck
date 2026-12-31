@@ -117,7 +117,7 @@ async function checkTool(tool: LocalTool, force = true) {
     tool.ready = await installed.get(tool.protocol)!;
   } catch {
     tool.failed = true;
-    tool.ready = false;
+    installed.delete(tool.protocol);
   } finally {
     tool.checking = false;
   }
@@ -195,8 +195,8 @@ async function probe(m: Model) {
   }catch(e){
     const reason=String(e);
     const tool=native.get(m.protocol);
-    if(tool && ["login","missing","installation","unsupported"].includes(reason)){
-      tool.ready=false;
+    if(tool){
+      if (["login","missing","installation","unsupported"].includes(reason)) tool.ready=false;
       installed.delete(tool.protocol);
     }
     if(reason!=="denied")results[key]=Object.hasOwn(probeMessages,reason)?reason:
