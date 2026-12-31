@@ -1,5 +1,6 @@
 //! Optional Deck entry point for the CLI's manual project link flow.
 use super::*;
+use tauri::Emitter;
 use wumode_core::tools::bridge::workspace::{Report, Target};
 use wumode_core::{skill_roots, tools::onboarding};
 
@@ -61,6 +62,7 @@ pub fn disconnect_deck_hub(state: State<'_, Arc<Desktop>>, window: tauri::Webvie
     if !available(&window) { return Err("unavailable"); }
     let mut job = state.job.lock().map_err(|_| "unavailable")?;
     if PAIRING.load(Ordering::SeqCst) != 0 { return Err("busy"); }
+    onboarding::cancel_pair(&state.dir)?;
     set_deck_hub(&state.dir, "", device.as_deref()).map_err(|_| "changed")?;
     crate::quick::invalidate(&window);
     job.project_catalog = Catalog { revision: job.project_catalog.revision + 1, ..Default::default() };
@@ -74,10 +76,43 @@ use std::sync::atomic::{AtomicU8, Ordering};
 // One active pairing per application. Cancellation stops future polls.
 static PAIRING: AtomicU8 = AtomicU8::new(0);
 #[tauri::command]
-pub fn cancel_pairing(window: tauri::WebviewWindow) {
-    if window.label() == "main" {
-        let _ = PAIRING.compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst);
+pub fn cancel_pairing(state: State<'_, Arc<Desktop>>, window: tauri::WebviewWindow, discard: bool) -> onboarding::Result<()> {
+    if window.label() != "main" {return Err("unavailable")}
+    let next=if discard {2} else {3};
+    if PAIRING.compare_exchange(1,next,Ordering::SeqCst,Ordering::SeqCst).is_err() && discard {
+        onboarding::cancel_pair(&state.dir)?;
     }
+    Ok(())
+}
+
+pub fn supervise_pairing(app:&AppHandle){
+    let handle=app.clone();
+    let weak=Arc::downgrade(app.state::<Arc<Desktop>>().inner());
+    std::thread::spawn(move||{
+        while let Some(d)=weak.upgrade(){
+            let Ok(job)=d.job.lock() else{break};
+            if job.quitting{break}
+            let ready=!job.paused && !job.pending_work();
+            drop(job);
+            if ready && onboarding::has_pair(&d.dir)
+                && PAIRING.compare_exchange(0,1,Ordering::SeqCst,Ordering::SeqCst).is_ok(){
+                let result=onboarding::resume_pair(&d.dir,||{
+                    PAIRING.load(Ordering::SeqCst)==1 && d.job.lock().is_ok_and(|j|!j.paused && !j.quitting)
+                });
+                if PAIRING.load(Ordering::SeqCst)==2 {let _=onboarding::cancel_pair(&d.dir);}
+                if result.is_ok(){
+                    if let Ok(mut j)=d.job.lock(){
+                        j.workspace_access.invalidate();
+                        j.project_catalog=Catalog{revision:j.project_catalog.revision+1,..Default::default()};
+                    }
+                    if let Some(window)=handle.get_webview_window("main"){crate::quick::invalidate(&window);}
+                    let _=handle.emit("hub-connection-restored",());
+                }
+                PAIRING.store(0,Ordering::SeqCst);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(8));
+        }
+    });
 }
 
 #[tauri::command]
@@ -98,6 +133,7 @@ pub async fn pair_hub(
             return Err("busy");
         }
         let result = onboarding::pair(
+            &d.dir,
             &origin,
             |challenge| {
                 ready(&d, &window)?;
@@ -112,11 +148,10 @@ pub async fn pair_hub(
                     && d.job.lock().is_ok_and(|j| !j.quitting && !j.paused)
             },
         );
-        let result = result.and_then(|device| {
-            set_deck_hub(&d.dir, &origin, Some(&device)).map_err(|_| "changed")?;
-            crate::quick::invalidate(&window);
-            Ok(device)
-        });
+        let result=if PAIRING.load(Ordering::SeqCst)==2 && result.is_err(){
+            onboarding::cancel_pair(&d.dir).and(Err("cancelled"))
+        }else{result};
+        if result.is_ok(){crate::quick::invalidate(&window);}
         PAIRING.store(0, Ordering::SeqCst);
         result
     })

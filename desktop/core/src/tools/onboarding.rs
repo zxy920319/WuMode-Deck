@@ -55,63 +55,8 @@ fn clean(raw: &Value) -> Result<&str> {
         .ok_or("invalid")
 }
 
-// Keep the verifier in native memory and the pinned Client stdin only.
-// A poll finishes atomically even if the user cancels while installing a grant.
-pub fn pair(
-    origin: &str,
-    begin: impl FnOnce(&str) -> Result<()>,
-    live: impl Fn() -> bool,
-) -> Result<String> {
-    let home = profile().map_err(|_| "client")?;
-    let image = crate::names::cli_image(&home);
-    pair_with(&home, &image, origin, begin, live)
-}
-
-fn pair_with(
-    home: &Path,
-    image: &Path,
-    origin: &str,
-    begin: impl FnOnce(&str) -> Result<()>,
-    live: impl Fn() -> bool,
-) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    if !trusted_origin(origin) {
-        return Err("origin");
-    }
-    let cwd = tempfile::tempdir().map_err(|_| "directory")?;
-    let client = Client::pinned(home, image.to_owned(), cwd.path())?;
-    let secret = crate::model_settings::assistant::random::<32>().map_err(|_| "client")?;
-    let challenge = format!("{:x}", Sha256::digest(secret));
-    let mut start = Some(begin);
-    let deadline = std::time::Instant::now() + Duration::from_secs(300);
-    while live() {
-        if std::time::Instant::now() >= deadline {
-            return Err("timeout");
-        }
-        let out = client
-            .run(&["connect", origin, "--deck-poll"], &secret, 25)
-            .map_err(|_| "exchange")?;
-        if out.code != 0 || out.diagnostics != 0 {
-            return Err("exchange");
-        }
-        let reply: Value = serde_json::from_slice(&out.stdout).map_err(|_| "client")?;
-        if reply["pending"] != true {
-            return reply["device_id"]
-                .as_str()
-                .filter(|v| valid(v))
-                .map(str::to_owned)
-                .ok_or("exchange");
-        }
-        if !live() {
-            break;
-        }
-        if let Some(open) = start.take() {
-            open(&challenge)?;
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    Err("cancelled")
-}
+mod pairing;
+pub use pairing::{cancel_pair, pair, resume_pair, has_pair};
 
 #[cfg(test)]
 fn invoke_at(home: &Path, thread: &str, cwd: &Path, args: &[&str]) -> Result<Value> {
@@ -531,10 +476,13 @@ mod tests {
         let home = profile().unwrap();
         let image = std::path::PathBuf::from(std::env::var_os("PAIR_TEST_CLIENT").unwrap());
         let origin = std::env::var("PAIR_TEST_ORIGIN").unwrap();
-        let result = pair_with(
+        let temp=tempfile::tempdir().unwrap();
+        let result = pairing::pair_with(
+            temp.path(),
             &home,
             &image,
             &origin,
+            false,
             |challenge| {
                 assert_eq!(challenge.len(), 64);
                 assert!(challenge.bytes().all(|c| c.is_ascii_hexdigit()));

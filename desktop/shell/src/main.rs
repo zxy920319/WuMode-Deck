@@ -2298,7 +2298,10 @@ fn main() {
                 return Ok(());
             }
             app.state::<Arc<Desktop>>().inner().maintain_inventory(cleanup);
-            if product_enabled() && !task_host { waza_session::supervise(app.handle()); }
+            if product_enabled() && !task_host {
+                waza_session::supervise(app.handle());
+                project_link::supervise_pairing(app.handle());
+            }
             if crate::product_enabled() && (std::env::args_os().len() == 1 || std::env::args_os().skip(1).eq(["--settings"])) {
                 let weak=Arc::downgrade(app.state::<Arc<Desktop>>().inner());
                 std::thread::spawn(move||{

@@ -42,7 +42,10 @@ const pairErrors: Record<string, string> = {
   origin: "请输入完整的 HTTPS Hub 地址，例如 https://hub.example.com:9443。",
   browser: "无法打开浏览器。请检查默认浏览器后重试。",
   client: "请更新本机 WuMode CLI 至与 Deck 匹配的版本。",
-  timeout: "等待授权超时。请先核对 Hub 的设备列表。",
+  closed: "本次申请已结束，请在 Hub 核对设备状态。",
+  empty_workspace: "工作区没有活跃项目，请先创建或恢复一个项目。",
+  other_hub: "已有其他 Hub 的申请。请先完成或停止上一次连接。",
+  storage: "无法保存连接进度，请检查本机存储。",
   cancelled: "已停止等待。请关闭浏览器中的授权页。",
   busy: "已有连接请求，请稍后再试。",
 };
@@ -51,13 +54,21 @@ async function stopPairing() {
   stopping.value = true;
   stopFailed.value = false;
   try {
-    await invoke("cancel_pairing");
+    await invoke("cancel_pairing", { discard: true });
   } catch {
     if (pairing.value && !paired.value) stopFailed.value = true;
     stopping.value = false;
   }
 }
-onBeforeUnmount(() => void stopPairing());
+onBeforeUnmount(() => {
+  if(pairing.value && !paired.value && !stopping.value) void invoke("cancel_pairing",{discard:false}).catch(()=>{});
+});
+async function discardPrevious(){
+  try{
+    await invoke("cancel_pairing",{discard:true});
+    notice.value=pairErrors.cancelled;
+  }catch{notice.value=pairErrors.storage;}
+}
 async function pair() {
   if (pairing.value || props.offline) return;
   notice.value = "";
@@ -114,7 +125,7 @@ async function pair() {
   } catch (error) {
     notice.value =
       pairErrors[String(error)] ||
-      "连接未完成。请检查 Hub 地址和网络，重试前先核对设备列表。";
+      "连接暂未完成，重试会继续同一申请。";
   } finally {
     pairing.value = false;
     stopping.value = false;
@@ -456,6 +467,8 @@ defineExpose({ sync });
         {{ tr("未能确认已停止等待。请重试并核对浏览器中的授权状态。") }}
       </p>
       <div class="wu-actions">
+        <button
+          v-if="notice === pairErrors.other_hub && !pairing" type="button" class="outline" @click="discardPrevious">{{ tr("停止上一次连接") }}</button>
         <button
           v-if="pairing && !paired"
           type="button"
