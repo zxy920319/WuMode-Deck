@@ -155,6 +155,9 @@ impl TaskTree {
         )?;
         let initially_clean =
             tool == Tool::Codex && git(&self.root, &["status", "--porcelain"])?.is_empty();
+        let _resources = crate::worktrees::patrol::review::workspace::appdata::agent_temp::tasks::scope(
+            state, &self.root, &self.repo.to_string_lossy(), "", &format!("local:{}", record.1),
+        );
         let (session, answer) = run(
             &self.root,
             prompt,

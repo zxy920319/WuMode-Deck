@@ -23,7 +23,7 @@ type Budget = {
   alert: boolean;
 };
 type Profile = { path: string; kind: string; bytes: number | null; reason: string };
-type Temp = { path: string; status: string; bytes: number | null; delta: number | null };
+type Temp = { project?: string;ticket?: string;run?: string;path: string; status: string; bytes: number | null; delta: number | null };
 type Preview = { temp?: Temp[]; profiles?: Profile[]; rows: Row[]; skipped: Issue[]; budgets?: Budget[] };
 type Outcome = { done: { bytes: number }[]; failed: Issue[] };
 defineProps<{ disabled: boolean; format: (bytes: number) => string }>();
@@ -111,6 +111,7 @@ async function run(clean: boolean) {
         <p v-for="dir in scan.temp" :key="dir.path">
           <b>{{ tr(dir.status) }}</b> · {{ dir.bytes == null ? tr('大小未知') : format(dir.bytes) }}
           · {{ dir.delta == null ? tr('暂无对照') : (dir.delta < 0 ? '−' : '+') + format(Math.abs(dir.delta)) }}
+          <small v-if="dir.run">{{dir.project}} · {{dir.ticket || dir.run}}</small>
           <small>{{ dir.path }}</small>
         </p>
       </details>

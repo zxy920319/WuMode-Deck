@@ -1637,6 +1637,9 @@ impl Binding {
                     return Err("context budget".into());
                 }
                 info["turn"] = json!(n);
+                let resources = crate::worktrees::patrol::review::workspace::appdata::agent_temp::tasks::scope(
+                    dir, tree.path(), &self.project, &o.ticket, &format!("{}:{invocation}", o.request),
+                );
                 let (native, text, usage) = turn(
                     agent,
                     o.context_binding.is_some(),
@@ -1663,6 +1666,7 @@ impl Binding {
                         fail = "Codex 输出超出限制，结果未确认。请核对工作树和测试，不要重复派发。";
                     }
                 })?;
+                drop(resources);
                 if o.context_binding.is_some() {
                     mode_used.set(true);
                     info["context_effective"] = json!(true);
