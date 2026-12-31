@@ -10,10 +10,18 @@ function Expect-Rejection([scriptblock]$Test, [string]$Pattern) {
     throw "Accepted unsafe input: $Pattern"
 }
 $policy = Get-Content "$PSScriptRoot/client-policy.json" -Raw | ConvertFrom-Json
+$identity = @{CompanyName='wumode'; ProductName='WuMode'; FileDescription='WuMode'; ProductVersion='1.2.3'; FileVersion='1.2.3'}
+Assert-DeckProduct $identity '1.2.3'
+Expect-Rejection { Assert-DeckProduct $identity '1.2.4' } 'DECK_IDENTITY_INVALID'
+foreach ($field in $identity.Keys) {
+    $changed = $identity.Clone()
+    $changed[$field] = 'other'
+    Expect-Rejection { Assert-DeckProduct $changed '1.2.3' } 'DECK_IDENTITY_INVALID'
+}
 $hash = 'b'*64
 $signer = '75809A309210F8FA716BA6BA331E6A0A873075DD'
 $current = '7659F19EFED17A64E7D5FF38842D7B8823412D34'
-$client = 'a04a7e8d31b71873335e90d267860f28875956b6c6ed8101c35a4e65c18ca17b'
+$client = '45e088a68ca81c8c85da59f9ee16b2e81533a05ba400f97ed7c98990f32a88d5'
 Assert-ClientPolicy $policy $client $current
 Expect-Rejection { Assert-ClientPolicy $policy $client $signer } 'NOT_APPROVED'
 Expect-Rejection { Assert-ClientPolicy $policy $hash $current } 'NOT_APPROVED'

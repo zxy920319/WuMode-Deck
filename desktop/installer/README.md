@@ -8,8 +8,8 @@ path and this `-Thumbprint` to both `validation/local-rc.ps1` and
 `validation/local-msi.ps1` with `-Worktree042`. Both require RFC 3161
 timestamps. Use the same reviewed signed Client file for the bundled and
 standalone copies. The Client from WuMode-Cli commit
-`7643696e782991192296748ddc978fcb1e362e57` has the signed SHA-256
-`a04a7e8d31b71873335e90d267860f28875956b6c6ed8101c35a4e65c18ca17b`.
+`d84b947d021466509f21aba041606a49b061c3c6` has the signed SHA-256
+`45e088a68ca81c8c85da59f9ee16b2e81533a05ba400f97ed7c98990f32a88d5`.
 Re-signing changes its digest. Review and register the replacement before
 building.
 
@@ -26,9 +26,11 @@ cabinet entry as `wumode-client.exe`. Check their digests match and
 `--local-client-info` reports ready. The independent CLI stays untouched.
 After installation, run `./validation/test-installed-deck.ps1` with Deck
 closed, then repeat with `-ExpectedProcess running` after launching Deck.
-To enroll the host with `wumode deck trust`, use the signed **WuMode.exe**
-SHA-256 published separately in the release notes, distinct from the MSI
-and CLI digests. Repeat enrollment for each new signed build.
+Both the bundled and standalone Client verify the official Deck publisher,
+signed product metadata and registered version automatically. Check that
+`wumode deck status` reports `verified: true` and `wumode deck agent status`
+can contact the local service. Upgrades do not grant any additional access.
+Repair a failed identity check using the official MSI. Never bypass it.
 
 Only the current publisher may resume an update. Self-signed builds
 remain in the test channel. Never install a certificate from the package

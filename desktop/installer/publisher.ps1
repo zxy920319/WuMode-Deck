@@ -9,6 +9,15 @@ function Assert-WuModeFile([string]$Path) {
     Assert-WuModePublisher $signature.SignerCertificate.Thumbprint
 }
 
+function Assert-DeckHost([string]$Path, [string]$Version) {
+    Assert-WuModeFile $Path
+    $signer = (Get-AuthenticodeSignature -LiteralPath $Path).SignerCertificate
+    if ($signer.GetCertHashString('SHA256') -ne (Get-PreviewCertificateHash $signer.Thumbprint)) {
+        throw 'DECK_PUBLISHER_INVALID'
+    }
+    Assert-DeckProduct (Get-Item -LiteralPath $Path).VersionInfo $Version
+}
+
 function Set-CandidateSignature([string]$Path, [string]$Thumbprint, [string]$Tool) {
     Assert-WuModePublisher $Thumbprint
     $toolPath = (Get-Item -LiteralPath $Tool).FullName
