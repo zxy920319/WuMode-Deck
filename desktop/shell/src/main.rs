@@ -62,6 +62,7 @@ mod vault;
 mod waza;
 mod quick;
 mod waza_session;
+mod waza_hook;
 mod waza_library;
 mod waza_pair;
 mod worktree_patrol;
@@ -2289,6 +2290,7 @@ fn main() {
                 return Ok(());
             }
             app.state::<Arc<Desktop>>().inner().maintain_inventory(cleanup);
+            if product_enabled() && !task_host { waza_session::supervise(app.handle()); }
             if crate::product_enabled() && (std::env::args_os().len() == 1 || std::env::args_os().skip(1).eq(["--settings"])) {
                 let weak=Arc::downgrade(app.state::<Arc<Desktop>>().inner());
                 std::thread::spawn(move||{
@@ -2502,7 +2504,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             waza_library::waza_preferences, waza_library::waza_list, waza_library::waza_copy,
-            waza_library::waza_media, waza_library::waza_hub, waza_library::waza_clear, waza_library::waza_adapter,
+            waza_library::waza_media, waza_library::waza_hub, waza_library::waza_clear,
             waza_session::waza_cache_session, waza_session::waza_connect, waza_session::waza_status, waza_session::waza_disconnect,
             quick::quick_key, quick::quick_load, quick::quick_search, quick::quick_finish, quick::quick_active, crate::waza_pair::waza_pair,
             waza::waza_fire, waza::waza_stop, waza::waza_stage,

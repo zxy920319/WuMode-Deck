@@ -1,9 +1,9 @@
-//! Thread-scoped submission receiver. Raw matcher input belongs only to the
+//! User-scoped submission receiver. Raw matcher input belongs only to the
 //! reader thread and is never placed on the Tauri event bus or in preferences.
 use crate::{
-    quick,
+    Desktop, quick,
     waza::{self, Window},
-    waza_library,
+    waza_hook, waza_library,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -53,10 +53,9 @@ struct Event {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 enum Frame {
-    Panel {
-        url: String,
-    },
+    Ready,
     Lease {
+        session_ref: String,
         hwnd: isize,
         target_ref: String,
         at_ms: u64,
@@ -72,7 +71,7 @@ struct Gate {
     session: String,
     lease: Option<(String, Window, u64)>,
     last: u64,
-    seen: std::collections::HashSet<String>,
+    seen: std::collections::HashMap<String, u64>,
 }
 impl Gate {
     fn target(&self, window: Window, at: u64) -> Option<&str> {
@@ -96,11 +95,12 @@ impl Gate {
         let stamp = u64::try_from(stamp / 1_000_000).ok()?;
         if stamp <= self.last
             || at.checked_sub(stamp)? >= FRESH
-            || self.seen.len() >= 1024
-            || !self.seen.insert(e.submission_id.clone())
+            || self.seen.contains_key(&e.submission_id)
         {
             return None;
         }
+        self.seen.retain(|_, t| at.saturating_sub(*t) < FRESH);
+        self.seen.insert(e.submission_id.clone(), stamp);
         self.last = stamp;
         Some(stamp)
     }
@@ -116,7 +116,10 @@ struct State {
     child: Option<Child>,
     assets: Vec<Asset>,
     space: String,
-    url: Option<String>,
+    ready: bool,
+    observed: bool,
+    pipe: String,
+    cleared: bool,
     paused: bool,
     muted: bool,
     generation: u64,
@@ -137,12 +140,6 @@ pub(super) fn note(msg: &str) {
     }
     #[cfg(not(feature = "smoke"))]
     let _ = msg;
-}
-pub(super) fn capture(app: &AppHandle, origin: Option<Window>) -> Option<String> {
-    let state = app.try_state::<Session>()?;
-    let s = state.0.lock().ok()?;
-    s.gate.target(origin?, now())?;
-    Some(s.gate.session.clone())
 }
 pub(super) fn current(app: &AppHandle, target: &str, w: Window, muted: bool) -> bool {
     if Window::foreground() != Some(w) {
@@ -200,6 +197,7 @@ pub(super) fn replace(
     if s.space != catalog.snapshot.workspace() {
         s.assets.clear();
         s.space = catalog.snapshot.workspace().into();
+        s.cleared = false;
     }
     s.assets
         .retain(|a| catalog.snapshot.effect(&a.item) == Some(&a.effect));
@@ -225,6 +223,12 @@ pub(super) fn bytes(app: &AppHandle, id: &str, effect: &Effect) -> Option<Vec<u8
             .clone(),
     )
 }
+pub(super) fn clear_cache(app: &AppHandle) {
+    let state = app.state::<Session>();
+    let mut s = state.0.lock().unwrap();
+    s.assets.clear();
+    s.cleared = true;
+}
 pub(super) fn evict(app: &AppHandle) {
     if let Some(state) = app.try_state::<Session>() {
         let mut s = state.0.lock().unwrap();
@@ -237,7 +241,9 @@ pub(super) fn shutdown(app: &AppHandle) {
         let mut s = state.0.lock().unwrap();
         s.generation = s.generation.wrapping_add(1);
         s.gate = Gate::default();
-        s.url = None;
+        s.ready = false;
+        s.observed = false;
+        s.pipe.clear();
         if let Some(mut child) = s.child.take() {
             drop(child.stdin.take());
             thread::spawn(move || {
@@ -254,24 +260,20 @@ fn receive(app: &AppHandle, generation: u64, frame: Frame) -> bool {
         return false;
     }
     match frame {
-        Frame::Panel { url } => {
-            if !panel_url(&url) || s.url.is_some() {
-                return false;
-            }
-            #[cfg(feature = "smoke")]
-            if std::env::args_os().skip(1).eq(["--waza-session-test"]) {
-                if std::fs::write("panel-once.tmp", &url).is_err() {
-                    return false;
-                }
-            }
-            s.url = Some(url);
-            note("panel ready");
+        Frame::Ready => {
+            s.ready = true;
+            note("receiver ready");
         }
         Frame::Lease {
+            session_ref,
             hwnd,
             target_ref,
             at_ms,
         } => {
+            if !uuid(&session_ref) {
+                return false;
+            }
+            s.gate.session = session_ref;
             let before = s.gate.lease.is_some();
             s.gate.lease = Window::foreground()
                 .filter(|w| {
@@ -292,12 +294,18 @@ fn receive(app: &AppHandle, generation: u64, frame: Frame) -> bool {
                 note("guard rejected");
                 return true;
             };
+            s.observed = true;
             if s.paused || text.trim().is_empty() {
                 note("paused or empty");
                 return true;
             }
             drop(s);
             let prefs = waza_library::prefs(app);
+            if !cfg!(feature = "smoke")
+                && waza_hook::active(&app.state::<Arc<Desktop>>().dir).is_none()
+            {
+                return true;
+            }
             if !prefs.enabled || !prefs.codex {
                 return true;
             }
@@ -390,19 +398,6 @@ pub fn waza_cache_session(
     Ok(())
 }
 
-fn panel_url(url: &str) -> bool {
-    let Some((port, token)) = url
-        .strip_prefix("http://127.0.0.1:")
-        .and_then(|v| v.split_once('/'))
-    else {
-        return false;
-    };
-    port.bytes().all(|c| c.is_ascii_digit())
-        && port.parse::<u16>().is_ok_and(|v| v != 0)
-        && token.len() == 48
-        && token.bytes().all(|c| c.is_ascii_hexdigit())
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Launch {
@@ -413,7 +408,6 @@ pub struct Launch {
     #[serde(default)]
     runtime: PathBuf,
     pipe: String,
-    session: String,
 }
 fn allowed(window: &WebviewWindow) -> Result<(), ()> {
     (crate::product_enabled() && window.label() == "main" && window.is_visible().unwrap_or(false))
@@ -421,39 +415,132 @@ fn allowed(window: &WebviewWindow) -> Result<(), ()> {
         .ok_or(())
 }
 #[tauri::command]
-pub async fn waza_connect(window: WebviewWindow, mut launch: Launch) -> Result<(), ()> {
-    allowed(&window)?;
-    let a = window.app_handle().clone();
-    launch.runtime = waza_library::runtime().ok_or(())?;
-    let p = waza_library::prefs(&a);
-    if !p.codex || !p.enabled {
-        return Err(());
-    }
+pub async fn waza_connect(window: WebviewWindow) -> Result<(), &'static str> {
+    allowed(&window).map_err(|_| "restricted")?;
+    let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        quick::sync(&a, None).map_err(|_| ())?;
-        connect(&a, launch, vec![], p.muted)
+        let p = waza_library::prefs(&app);
+        if !p.enabled || !p.codex {
+            return Err("disabled");
+        }
+        if waza_library::runtime().is_none() {
+            return Err("runtime");
+        }
+        let d = app.state::<Arc<Desktop>>();
+        waza_hook::enable(&d.dir)?;
+        app.state::<Session>().0.lock().unwrap().cleared = false;
+        Ok(())
     })
     .await
-    .map_err(|_| ())?
+    .map_err(|_| "unavailable")?
 }
 #[tauri::command]
-pub fn waza_disconnect(window: WebviewWindow) -> Result<(), ()> {
-    allowed(&window)?;
-    shutdown(window.app_handle());
-    quick::invalidate(&window);
-    Ok(())
+pub fn waza_disconnect(window: WebviewWindow) -> Result<(), &'static str> {
+    allowed(&window).map_err(|_| "restricted")?;
+    let app = window.app_handle();
+    let result = waza_hook::disable(&app.state::<Arc<Desktop>>().dir);
+    shutdown(app);
+    waza::stop(app);
+    result
 }
 #[tauri::command]
-pub fn waza_status(window: WebviewWindow, take: bool) -> Result<serde_json::Value, ()> {
+pub fn waza_status(window: WebviewWindow) -> Result<serde_json::Value, ()> {
     allowed(&window)?;
-    let state = window.state::<Session>();
-    let mut s = state.0.lock().map_err(|_| ())?;
-    let active = Window::foreground().is_some_and(|w| s.gate.target(w, now()).is_some());
+    let app = window.app_handle();
+    let enabled = waza_hook::active(&app.state::<Arc<Desktop>>().dir).is_some();
+    let p = waza_library::prefs(app);
+    let state = app.state::<Session>();
+    let s = state.0.lock().map_err(|_| ())?;
     Ok(
-        serde_json::json!({"connected":s.child.is_some(),"bound":active,"muted":if s.child.is_some(){s.muted}else{waza_library::prefs(window.app_handle()).muted},
-        "paused":s.paused,"ready":s.url.is_some(),"panel":if take{s.url.take()}else{None}}),
+        serde_json::json!({"enabled":enabled,"connected":s.ready,"observed":s.observed,
+        "paused":s.paused||!p.enabled||!p.codex,"muted":p.muted,"assets":s.assets.len()}),
     )
 }
+
+// The supervisor never installs a hook. A removed rule, revoked preference
+// or lost receiver can never turn into a new request for user consent.
+pub fn supervise(app: &AppHandle) {
+    let a = app.clone();
+    thread::spawn(move || {
+        let d = a.state::<Arc<Desktop>>();
+        let state = a.state::<Session>();
+        loop {
+            let prefs = waza_library::prefs(&a);
+            let reg = waza_hook::active(&d.dir).filter(|_| prefs.enabled && prefs.codex);
+            let running = state.0.lock().unwrap().pipe.clone();
+            if !running.is_empty() && reg.as_ref().is_none_or(|r| r.pipe != running) {
+                shutdown(&a);
+                waza::stop(&a);
+            }
+            if running.is_empty()
+                && let Some(reg) = reg
+                && let Some(runtime) = waza_library::runtime()
+                && waza_catalog::hook_image().is_ok_and(|image| image == reg.image)
+                && waza_hook::active(&d.dir).is_some_and(|r| r.pipe == reg.pipe)
+            {
+                let launch = Launch {
+                    root: d.dir.clone(),
+                    pipe: reg.pipe,
+                    runtime,
+                    #[cfg(feature = "smoke")]
+                    cli: None,
+                };
+                let _ = connect(&a, launch, vec![], prefs.muted);
+            }
+            thread::sleep(std::time::Duration::from_secs(3));
+        }
+    });
+}
+
+fn warm_assets(app: &AppHandle, generation: u64) {
+    let state = app.state::<Session>();
+    let Ok((snap, items)) = quick::catalog(app, |c| {
+        Ok((
+            c.snapshot.clone(),
+            c.library
+                .items()
+                .filter_map(|row| Some((row.id.clone(), row.effect.clone()?)))
+                .collect::<Vec<_>>(),
+        ))
+    }) else {
+        return;
+    };
+    let d = app.state::<Arc<Desktop>>();
+    for (id, effect) in items {
+        {
+            let s = state.0.lock().unwrap();
+            if s.generation != generation || s.cleared || s.space != snap.workspace() {
+                return;
+            }
+            if s.assets.iter().any(|a| a.item == id && a.effect == effect) {
+                continue;
+            }
+            if s.assets.iter().map(|a| a.bytes.len()).sum::<usize>() >= 96 << 20 {
+                return;
+            }
+        }
+        let Ok(bytes) = snap.download(&d.dir, &id) else {
+            continue;
+        };
+        if quick::authorized_effect(app, &id).as_ref() != Some(&effect) {
+            continue;
+        }
+        let mut s = state.0.lock().unwrap();
+        if s.generation != generation || s.cleared || s.space != snap.workspace() {
+            return;
+        }
+        if s.assets.iter().all(|a| a.item != id)
+            && s.assets.iter().map(|a| a.bytes.len()).sum::<usize>() + bytes.len() <= 96 << 20
+        {
+            s.assets.push(Asset {
+                item: id,
+                effect,
+                bytes: Arc::new(bytes),
+            });
+        }
+    }
+}
+
 pub(super) fn playback(app: &AppHandle, paused: Option<bool>, muted: Option<bool>) {
     let session = app.state::<Session>();
     let mut s = session.0.lock().unwrap();
@@ -470,7 +557,7 @@ pub(super) fn playback(app: &AppHandle, paused: Option<bool>, muted: Option<bool
 }
 
 fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Result<(), ()> {
-    if !uuid(&c.session) || !uuid(&c.pipe) || !c.runtime.is_absolute() || !c.root.is_absolute() {
+    if !uuid(&c.pipe) || !c.runtime.is_absolute() || !c.root.is_absolute() {
         return Err(());
     }
     let pinned = || waza_catalog::adapter(&c.root, &c.pipe).map_err(|_| ());
@@ -495,7 +582,7 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
         } else {
             pinned()?
         };
-    let input = serde_json::json!({"session":c.session,"runtime":c.runtime});
+    let input = serde_json::json!({"runtime":c.runtime});
     writeln!(child.stdin.as_mut().ok_or(())?, "{input}").map_err(|_| ())?;
     let stdout = child.stdout.take().ok_or(())?;
     shutdown(app);
@@ -514,12 +601,11 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
         s.assets = assets;
     }
     s.muted = muted;
-    s.gate.session = c.session;
+    s.pipe = c.pipe;
     drop(s);
     let watcher = app.clone();
     thread::spawn(move || {
         loop {
-            thread::sleep(std::time::Duration::from_secs(35));
             let state = watcher.state::<Session>();
             {
                 let s = state.0.lock().unwrap();
@@ -527,16 +613,10 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
                     break;
                 }
             }
-            if quick::sync(&watcher, None).is_err() {
-                let mut s = state.0.lock().unwrap();
-                if s.generation == generation {
-                    s.gate = Gate::default();
-                    if let Some(child) = s.child.as_mut() {
-                        drop(child.stdin.take());
-                    }
-                }
-                break;
+            if quick::sync(&watcher, None).is_ok() {
+                warm_assets(&watcher, generation);
             }
+            thread::sleep(std::time::Duration::from_secs(32));
         }
     });
     let a = app.clone();
@@ -566,7 +646,9 @@ fn connect(app: &AppHandle, c: Launch, assets: Vec<Asset>, muted: bool) -> Resul
         let mut s = state.0.lock().unwrap();
         if s.generation == generation {
             s.gate = Gate::default();
-            s.url = None;
+            s.ready = false;
+            s.observed = false;
+            s.pipe.clear();
             if let Some(mut child) = s.child.take() {
                 drop(child.stdin.take());
                 let _ = child.wait();
@@ -621,7 +703,8 @@ pub fn smoke(mut context: tauri::Context<tauri::Wry>) {
         .manage(Panel::default())
         .manage(Player::default())
         .invoke_handler(tauri::generate_handler![
-            quick::quick_active, crate::waza_pair::waza_pair,
+            quick::quick_active,
+            crate::waza_pair::waza_pair,
             quick::quick_load,
             quick::quick_finish,
             quick::quick_search,
@@ -680,17 +763,41 @@ pub fn smoke(mut context: tauri::Context<tauri::Wry>) {
 mod tests {
     use super::*;
     #[test]
-    fn only_a_single_local_route() {
-        let route = format!("http://127.0.0.1:3456/{}", "a".repeat(48));
-        assert!(panel_url(&route));
-        for bad in [
-            route.replace("3456", "65536"),
-            route.replace("3456", "0"),
-            route.replace("3456", "1@localhost:3"),
-            format!("{route}?"),
-            route.replace("127.0.0.1", "localhost"),
-        ] {
-            assert!(!panel_url(&bad));
+    fn receiver_can_roll_over_a_day_and_more_than_1024_messages() {
+        let win = Window::test_identity(20);
+        let mut gate = Gate::default();
+        for n in 0..1030 {
+            let at = 1000u64 + n * 86400;
+            let session = uuid::Uuid::new_v4().to_string();
+            let key = uuid::Uuid::new_v4().to_string();
+            let frame = serde_json::json!({"type":"lease","hwnd":20,"session_ref":session,"target_ref":key,"at_ms":at*1000});
+            let Frame::Lease {
+                session_ref,
+                target_ref,
+                at_ms,
+                ..
+            } = serde_json::from_value(frame).unwrap()
+            else {
+                panic!()
+            };
+            gate.session = session_ref;
+            gate.lease = Some((target_ref, win, at_ms));
+            let e = Event {
+                source: "codex-desktop".into(),
+                version: 1,
+                kind: "PromptSubmitted".into(),
+                session_ref: session,
+                target_ref: key,
+                submitted_at: OffsetDateTime::from_unix_timestamp(at as i64)
+                    .unwrap()
+                    .format(&Rfc3339)
+                    .unwrap(),
+                submission_id: uuid::Uuid::new_v4().to_string(),
+                matching: "local_text".into(),
+            };
+            assert_eq!(gate.accept(&e, win, at_ms + 1), Some(at_ms));
+            assert_eq!(gate.accept(&e, win, at_ms + 1), None);
+            assert_eq!(gate.seen.len(), 1);
         }
     }
 

@@ -113,7 +113,7 @@ fn assemble(expected: &str, mut next: impl FnMut(usize) -> Result<Part>) -> Resu
     Err("limit")
 }
 
-/// Returns only the pinned Client path for the user's project hook review.
+/// Returns only the pinned Client path for the user's one-time hook review.
 pub fn hook_image() -> Result<PathBuf> {
     let home = profile().map_err(|_| "client")?;
     let tmp = tempfile::tempdir().map_err(|_| "directory")?;
@@ -123,7 +123,7 @@ pub fn hook_image() -> Result<PathBuf> {
         a.iter().any(|r| {
             r["source"] == "codex-desktop"
                 && r["opt_in"] == true
-                && r["binding"] == "thread_panel_v1"
+                && r["binding"] == "native_turn_v1"
         })
     }) {
         return Err("unsupported");
