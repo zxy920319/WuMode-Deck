@@ -3,6 +3,8 @@
 //! nominate individual regenerable files for manual cleanup.
 use super::*;
 use std::io::Write;
+#[path = "task_resources.rs"]
+pub(crate) mod tasks;
 pub(super) const PREFIX: &str = "wumode-turn-";
 const RECEIPT: &str = ".ended";
 const ACTIVE: &str = ".active";
@@ -10,6 +12,7 @@ pub(crate) struct TurnTemp {
     dir: PathBuf,
     lock: Option<File>,
     id: [u32; 3],
+    owner: Option<tasks::Registration>,
 }
 impl TurnTemp {
     pub(crate) fn new() -> crate::Result<Self> {
@@ -26,6 +29,8 @@ impl TurnTemp {
             .share_mode(0)
             .open(tmp.path().join(ACTIVE))?;
         Ok(Self {
+            // Missing provenance must leave a manual-only directory, not block the turn.
+            owner: tasks::register(tmp.path(), id).ok().flatten(),
             dir: tmp.keep(),
             lock: Some(lock),
             id,
@@ -54,6 +59,9 @@ impl TurnTemp {
             if identity(&dir)? == self.id {
                 rust_cache::unlink(vec![dir], &|| true)?;
             }
+            if let Some(owner) = &mut self.owner {
+                owner.finish(&self.dir, true)?
+            }
             return Ok(());
         }
         let ids = outputs(&self.dir, &|| true)?;
@@ -64,6 +72,10 @@ impl TurnTemp {
             .open(self.dir.join(RECEIPT))?;
         f.write_all(&data)?;
         f.sync_all()?;
+        drop(f);
+        if let Some(owner) = &mut self.owner {
+            owner.finish(&self.dir, false)?
+        }
         Ok(())
     }
 }
@@ -181,7 +193,8 @@ pub(super) fn observe(
         if let Some(size) = bytes {
             next[&k] = json!(size)
         }
-        result.push(json!({"path":display(&dir),"status":status,"bytes":bytes,"delta":delta}));
+        let owner = tasks::owner(&c, &dir, id)?;
+        result.push(json!({"path":display(&dir),"status":status,"bytes":bytes,"delta":delta,"project":owner["project"],"ticket":owner["ticket"],"run":owner["run"]}));
     }
     if !live() {
         return Err("已暂停".into());
