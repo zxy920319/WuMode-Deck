@@ -49,12 +49,17 @@ pub fn check(
     resolve(dir, &p, purpose).map_err(|_| "settings")?;
     if p.protocol == Protocol::Codex {
         let package = Package::verify(Tool::Codex).map_err(installation)?;
-        match harness::check_native(&package).map_err(installation)? {
-            harness::Preflight::Codex { flags: false, .. } => return Err("unsupported"),
+        match harness::check_native(&package).map_err(harness::probe_failure)? {
+            harness::Preflight::Codex { flags: false, diag, .. } => return Err(match diag {
+                harness::Diagnostic::Timeout => "timeout",
+                harness::Diagnostic::Offline => "offline",
+                harness::Diagnostic::Arguments => "unsupported",
+                _ => "provider",
+            }),
             harness::Preflight::Codex {
-                authenticated: false,
+                login_error: Some(reason),
                 ..
-            } => return Err("login"),
+            } => return Err(reason),
             _ => {}
         }
     } else {

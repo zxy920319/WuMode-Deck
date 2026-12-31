@@ -67,7 +67,7 @@ pub(in crate::tools) fn supervised(
         || !matches!(
             check_native(package)?,
             Preflight::Codex {
-                authenticated: true,
+                login_error: None,
                 flags: true,
                 diag: Diagnostic::None
             }

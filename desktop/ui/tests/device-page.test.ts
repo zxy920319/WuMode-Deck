@@ -628,6 +628,16 @@ it("tests the selected agent only on demand and keeps settings when cancelled or
   await test.trigger("click");
   await flushPromises();
   expect(v.text()).toContain("连接成功");
+  for (const [failure, message] of [["timeout","连接超时"],["offline","无法连接"],["provider","调用失败"]]) {
+    answer=failure;
+    await test.trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain(message);
+    expect(v.text()).not.toContain("请在本机工具中登录后重试");
+  }
+  answer="";
+  await test.trigger("click");
+  await flushPromises();
   answer="denied";
   await test.trigger("click");
   await flushPromises();

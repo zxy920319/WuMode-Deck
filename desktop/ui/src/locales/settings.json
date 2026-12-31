@@ -1,7 +1,7 @@
 {
   "检查安装位置": "Check installation path",
   "连接成功": "Connection successful",
-  "登录已失效，请重新登录": "Sign in again",
+  "请在本机工具中登录后重试": "Sign in to the local tool and try again",
   "未找到程序，请检查安装位置": "Program not found. Check the installation path.",
   "无法核验程序来源或安装文件，请检查安装": "Could not verify the installation or publisher.",
   "当前工具缺少所需命令，请检查安装": "A required command is unavailable. Check the installation.",

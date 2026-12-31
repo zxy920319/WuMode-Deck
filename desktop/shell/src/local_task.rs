@@ -28,7 +28,7 @@ fn codex_ready() -> bool {
     matches!(
         Package::verify(Tool::Codex).and_then(|p| harness::check_native(&p)),
         Ok(harness::Preflight::Codex {
-            authenticated: true,
+            login_error: None,
             flags: true,
             ..
         })
