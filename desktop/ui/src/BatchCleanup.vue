@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Channel } from "@tauri-apps/api/core";
 import { DeckButton as Btn } from "./design";
 import { tr } from "./messages";
 import type { BatchPage, Request } from "./batch";
@@ -12,16 +12,50 @@ const props = defineProps<{
 const page = ref<BatchPage>(),
   busy = ref(false),
   error = ref(false);
-const receipt = ref<{ rows: { path: string; reason: string | null }[] }>();
+const progress = ref<[number, number]>();
+const receipt = ref<{
+  estimated: number;
+  freeDelta: number | null;
+  success: number;
+  skipped: number;
+  failed: number;
+  rows: {
+    path: string;
+    reason: string | null;
+    skipped: boolean;
+    bytes: number;
+  }[];
+}>();
+function delta(n: number | null) {
+  if (n === null) return tr("无法测量");
+  return (n < 0 ? "−" : n > 0 ? "+" : "") + props.size(Math.abs(n));
+}
 async function remove() {
   if (!page.value || busy.value) return;
   busy.value = true;
   error.value = false;
   try {
+    const channel = props.preview ? undefined : new Channel<[number, number]>();
+    if (channel) channel.onmessage = (v) => (progress.value = v);
     const value = props.preview
-      ? { rows: [{ path: "build-sandbox", reason: null }] }
+      ? {
+          estimated: page.value.bytes,
+          freeDelta: null,
+          success: 1,
+          skipped: 0,
+          failed: 0,
+          rows: [
+            {
+              path: "build-sandbox",
+              reason: null,
+              skipped: false,
+              bytes: page.value.bytes,
+            },
+          ],
+        }
       : await invoke<NonNullable<typeof receipt.value> | null>("delete_batch", {
           session: page.value.session,
+          progress: channel,
         });
     if (value) {
       receipt.value = value;
@@ -31,6 +65,7 @@ async function remove() {
     error.value = true;
   } finally {
     busy.value = false;
+    progress.value = undefined;
   }
 }
 let closed = false;
@@ -77,6 +112,7 @@ async function browse(at = 0, offset = 0, toggle?: number) {
     cancelAfterError();
   } finally {
     busy.value = false;
+    progress.value = undefined;
   }
 }
 function cancelAfterError() {
@@ -96,11 +132,45 @@ function cancelAfterError() {
     <p v-if="error" role="alert">
       {{ tr("无法读取清单，请重试或重新盘点目录。") }}
     </p>
-    <div v-if="receipt" role="status" class="items">
-      <p v-for="r in receipt.rows" :key="r.path">
-        <bdi>{{ r.path }}</bdi> · {{ r.reason || tr("已删除") }}
+    <p v-if="progress" role="status">
+      {{ tr("已处理 {0} / {1} 项", ...progress) }}
+    </p>
+    <template v-if="receipt">
+      <strong role="status">{{
+        tr(
+          "成功 {0} · 失败 {1} · 未执行 {2}",
+          receipt.success,
+          receipt.failed,
+          receipt.skipped,
+        )
+      }}</strong>
+      <strong>{{
+        tr(
+          "预计 {0} · 卷可用空间变化 {1}",
+          size(receipt.estimated),
+          delta(receipt.freeDelta),
+        )
+      }}</strong>
+      <p>
+        {{
+          tr(
+            "永久删除不经过回收站。共享文件、同时写入或部分删除会影响实测值。盘点快照未更新。",
+          )
+        }}
       </p>
-    </div>
+      <div class="items">
+        <p v-for="r in receipt.rows" :key="r.path">
+          <bdi>{{ r.path }}</bdi> · {{ size(r.bytes) }} ·
+          {{
+            r.reason
+              ? (r.skipped ? tr("未执行") : tr("失败或未全部删除")) +
+                " · " +
+                tr(r.reason)
+              : tr("已删除")
+          }}
+        </p>
+      </div></template
+    >
     <template v-if="page">
       <header>
         <Btn v-if="page.at" :disabled="busy" @click="browse(page.parent)">{{

@@ -433,6 +433,7 @@ impl Batch {
         state: &Path,
         live: impl Fn() -> bool,
         confirm: impl FnOnce(&str) -> bool,
+        progress: impl Fn(usize, usize, &Path),
     ) -> crate::Result<Option<Value>> {
         let roots = self.roots();
         if roots.is_empty() {
@@ -466,12 +467,30 @@ impl Batch {
         }
         let _guard = MUTATION.lock().map_err(|_| "清理锁不可用")?;
         let mut rows = vec![];
-        for i in roots {
+        let total = roots.len();
+        let mut estimated = 0;
+        let mut success = 0;
+        let mut skipped = 0;
+        for (index, i) in roots.into_iter().enumerate() {
+            progress(index, total, &self.root);
+            estimated += self.nodes[i].size;
             let p = self.path(i);
-            let result = self.remove_one(state, i, &p, &live);
-            rows.push(json!({"path":display(&p),"reason":result.err().map(|e|e.to_string())}));
+            let stopped = !live();
+            let reason = if stopped {
+                skipped += 1;
+                Some("已停止，未执行".to_owned())
+            } else {
+                self.remove_one(state, i, &p, &live)
+                    .err()
+                    .map(|e| e.to_string())
+            };
+            success += usize::from(reason.is_none());
+            rows.push(json!({"path":display(&p),"reason":reason,"skipped":stopped,"bytes":self.nodes[i].size}));
         }
-        Ok(Some(json!({"rows":rows})))
+        progress(total, total, &self.root);
+        Ok(Some(
+            json!({"rows":rows,"estimated":estimated,"success":success,"skipped":skipped,"failed":total-success-skipped}),
+        ))
     }
     fn remove_one(
         &self,
@@ -667,13 +686,32 @@ fn batch_manual_isolated() -> crate::Result<()> {
             b.toggle(i)?
         }
     }
-    assert!(b.execute(t.path(), || true, |_| false)?.is_none() && root.join("ok").exists());
+    assert!(
+        b.execute(t.path(), || true, |_| false, |_, _, _| {})?
+            .is_none()
+            && root.join("ok").exists()
+    );
     fs::write(root.join("changed"), "new data")?;
     let _lock = File::options()
         .read(true)
         .share_mode(0)
         .open(root.join("busy"))?;
-    let result = b.execute(t.path(), || true, |_| true)?.unwrap();
+    let running = std::cell::Cell::new(true);
+    let stopped = b
+        .execute(
+            t.path(),
+            || running.get(),
+            |_| true,
+            |_, _, _| running.set(false),
+        )?
+        .unwrap();
+    assert_eq!(stopped["success"], 0);
+    assert_eq!(stopped["skipped"], 5);
+    let result = b
+        .execute(t.path(), || true, |_| true, |_, _, _| {})?
+        .unwrap();
+    assert_eq!(result["success"], 3);
+    assert_eq!(result["failed"], 2);
     assert!(
         !root.join("ok").exists() && !root.join("link").exists() && !root.join("unknown").exists(),
         "{result}"
@@ -727,7 +765,9 @@ fn batch_git_isolated() -> crate::Result<()> {
         }
     }
     assert_eq!(b.roots().len(), 2);
-    let r = b.execute(t.path(), || true, |_| true)?.unwrap();
+    let r = b
+        .execute(t.path(), || true, |_| true, |_, _, _| {})?
+        .unwrap();
     let list = git_list(&repo)?;
     assert!(
         !list.contains("refs/heads/missing")

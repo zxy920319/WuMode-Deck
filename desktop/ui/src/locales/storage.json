@@ -1388,5 +1388,12 @@
   "无权列出内容": "Cannot enumerate",
   "含保留项或独立工作树": "Contains exclusions or worktrees",
   "部分未计量": "Partly measured",
-  "永久删除所选项": "Permanently delete selected items"
+  "永久删除所选项": "Permanently delete selected items",
+  "无法测量": "Unavailable",
+  "已处理 {0} / {1} 项": "Processed {0} / {1} items",
+  "成功 {0} · 失败 {1} · 未执行 {2}": "Succeeded {0} · Failed {1} · Skipped {2}",
+  "预计 {0} · 卷可用空间变化 {1}": "Estimated {0} · Volume free space change {1}",
+  "永久删除不经过回收站。共享文件、同时写入或部分删除会影响实测值。盘点快照未更新。": "Permanent deletion bypasses the Recycle Bin. Shared files, concurrent writes or partial deletions can affect the measurement. The scan is unchanged.",
+  "未执行": "Skipped",
+  "失败或未全部删除": "Failed or partially deleted"
 }
