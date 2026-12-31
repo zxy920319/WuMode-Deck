@@ -221,7 +221,7 @@ impl Snapshot {
         let client = Client::local(&thread, tmp.path())?;
         let project = match self.project.as_ref().filter(|_| self.current(dir)) {
             Some(previous) => previous.clone(),
-            None => projects::workspace_rows(dir, client.projects()?)?
+            None => projects::workspace_catalog(dir, &thread)?
                 .into_iter()
                 .find(|p| p.business_access && !p.access_pending)
                 .ok_or("restricted")?,
