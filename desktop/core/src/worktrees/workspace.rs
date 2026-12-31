@@ -12,6 +12,8 @@ pub mod budget;
 pub mod projects;
 #[path = "rust_cache.rs"]
 mod rust_cache;
+#[path = "batch.rs"]
+pub mod batch;
 pub(super) fn rebuildable_python(file: &Path) -> bool {
     rust_cache::rebuildable_python(file)
 }

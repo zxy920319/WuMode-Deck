@@ -20,6 +20,7 @@ import { info, related } from "./catalogue";
 import { language, tr } from "./messages";
 import ScanScope from "./ScanScope.vue";
 import { useInventory, type Scan } from "./inventory";
+import BatchCleanup from "./BatchCleanup.vue";
 import InventoryMap from "./InventoryMap.vue";
 import DuplicateCheck from "./DuplicateCheck.vue";
 import DeletionReview from "./DeletionReview.vue";
@@ -421,6 +422,7 @@ watch(indexes, (rows) => {
         </div>
         <template v-else-if="hasMap">
           <template v-if="result">
+            <BatchCleanup v-if="result.id > 0 && result.ranges?.length === 1" :key="'batch'+result.id" :id="result.id" :size="size" />
             <InventoryMap
               :key="result.id"
               ref="map"

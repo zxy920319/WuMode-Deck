@@ -726,7 +726,7 @@ impl Grant {
         }
         Ok(())
     }
-    fn index_scope(&self) -> Result<Vec<u8>> {
+    pub(crate) fn index_scope(&self) -> Result<Vec<u8>> {
         self.check_root()?;
         let mut scope = self.scope()?;
         if !self.extra.is_empty() || self.collection.is_some() {

@@ -254,3 +254,28 @@ pub async fn deletion_summary(
     .await
     .map_err(|_| "interrupted")?
 }
+
+use wumode_core::worktrees::patrol::review::workspace::batch::Batch;
+static BATCH: Mutex<Option<(u64, Batch)>> = Mutex::new(None);
+#[tauri::command]
+pub async fn batch_inventory(
+ state:State<'_,Arc<Desktop>>,window:tauri::WebviewWindow,id:i64,session:Option<u64>,at:usize,offset:usize,toggle:Option<usize>,cancel:bool
+)->Result<Value,String>{
+ let d=state.inner().clone();
+ tauri::async_runtime::spawn_blocking(move||{
+ let mut slot=BATCH.lock().map_err(|_|"busy")?;
+ if let Some(key)=session {
+ if slot.as_ref().map(|x|x.0)!=Some(key){return Err("expired".into())}
+ if cancel{slot.take();return Ok(Value::Null)}
+ }
+ if !visible(&window){return Err("hidden".into())}
+ if session.is_none(){
+ let batch=Batch::open(&d.dir,id,||d.job.lock().is_ok_and(|j|!j.paused&&!j.quitting)).map_err(|e|e.to_string())?;
+ *slot=Some((SERIAL.fetch_add(1,Ordering::Relaxed),batch));
+ }
+ let (key,batch)=slot.as_mut().ok_or("expired")?;
+ let mut page=batch.page(at,offset,toggle).map_err(|e|e.to_string())?;
+ page["session"]=json!(key);
+ Ok(page)
+ }).await.map_err(|_|"interrupted")?
+}
