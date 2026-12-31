@@ -203,10 +203,7 @@ fn evaluate(
     }
     match request {
         Request::CheckCodex => {
-            if !confirm("检查本机 Codex 的安装和登录状态？仅运行帮助与登录状态命令，不发送任务。")
-                || !codex_ready()
-                || !live()
-            {
+            if !codex_ready() || !live() {
                 return Err("无法核验 Codex 登录，请检查安装和登录，或切回手动编辑。".into());
             }
             Ok(Reply {
@@ -329,19 +326,12 @@ fn evaluate(
             }
             book::destination(&d.dir, repo, parent)
                 .map_err(|_| "请另选仓库外、有写入权限的存放目录。")?;
-            if !confirm(&format!(
-                "仅创建独立工作副本并保存任务？不会启动工具、提交或推送。\n{}\n{}\n{}\n{title}",
-                repo.display(),
-                parent.display(),
-                if codex {
-                    "Codex · 开始时将另行确认"
-                } else {
-                    "手动编辑"
-                }
-            )) {
-                return Err("已取消，未创建工作副本。".into());
-            }
-            let tree = TaskTree::prepare(&d.dir, repo, parent, confirm, live).map_err(
+            // Confirm the resolved branch, commit and exact destination in one prompt.
+            let review = |details: &str| {
+                let mode = if codex { "Codex · 仅在开始任务时执行" } else { "手动编辑" };
+                confirm(&format!("{title}\n{mode}\n{details}\n仅保存任务，不启动工具。"))
+            };
+            let tree = TaskTree::prepare(&d.dir, repo, parent, review, live).map_err(
                 |_| "尚未确认创建。请检查仓库是否有提交、存放目录权限和 Git 登记，再重试。",
             )?;
             *selected = None;

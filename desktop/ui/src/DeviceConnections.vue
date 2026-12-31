@@ -194,7 +194,8 @@ async function disconnect() {
   } finally { disconnecting.value = false; }
 }
 const state = computed(() => {
-  if (connection.value === "credential_inactive" || access.value === "expired") return text("登录已过期，请在 Hub 核对授权", "Sign-in expired. Check access in Hub.");
+  if (access.value === "expired") return text("授权已到期，请在 Hub 核对授权", "Access expired. Check access in Hub.");
+  if (connection.value === "credential_inactive") return text("当前凭据不可用，请在 Hub 核对设备状态", "Credential inactive. Check the device in Hub.");
   if (needsPair.value) return "未连接 Hub";
   if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";

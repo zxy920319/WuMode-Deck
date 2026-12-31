@@ -3,7 +3,7 @@ import {it,expect,vi} from "vitest";
 import {mount} from "@vue/test-utils";
 import Settings from "../src/ObservationSettings.vue";
 const folder={label:"E:/fixture",id:Array(16).fill(2)};
-const props={choices:[folder,{label:null}],legacy:false,blocked:false};
+const props={choices:[folder,{label:null}],blocked:false};
 it("previews the complete scope, saves only selected IDs and stops when cleared",async()=>{
   const v=mount(Settings,{props});
   const dialog=v.get("dialog").element;

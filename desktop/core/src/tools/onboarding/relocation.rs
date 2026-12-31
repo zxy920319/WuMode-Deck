@@ -197,12 +197,10 @@ fn products(p: &Project, source: &str, target: &str, apply: bool, v: &Value) -> 
                         | "verification_unavailable"
                         | "unsafe_path"
                         | "incompatible_profile"
-                        | "compatibility_conflict"
                         | "busy"
                         | "concurrent_change"
                         | "write_failed"
                         | "verify_disk"
-                        | "retry_compatibility"
                 )
             })
             .unwrap_or("unavailable")
@@ -705,7 +703,6 @@ mod tests {
             "not_configured",
             "unauthorized",
             "different_binding",
-            "compatibility_conflict",
             "unsafe_path",
             "verification_unavailable",
         ] {

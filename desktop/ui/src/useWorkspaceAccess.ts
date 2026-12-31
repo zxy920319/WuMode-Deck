@@ -41,7 +41,7 @@ const problems: Partial<Record<Connection, string>> = {
   client_unavailable: "无法核验本机 Client。请检查组件版本，本机功能仍可使用。",
   mismatch: "连接身份已变化。请刷新项目列表，核对工作区和设备。",
   denied: "当前连接无法读取授权状态。请到 Hub 核对这台电脑上的 Codex。",
-  unavailable: "暂时无法核对，请检查 Hub 连接后刷新状态。",
+  unavailable: "暂时无法核对，正在自动重试。",
 };
 const conditions: Record<string, string> = {
   denied: "当前操作受限，请到 Hub 核对访问范围。",
@@ -62,6 +62,7 @@ export function useWorkspaceAccess(
   let epoch = 0;
   let timer: number | undefined;
   let disposed = false;
+  let delay = 2000;
   const snapshot = computed(() => report.value?.last_verified);
   const connection = computed(() =>
     offline.value ? "offline" : report.value?.connection,
@@ -127,6 +128,18 @@ export function useWorkspaceAccess(
     elapsed.value = false;
     checking.value = false;
   }
+  function scheduleCheck() {
+    const link = report.value?.connection;
+    if (link === "unavailable" || link === "offline" || link === "client_unavailable") {
+      if (!offline.value && enabled.value && !document.hidden && !disposed) {
+        timer = window.setTimeout(check, delay);
+        delay = Math.min(delay * 2, 30000);
+      }
+      return;
+    }
+    delay = 2000;
+    scheduleExpiry();
+  }
   function scheduleExpiry() {
     const end = snapshot.value?.expires_at;
     if (!end || !live.value || access.value !== "workspace")
@@ -156,18 +169,19 @@ export function useWorkspaceAccess(
     } finally {
       if (current === epoch) {
         checking.value = false;
-        scheduleExpiry();
+        scheduleCheck();
       }
     }
   }
   function select(next: HubSelection | null, verified?: Report | null) {
     if (disposed || !enabled.value) return;
+    delay = 2000;
     selection.value = next;
     report.value = null;
     if (!verified || !next || document.hidden) return void check();
     invalidate();
     report.value = verified;
-    scheduleExpiry();
+    scheduleCheck();
   }
   watch(
     enabled,

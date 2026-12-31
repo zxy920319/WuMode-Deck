@@ -226,3 +226,16 @@ it("discards responses after pausing", async () => {
   expect(v.emitted("selected")).toBeUndefined();
   expect(v.text()).not.toContain(a.name);
 });
+
+it("retries project reads without replaying sync or bind actions", async () => {
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+  invoke.mockRejectedValueOnce("offline").mockResolvedValue(list);
+  const v=mount(HubProjectPicker,{props:{enabled:true}});
+  try {
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(2000);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(invoke.mock.calls.map(([,a])=>a.request.kind)).toEqual(["list","list"]);
+  } finally { v.unmount(); vi.useRealTimers(); }
+});
