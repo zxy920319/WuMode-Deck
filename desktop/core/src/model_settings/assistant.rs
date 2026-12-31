@@ -2,6 +2,7 @@ mod automation;
 pub mod doctor;
 pub mod projects;
 mod readiness;
+mod resume;
 pub(crate) mod relocation;
 use super::{Credential, Protocol, Use, effective};
 use crate::{Result, coordinator::local_data, model_http, store, tools::proposal::uuid};
@@ -162,6 +163,7 @@ pub fn change_merge_policy(
 
 use crate::monitor::mqtt::{self, Broker};
 struct Heartbeat {
+    online_projects: Vec<String>,
     root_registered: bool,
     development_project: Vec<String>,
     monitor: Option<Broker>,
@@ -524,6 +526,7 @@ pub fn set_deck_hub(dir: &Path, origin: &str, expected: Option<&str>) -> Result<
             }
         } else if link.origin != origin { return Err("changed".into()); }
     }
+    resume::reset(&tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS deck_registration(id INTEGER PRIMARY KEY, origin TEXT NOT NULL, device TEXT NOT NULL, workspace TEXT NOT NULL);
         DELETE FROM deck_registration")?;
     if !origin.is_empty() && let Some(device) = expected {
@@ -567,6 +570,7 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
             return Err("changed".into());
         }
         tx.execute("DELETE FROM assistant_link WHERE id=1 AND sealed=?", [raw])?;
+        resume::forget(&tx)?;
         if tx.table_exists(None, "automation_pending")? {
             tx.execute("DELETE FROM automation_pending", [])?;
         }
@@ -617,6 +621,8 @@ pub fn settings(dir: &Path, start: Option<String>, forget: Option<String>) -> Re
     };
     Ok(
         json!({"monitor":recent.is_some_and(|v|v.monitor.is_some() && v.failure.is_none()),"device":l.device,"origin":l.origin,"projects":count,"model":model,"phase":phase,
+ "onlineProjects":recent.filter(|v|v.failure.is_none()).map(|v|v.online_projects.as_slice()).unwrap_or_default(),
+ "managed":resume::managed(&db(dir)?, &l)?,
  "reviewProblem":recent.and_then(|v| v.review_problem),
  "grants":l.grants().map(|(b,m)| json!({"project":b.project,"repository":b.name(),"agent":b.approved(),"mode":m.mode,"revision":m.revision,"delivery":b.allow_delivery})).collect::<Vec<_>>(),
  "development":l.development.as_ref().map(Binding::name),"developmentAgent":l.development.as_ref().map(Binding::approved),
@@ -691,6 +697,7 @@ pub struct Receiver {
     review_model: Option<ReviewModel>,
     context_probe: Option<(std::time::Instant, bool)>,
     workers: HashMap<String, ProjectWorker>,
+    catalog_refresh: Option<(std::time::Instant,std::thread::JoinHandle<()>)>,
     enabled: bool,
 }
 #[derive(Default)]
@@ -714,8 +721,27 @@ impl Receiver {
         }
     }
     pub fn tick(&mut self, dir: &Path, active: impl Fn() -> bool) -> Result<()> {
+        if self.enabled && active() && load(dir)?.is_none() {
+            self.stop_workers();
+            self.leases.clear();
+            resume::restore(dir, &active)?;
+        }
         let _guard = relocation::ROUTE.lock().map_err(|_| "busy")?;
         let Some(l) = load(dir)? else { self.stop_workers(); return Ok(()) };
+        // Pick up new workspace projects even with all WebViews hidden. Keep
+        // catalog discovery off the 30-second heartbeat path.
+        if self.enabled && self.catalog_refresh.as_ref().is_none_or(|(at, job)|
+            job.is_finished() && at.elapsed() >= Duration::from_secs(300))
+            && resume::managed(&db(dir)?, &l)? {
+            let path=dir.to_owned();
+            let device=l.device.clone();
+            self.catalog_refresh=Some((std::time::Instant::now(),std::thread::spawn(move || {
+                if load(&path).ok().flatten().is_some_and(|link| link.device==device)
+                    && let Ok(thread)=crate::tools::onboarding::thread() {
+                    let _=projects::workspace_catalog(&path,&thread);
+                }
+            })));
+        }
         if l.device != self.device || l.origin != self.origin {
             self.stop_workers();
             self.origin = l.origin.clone();
@@ -728,6 +754,10 @@ impl Receiver {
         let at = std::time::Instant::now();
         self.monitor = None;
         let result = self.refresh(dir, &l, &active);
+        if result.is_err() || !active() {
+            self.stop_workers();
+            self.leases.clear();
+        }
         let (n, m, development_project, no_lease_reply) =
             result.as_ref().cloned().unwrap_or_default();
         let root_registered = result.is_ok() && self.leases.contains_key(&l.root) && active();
@@ -738,12 +768,13 @@ impl Receiver {
             return Ok(());
         }
         *status = Some(Heartbeat {
+            online_projects: self.leases.keys().cloned().collect(),
             root_registered,
             development_project,
             monitor: self.monitor.take(),
             no_lease_reply,
             device: l.device,
-            projects: n,
+            projects: n.min(self.leases.len()),
             model: m,
             review_problem: *self.review_problem.lock().unwrap(),
             failure: result
@@ -811,6 +842,7 @@ impl Receiver {
                 .remove("transferVersion")
                 == Some(json!(1));
             data["provider"] = json!(provider);
+            data["computer"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
             let binding = l.for_project(&p).filter(|_| self.enabled);
             let version = data["version"].as_u64().unwrap_or(1);
             let binding = binding.filter(|b| {
@@ -830,7 +862,6 @@ impl Receiver {
                     data["transferClient"] = json!(b.transfer_client());
                 }
                 data["delivery"] = json!(b.allow_delivery);
-                data["computer"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
             }
             data["version"] = json!(version);
             data["ready"] = json!(model.is_some());
@@ -879,6 +910,7 @@ impl Receiver {
                 data["capabilities"] = json!(["ticket.review", "automation.prompt"]);
             }
             if let Ok(v) = call(op, data) {
+                if !v["leaseId"].is_string() || !v["generation"].is_u64() { continue; }
                 if self.monitor.is_none() {
                     self.monitor = mqtt::from_lease(&l.origin, &v);
                 }

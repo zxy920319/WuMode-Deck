@@ -324,6 +324,26 @@ it("offers the existing Hub projects without requiring another pairing or a fold
   v.unmount();
 });
 
+it("uses the current project's lease and recovers without pairing", async () => {
+  let live = ["another"];
+  invoke.mockReset().mockImplementation(async (op) => {
+    if (op === "assistant_connection") return {managed:true, phase:"online", model:"fixture", projects:live.length, onlineProjects:live};
+    if (op === "hub_projects") return {...view,selected:null,projects:[project]};
+    if (op === "project_browser") return {state:"listed",projects:[project.project_id],business:true,receiver:true};
+  });
+  const v = mount(DeviceConnections,{ props:{check:"verified"} });
+  await flushPromises();
+  await v.get(".project-list button").trigger("click");
+  await flushPromises();
+  expect(v.get(".workspace-lead").text()).toContain("任务接收离线");
+  live = [project.project_id];
+  await v.get("[data-check-receiver]").trigger("click");
+  await flushPromises();
+  expect(v.get(".workspace-lead").text()).toContain("任务接收在线");
+  expect(invoke.mock.calls.some(([op])=>op==="pair_hub" || op==="assistant_boards")).toBe(false);
+  v.unmount();
+});
+
 it("takes the user directly to component diagnostics when the task client fails", async()=>{
   const v=open(()=>report(),"CLIENT_HASH_MISMATCH");
   await flushPromises();
@@ -344,6 +364,8 @@ it("browses workspace projects without a receiver or a per-project switch", asyn
   });
   const v = mount(DeviceConnections,{ props:{check:"verified"} });
   await flushPromises();
+  expect(v.get(".workspace-lead").text()).not.toContain("Hub 已连接");
+  expect(v.get(".workspace-lead").text()).toContain("任务接收离线");
   expect(v.findAll(".project-browser")).toHaveLength(1);
   const browser = v.get(".project-browser");
   expect(browser.get(".project-list").text()).toContain("春季计划");

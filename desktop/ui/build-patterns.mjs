@@ -4,7 +4,20 @@ import vue from "@vitejs/plugin-vue";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 const result = await build({
   configFile: false,
-  plugins: [vue()],
+  // BatchCleanup accepts fixture data. Keep its native fallback out of the
+  // offline gallery, and fail loudly if a preview ever tries to invoke it.
+  plugins: [vue(), {
+    name: "fixture-only-batch",
+    enforce: "pre",
+    resolveId(id, importer) {
+      if (id === "@tauri-apps/api/core" && importer?.split("?")[0].endsWith("/BatchCleanup.vue"))
+        return "\0preview-no-ipc";
+    },
+    load(id) {
+      if (id === "\0preview-no-ipc")
+        return 'export function invoke(){throw Error("Native calls are disabled in previews")} export const Channel = invoke;';
+    },
+  }],
   build: {
     write: false,
     cssCodeSplit: false,

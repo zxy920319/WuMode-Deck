@@ -7,6 +7,7 @@ import { locale } from "./i18n";
 
 const props = defineProps<{
   online: boolean;
+  receiving?: boolean;
   paired?: boolean;
   paused?: boolean;
   restricted: boolean;
@@ -26,7 +27,7 @@ const reading = ref(false);
 const failed = ref(false);
 const unverified = computed(() => t("尚未核对", "Not verified"));
 const label = computed(() => props.restricted ? t("授权待核对", "Check access")
-  : props.online ? t("Hub 已配对", "Hub paired")
+  : props.online ? (props.receiving && !props.paused ? t("任务接收在线", "Receiver online") : t("Hub 已配对 · 任务接收离线", "Hub paired · Receiver offline"))
   : props.paired ? t("Hub 已离线", "Hub offline")
   : t("独立运行", "Local mode"));
 const lastScope = computed(() => {

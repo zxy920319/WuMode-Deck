@@ -321,6 +321,30 @@ impl Project {
         }
     }
 
+    pub(crate) fn resume_receiver(&self, thread: &str, request: &str, fingerprint: &str) -> Result<String> {
+        let tmp = tempfile::tempdir().map_err(|_| "directory")?;
+        let client = Client::local(thread, tmp.path())?;
+        // Always pin the device, even when it happened to be the default at discovery.
+        let run = |op| client.invoke(&["--device", &self.device_id, "--project", &self.project_id, op]);
+        let status = run("status")?;
+        let caps = run("capabilities")?;
+        self.check(thread, &status, &caps)?;
+        if self.access_pending || !matches!(caps["context"]["operations"]["deck.receiver"]["status"].as_str(),
+            Some("available" | "conditional")) {
+            return Err("restricted");
+        }
+        let input = serde_json::to_vec(&serde_json::json!({"request_id":request,
+            "input":{"workspace":self.workspace_id,"registration":self.device_id,"fingerprint":fingerprint}
+        })).map_err(|_| "invalid")?;
+        let reply = parse_reply(client.run(&["--device",&self.device_id,"--project",&self.project_id,
+            "business","deck.receiver"], &input, 30)?)?;
+        if reply["device_id"] != self.device_id || reply["session_id"] != status["session_id"]
+            || reply["context"]["workspace"] != self.workspace_id || reply["context"]["device"] != self.device_id {
+            return Err("changed");
+        }
+        reply["context"]["root"].as_str().filter(|s| valid(s)).map(str::to_owned).ok_or("invalid")
+    }
+
     pub fn business_summary(&self) -> Result<Value> {
         let thread = thread()?;
         let tmp = tempfile::tempdir().map_err(|_| "directory")?;

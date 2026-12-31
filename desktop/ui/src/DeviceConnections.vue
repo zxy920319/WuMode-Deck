@@ -212,16 +212,25 @@ const state = computed(() => {
   if (props.offline) return "网络已断开";
   if (props.paused) return "已暂停";
   if (picker.value?.accessLost) return "工作区授权待核对";
-  if (chooseProject.value || assistant.value?.connected) return "Hub 已连接";
+  if (receiverOnline.value) return text("Hub 已连接 · 任务接收在线", "Hub connected · Receiver online");
+  if (chooseProject.value) return text("工作区可访问 · 任务接收离线", "Workspace accessible · Receiver offline");
   if (!props.check || picker.value?.busy) return "正在检查连接";
   return picker.value?.empty ? "工作区暂无项目" : "暂时无法连接 Hub";
+});
+const viewedProject = ref("");
+const receiverOnline = computed(() => {
+  const ids = assistant.value?.onlineProjects;
+  const project = viewedProject.value || selection.value?.target.project_id;
+  return !!assistant.value?.connected && !props.paused && !props.offline &&
+    (!project || !ids || ids.includes(project));
 });
 const receiver = computed(() => {
   if (props.paused) return "已暂停接收新任务";
   if (props.offline) return "网络已断开，联网后自动重试。";
   if (receiverMessage(props.check)) return receiverMessage(props.check);
   if (assistant.value?.problem) return assistant.value.problem;
-  if (assistant.value?.missing) return "开启后，这台电脑会用你选择的 AI 审核 Hub 工单。";
+  if (assistant.value?.missing) return text("任务接收离线", "Receiver offline");
+  if (assistant.value?.connected && !receiverOnline.value) return text("此项目的任务接收离线", "Receiver offline for this project");
   if (assistant.value?.unavailable) return "无法访问 Hub，请检查网络后重试。";
   if (assistant.value?.ready) return "可接收工单审核";
   return assistant.value?.title || "正在核对任务接收状态";
@@ -232,7 +241,7 @@ const connectionRows = computed(() => {
   return [
     ["Hub", needsPair.value ? text("未配对", "Not paired") : linked.value ? text("有配对记录", "Pairing recorded") : unknown],
     [text("网络", "Network"), props.offline || connection.value === "offline" ? text("已离线", "Offline")
-      : connection.value === "online" || assistant.value?.connected ? text("Hub 可达", "Hub reachable") : unknown],
+      : connection.value === "online" || assistant.value?.connected || catalogReady.value ? text("Hub 可达", "Hub reachable") : unknown],
     [text("项目权限", "Project access"), displayMessage(title.value) + (checked.value ? " · " + checked.value : "")],
     [text("Deck 接收", "Deck requests"), displayMessage(receiver.value) + (assistant.value?.checked ? " · " + assistant.value.checked : "")],
     ["Client", props.check === "verified" ? text("组件版本已核验", "Component verified") :
@@ -286,12 +295,13 @@ defineExpose({ sync });
     ? "Projects, folder scans and local tasks work independently. Reconnect before reviewing remote requests."
     : "本机项目、文件夹扫描和本机任务可以独立使用。连接 Hub 后才能核对远端请求。" }}</p>
   <div class="wu-lead workspace-lead">
-    <DeviceArt :ok="authorized || chooseProject" :paused="checking || paused" />
+    <DeviceArt :ok="receiverOnline" :paused="checking || paused" />
     <div class="wu-grow">
       <div class="identity">
         <h2>{{ computer || tr('这台电脑') }}</h2>
-        <span class="access-state" :data-access="chooseProject ? 'workspace' : access" role="status">{{ !needsPair && selection && !picker?.accessLost ? displayMessage(title) : displayMessage(state) }}</span>
+        <span class="access-state" :data-access="receiverOnline ? 'workspace' : 'offline'" role="status">{{ !needsPair && selection && !picker?.accessLost ? displayMessage(title) : displayMessage(state) }}</span>
       </div>
+      <p v-if="selection && !needsPair && !picker?.accessLost" role="status">{{ receiverOnline ? text("任务接收在线","Receiver online") : text("任务接收离线","Receiver offline") }}</p>
       <p v-if="checked" class="wu-muted">{{ language() === "en-US" ? "Last checked" : "最近核对" }} · {{ checked }}</p>
       <p v-if="linked">{{ origin }}<template v-if="picker?.hasProjects"> · {{ tr('已找到 {0} 个项目', picker.businessDevice ? Object.keys(picker.names).length : picker.projectCount) }}</template></p>
       <p v-if="picker?.businessDevice && picker.projectCount > Object.keys(picker.names).length" class="wu-muted">
@@ -351,7 +361,7 @@ defineExpose({ sync });
   </div>
   <ProjectBrowser v-if="!needsPair && picker?.businessDevice && picker.origin && enabled && (!selection || authorized && !pending)"
     :key="picker.businessDevice + picker.origin" :origin="picker.origin" :device="picker.businessDevice"
-    :names="picker.names" :check="props.check" :workspace="true" @tasks="emit('tasks')" @refresh="picker?.refresh()">
+    :names="picker.names" :check="props.check" :workspace="true" @selected="viewedProject=$event" @tasks="emit('tasks')" @refresh="picker?.refresh()">
     <template #brief="{ project }">
       <ProjectBrief
         v-if="!checking && !picker.busy && !picker.failed && picker.briefChoices.get(project)"
@@ -391,9 +401,10 @@ defineExpose({ sync });
       <button v-if="props.check && props.check !== 'verified' && !paused" class="primary" @click="emit('advanced')">{{tr('检查组件')}}</button>
       <button v-else-if="assistant?.connected && (!assistant.ready || assistant.problem) && !paused" class="primary" @click="emit('ai')">{{tr('配置 AI')}}</button>
       <button v-else-if="paused" class="primary" @click="assistant?.sync('pause')">{{tr('恢复接收')}}</button>
+      <span v-else-if="assistant?.missing && picker?.businessDevice" role="status">{{ text("正在核对工作区接收权限","Checking workspace access") }}</span>
       <button v-else-if="assistant?.missing" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('discover')">{{tr('开启工单审核')}}</button>
       <span v-else-if="assistant?.unavailable || assistant?.resuming || !assistant?.device && !assistant?.connected" role="status">{{ assistant?.resuming ? tr("正在检查连接") : "" }}</span>
-      <button v-else-if="!assistant?.connected" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('open')">{{tr('去 Hub 确认')}}</button>
+      <button v-else-if="!assistant?.connected && !assistant?.managedDenied" class="primary" @click="!expanded && toggleLocal(); assistant?.sync('open')">{{tr('去 Hub 确认')}}</button>
       <button v-else-if="assistant?.ready" class="wu-link" @click="emit('tasks')">{{tr('查看任务')}}</button>
       <button
         ref="toggle"

@@ -11,6 +11,8 @@ const emit = defineEmits<{ tasks: []; advanced: []; ai: []; refresh: [] }>();
 const developmentAgent = ref("codex");
 type Grant = { project: string; repository: string; agent: string; mode: "manual" | "draft" | "conditional"; revision: string; delivery: boolean };
 type Link = {
+  onlineProjects?: string[];
+  managed?: boolean;
   grants?: Grant[];
   mergeMode?: "draft" | "manual" | "conditional";
   mergeRevision?: string;
@@ -43,7 +45,8 @@ const link = ref<Link | null>(),
   details = ref(false),
   forget = ref(false);
 const verified = computed(() => props.check === "verified"),
-  connected = computed(() => !!link.value?.projects);
+  connected = computed(() => !!link.value?.projects && (!link.value.phase || link.value.phase === "online"));
+const managedDenied = computed(() => !!link.value?.managed && link.value.phase === "unconfirmed");
 const ready = computed(
   () =>
     connected.value && receptionReady(props.check, link.value?.model) && !props.paused,
@@ -63,7 +66,9 @@ const title = computed(() =>
         : link.value === undefined
           ? "正在检查设备连接"
           : !link.value
-            ? "这台电脑还未连接 Hub"
+            ? props.workspaceBrowser ? (language()==="en-US" ? "Receiver offline" : "任务接收离线") : "这台电脑还未连接 Hub"
+            : managedDenied.value
+              ? (language()==="en-US" ? "Receiver offline · Check access in Hub" : "任务接收离线 · 请在 Hub 核对授权")
             : unavailable.value
               ? "暂时无法核对 Hub 状态"
               : !connected.value
@@ -221,6 +226,8 @@ async function configureDevelopment(remove?: Grant, project?: string, agent = de
   }
 }
 defineExpose({ sync, ready, connected, configureDevelopment, grants, configuring,
+  onlineProjects: computed(() => link.value?.onlineProjects),
+  managedDenied,
   device: computed(() => link.value?.device),
   origin: computed(() => link.value?.origin),
   projects: computed(() => link.value?.projects),
@@ -269,6 +276,8 @@ onUnmounted(() => {
       <p v-else-if="check === 'distribution'">{{ tr(' 此版本未通过任务接收所需的安装检查。请检查安装包和文件组件。 ') }}</p>
       <p v-else-if="!verified">{{ tr('尚未确认任务组件状态。') }}</p>
       <p v-else-if="paused">{{ tr('恢复后继续接收任务，也会恢复本机任务队列。') }}</p>
+      <p v-else-if="managedDenied">{{ title }}</p>
+      <p v-else-if="link === null && workspaceBrowser">{{ language()==="en-US" ? "Workspace access and task reception are checked separately." : "工作区访问与任务接收分别核对。" }}</p>
       <p v-else-if="link === null">{{ tr(' 首次连接会打开 Hub。核对短码并确认一次，即可接收所有现有和新建项目的审核任务，不会开放本机文件。 ') }}</p>
       <p v-else-if="pending && link && !connected">{{ tr(' 请在 ') }}{{ link.origin }}{{ tr(' 核对短码 ') }}<b>{{ link.code }}</b>{{ tr('，确认后自动连接所有项目。 ') }}</p>
       <p v-else-if="unavailable">{{ tr(' 请检查网络和 Hub 是否可用。连接信息已保留，恢复后会自动重试，无需重新配对。 ') }}</p>
@@ -292,7 +301,7 @@ onUnmounted(() => {
           @click="sync('pause')"
         >{{ tr(' 恢复新任务 ') }}</button>
         <button
-          v-else-if="link === null"
+          v-else-if="link === null && !workspaceBrowser"
           class="primary"
           :disabled="busy"
           @click="sync('discover')"
@@ -301,7 +310,7 @@ onUnmounted(() => {
         </button>
         <button
           v-else-if="
-            link && !connected && (pending || (!resuming && !unavailable))
+            link && !link.managed && !connected && (pending || (!resuming && !unavailable))
           "
           class="primary"
           :disabled="busy"
@@ -324,7 +333,7 @@ onUnmounted(() => {
       </div>
       <div v-if="!verified && !paused" class="wu-actions">
         <button v-if="link === null" class="outline" @click="manual = true">{{ tr('通过看板链接接入项目') }}</button>
-        <button v-else-if="link && !connected" class="outline" :disabled="busy" @click="sync('open')">{{ tr('在 Hub 核对连接') }}</button>
+        <button v-else-if="link && !link.managed && !connected" class="outline" :disabled="busy" @click="sync('open')">{{ tr('在 Hub 核对连接') }}</button>
       </div>
       <div v-if="manual && !link" class="wu-actions">
         <select
@@ -418,8 +427,8 @@ onUnmounted(() => {
         <p>{{ connected ? workspaceBrowser ? tr('仅统计可接收任务的项目，不影响工作区项目访问。') : tr('包含之后新建的项目，不更改本机文件访问范围') : unavailable || link === undefined ? tr('请检查网络和 Hub 服务，原有连接已保留。') : resuming ? tr('正在恢复连接，无需重复配对。') : link ? tr('请在 Hub 确认这台电脑。') : tr('尚未开启工单审核。') }}</p>
       </div>
       <button v-if="!connected && (unavailable || resuming || link === undefined)" class="wu-link" :disabled="busy" @click="sync()">{{tr('重试连接')}}</button>
-      <button v-else-if="!connected && link" class="wu-link" :disabled="busy" @click="sync('open')">{{tr('去 Hub 确认')}}</button>
-      <button v-else-if="link === null" class="wu-link" :disabled="busy" @click="sync('discover')">{{tr('开启工单审核')}}</button>
+      <button v-else-if="!connected && link && !link.managed" class="wu-link" :disabled="busy" @click="sync('open')">{{tr('去 Hub 确认')}}</button>
+      <button v-else-if="link === null && !workspaceBrowser" class="wu-link" :disabled="busy" @click="sync('discover')">{{tr('开启工单审核')}}</button>
       <span v-else class="wu-muted">{{ connected ? tr('{0} 个项目', link?.projects) : unavailable || link === undefined ? tr('待核对') : resuming ? tr('核对中') : tr('待连接') }}</span>
     </div>
     <div class="wu-row">

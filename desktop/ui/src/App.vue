@@ -280,7 +280,9 @@ const pairingLabel = computed(() => ({
   restricted: en.value ? "Restricted" : "访问受限",
   unknown: en.value ? "Pairing unknown" : "配对待核实",
   offline: en.value ? "Network offline" : "网络离线",
-  paired: en.value ? "Hub paired" : "Hub 已配对",
+  paired: connected.value === undefined ? (en.value ? "Checking receiver" : "核对接收状态")
+    : connected.value && !store.state.paused ? (en.value ? "Receiver online" : "任务接收在线")
+    : (en.value ? "Receiver offline" : "任务接收离线"),
   unpaired: en.value ? "Local mode" : "独立运行",
 })[pairing.value.status]);
 const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
@@ -1275,7 +1277,7 @@ onUnmounted(() => {
       <span v-else>{{ workspaceError?ui.openFailed:(en?'Access unavailable':'当前没有访问权限') }}</span>
       <button type="button" :aria-label="en?'Dismiss notice':'关闭提示'" @click="dismissRouteAlert"><X/></button>
     </div>
-    <DeviceSummary v-if="deviceDrawer" :online="online" :paired="paired" :restricted="restricted" :paused="!store.stale && store.state.paused"
+    <DeviceSummary v-if="deviceDrawer" :online="online" :receiving="connected" :paired="paired" :restricted="restricted" :paused="!store.stale && store.state.paused"
       @dismiss="deviceDrawer=false" @inspect="inspectDevice('device')" @configure="inspectDevice('hub')" />
     <DiscoveryPanels ref="discoveryPanels" :online="online" @go="goFeature" @complete="completed"/>
    </div>
