@@ -2,7 +2,7 @@
 import { tr, displayMessage, language } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
 import { ref, onBeforeUnmount, computed, watch } from "vue";
-const emit = defineEmits<{ tasks: []; refresh: [] }>();
+const emit = defineEmits<{ tasks: []; refresh: []; selected: [project:string] }>();
 const ticket = ref("");
 const phases: Record<string, string> = {
   unknown: "执行状态待核实",
@@ -88,6 +88,8 @@ const ids = ref<string[]>([]),
   data = ref<Snapshot>(),
   busy = ref(false);
 const diagnostics = ref(false);
+watch(selected, id => emit("selected", id));
+onBeforeUnmount(() => emit("selected", ""));
 const filter = ref("");
 const filteredProjects = computed(() => visibleIds.value.filter(id =>
   (props.names?.[id] || id).toLowerCase().includes(filter.value.trim().toLowerCase())));
