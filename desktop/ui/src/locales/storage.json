@@ -1387,5 +1387,6 @@
   "主仓库": "Main repository",
   "无权列出内容": "Cannot enumerate",
   "含保留项或独立工作树": "Contains exclusions or worktrees",
-  "部分未计量": "Partly measured"
+  "部分未计量": "Partly measured",
+  "永久删除所选项": "Permanently delete selected items"
 }

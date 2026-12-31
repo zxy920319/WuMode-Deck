@@ -12,6 +12,27 @@ const props = defineProps<{
 const page = ref<BatchPage>(),
   busy = ref(false),
   error = ref(false);
+const receipt = ref<{ rows: { path: string; reason: string | null }[] }>();
+async function remove() {
+  if (!page.value || busy.value) return;
+  busy.value = true;
+  error.value = false;
+  try {
+    const value = props.preview
+      ? { rows: [{ path: "build-sandbox", reason: null }] }
+      : await invoke<NonNullable<typeof receipt.value> | null>("delete_batch", {
+          session: page.value.session,
+        });
+    if (value) {
+      receipt.value = value;
+      page.value = undefined;
+    }
+  } catch {
+    error.value = true;
+  } finally {
+    busy.value = false;
+  }
+}
 let closed = false;
 function release(p?: BatchPage) {
   if (p && !props.preview)
@@ -36,6 +57,7 @@ async function browse(at = 0, offset = 0, toggle?: number) {
   if (busy.value) return;
   busy.value = true;
   error.value = false;
+  receipt.value = undefined;
   const q = {
     id: props.id,
     session: page.value?.session,
@@ -74,12 +96,16 @@ function cancelAfterError() {
     <p v-if="error" role="alert">
       {{ tr("无法读取清单，请重试或重新盘点目录。") }}
     </p>
+    <div v-if="receipt" role="status" class="items">
+      <p v-for="r in receipt.rows" :key="r.path">
+        <bdi>{{ r.path }}</bdi> · {{ r.reason || tr("已删除") }}
+      </p>
+    </div>
     <template v-if="page">
       <header>
         <Btn v-if="page.at" :disabled="busy" @click="browse(page.parent)">{{
           tr("上一级")
-        }}</Btn
-        ><bdi>{{ page.path }}</bdi>
+        }}</Btn><bdi>{{ page.path }}</bdi>
       </header>
       <p>
         {{
@@ -114,9 +140,10 @@ function cancelAfterError() {
         <Btn
           :disabled="busy || !page.offset"
           @click="browse(page.at, page.offset - 80)"
-          >{{ tr("上一页") }}</Btn
-        >{{ page.offset + 1 }}–{{ page.offset + page.rows.length }} /
-        {{ page.total
+          >{{ tr("上一页") }}</Btn>{{ page.offset + 1 }}–{{
+          page.offset + page.rows.length
+        }}
+        / {{ page.total
         }}<Btn
           :disabled="busy || page.offset + page.rows.length >= page.total"
           @click="browse(page.at, page.offset + 80)"
@@ -127,6 +154,13 @@ function cancelAfterError() {
         <strong role="status">{{
           tr("已选 {0} 项 · 预计 {1}", page.count, size(page.bytes))
         }}</strong>
+        <Btn
+          kind="destructive"
+          :busy="busy"
+          :disabled="!page.count || busy"
+          @click="remove"
+          >{{ tr("永久删除所选项") }}</Btn
+        >
         <Btn :disabled="busy" @click="cancel">{{ tr("取消") }}</Btn>
       </footer>
     </template>

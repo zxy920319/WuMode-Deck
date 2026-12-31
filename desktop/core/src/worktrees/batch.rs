@@ -71,6 +71,8 @@ pub struct Batch {
     nodes: Vec<Node>,
     repos: BTreeMap<usize, PathBuf>,
     rules: Vec<Value>,
+    registration: BTreeMap<usize, String>,
+    markers: BTreeMap<usize, Stamp>,
     state: PathBuf,
 }
 impl Batch {
@@ -80,6 +82,7 @@ impl Batch {
             return Err("请选择单个盘点目录".into());
         }
         let g = Grant::inventory(Path::new(&ranges[0]), state, &[], false)?;
+        let _pins = scan::local_directory(Path::new(&ranges[0]))?;
         let saved: Vec<u8> =
             control(state)?
                 .query_row("SELECT scope FROM baselines WHERE id=?", [id], |r| r.get(0))?;
@@ -92,13 +95,16 @@ impl Batch {
     fn inspect(state: &Path, root: &Path, live: &impl Fn() -> bool) -> crate::Result<Self> {
         let c = db(state)?;
         let mut rules = load(&c, "p")?;
-        rules.extend(load(&c, "h")?);
+        rules.extend(held_paths(&c)?);
         let mut b = Self {
             root: root.into(),
             state: norm(&real(state)?),
             rules,
             ..Self::default()
         };
+        if root.ancestors().any(|a| scan::private(name(a))) {
+            return Err("受保护的位置".into());
+        }
         let project = root.ancestors().skip(1).any(|p| p.join(".git").exists());
         b.visit(root, 0, project, false, live)?;
         Ok(b)
@@ -218,10 +224,24 @@ impl Batch {
             "node_modules" | "target" | "__pycache__" | ".next" | ".pytest_cache" | ".turbo"
         );
         let project = primary || (project && !generated);
+        if linked {
+            self.markers.insert(i, stamp(&scan::open(&marker, false)?)?);
+        }
         let k = if linked && !in_tree {
             if let Some(repo) = repository(p) {
-                self.repos.insert(i, repo);
-                Kind::Checkout
+                let raw = display(p).replace('\\', "/");
+                if let Ok(list) = git_list(&repo)
+                    && let Some(row) = list
+                        .split("\0\0")
+                        .skip(1)
+                        .find(|r| field(r, "worktree ") == Some(&raw))
+                {
+                    self.registration.insert(i, row.into());
+                    self.repos.insert(i, repo);
+                    Kind::Checkout
+                } else {
+                    Kind::Keep
+                }
             } else if orphan(p) {
                 Kind::Orphan
             } else {
@@ -279,6 +299,7 @@ impl Batch {
                 {
                     let child = self.push(i, raw.to_owned());
                     self.nodes[child].kind = Kind::Missing;
+                    self.registration.insert(child, row.into());
                     self.repos.insert(child, p.into());
                 }
             }
@@ -401,5 +422,320 @@ fn batch_selection() -> crate::Result<()> {
     assert_eq!(b.roots(), [1]);
     b.toggle(1)?;
     assert!(b.roots().is_empty());
+    Ok(())
+}
+
+// Permanent deletion is only reachable through the manual, native confirmation.
+// Resolve rows by the immutable snapshot, not by walking today's directory again.
+impl Batch {
+    pub fn execute(
+        &self,
+        state: &Path,
+        live: impl Fn() -> bool,
+        confirm: impl FnOnce(&str) -> bool,
+    ) -> crate::Result<Option<Value>> {
+        let roots = self.roots();
+        if roots.is_empty() {
+            return Err("未选择任何项目".into());
+        }
+        let mut message = format!(
+            "永久删除 {} 项，不经过回收站。\n目录包含全部内容，工作树含未提交修改。仅移除链接本身，保留分支和未选项。\n",
+            roots.len()
+        );
+        let mut shown = 0;
+        for &i in &roots {
+            let line = format!(
+                "\n{}  {}",
+                self.nodes[i].kind.label(),
+                display(&self.path(i))
+            );
+            if message.encode_utf16().count() + line.encode_utf16().count() > 1540 {
+                break;
+            }
+            message.push_str(&line);
+            shown += 1;
+        }
+        if shown < roots.len() {
+            message.push_str(&format!(
+                "\n另有 {} 项，详见勾选清单。",
+                roots.len() - shown
+            ))
+        }
+        if !live() || !confirm(&message) {
+            return Ok(None);
+        }
+        let _guard = MUTATION.lock().map_err(|_| "清理锁不可用")?;
+        let mut rows = vec![];
+        for i in roots {
+            let p = self.path(i);
+            let result = self.remove_one(state, i, &p, &live);
+            rows.push(json!({"path":display(&p),"reason":result.err().map(|e|e.to_string())}));
+        }
+        Ok(Some(json!({"rows":rows})))
+    }
+    fn remove_one(
+        &self,
+        state: &Path,
+        i: usize,
+        p: &Path,
+        live: &impl Fn() -> bool,
+    ) -> crate::Result<()> {
+        if !live() {
+            return Err("已停止，未执行".into());
+        }
+        let n = &self.nodes[i];
+        guard(state, p)?;
+        if held_paths(&db(state)?)?
+            .iter()
+            .any(|r| r["path"].as_str().is_some_and(|s| overlap(p, Path::new(s))))
+        {
+            return Err("暂时保留".into());
+        }
+        let _base = scan::local_directory(&self.root)?;
+        if key(&self.root)? != self.nodes[0].stamp.id {
+            return Err("盘点根目录已变化".into());
+        }
+        if n.kind == Kind::Missing {
+            let repo = self.repos.get(&i).ok_or("登记已变化")?;
+            let _repo = scan::local_directory(repo)?;
+            let _admin = scan::local_directory(&repo.join(".git"))?;
+            if key(repo)? != self.nodes[n.parent].stamp.id
+                || p.try_exists()?
+                || !git_list(repo)?.split("\0\0").skip(1).any(|r| {
+                    self.registration.get(&i).map(String::as_str) == Some(r)
+                        && field(r, "worktree ") == Some(&n.name)
+                        && field(r, "prunable ").is_some()
+                        && !r.split('\0').any(|f| f.starts_with("locked"))
+                })
+            {
+                return Err("失效登记已变化".into());
+            }
+            git(repo, &["worktree", "remove", "--force", "--", &n.name])?;
+            return Ok(());
+        }
+        let parent = p.parent().ok_or("目录失效")?;
+        let _parents = scan::local_directory(parent)?;
+        if key(parent)? != self.nodes[n.parent].stamp.id {
+            return Err("父目录已变化".into());
+        }
+        self.check(i, p, live)?;
+        if matches!(n.kind, Kind::File | Kind::Link) {
+            crate::coordinator::Ledger::require_idle(state, &_parents)?;
+        } else {
+            resources(state, p, live)?;
+        }
+        // A generated directory name cannot override version-controlled content.
+        if !matches!(n.kind, Kind::Checkout | Kind::Orphan)
+            && let Some(repo) = parent.ancestors().find(|q| q.join(".git").exists())
+        {
+            let rel = p
+                .strip_prefix(repo)?
+                .to_str()
+                .ok_or("路径不可读")?
+                .replace('\\', "/");
+            if !git(repo, &["--literal-pathspecs", "ls-files", "-z", "--", &rel])?.is_empty() {
+                return Err("包含受版本控制的项目文件".into());
+            }
+        }
+        if n.kind == Kind::Checkout {
+            let repo = self.repos.get(&i).ok_or("工作树未知")?;
+            let _repo = scan::local_directory(repo)?;
+            if repository(p).as_ref() != Some(repo) {
+                return Err("工作树关联已变化".into());
+            }
+            let raw = display(p).replace('\\', "/");
+            let list = git_list(repo)?;
+            let row = list
+                .split("\0\0")
+                .skip(1)
+                .find(|r| field(r, "worktree ") == Some(&raw))
+                .ok_or("登记已变化")?;
+            if self.registration.get(&i).map(String::as_str) != Some(row)
+                || row
+                    .split('\0')
+                    .any(|f| f.starts_with("locked") || f.starts_with("prunable"))
+            {
+                return Err("工作树已锁定或登记异常".into());
+            }
+            let admin = pointer(p).ok_or("登记已变化")?;
+            idle(&admin, Duration::ZERO, 4096)?;
+            self.check(i, p, live)?;
+            if !live() {
+                return Err("已停止".into());
+            }
+            git(repo, &["worktree", "remove", "--force", "--", &raw])?;
+            return Ok(());
+        }
+        self.unlink(i, p, live)
+    }
+    fn check(&self, i: usize, p: &Path, live: &impl Fn() -> bool) -> crate::Result<()> {
+        if !live() {
+            return Err("已停止".into());
+        }
+        let n = &self.nodes[i];
+        let f = handle(p, true).map_err(|_| "已被占用、权限不足或已移走")?;
+        if stamp(&f)? != n.stamp {
+            return Err("预览后已变化".into());
+        }
+        drop(f);
+        if matches!(n.kind, Kind::File | Kind::Link) {
+            return Ok(());
+        }
+        let pin = scan::open(p, true)?;
+        if identity(&pin)? != n.stamp.id {
+            return Err("目录已变化".into());
+        }
+        if let Some(marker) = self.markers.get(&i)
+            && stamp(&scan::open(&p.join(".git"), false)?)? != *marker
+        {
+            return Err("工作树登记文件已变化".into());
+        }
+        let count = fs::read_dir(p)?.try_fold(0usize, |v, e| e.map(|_| v + 1))?;
+        if count != n.children.len() + usize::from(matches!(n.kind, Kind::Checkout | Kind::Orphan))
+        {
+            return Err("目录内容已变化".into());
+        }
+        for &c in &n.children {
+            self.check(c, &p.join(&self.nodes[c].name), live)?
+        }
+        Ok(())
+    }
+    fn unlink(&self, i: usize, p: &Path, live: &impl Fn() -> bool) -> crate::Result<()> {
+        let n = &self.nodes[i];
+        if !live() {
+            return Err("已中断，请核对目录".into());
+        }
+        if matches!(n.kind, Kind::Folder | Kind::Orphan) {
+            let pin = scan::open(p, true)?;
+            if stamp(&pin)? != n.stamp {
+                return Err("目录已变化".into());
+            }
+            if n.kind == Kind::Orphan {
+                if !orphan(p) {
+                    return Err("工作树已恢复".into());
+                }
+                let marker = file(&p.join(".git"), true)?;
+                if self.markers.get(&i) != Some(&stamp(&marker)?) {
+                    return Err("工作树登记文件已变化".into());
+                }
+                rust_cache::unlink(vec![marker], live)?;
+            }
+            for &c in &n.children {
+                self.unlink(c, &p.join(&self.nodes[c].name), live)?
+            }
+        }
+        let h = handle(p, true)?;
+        let now = stamp(&h)?;
+        if now.id != n.stamp.id
+            || now.attr != n.stamp.attr
+            || (matches!(n.kind, Kind::File | Kind::Link) && now != n.stamp)
+        {
+            return Err("内容已变化，停止此项".into());
+        }
+        rust_cache::unlink(vec![h], live)
+    }
+}
+fn held_paths(c: &rusqlite::Connection) -> crate::Result<Vec<Value>> {
+    let holds = load(c, "h")?;
+    let mut kept = vec![];
+    if !holds.is_empty() {
+        for group in load(c, "r")?.into_iter().chain(load(c, "workspace")?) {
+            for r in group.as_array().ok_or("保留清单异常")? {
+                if holds.contains(&r["token"]) {
+                    kept.push(r.clone())
+                }
+            }
+        }
+    }
+    Ok(kept)
+}
+#[test]
+fn batch_manual_isolated() -> crate::Result<()> {
+    let t = tempfile::tempdir()?;
+    let root = t.path().join("data");
+    fs::create_dir_all(root.join("unknown"))?;
+    for f in ["changed", "busy", "keep", "ok", "unknown/x"] {
+        fs::write(root.join(f), "file")?;
+    }
+    let outside = t.path().join("outside");
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("keep"), "yes")?;
+    crate::file_checks::junction(&root.join("link"), &outside)?;
+    let mut b = Batch::inspect(t.path(), &real(&root)?, &|| true)?;
+    for i in b.nodes[0].children.clone() {
+        if b.nodes[i].name != "keep" {
+            b.toggle(i)?
+        }
+    }
+    assert!(b.execute(t.path(), || true, |_| false)?.is_none() && root.join("ok").exists());
+    fs::write(root.join("changed"), "new data")?;
+    let _lock = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("busy"))?;
+    let result = b.execute(t.path(), || true, |_| true)?.unwrap();
+    assert!(
+        !root.join("ok").exists() && !root.join("link").exists() && !root.join("unknown").exists(),
+        "{result}"
+    );
+    assert!(
+        outside.join("keep").exists()
+            && ["keep", "changed", "busy"]
+                .iter()
+                .all(|f| root.join(f).exists())
+    );
+    Ok(())
+}
+#[test]
+fn batch_git_isolated() -> crate::Result<()> {
+    let t = tempfile::tempdir()?;
+    let root = t.path().join("data");
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo)?;
+    git(&repo, &["init", "-q"])?;
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Sample",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-qm",
+            "fixture",
+            "--allow-empty",
+        ],
+    )?;
+    for f in ["missing", "other", "selected"] {
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                f,
+                root.join(f).to_str().unwrap(),
+            ],
+        )?;
+    }
+    fs::rename(root.join("missing"), t.path().join("parked"))?;
+    let mut b = Batch::inspect(t.path(), &real(&root)?, &|| true)?;
+    for i in 1..b.nodes.len() {
+        if b.nodes[i].kind == Kind::Missing || b.nodes[i].name == "selected" {
+            b.toggle(i)?
+        }
+    }
+    assert_eq!(b.roots().len(), 2);
+    let r = b.execute(t.path(), || true, |_| true)?.unwrap();
+    let list = git_list(&repo)?;
+    assert!(
+        !list.contains("refs/heads/missing")
+            && !list.contains("refs/heads/selected")
+            && list.contains("refs/heads/other"),
+        "{r}"
+    );
+    assert!(root.join("other/.git").exists() && !root.join("selected").exists());
+    git(&repo, &["rev-parse", "refs/heads/selected"])?;
     Ok(())
 }
