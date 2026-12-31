@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HubRelocation from "./HubRelocation.vue";
 import ProjectBrief from "./ProjectBrief.vue";
 import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -295,6 +296,8 @@ defineExpose({ sync });
     <button v-if="!needsPair" class="wu-link" :disabled="checking || picker?.busy || disconnecting" @click="sync(); emit('refresh')"><RefreshCw />{{ tr('重新检查') }}</button>
     <button v-if="linked && !confirming" class="wu-link disconnect" @click="confirming = true">{{ tr('断开连接') }}</button>
   </div>
+  <HubRelocation v-if="!disconnected" :disabled="pairing || disconnecting || confirming || !!paused"
+    @advanced="emit('advanced')" @refresh="sync(); emit('refresh')" />
   <details class="wu-panel" data-connection-facts>
     <summary>{{ text("核对连接、接收与工具", "Connection, requests and tools") }}</summary>
     <p>{{ text("本机盘点可独立使用。接收远端任务需要核对设备和项目权限。", "Local scans work independently. Remote work requires device and project access.") }}</p>

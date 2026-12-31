@@ -781,10 +781,10 @@ fn hub_error(bytes: &[u8]) -> &'static str {
         || message.starts_with("HTTPS connection failed")
     {
         "probe"
-    } else if message.starts_with("Core returned HTTP 401")
-        || message.starts_with("Core returned HTTP 403")
-    {
+    } else if message.starts_with("Core returned HTTP 401: credential inactive") {
         "inactive"
+    } else if message.starts_with("Core returned HTTP 401") || message.starts_with("Core returned HTTP 403") {
+        "restricted"
     } else if message == "invalid input or profile" {
         "unsupported"
     } else {
@@ -800,7 +800,8 @@ mod tests {
         for (line, code) in [
             ("cannot establish continuity; secret", "identity"),
             ("Core returned HTTP 401: credential inactive", "inactive"),
-            ("Core returned HTTP 403", "inactive"),
+            ("Core returned HTTP 403", "restricted"),
+            ("Core returned HTTP 401", "restricted"),
             ("Hub probe failed; check the HTTPS address", "probe"),
             ("binding changed; run hub location", "changed"),
             ("invalid input or profile\n", "unsupported"),

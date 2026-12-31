@@ -315,7 +315,8 @@ it("offers the existing Hub projects without requiring another pairing or a fold
   await flushPromises();
   expect(v.get(".workspace-lead").text()).toContain("Hub 已连接");
   expect(v.get(".workspace-lead").text()).toContain("已找到 1 个项目");
-  expect(v.text()).not.toMatch(/连接其他 Hub|更改 Hub 地址|当前工作目标/);
+  expect(v.text()).not.toMatch(/连接其他 Hub|当前工作目标/);
+  expect(v.text()).toContain("更改 Hub 地址");
   expect(v.findAll("button").some(b => b.text() === "选择项目")).toBe(false);
   expect(v.get(".disconnect").text()).toBe("断开连接");
   expect(v.find(".directory").exists()).toBe(false);

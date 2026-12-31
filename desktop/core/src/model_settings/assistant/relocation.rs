@@ -76,18 +76,72 @@ pub(crate) fn prepare(
     Ok((Some(Change { original, updated }), "verified_preview"))
 }
 
-impl Change {
-    pub(crate) fn commit(self, dir: &Path) -> Result<()> {
-        let mut status = STATUS.lock().map_err(|_| "busy")?;
-        if db(dir)?.execute(
+// A CLI move must not switch the user's chosen device, workspace or another Hub.
+pub(crate) fn check_scope(
+    c: &rusqlite::Connection,
+    p: &crate::tools::onboarding::Project,
+    source: &str,
+    target: &str,
+) -> Result<()> {
+    let scope = hub_scope(c)?;
+    if scope.as_deref().is_some_and(|s| s != source && s != target) {
+        return Err("changed".into());
+    }
+    let saved: Option<(String, String, String)> = if c.table_exists(None, "deck_registration")? {
+        c.query_row(
+            "SELECT origin,device,workspace FROM deck_registration WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    if let Some((origin, device, workspace)) = saved {
+        if (origin != source && origin != target)
+            || device != p.device_id
+            || (!workspace.is_empty() && workspace != p.workspace_id)
+            || !p.business_access
+        {
+            return Err("changed".into());
+        }
+    }
+    Ok(())
+}
+
+// The caller commits the routing hint in this same transaction.
+pub(crate) fn commit(
+    tx: &rusqlite::Transaction,
+    p: &crate::tools::onboarding::Project,
+    source: &str,
+    change: Option<Change>,
+) -> Result<()> {
+    check_scope(tx, p, source, &p.origin)?;
+    if tx.table_exists(None, "deck_registration")? {
+        tx.execute("UPDATE deck_registration SET origin=?1,workspace=?2 WHERE id=1 AND origin=?3 AND device=?4",
+            [&p.origin, &p.workspace_id, source, &p.device_id])?;
+    }
+    if tx.table_exists(None, "deck_hub")? {
+        tx.execute(
+            "UPDATE deck_hub SET origin=? WHERE id=1 AND origin=?",
+            [p.origin.as_str(), source],
+        )?;
+    }
+    if let Some(change) = change {
+        if tx.execute(
             "UPDATE assistant_link SET sealed=? WHERE id=1 AND sealed=?",
-            [self.updated, self.original],
+            [change.updated, change.original],
         )? != 1
         {
             return Err("binding changed".into());
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn reset_status() {
+    if let Ok(mut status) = STATUS.lock() {
         *status = None;
-        Ok(())
     }
 }
 
@@ -109,7 +163,7 @@ pub(crate) fn health(dir: &Path, project: &str, origin: &str) -> Result<Value> {
         .as_ref()
         .filter(|s| s.device == link.device && s.at.elapsed().as_secs() < 30)
     {
-        Some(s) if s.failure == Some("unconfirmed") => "inactive",
+        Some(s) if s.failure == Some("unconfirmed") => "restricted",
         Some(s) if s.failure.is_some() => "unavailable",
         Some(s) if s.root_registered => "registered",
         _ => "checking",

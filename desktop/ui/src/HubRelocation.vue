@@ -22,7 +22,7 @@ interface Report {
 }
 type Action = "check" | "remember" | "apply" | "memory" | "deck" | "vault_check" | "vault";
 const props = defineProps<{ disabled: boolean }>();
-const emit = defineEmits<{ pair: []; advanced: []; refresh: [] }>();
+const emit = defineEmits<{ advanced: []; refresh: [] }>();
 const open = ref(false), busy = ref(false), routes = ref<Route[]>([]);
 const key = ref(""), target = ref(""), error = ref("");
 const route = computed(() => routes.value.find(r => r.key === key.value));
@@ -42,7 +42,9 @@ const states: Record<string, string> = {
   origin: "请使用仅含主机和端口的新 HTTPS 地址。",
   offline: "目标离线或网络不可用。", certificate: "HTTPS 证书验证失败，请核对域名和证书。",
   identity: "无法确认原 Hub 身份，请停止换址并核对。",
-  inactive: "授权已失效或被拒绝，请核对原授权。", unauthorized: "授权已失效或被拒绝，请核对原授权。",
+  inactive: "凭据已停用，请到 Hub 核对设备状态。",
+  restricted: "当前权限不足，请核对项目和设备的访问范围。",
+  unauthorized: "目标服务拒绝访问，请核对已有授权。",
   anchor: "未保存原 Hub 身份。请在原机在线时保存，或通过可信渠道重新配对。",
   pending: "有待同步写入，请先核对原任务记录。", changed: "连接已变化，请重新核对。",
   busy: "有任务正在运行，请稍后重试。", assistant: "未能验证接单设备，请检查原设备授权。",
@@ -166,7 +168,7 @@ async function run(kind: Action) {
         <button ref="submit" class="outline" :disabled="!target.trim() || busy || disabled" @click="run('apply')">{{ tr("预览并确认换址") }}</button>
         <div v-if="report" ref="resultPanel" role="status" tabindex="-1">
           <p>{{ report.remembered ? tr("已保存 Hub 身份") : tr("未保存 Hub 身份") }}</p>
-          <p v-if="report.partial" class="wu-warn">{{ tr("CLI 已换址，请分别重试其他连接。") }}</p>
+          <p v-if="report.partial" class="wu-warn">{{ tr("CLI 已换址。请核对项目连接并重试未完成的同步。") }}</p>
           <dl>
             <template v-if="report.hub"><dt>Hub</dt><dd>{{ describe(report.hub) }}</dd></template>
             <template v-if="report.project"><dt>{{ tr("项目连接") }}</dt><dd>{{ describe(report.project) }}</dd></template>
@@ -187,11 +189,10 @@ async function run(kind: Action) {
         </div>
         <p v-if="route.previous">{{ tr("只使用保险库已有授权。不会新增目录、盘点或清理文件。") }}</p>
       </template>
-      <p v-else-if="!busy && !error">{{ tr("先在连接正常时选中项目并保存 Hub 身份。没有可信记录时，请重新配对。") }}</p>
+      <p v-else-if="!busy && !error">{{ tr("先在连接正常时选中项目并保存 Hub 身份。") }}</p>
       <p v-if="busy" role="status">{{ tr("正在核对连接…") }}</p>
       <p v-if="error" role="alert" class="wu-warn">{{ error }}</p>
       <div class="controls">
-        <button class="wu-link" :disabled="busy || disabled" @click="emit('pair')">{{ tr("重新配对") }}</button>
         <button class="wu-link" :disabled="busy" @click="emit('advanced')">{{ tr("本机连接诊断") }}</button>
       </div>
     </div>

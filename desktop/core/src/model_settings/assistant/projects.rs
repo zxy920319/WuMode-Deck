@@ -244,7 +244,11 @@ pub fn workspace_rows(dir: &Path, mut rows: Vec<Project>) -> onboarding::Result<
 
 pub fn workspace_catalog(dir: &Path, thread: &str) -> onboarding::Result<Vec<Project>> {
     if deck_hub(dir).map_err(|_| "unavailable")?.as_deref() == Some("") { return Err("unconfigured"); }
-    let mut rows = workspace_rows(dir, onboarding::list(thread)?)?;
+    let live = onboarding::list(thread)?;
+    let mut rows = match workspace_rows(dir, live.clone()) {
+        Err("inactive") if !live.is_empty() && onboarding::relocation::resume_pending(dir, &live)? => workspace_rows(dir, live)?,
+        result => result?,
+    };
     if let Some(anchor) = rows.iter().find(|p| p.business_access && p.access_pending) {
         anchor.verify(thread, true)?;
         rows = workspace_rows(dir, onboarding::list(thread)?)?;
