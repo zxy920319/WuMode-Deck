@@ -39,14 +39,16 @@ fn slot(p: &Project) -> Vec<u8> {
     .to_vec()
 }
 fn save(dir: &Path, r: &Route) -> Result<()> {
+    save_in(&db(dir)?, r)
+}
+fn save_in(c: &Connection, r: &Route) -> Result<()> {
     let data = serde_json::to_vec(r).map_err(|_| "storage")?;
     let sealed = local_data(entropy(), &data, true).map_err(|_| "storage")?;
-    db(dir)?
-        .execute(
-            "INSERT OR REPLACE INTO hub_routes VALUES(?,?)",
-            params![slot(&r.project), sealed],
-        )
-        .map_err(|_| "storage")?;
+    c.execute(
+        "INSERT OR REPLACE INTO hub_routes VALUES(?,?)",
+        params![slot(&r.project), sealed],
+    )
+    .map_err(|_| "storage")?;
     Ok(())
 }
 pub fn routes(dir: &Path) -> Result<Vec<Route>> {
@@ -161,7 +163,7 @@ fn location(p: &Project, v: &Value) -> Result<bool> {
     if v["project_id"] != p.project_id
         || v["scope"] != "selected_cli_profile"
         || v["state"] != "local"
-        || (remembered && v["device_id"] != p.device_id)
+        || (remembered && (v["device_id"] != p.device_id || v["workspace_id"] != p.workspace_id))
     {
         return Err("changed");
     }
@@ -173,6 +175,7 @@ fn products(p: &Project, source: &str, target: &str, apply: bool, v: &Value) -> 
     let cli = products["cli"].as_str().ok_or("invalid")?;
     if v["project_id"] != p.project_id
         || v["device_id"] != p.device_id
+        || v["workspace_id"] != p.workspace_id
         || v["source"] != source
         || v["target"] != target
         || v["confirmed"] != apply
@@ -260,6 +263,45 @@ pub fn run(
     )
 }
 
+fn finish_move(
+    dir: &Path,
+    r: &mut Route,
+    source: &str,
+    row: Project,
+    change: Option<assistant::Change>,
+) -> Result<()> {
+    let mut c = db(dir)?;
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| "storage")?;
+    assistant::commit(&tx, &row, source, change).map_err(|_| "changed")?;
+    r.previous = Some(source.into());
+    r.project = row;
+    r.pending = None;
+    r.key = thread()?;
+    r.checked = time::OffsetDateTime::now_utc().unix_timestamp();
+    save_in(&tx, r)?;
+    tx.commit().map_err(|_| "storage")?;
+    assistant::reset_status();
+    Ok(())
+}
+
+// On the next live catalogue read, resume only the exact pending, verified slot.
+pub(crate) fn resume_pending(dir: &Path, rows: &[Project]) -> Result<bool> {
+    for route in routes(dir)?.into_iter().filter(|r| r.pending.is_some()) {
+        let mut target = route.project.clone();
+        target.origin = route.pending.unwrap();
+        if rows
+            .iter()
+            .any(|row| row.same(&target) && row.business_access)
+        {
+            let recovered = run(dir, &route.key, Action::Check, |_| false)?;
+            return Ok(recovered.refreshed.is_some());
+        }
+    }
+    Ok(false)
+}
+
 fn execute(
     dir: &Path,
     r: &mut Route,
@@ -284,15 +326,27 @@ fn execute(
         if matches!(action, Action::Vault | Action::VaultCheck) {
             return Err("changed");
         }
-        if !remembered || r.pending.as_deref() != Some(origin) {
+        if !remembered
+            || (r.pending.as_deref() != Some(origin)
+                && !(matches!(action, Action::Check)
+                    && r.pending.is_none()
+                    && local["previous_origin"] == p.origin))
+        {
             return Err("changed");
         }
-        // The CLI was committed before a crash. Never write it back to the old host.
-        r.previous = Some(p.origin.clone());
-        r.project.origin = origin.into();
-        r.pending = None;
-        r.key = thread()?;
-        save(dir, r)?;
+        // The CLI committed first. Re-read the same grant before moving any Deck state.
+        let _guard = assistant::ROUTE.try_lock().map_err(|_| "busy")?;
+        let mut target = p.clone();
+        target.origin = origin.into();
+        let row = verify(&target)?;
+        if !row.same(&target) || (p.business_access && !row.business_access) {
+            return Err("changed");
+        }
+        let (change, _) =
+            assistant::prepare(dir, &p.project_id, &p.origin, origin).map_err(|_| "assistant")?;
+        finish_move(dir, r, &p.origin, row.clone(), change)?;
+        out.view["project"] = json!("verified");
+        out.refreshed = Some(row);
         out.moved = Some(p);
         out.view["partial"] = json!(true);
         return Ok(out);
@@ -310,6 +364,7 @@ fn execute(
             if v["state"] != "remembered"
                 || v["project_id"] != p.project_id
                 || v["device_id"] != p.device_id
+                || v["workspace_id"] != p.workspace_id
                 || v["origin"] != origin
             {
                 return Err("identity");
@@ -328,6 +383,7 @@ fn execute(
     if local["pending_writes"].as_u64() != Some(0) {
         return Err("pending");
     }
+    let previous = r.previous.clone();
     let (source, target, only, apply) = match &action {
         Action::Preview { target } | Action::Apply { target } => (
             origin,
@@ -336,13 +392,13 @@ fn execute(
             matches!(action, Action::Apply { .. }),
         ),
         Action::VaultCheck | Action::Vault => (
-            r.previous.as_deref().ok_or("changed")?,
+            previous.as_deref().ok_or("changed")?,
             origin,
             Some("vault"),
             matches!(action, Action::Vault),
         ),
         Action::Memory | Action::Deck => (
-            r.previous.as_deref().ok_or("changed")?,
+            previous.as_deref().ok_or("changed")?,
             origin,
             Some(if matches!(action, Action::Deck) {
                 "cli"
@@ -356,6 +412,9 @@ fn execute(
     if source == target || target.len() > 512 || !trusted_origin(target) || !trusted_origin(source)
     {
         return Err("origin");
+    }
+    if only.is_none() || only == Some("cli") {
+        assistant::check_scope(&db(dir)?, &p, source, target).map_err(|_| "changed")?;
     }
     let mut args = vec!["products", source, target];
     if let Some(name) = only {
@@ -402,7 +461,7 @@ fn execute(
                 Some("verified_preview") => "预览通过",
                 Some("unchanged" | "not_selected") => "无需更改",
                 Some("not_configured") => "未配置",
-                Some("unauthorized") => "授权已失效或被拒绝",
+                Some("unauthorized") => "目标服务拒绝访问",
                 Some("different_binding") => "属于其他连接",
                 _ => "未通过核对",
             };
@@ -426,7 +485,7 @@ fn execute(
     let (change, deck_state) = if deck {
         assistant::prepare(dir, &p.project_id, source, target).map_err(|e| {
             if crate::model_settings::assistant::connection_failure(e.as_ref()) == "unconfirmed" {
-                "inactive"
+                "restricted"
             } else {
                 "assistant"
             }
@@ -441,41 +500,41 @@ fn execute(
     args.push("--confirm");
     out.view["products"] = products(&p, source, target, true, &cli(&args)?)?;
     out.view["origin"] = json!(target);
-    out.view["products"]["deck"] = json!(if let Some(change) = change {
-        if change.commit(dir).is_ok() {
-            "applied"
-        } else {
-            "concurrent_change"
-        }
-    } else {
-        deck_state
-    });
-    drop(_guard);
-    if only.is_some() && !deck {
+    if !deck {
+        out.view["products"]["deck"] = json!("not_selected");
         return Ok(out);
     }
-    if only.is_none() {
-        out.moved = Some(p.clone());
-        r.previous = Some(source.to_owned());
-        r.pending = None;
-        r.project.origin = target.to_owned();
-        r.key = thread()?;
-        save(dir, r)?;
-    }
-    match verify(&r.project) {
-        Ok(row) => {
-            out.view["project"] = json!("verified");
-            let _ = observed(dir, &row, false);
-            out.refreshed = Some(row);
+    let mut destination = p.clone();
+    destination.origin = target.to_owned();
+    let result = verify(&destination).and_then(|row| {
+        if !row.same(&destination) || (p.business_access && !row.business_access) {
+            return Err("changed");
         }
-        Err(e) => out.view["project"] = json!(e),
+        let status = if change.is_some() {
+            "applied"
+        } else {
+            deck_state
+        };
+        finish_move(dir, r, source, row.clone(), change)?;
+        out.view["products"]["deck"] = json!(status);
+        out.view["project"] = json!("verified");
+        out.refreshed = Some(row);
+        Ok(())
+    });
+    if let Err(e) = result {
+        out.view["partial"] = json!(true);
+        out.view["project"] = json!(e);
+        out.view["products"]["deck"] = json!(e);
     }
+    out.moved = Some(p);
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // These scenarios deliberately exercise the process-wide route lock.
+    static MOVE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
     fn project() -> Project {
         Project {
             project_id: thread().unwrap(),
@@ -535,13 +594,14 @@ mod tests {
         assert_eq!(preferred(dir, std::slice::from_ref(&a)), None);
     }
     fn local(p: &Project) -> Value {
-        json!({"state":"local","scope":"selected_cli_profile","origin":p.origin,"project_id":p.project_id,"device_id":p.device_id,"remembered":true,"pending_writes":0})
+        json!({"state":"local","scope":"selected_cli_profile","origin":p.origin,"project_id":p.project_id,"device_id":p.device_id,"workspace_id":p.workspace_id,"remembered":true,"pending_writes":0})
     }
     fn preview(p: &Project, target: &str) -> Value {
-        json!({"source":p.origin,"target":target,"project_id":p.project_id,"device_id":p.device_id,"confirmed":false,"products":{"cli":"verified_preview","deck":"refresh_required","memory":"unauthorized","vault":"not_configured","secret":"never"}})
+        json!({"source":p.origin,"target":target,"project_id":p.project_id,"device_id":p.device_id,"workspace_id":p.workspace_id,"confirmed":false,"products":{"cli":"verified_preview","deck":"refresh_required","memory":"unauthorized","vault":"not_configured","secret":"never"}})
     }
     #[test]
     fn offline_preview_is_read_only_and_refuses_stale_or_unsafe_routes() {
+        let _scenario = MOVE_TEST.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let p = project();
         observed(dir.path(), &p, false).unwrap();
@@ -554,7 +614,14 @@ mod tests {
                 .get("secret")
                 .is_none()
         );
-        for field in ["device_id", "project_id", "source", "target", "confirmed"] {
+        for field in [
+            "device_id",
+            "workspace_id",
+            "project_id",
+            "source",
+            "target",
+            "confirmed",
+        ] {
             let mut changed = probe.clone();
             changed[field] = json!("changed");
             assert!(products(&p, &p.origin, target, false, &changed).is_err());
@@ -569,7 +636,7 @@ mod tests {
                         assert!(prompt.contains(identity));
                     }
                     assert!(
-                        prompt.contains(target) && prompt.contains("授权已失效或被拒绝 · memory")
+                        prompt.contains(target) && prompt.contains("目标服务拒绝访问 · memory")
                     );
                     assert!(prompt.contains("预览通过 · cli") && prompt.contains("未配置 · vault"));
                     false
@@ -630,6 +697,7 @@ mod tests {
 
     #[test]
     fn changed_product_after_preview_never_writes_or_retries() {
+        let _scenario = MOVE_TEST.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let p = project();
         observed(dir.path(), &p, true).unwrap();
@@ -662,7 +730,61 @@ mod tests {
         assert!(routes(dir.path()).unwrap()[0].pending.is_none());
     }
     #[test]
+    fn registered_move_survives_reopen_and_never_switches_authority() {
+        let _scenario = MOVE_TEST.lock().unwrap();
+        use crate::model_settings::assistant::{deck_hub, projects::workspace_rows, set_deck_hub};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let p = project();
+        let target = "https://new.invalid";
+        set_deck_hub(dir, &p.origin, Some(&p.device_id)).unwrap();
+        workspace_rows(dir, vec![p.clone()]).unwrap();
+        observed(dir, &p, true).unwrap();
+        let mut r = routes(dir).unwrap().remove(0);
+        let mut denied = p.clone();
+        denied.workspace_id = thread().unwrap();
+        assert!(assistant::check_scope(&db(dir).unwrap(), &denied, &p.origin, target).is_err());
+        denied = p.clone();
+        denied.device_id = thread().unwrap();
+        assert!(assistant::check_scope(&db(dir).unwrap(), &denied, &p.origin, target).is_err());
+        let result = execute(
+            dir,
+            &mut r,
+            Action::Apply {
+                target: target.into(),
+            },
+            |_| true,
+            |args| {
+                if args == ["location"] {
+                    return Ok(local(&p));
+                }
+                let mut proof = preview(&p, target);
+                if args.contains(&"--confirm") {
+                    proof["confirmed"] = json!(true);
+                    proof["products"]["cli"] = json!("applied");
+                }
+                Ok(proof)
+            },
+            |row| Ok(row.clone()),
+        )
+        .unwrap();
+        let moved = result.refreshed.unwrap();
+        assert_eq!(deck_hub(dir).unwrap().as_deref(), Some(target));
+        assert_eq!(
+            workspace_rows(dir, vec![p.clone(), moved.clone()]).unwrap(),
+            vec![moved.clone()]
+        );
+        assert!(routes(dir).unwrap()[0].project.same(&moved));
+        let mut revoked = moved.clone();
+        revoked.business_access = false;
+        assert_eq!(workspace_rows(dir, vec![revoked]), Err("inactive"));
+        set_deck_hub(dir, "", None).unwrap();
+        assert!(assistant::check_scope(&db(dir).unwrap(), &moved, &p.origin, target).is_err());
+    }
+
+    #[test]
     fn interrupted_move_recovers_the_exact_slot_only() {
+        let _scenario = MOVE_TEST.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut p = project();
         observed(dir.path(), &p, false).unwrap();
@@ -680,13 +802,38 @@ mod tests {
                     assert_eq!(args, ["location"]);
                     Ok(local(&p))
                 },
-                |_| panic!(),
+                |row| Ok(row.clone()),
             )
         };
         assert!(matches!(recover(&mut r), Err("changed")));
+        use crate::model_settings::assistant::{deck_hub, projects::workspace_rows, set_deck_hub};
+        set_deck_hub(dir.path(), &before, Some(&p.device_id)).unwrap();
+        workspace_rows(dir.path(), vec![r.project.clone()]).unwrap();
         r.pending = Some(p.origin.clone());
+        save(dir.path(), &r).unwrap();
+        assert!(matches!(
+            execute(
+                dir.path(),
+                &mut r,
+                Action::Check,
+                |_| panic!(),
+                |_| Ok(local(&p)),
+                |_| Err("offline")
+            ),
+            Err("offline")
+        ));
+        assert_eq!(
+            deck_hub(dir.path()).unwrap().as_deref(),
+            Some(before.as_str())
+        );
+        r = routes(dir.path()).unwrap().remove(0);
         assert!(recover(&mut r).unwrap().view["partial"] == true);
         let saved = routes(dir.path()).unwrap().remove(0);
+        assert_eq!(
+            deck_hub(dir.path()).unwrap().as_deref(),
+            Some(p.origin.as_str())
+        );
+        assert!(workspace_rows(dir.path(), vec![p.clone()]).is_ok());
         assert_ne!(saved.key, key);
         assert_eq!(saved.previous, Some(before));
         assert!(saved.project.same(&p));

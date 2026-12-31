@@ -18,9 +18,9 @@ async function open(){
   await flushPromises();
   return view;
 }
-it("does not offer an address change even while offline",async()=>{
+it("keeps the existing address change available offline",async()=>{
   const view=mount(DeviceConnections,{props:{offline:true}});
-  expect(view.findComponent(HubRelocation).exists()).toBe(false);
+  expect(view.getComponent(HubRelocation).get("button").attributes("disabled")).toBeUndefined();
   view.unmount();
 });
 it("never submits on edit or replays a cancelled native preview",async()=>{
@@ -51,7 +51,7 @@ it("separates the receipt and permission from the CLI result",async()=>{
   await flushPromises();
   expect(invoke.mock.calls[1][1].request).toEqual({kind:"run",key:"route",action:{kind:"apply",target}});
   expect(view.text()).toContain("已换址");
-  expect(view.text()).toContain("授权已失效");
+  expect(view.text()).toContain("凭据已停用");
   expect(view.text()).toContain("未配置");
   expect(view.text()).not.toContain("已登记");
   expect(view.emitted("refresh")).toHaveLength(1);
@@ -74,9 +74,9 @@ it("checks Vault independently without overwriting receiver and project results"
   await tap("重新核对连接");
   expect(view.text()).toContain("已登记");
   for (const [kind,label,state,text] of [
-    ["memory","仅重试 Memory","unauthorized","授权已失效"],
+    ["memory","仅重试 Memory","unauthorized","目标服务拒绝访问"],
     ["vault_check","只读核对保险库","verified_preview","原授权可用"],
-    ["vault","仅重试保险库","unauthorized","授权已失效"],
+    ["vault","仅重试保险库","unauthorized","目标服务拒绝访问"],
     ["vault","仅重试保险库","applied","已换址"]
   ]) {
     invoke.mockClear();
