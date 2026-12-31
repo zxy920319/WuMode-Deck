@@ -187,7 +187,7 @@ it("explains native access and keeps the answer local without offering a write",
 });
 it.each([
   [true, "Antigravity CLI", "1.5.26"],
-  [false, "DSH", "0.3.0-rc.5"],
+  [false, "DSH", "0.4.0"],
 ] as const)(
   "names the reviewed native profile %s",
   async (agy, name, version) => {

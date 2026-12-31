@@ -220,6 +220,10 @@ fn read(conn: &Connection, id: [u8; 16]) -> Result<(Record, Vec<u8>)> {
         })?;
     Ok((decode(id, &bytes)?, bytes))
 }
+pub(super) fn registration(conn: &Connection,id:[u8;16])->Result<(String,[u8;16])>{
+    let record=read(conn,id)?.0;
+    Ok((label(&record.path)?,record.scope.get(..16).ok_or("invalid scope")?.try_into()?))
+}
 pub(crate) fn saved_scope(dir: &Path, id: [u8; 16]) -> Result<Vec<u8>> {
     Ok(read(&db(dir)?, id)?.0.scope)
 }

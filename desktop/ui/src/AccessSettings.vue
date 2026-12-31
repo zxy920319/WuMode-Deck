@@ -406,27 +406,13 @@ onUnmounted(() => {
           "
           class="wu-sheet"
         >
-          <summary>{{ tr('排查旧版项目绑定') }}</summary>
-          <p>{{ tr('仅用于核对旧版 Client 的项目绑定，不影响当前设备连接。') }}</p>
-          <p>
-            {{ offline ? tr('当前离线，本机仍可停止。') : masked ? tr('尚未重新核对绑定。') : status.check ? displayMessage(checks[status.check]) : tr('还没有本次连接的核对结果。你仍可使用本机功能。') }}
-          </p>
+          <summary>{{ tr("设备连接诊断") }}</summary>
           <div v-if="!masked && status.check === 'matched' && status.pairing">
-            <p>{{ tr(' Hub 来源 ') }}<code>{{ status.pairing.origin }}</code>
-            </p>
-            <p>{{ tr(' 设备 ') }}<code>{{ status.pairing.device }}</code>
-            </p>
-            <p>{{ tr(' 项目 ') }}<code>{{ status.pairing.project }}</code>
-            </p>
-            <p>{{ tr(' 核对时间 {0} · {1}。撤销请前往 Hub 设备授权。 ', new Date(status.pairing.checked_at * 1000).toLocaleString(
-                  language(),
-                ), status.pairing.expires_at === null ? tr('Client 回读为长期授权') : tr('授权有效至 {0}', new Date(status.pairing.expires_at * 1000).toLocaleString(
-                      language(),
-                    ))) }}</p>
-            <p>{{ tr(' 启动项目执行 {0} · Memory 读取 {1} · Vault 管理 {2}', displayMessage(label(status.pairing.execution_start)), displayMessage(label(status.pairing.memory_read)), displayMessage(label(status.pairing.vault_manage))) }}
-            </p>
-            <p>{{ tr('项目权限不授予本机目录访问权。') }}</p>
+            <p>{{status.pairing.origin}} · {{status.pairing.device}} · {{status.pairing.project}}</p>
+            <p>{{status.pairing.expires_at === null ? tr('Client 回读为长期授权') : tr('授权有效至 {0}',new Date(status.pairing.expires_at*1000).toLocaleString())}}</p>
+            <p>{{tr(' 启动项目执行 {0} · Memory 读取 {1} · Vault 管理 {2}',displayMessage(label(status.pairing.execution_start)),displayMessage(label(status.pairing.memory_read)),displayMessage(label(status.pairing.vault_manage)))}}</p>
           </div>
+          <p>{{ offline ? tr("当前离线，本机仍可停止。") : masked ? tr("尚未重新核对绑定。") : status.check ? displayMessage(checks[status.check]) : tr("还没有本次连接的核对结果。你仍可使用本机功能。") }}</p>
           <button
             class="outline"
             v-if="!masked && status.can_recheck"

@@ -48,7 +48,7 @@ impl Tool {
     pub fn profile(self) -> Option<(&'static str, &'static str)> {
         match self {
             Tool::Codex => Some(("0.175.0", "Codex standalone")),
-            Tool::Dsh => Some(("0.3.0-rc.5", "DeepSeek Harness")),
+            Tool::Dsh => Some(("0.4.0", "DeepSeek Harness")),
             Tool::Agy => Some(("1.6.4", "AGY bin")),
             Tool::Grok => Some(("2.0.25", "Grok bin")),
             _ => None,

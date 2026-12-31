@@ -39,7 +39,7 @@ mod docker;
 mod edits;
 mod explain;
 mod folder_confirm;
-mod legacy;
+mod doctor;
 mod local_task;
 mod meter;
 mod model_review;
@@ -2184,7 +2184,7 @@ fn main() {
         }
         let _ = VERIFIED.set(status == distribution::Status::Verified);
     }
-    if let Some(code) = legacy::route() {
+    if let Some(code) = doctor::route() {
         std::process::exit(code)
     }
     if cfg!(debug_assertions) && std::env::args_os().nth(1).is_some_and(|s| s == "--canary") {

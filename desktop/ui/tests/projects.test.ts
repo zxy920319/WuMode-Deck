@@ -161,7 +161,7 @@ it("registers without an inventory and explains duplicate selections",async()=>{
   expect(v.text()).toContain("不会重复保存");
   await click("保存登记为本机项目");
   expect(call.mock.calls.map(([op,a]:any)=>[op,a.action.kind])).toEqual(
-    ["list","pick","pick","save"].map(kind=>["project_index",kind]));
+    ["list","pick","pick","register"].map(kind=>["project_index",kind]));
   expect(call.mock.calls.at(-1)?.[1]).toMatchObject({action:{name:"Studio",root:[2]}});
   v.unmount();
 });

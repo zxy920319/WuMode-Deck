@@ -3,7 +3,7 @@ import {computed,ref,watch} from "vue";
 import {language} from "./messages";
 import type {Observation,ObserveAction,Folder} from "./observation";
 const t=(a:string,b:string)=>language()==="en-US"?b:a;
-const props=defineProps<{choices:Folder[], current?:Observation|null, blocked:boolean, legacy:boolean, paused?:boolean}>();
+const props=defineProps<{choices:Folder[], current?:Observation|null, blocked:boolean, replacing:boolean, paused?:boolean}>();
 const emit=defineEmits<{apply:[action:ObserveAction]}>();
 const selected=ref<string[]>([]);
 const days=ref(1),idle=ref(5),duration=ref(0),threshold=ref(0);
@@ -18,7 +18,7 @@ watch(()=>props.current,p=>{
   idle.value=p?.idle??5;
   duration.value=p && p.expires!==253402214400 ?(p.expires-p.since)/86400:0;
 },{immediate:true});
-const unavailable=computed(()=>props.blocked || props.legacy || (!chosen.value.length && !props.current));
+const unavailable=computed(()=>props.blocked || (!chosen.value.length && !props.current));
 function apply(){
   if(unavailable.value)return;
   dialog.value?.close();
@@ -33,9 +33,9 @@ const go=()=>window.dispatchEvent(new CustomEvent("deck-go",{detail:"policies"})
     <p>{{t("只盘点所选目录，恢复操作时暂停。不会恢复项目自动清理或新增删除授权。","Check selected folders while idle. Activity pauses the check. This neither resumes cleanup nor grants deletion.")}}
       <button class="wu-link" type="button" @click="go">{{t("逐项核对项目授权","Review project grants")}}</button>
     </p>
-    <p v-if="legacy">{{t("原巡检已开启。若只想观察，请先在常用目录关闭原巡检。","The original schedule is on. To switch to read-only checks, turn it off under Saved folders first.")}}</p>
+    <p v-if="replacing">{{t("保存后仅按所选目录只读巡检，原自动清理计划将停止。","Saving replaces the current plan with read-only checks and stops scheduled cleanup.")}}</p>
     <p v-if="current">{{ t("生效范围","Active scope") }} · {{ current.roots.length }} · {{ current.days===1?t("每天","Daily"):t("每周","Weekly") }} · {{current.idle}} min · {{ current.roots[0]?.threshold ? current.roots[0].threshold+" GiB": t("不提醒","No alerts") }} · {{ current.expires===253402214400?t("直到撤销","Until revoked"):new Date(current.expires*1000).toLocaleString() }}</p>
-    <fieldset :disabled="legacy || blocked">
+    <fieldset :disabled="blocked">
       <legend>{{t("范围与提醒","Scope and alerts")}}</legend>
       <div class="folders">
         <label v-for="f of folders" :key="f.id.join()"><input type="checkbox" v-model="selected" :value="f.id.join()" /> {{ f.label }}</label>
@@ -53,6 +53,7 @@ const go=()=>window.dispatchEvent(new CustomEvent("deck-go",{detail:"policies"})
     <dialog ref="dialog" aria-labelledby="review-read-plan">
       <h2 id="review-read-plan">{{chosen.length?t("替换全部只读巡检范围","Replace the entire read-only scope"):t("停止只读巡检","Stop read-only checks")}}</h2>
       <p v-if="chosen.length">{{days===1?t("每天","Daily"):t("每周","Weekly")}} · {{t("空闲","Idle")}} {{idle}} min · {{duration ? duration+t("天"," days"):t("直到撤销","Until revoked")}} · {{threshold?threshold+" GiB":t("不提醒","No alerts")}}</p>
+      <p v-if="replacing">{{t("会停止现有自动清理计划。","The current automatic cleanup plan will stop.")}}</p>
       <ul><li v-for="f of chosen" :key="f.id.join()">{{f.label}}</li></ul>
       <p>{{t("不更改项目授权，不恢复自动删除。","Project grants are unchanged. Automatic deletion stays off.")}}</p>
       <button type="button" class="outline" autofocus @click="dialog?.close()">{{t("取消","Cancel")}}</button>

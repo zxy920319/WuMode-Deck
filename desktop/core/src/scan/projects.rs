@@ -1,5 +1,4 @@
-//! Local registrations store either a location or a legacy revocable saved selection.
-//! Neither record is a scan, edit or execution grant.
+//! Every registration stores a pinned location. A saved choice also retains its revocation boundary.
 use super::*;
 use crate::{
     coordinator::local_data,
@@ -15,8 +14,9 @@ pub struct Project {
     pub name: String,
     pub root: Id,
     pub archived: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location: Option<String>,
+    pub location: String,
+    pub identity: Id,
+    pub scoped: bool,
     #[serde(default)]
     pub added: u64,
 }
@@ -35,8 +35,64 @@ pub struct Revision {
     pub version: u32,
 }
 fn db(dir: &Path) -> Result<Connection> {
-    let c = control(dir)?;
+    let mut c = control(dir)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS project_book(id BLOB PRIMARY KEY,version INTEGER NOT NULL,sealed BLOB NOT NULL CHECK(length(sealed)<=8192));")?;
+    // Migrate the sealed book atomically. Use the original stored scope,
+    // never the identity of a possibly replaced directory on disk.
+    if !c.table_exists(None, "project_locations_v2")? {
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.table_exists(None, "project_locations_v2")? {
+            tx.commit()?;
+            return Ok(c);
+        }
+        tx.execute_batch("CREATE TABLE project_locations_v2(slot INTEGER PRIMARY KEY)")?;
+        let rows = tx
+            .prepare("SELECT id,version,sealed FROM project_book")?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Id>(0)?,
+                    r.get::<_, u32>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, version, bytes) in rows {
+            let key = entropy(id, version);
+            let mut item: serde_json::Value =
+                serde_json::from_slice(&local_data(key, &bytes, false)?)?;
+            let root: Id = serde_json::from_value(item["root"].clone())?;
+            let scoped = item["location"].is_null();
+            let (location, identity) = if scoped {
+                // A missing choice stays unavailable until an explicit rebind.
+                if tx.table_exists(None, "scan_choices")?
+                    && tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM scan_choices WHERE id=?)",
+                        [root],
+                        |r| r.get::<_, bool>(0),
+                    )?
+                {
+                    saved::registration(&tx, root)?
+                } else {
+                    (String::new(), [0; 16])
+                }
+            } else {
+                (serde_json::from_value(item["location"].clone())?, root)
+            };
+            item["location"] = location.into();
+            item["identity"] = serde_json::json!(identity);
+            item["scoped"] = scoped.into();
+            let checked: Project = serde_json::from_value(item)?;
+            if checked.id != id || checked.version != version {
+                return Err("invalid registration".into());
+            }
+            let sealed = local_data(key, &serde_json::to_vec(&checked)?, true)?;
+            tx.execute(
+                "UPDATE project_book SET sealed=? WHERE id=? AND version=?",
+                params![sealed, id, version],
+            )?;
+        }
+        tx.commit()?;
+    }
     Ok(c)
 }
 fn entropy(id: Id, version: u32) -> [u8; 32] {
@@ -98,19 +154,14 @@ pub fn resolve(dir: &Path, item: &Project) -> Result<PathBuf> {
     if item.archived {
         return Err("archived".into());
     }
-    if let Some(path) = &item.location {
-        let candidate = inspect(dir, Path::new(path))?;
-        if candidate.id != item.root {
-            return Err("root changed".into());
-        }
-        return Ok(candidate.label.into());
+    if item.scoped {
+        saved::authorize(dir, item.root, false, |path| path == item.location)?;
     }
-    let mut repo = PathBuf::new();
-    saved::authorize(dir, item.root, false, |path| {
-        repo = path.into();
-        true
-    })?;
-    Ok(repo)
+    let candidate = inspect(dir, Path::new(&item.location))?;
+    if candidate.id != item.identity {
+        return Err("root changed".into());
+    }
+    Ok(candidate.label.into())
 }
 
 pub fn register(
@@ -132,7 +183,6 @@ pub fn register(
     if !confirm(name, &chosen.label) {
         return Err("declined".into());
     }
-    let saved = saved::list(dir)?;
     let mut c = db(dir)?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let records = all(&tx)?;
@@ -141,15 +191,7 @@ pub fn register(
     }
     grant.check_root()?;
     for old in records.iter().filter(|r| !r.archived) {
-        let label = old.location.as_ref().or_else(|| {
-            saved
-                .iter()
-                .find(|s| s.id == old.root)
-                .and_then(|s| s.label.as_ref())
-        });
-        if old.root == chosen.id
-            || label.is_some_and(|s| s.to_lowercase() == chosen.label.to_lowercase())
-        {
+        if old.identity == chosen.id || old.location.to_lowercase() == chosen.label.to_lowercase() {
             return Err("path conflict".into());
         }
         if old.name.to_lowercase() == name.to_lowercase() {
@@ -162,7 +204,9 @@ pub fn register(
         name: name.into(),
         root: chosen.id,
         archived: false,
-        location: Some(chosen.label.clone()),
+        location: chosen.label.clone(),
+        identity: chosen.id,
+        scoped: false,
         added: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as u64,
@@ -200,7 +244,9 @@ pub fn update(
             name: String::new(),
             root: [0; 16],
             archived: false,
-            location: None,
+            location: String::new(),
+            identity: [0; 16],
+            scoped: true,
             added: 0,
         }
     };
@@ -214,7 +260,8 @@ pub fn update(
         {
             return Err("name".into());
         }
-        item.location = None;
+        item.scoped = true;
+        (item.location, item.identity) = saved::registration(&c, root)?;
         item.name = name;
         item.root = root;
         Some(saved::authorize(dir, root, false, |path| {
@@ -244,16 +291,9 @@ pub fn update(
             r.id != item.id
                 && !r.archived
                 && (r.root == item.root
-                    // Legacy saved selections disambiguate equal names by root and ID.
-                    // Location-only registrations always reserve their display name.
-                    || (r.location.is_some() && r.name.to_lowercase() == item.name.to_lowercase())
-                    || r.location.as_ref().is_some_and(|s| {
-                        _grant.as_ref().is_some_and(|g| {
-                            saved::label(&g.root)
-                                .ok()
-                                .is_some_and(|label| label.to_lowercase() == s.to_lowercase())
-                        })
-                    }))
+                    || (!r.scoped && r.name.to_lowercase() == item.name.to_lowercase())
+                    || r.identity == item.identity
+                    || r.location.to_lowercase() == item.location.to_lowercase())
         }))
     {
         return Err("conflict".into());
@@ -424,6 +464,32 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].root, second.id);
         assert!(saved::list(dir)?.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn migrated_location_keeps_original_revocation() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let dir = state.path();
+        let choice = saved::remember(dir, root.path())?;
+        let id = [8u8; 16];
+        let raw = serde_json::json!({"root":choice,"id":id,"version":3,"name":"existing","archived":false});
+        let c = control(dir)?;
+        c.execute_batch("CREATE TABLE project_book(id BLOB PRIMARY KEY,version INTEGER NOT NULL,sealed BLOB NOT NULL)")?;
+        c.execute(
+            "INSERT INTO project_book VALUES(?,3,?)",
+            params![
+                id,
+                local_data(entropy(id, 3), &serde_json::to_vec(&raw)?, true)?
+            ],
+        )?;
+        let project = list(dir)?.remove(0);
+        assert!(project.scoped);
+        assert_eq!(project.root, choice);
+        assert_eq!(project.version, 3);
+        assert!(resolve(dir, &project).is_ok());
+        saved::forget(dir, choice)?;
+        assert!(resolve(dir, &list(dir)?.remove(0)).is_err());
         Ok(())
     }
     #[test]

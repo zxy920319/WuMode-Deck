@@ -30,7 +30,7 @@ const input = ref(""),
   error = ref("");
 const t = (zh: string, en: string) => (language() === "en-US" ? en : zh);
 const example =
-  '{"reviewId":"demo_1","version":"v1","snapshot":{"Ticket":{"Title":"Preview export","Definition":{"Description":"Show a preview","Acceptance":[{"ID":"AC1","Text":"Preview opens","Required":true}]}}}}';
+  '{"reviewId":"demo_1","version":"v1","snapshot":{"Ticket":{"Title":"Preview export","Definition":{"Description":"Show a preview","Acceptance":[{"id":"AC1","text":"Preview opens","required":true}]}}}}';
 const inputHint = computed(() => {
   if (!input.value.trim()) return "";
   try {

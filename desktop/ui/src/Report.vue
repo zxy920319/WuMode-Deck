@@ -160,7 +160,7 @@ watch(
       </p>
       <p v-if="data?.plan?.restore_unverified" role="status">{{tr("未能完整读取规则，当前是否执行未知。请重新核对，勿按已关闭处理。")}}</p>
       <ObservationSettings v-if="data?.plan && !error && !data.plan.restore_unverified"
-        :choices="data.choices" :current="data.plan.observation" :legacy="active"
+        :choices="data.choices" :current="data.plan.observation" :replacing="active"
         :paused="paused" :blocked="!!(busy || stale || pending)" @apply="load"/>
       <StorageRelated/>
     </template>
