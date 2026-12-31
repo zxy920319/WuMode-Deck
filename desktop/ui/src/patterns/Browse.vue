@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import BatchCleanup from "../BatchCleanup.vue";
+import type {Request,BatchPage} from "../batch";
+let picked=false;
+async function preview(q:Request):Promise<BatchPage>{
+ if(!q.session)picked=false;
+ if(q.toggle)picked=!picked;
+ const bytes=50*1024**3;
+ return {session:1,path:path("atlas-desktop"),at:0,parent:0,offset:0,total:1,count:Number(picked),bytes:picked?bytes:0,rows:[{id:1,name:"build-sandbox",bytes,kind:"目录",reason:"",partial:false,selected:picked,some:false,folder:false}]};
+}
 import { computed, ref, nextTick, watch } from "vue";
 import {
   ArrowLeft,
@@ -148,6 +157,7 @@ function enter(i: number) {
     </section>
   </div>
   <div v-else-if="page === 'files'" class="paper pad stack">
+    <BatchCleanup :id="1" :preview="preview" :size="n=>((n||0)/1024**3)+' GiB'" />
     <div ref="folderHeading" class="flow" tabindex="-1">
       <Btn v-if="dir !== -1" @click="enter(-1)"><ArrowLeft />返回上级</Btn>
       <h2>Atlas 客户端</h2>
