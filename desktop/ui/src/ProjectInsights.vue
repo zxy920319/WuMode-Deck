@@ -374,10 +374,12 @@ const types = computed(() => [
                     'Rust 构建缓存',
                     'Go 构建缓存',
                     'Python 字节码',
+                    '一次性测试输出',
+                    '测试日志和截图',
                   ]"
                   :key="name"
                   ><input type="checkbox" :value="name" v-model="form.types" />
-                  {{ name }}</label
+                  {{ tr(name) }}</label
                 >
               </div>
               <div class="options">
@@ -398,6 +400,7 @@ const types = computed(() => [
                   />{{ tr(' 个任务版本') }}</label
                 >
               </div>
+              <small>{{ tr('一次性测试输出在该轮结束时回收，日志和截图遵循以上留存设置。') }}</small>
               <small
                 >{{ tr('不处理外部、在用、离线或未核实的输出。删除不可撤销。中断后可从回收记录核对状态。') }}</small
               >

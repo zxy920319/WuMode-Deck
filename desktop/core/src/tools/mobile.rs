@@ -686,7 +686,7 @@ fn development_instructions(native: bool) -> String {
         "不调用 WuMode"
     };
     format!(
-        r#"只在当前工作树开发，不提交、不推送、不派工、{access}。完成任务并验证。仅回复一行 JSON {{"state":"done","summary":"结果和测试"}}。state 可为 done（已完成）、continue（还可以继续）、waiting（外部条件暂时未满足，30 秒后重试）或 needs_input（必须由用户决定）。遵循已知约定并自行解决可逆细节、测试和编译问题。先完成不受影响的工作。只有关键选择无法推断、涉及不可逆操作、缺权限或已尝试仍无法解决时才请求用户。此时加 question（一次列全当前必须确认的决定，尽量合并提问）、options（至多五个简短字符串，可空）、recommended（推荐选项原文），summary 说明原因。任何字段禁止泄露隐私或密钥。完成时补充 passed 布尔值表示实际测试结果，未运行则省略。summary 用中文简述结果、测试、如何试用或阻碍，会显示在工单上，禁止包含代码、路径或隐私。"#
+        r#"只在当前工作树开发，不提交、不推送、不派工、{access}。完成任务并验证。若环境提供 WUMODE_TEST_DIR，只把可再生的一次性测试输出放入该目录。临时测试日志和截图放入 WUMODE_EVIDENCE_DIR，按需创建目录。正式交付物不放入这两个目录。仅回复一行 JSON {{"state":"done","summary":"结果和测试"}}。state 可为 done（已完成）、continue（还可以继续）、waiting（外部条件暂时未满足，30 秒后重试）或 needs_input（必须由用户决定）。遵循已知约定并自行解决可逆细节、测试和编译问题。先完成不受影响的工作。只有关键选择无法推断、涉及不可逆操作、缺权限或已尝试仍无法解决时才请求用户。此时加 question（一次列全当前必须确认的决定，尽量合并提问）、options（至多五个简短字符串，可空）、recommended（推荐选项原文），summary 说明原因。任何字段禁止泄露隐私或密钥。完成时补充 passed 布尔值表示实际测试结果，未运行则省略。summary 用中文简述结果、测试、如何试用或阻碍，会显示在工单上，禁止包含代码、路径或隐私。"#
     )
 }
 fn prompt(context: &Value) -> Result<String> {

@@ -504,6 +504,9 @@ impl Batch {
         }
         let n = &self.nodes[i];
         guard(state, p)?;
+        if appdata::agent_temp::tasks::shared_busy(state,p)?{
+            return Err("开发任务仍在使用该目录或共享缓存".into())
+        }
         if held_paths(&db(state)?)?
             .iter()
             .any(|r| r["path"].as_str().is_some_and(|s| overlap(p, Path::new(s))))

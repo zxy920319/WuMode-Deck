@@ -1,6 +1,6 @@
 //! A separate TMP per delegated turn. Prompt files and overlays stay in the
 //! adapter's original short-lived private directory. Only an ended lease can
-//! nominate individual regenerable files for manual cleanup.
+//! nominate registered files for cleanup within their own retention policy.
 use super::*;
 use std::io::Write;
 #[path = "task_resources.rs"]
@@ -39,6 +39,25 @@ impl TurnTemp {
     pub(crate) fn path(&self) -> &Path {
         &self.dir
     }
+    pub(crate) fn environment(&self, env: &mut BTreeMap<String, String>) {
+        let Some(owner) = &self.owner else { return };
+        // These are destinations for explicitly disposable outputs, not the
+        // working tree or a blanket policy for the whole TMP directory.
+        env.insert(
+            "WUMODE_TEST_DIR".into(),
+            display(&self.dir.join("disposable")),
+        );
+        env.insert(
+            "WUMODE_EVIDENCE_DIR".into(),
+            display(&self.dir.join("evidence")),
+        );
+        // The Go tool's action key includes compiler, platform, flags and
+        // inputs. Never share final binaries or mutable Cargo target trees.
+        if let Some(path) = owner.record["shared"][0]["path"].as_str() {
+            env.entry("GOCACHE".to_owned())
+                .or_insert_with(|| path.to_owned());
+        }
+    }
     fn finish(&mut self) -> crate::Result<()> {
         let _pins = crate::scan::local_directory(&self.dir)?;
         if key(&self.dir)? != self.id {
@@ -74,7 +93,10 @@ impl TurnTemp {
         f.sync_all()?;
         drop(f);
         if let Some(owner) = &mut self.owner {
-            owner.finish(&self.dir, false)?
+            owner.finish(&self.dir, false)?;
+            drop(_pins);
+            // The currently running checkout is never a cleanup target.
+            let _ = tasks::on_end(owner);
         }
         Ok(())
     }

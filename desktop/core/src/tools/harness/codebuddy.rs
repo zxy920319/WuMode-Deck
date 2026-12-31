@@ -203,7 +203,8 @@ pub(crate) fn codebuddy_turn(
         selection[1],
     ];
     let temp = super::TurnTemp::new()?;
-    let env = command_env(temp.path(), &id, &node)?;
+    let mut env = command_env(temp.path(), &id, &node)?;
+    temp.environment(&mut env);
     let out = Run {
         single_process: false,
         image: &node,
