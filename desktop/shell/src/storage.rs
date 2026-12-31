@@ -279,3 +279,18 @@ pub async fn batch_inventory(
  Ok(page)
  }).await.map_err(|_|"interrupted")?
 }
+
+#[tauri::command]
+pub async fn delete_batch(state:State<'_,Arc<Desktop>>,window:tauri::WebviewWindow,session:u64)->Result<Option<Value>,String>{
+ let d=state.inner().clone();
+ tauri::async_runtime::spawn_blocking(move||{
+ let _gate=d.candidates.try_lock().map_err(|_|"busy")?;
+ let live=||d.job.lock().is_ok_and(|j|!j.paused&&!j.quitting&&!j.draining());
+ if !visible(&window)||!live()||!distribution_ready(){return Err("unavailable".into())}
+ let mut slot=BATCH.lock().map_err(|_|"busy")?;
+ let (_,batch)=slot.as_ref().filter(|(k,_)|*k==session).ok_or("expired")?;
+ let result=batch.execute(&d.dir,live,|m|cleanup::confirm_action(&window,m,"永久删除所选项目？")&&visible(&window)).map_err(|e|e.to_string())?;
+ if result.is_some(){slot.take();}
+ Ok(result)
+ }).await.map_err(|_|"interrupted")?
+}

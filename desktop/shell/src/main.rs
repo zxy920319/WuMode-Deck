@@ -2623,6 +2623,7 @@ fn main() {
             storage::folder_history,
             storage::inventory_map,
             storage::batch_inventory,
+            storage::delete_batch,
             choices::scan_choices,
             choices::discover,
             choices::agent_usage,
