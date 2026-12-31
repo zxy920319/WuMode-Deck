@@ -15,7 +15,7 @@ use wumode_file_worker::Launch;
 
 /// Opaque IDs resolved by the host. The request digest covers the scoped
 /// input, project, operation, grant and baseline, never a caller-supplied hash.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Intent {
     pub device: [u8; 16],
     pub request: [u8; 16],
@@ -72,7 +72,20 @@ impl Event {
         }
     }
 }
-pub struct Ledger(Connection);
+// The persisted intent is immutable. A live lease can only accompany the
+// exact original request, in this process, never an offline ledger reader.
+pub struct Ledger(Connection, Option<(Intent, crate::delegation::Permit)>);
+impl Ledger {
+    pub(crate) fn bind_permit(&mut self, k: Intent, permit: crate::delegation::Permit) {
+        self.1 = Some((k, permit));
+    }
+    fn live_until(&self, k: &Intent) -> i64 {
+        self.1
+            .as_ref()
+            .filter(|(bound, _)| bound == k)
+            .map_or(k.expires, |(_, permit)| permit.live_until())
+    }
+}
 /// Produced by the host from the selected repository and pinned file.
 /// Only opaque digests/identities cross this boundary.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,7 +173,7 @@ impl Ledger {
         at INTEGER DEFAULT(unixepoch()),UNIQUE(execution,kind));",
         )?;
         Self::checkout_schema(&c)?;
-        Ok(Self(c))
+        Ok(Self(c, None))
     }
     // Only the validated, typed result reaches storage. Publish the result,
     // successful exit and both receipts together, never a partial answer.
@@ -172,10 +185,11 @@ impl Ledger {
         live: impl Fn() -> bool,
     ) -> Result<()> {
         use sha2::{Digest, Sha256};
+        let until = self.live_until(k);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !live()||tx.execute("UPDATE turns SET phase='proposed' WHERE execution=? AND device=? AND request=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND expires>unixepoch() AND phase='started'",params![k.execution,k.device,k.request,k.snapshot,k.workspace,k.digest,k.lease,k.expires])?!=1{return Err("expired or changed".into())}
+        if !live()||tx.execute("UPDATE turns SET phase='proposed' WHERE execution=? AND device=? AND request=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND ?>unixepoch() AND phase='started'",params![k.execution,k.device,k.request,k.snapshot,k.workspace,k.digest,k.lease,k.expires,until])?!=1{return Err("expired or changed".into())}
         tx.execute(
             "INSERT INTO local_answers VALUES(?,?,?)",
             params![k.execution, tag, answer],
@@ -339,6 +353,7 @@ impl Ledger {
         {
             return Err("invalid or revoked".into());
         }
+        let until = self.live_until(k);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -347,7 +362,7 @@ impl Ledger {
             return Ok(Admission::Existing(phase))
         }
         if !dependencies_ready||tx.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE workspace=? AND phase NOT IN ('cancelled','complete'))",[k.workspace],|r|r.get::<_,bool>(0))?{return Ok(Admission::Wait)}
-        if tx.execute("INSERT INTO turns(device,request,execution,snapshot,workspace,digest,lease,expires,phase) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'intent' WHERE ?8>unixepoch()",params![k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires])?!=1{return Err("expired".into())}
+        if tx.execute("INSERT INTO turns(device,request,execution,snapshot,workspace,digest,lease,expires,phase) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'intent' WHERE ?9>unixepoch()",params![k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires,until])?!=1{return Err("expired".into())}
         tx.execute(
             "INSERT INTO turn_events(execution,kind) VALUES(?,'intent')",
             [k.execution],
@@ -375,6 +390,7 @@ impl Ledger {
         if !live() || proof == [0; 32] {
             return Err("unverified".into());
         }
+        let until = self.live_until(k);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -384,8 +400,8 @@ impl Ledger {
  }
         let (pid, birth) = child.map_or((None, None), |c| (Some(c.pid), Some(c.created)));
         let n=tx.execute("UPDATE turns SET phase=?,pid=coalesce(?,pid),birth=coalesce(?,birth)
-        WHERE device=? AND request=? AND execution=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND expires>unixepoch() AND phase=?",
-        params![after,pid,birth,k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires,before])?;
+        WHERE device=? AND request=? AND execution=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND ?>unixepoch() AND phase=?",
+        params![after,pid,birth,k.device,k.request,k.execution,k.snapshot,k.workspace,k.digest,k.lease,k.expires,until,before])?;
         if n != 1 {
             return Err("stale or invalid transition".into());
         }

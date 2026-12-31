@@ -143,17 +143,12 @@ async function decide(
       class="binding"
     >
       <span v-if="!card.preview || expired" role="status"
-        >{{ tr('授权缺失或已到期，请重新核对。') }}</span
+        >{{ tr('等待桌面端核对当前任务。') }}</span
       >
       <template v-else>
         <span>{{ tr('设备 {0}', card.preview.device) }}</span>
         <span
           >{{ tr('工具版本 {0} · 授权代次 {1}', card.preview.version, card.preview.epoch) }}</span
-        >
-        <span
-          >{{ tr('有效至 {0}', new Date(card.preview.expires * 1000).toLocaleTimeString(language(), {
-              hour12: false,
-            })) }}</span
         >
       </template>
     </div>

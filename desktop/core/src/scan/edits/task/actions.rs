@@ -103,7 +103,6 @@ impl TaskTree {
         live: impl Fn() -> bool,
     ) -> Result<String> {
         self.check(&live)?;
-        let valid = || live() && Instant::now() < self.until;
         let (account, disclosure, run): (_, _, fn(&Path, &str, _, _) -> Result<_>) = match tool {
             #[cfg(test)]
             Tool::Codex if prompt == "offline-proposal-fixture" => (
@@ -146,7 +145,7 @@ impl TaskTree {
         )) {
             return Ok("已取消调用".into());
         }
-        self.check(&valid)?;
+        self.check(&live)?;
         let record = intent(
             state,
             &self.branch,
@@ -162,7 +161,7 @@ impl TaskTree {
             &self.root,
             prompt,
             |launch| record_launch(&record, launch),
-            valid,
+            &live,
         )?;
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -190,7 +189,7 @@ impl TaskTree {
                             draft.text
                         ))
                     },
-                    valid,
+                    &live,
                 )
                 .is_ok()
             {
@@ -281,7 +280,6 @@ impl TaskTree {
         review::guard(state, &self.root)?;
         let snapshot = self.preview_removal(&live)?;
         let force = !snapshot.0.is_empty();
-        let deadline = Instant::now() + Duration::from_secs(120);
         let path = self.root.to_str().ok_or("path")?;
         if !confirm(&format!(
             "移除本次独立工作树及其中的文件？\n{path}\n保留分支 {}。请确认已经停止使用。",
@@ -305,7 +303,7 @@ impl TaskTree {
             "remove_tree",
             serde_json::json!([path, self.head]),
         )?;
-        if self.preview_removal(&live)? != snapshot || !live() || Instant::now() >= deadline {
+        if self.preview_removal(&live)? != snapshot || !live() {
             return Err("changed".into());
         }
         let _guard = review::MUTATION
@@ -441,7 +439,7 @@ impl TaskTree {
                 if let Some(exit) = child.try_wait()? {
                     return exit.code().ok_or_else(|| "aborted".into());
                 }
-                if !live() || Instant::now() >= self.until {
+                if !live() {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("interrupted".into());

@@ -1668,7 +1668,7 @@ pub fn sample(
             .map_or(i64::MAX, |v| v.as_secs() as i64)
     };
     let live = || approved() && now() < expires;
-    if !live() || expires > now().saturating_add(900) {
+    if !live() {
         return Err("invalid window".into());
     }
     b.reconcile()?;

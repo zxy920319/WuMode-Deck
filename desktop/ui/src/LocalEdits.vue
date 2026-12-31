@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage } from "./messages";
-import { ref, nextTick, onBeforeUnmount } from "vue";
+import { ref, nextTick, onBeforeUnmount, onDeactivated } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 type Note = {
   key: number[];
@@ -69,8 +69,9 @@ function clear() {
   error.value = "";
   void invoke("close_editor").catch(() => {});
 }
+onDeactivated(() => { if (original.value) clear(); });
 function hide() {
-  if (document.hidden) clear();
+  if (document.hidden && original.value) clear();
 }
 document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
@@ -147,7 +148,7 @@ async function run(kind: string, key?: number[], index?: number) {
     <header>
       <div>
         <h1>{{ tr('本机文本编辑') }}</h1>
-        <span>{{ tr('仅本机 · 同一目录最多 12 个 UTF-8 文件 · 预览有效期 15 分钟') }}</span>
+        <span>{{ tr('仅本机 · 同一目录最多 12 个 UTF-8 文件 · 写入前核对最新内容') }}</span>
       </div>
       <button data-inspect :disabled="busy" @click="run('inspect')">{{ tr(' 选择文本文件 ') }}</button>
       <button ref="journalsButton" data-journals :disabled="busy" @click="run('history')">{{ tr(' 查看恢复记录 ') }}</button>

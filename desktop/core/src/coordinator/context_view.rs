@@ -13,10 +13,10 @@ pub mod handoff;
 mod review;
 
 fn reader(dir: &Path) -> Result<Ledger> {
-    Ok(Ledger(Connection::open_with_flags(
-        crate::names::db_path(dir),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?))
+    Ok(Ledger(
+        Connection::open_with_flags(crate::names::db_path(dir), OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+        None,
+    ))
 }
 
 struct Observation {

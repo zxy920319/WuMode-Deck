@@ -67,7 +67,7 @@ it("fails closed on a mixed scope, ambiguous link, raw content or overflow", asy
   }
   expect(invoke).not.toHaveBeenCalled();
 });
-it("does not extend the grant after parsing, clears drafts when collapsed", async () => {
+it("keeps the window grant across days and clears drafts when collapsed", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     const v = await start();
@@ -75,9 +75,8 @@ it("does not extend the grant after parsing, clears drafts when collapsed", asyn
     await v.get("textarea").setValue(a);
     await v.findAll("button")[1].trigger("click");
     expect(v.find("table").exists()).toBe(true);
-    await vi.advanceTimersByTimeAsync(30000);
-    expect(v.find("table").exists()).toBe(false);
-    expect(v.text()).toContain("到期");
+    await vi.advanceTimersByTimeAsync(86400000);
+    expect(v.find("table").exists()).toBe(true);
     v.unmount();
     const next = await start();
     await next.get("textarea").setValue(a);

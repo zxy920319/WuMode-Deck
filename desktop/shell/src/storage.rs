@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+
 use wumode_core::{
     saved,
     worktrees::patrol::review::{
@@ -13,7 +13,6 @@ use wumode_core::{
 
 struct PendingFolder {
     receipt: u64,
-    selected: Instant,
     path: PathBuf,
     scope: Vec<u8>,
 }
@@ -49,7 +48,6 @@ pub async fn pick_inventory_folder(
     }
     *PENDING.lock().map_err(|_| "busy")? = Some(PendingFolder {
         receipt,
-        selected: Instant::now(),
         path: folder.path().to_owned(),
         scope: grant.scope().map_err(|_| "unavailable")?,
     });
@@ -84,7 +82,7 @@ pub async fn start_inventory_folder(
                 let pending = PENDING.lock().map_err(|_| "busy")?;
                 let picked = pending
                     .as_ref()
-                    .filter(|v| v.receipt == id && v.selected.elapsed() < Duration::from_secs(900))
+                    .filter(|v| v.receipt == id)
                     .ok_or("expired")?;
                 let grant =
                     Grant::inventory(&picked.path, &d.dir, &[], false).map_err(|_| "expired")?;

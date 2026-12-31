@@ -446,9 +446,7 @@ async function refreshAfterDecision(start: number) {
             </p>
             <p class="muted">
               {{ card.project }} · {{ origin(card) }} · {{ card.request }} ·
-              {{ tool(card) }} {{ card.preview?.version }} ·
-              {{ t("有效至", "Expires") }}
-              {{ time((card.preview?.expires ?? 0) * 1000) }}
+              {{ tool(card) }} {{ card.preview?.version }}
             </p>
           </div>
           <code>{{

@@ -1332,9 +1332,11 @@ onUnmounted(() => {
   <Cleanup v-if="section === 'protection'" protection-only
     :from-cleanup="!!cleanupOrigin" @changed="cleanupPanel?.rulesChanged()" @back="backToCleanup" />
   <Processes ref="processesPanel" v-if="processesVisited" v-show="section==='processes'" :active="section==='processes'" :size="size" />
-  <LocalEdits v-if="section === 'edits'" />
+  <KeepAlive>
+    <LocalEdits v-if="section === 'edits'" />
+  </KeepAlive>
   <Report
-    v-else-if="section === 'report'"
+    v-if="section === 'report'"
     @manage="section = 'files'; scopePanel()"
     :paused="store.state.paused"
     :size="size"
@@ -1349,13 +1351,15 @@ onUnmounted(() => {
     <PatrolGrowth v-for="alert in visibleGrowth" :key="alert.scan" :alert="alert" @cleanup="section = 'cleanup'" :history="store.history" :size="size" />
   </Report>
 
-  <TaskHistory
-    ref="historyPanel"
-    :connected="connected"
-    @settings="goFeature('device')"
-    v-else-if="section === 'tasks'"
-    @open="saved?.select($event)"
-  />
+  <KeepAlive>
+    <TaskHistory
+      ref="historyPanel"
+      :connected="connected"
+      @settings="goFeature('device')"
+      v-if="section === 'tasks'"
+      @open="saved?.select($event)"
+    />
+  </KeepAlive>
   <StorageCenter :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
   <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>

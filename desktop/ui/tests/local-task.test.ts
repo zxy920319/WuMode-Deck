@@ -268,3 +268,35 @@ it("keeps the selected tool and draft across settings without launching",async()
   window.removeEventListener("deck-go",spy);
   v.unmount();
 });
+
+it("keeps a task across a day, hiding, and an unconfirmed operation until stopped", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const call = vi.mocked(invoke).mockResolvedValue(undefined);
+  const v = mount(LocalTask);
+  try {
+    call.mockResolvedValueOnce(preview).mockResolvedValueOnce({ id: 8, message: "tree", ended: false });
+    await v.get("[data-choose]").trigger("click");
+    await flushPromises();
+    await v.get("select").setValue("true");
+    await v.get("[data-begin]").trigger("click");
+    await flushPromises();
+    call.mockClear();
+    await v.get("details").trigger("toggle");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    await vi.advanceTimersByTimeAsync(86400000);
+    await v.get("input").setValue("src/test.ts");
+    await v.get("textarea[aria-label]").setValue("foo");
+    call.mockRejectedValueOnce("未确认操作");
+    await v.get("[data-apply]").trigger("click");
+    await flushPromises();
+    expect(v.text()).toContain("未确认操作");
+    expect(call).not.toHaveBeenCalledWith("end_local_task");
+    await v.get("[data-end]").trigger("click");
+    expect(call).toHaveBeenCalledWith("end_local_task");
+  } finally {
+    v.unmount();
+    vi.useRealTimers();
+  }
+});

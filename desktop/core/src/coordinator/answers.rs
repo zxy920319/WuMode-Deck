@@ -85,10 +85,11 @@ impl Ledger {
         }
         let sealed = protect(k, &tag, answer.as_bytes(), true)?;
         let proof: [u8; 32] = Sha256::digest(&sealed).into();
+        let until = self.live_until(k);
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !live() || tx.execute("UPDATE turns SET phase='proposed' WHERE execution=? AND device=? AND request=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND expires>unixepoch() AND phase='started'",params![k.execution,k.device,k.request,k.snapshot,k.workspace,k.digest,k.lease,k.expires])?!=1{return Err("intent changed".into())}
+        if !live() || tx.execute("UPDATE turns SET phase='proposed' WHERE execution=? AND device=? AND request=? AND snapshot=? AND workspace=? AND digest=? AND lease=? AND expires=? AND ?>unixepoch() AND phase='started'",params![k.execution,k.device,k.request,k.snapshot,k.workspace,k.digest,k.lease,k.expires,until])?!=1{return Err("intent changed".into())}
         tx.execute(
             "INSERT INTO final_text(execution,session_tag,sealed) VALUES(?,?,?)",
             params![k.execution, tag, sealed],

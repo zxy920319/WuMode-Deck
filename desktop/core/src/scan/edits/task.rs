@@ -4,7 +4,7 @@ mod actions;
 pub mod book;
 pub mod stale;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<String> {
     use std::os::windows::process::CommandExt;
@@ -113,7 +113,6 @@ pub struct TaskTree {
     head: String,
     marker: String,
     identity: [u8; 32],
-    until: Instant,
     _pins: Vec<File>,
     _config: File,
 }
@@ -280,7 +279,6 @@ impl TaskTree {
             head: serde_json::from_value(saved["head"].clone())?,
             marker: serde_json::from_value(saved["marker"].clone())?,
             identity: serde_json::from_value(saved["identity"].clone())?,
-            until: Instant::now() + Duration::from_secs(900),
             _pins: pins,
             _config: config(repo)?,
         };
@@ -392,7 +390,6 @@ impl TaskTree {
             head,
             marker,
             identity,
-            until: Instant::now() + Duration::from_secs(900),
             _pins: pins,
             _config: cfg,
         };
@@ -401,10 +398,7 @@ impl TaskTree {
         Ok(t)
     }
     pub(crate) fn check(&self, live: &impl Fn() -> bool) -> Result<()> {
-        if !live()
-            || Instant::now() >= self.until
-            || checkout_identity(&open(&self.root, true)?)? != self.identity
-        {
+        if !live() || checkout_identity(&open(&self.root, true)?)? != self.identity {
             return Err("expired".into());
         }
         let mut marker = open(&self.root.join(".git"), false)?;
@@ -490,9 +484,7 @@ impl TaskTree {
         } else {
             digest(next)
         };
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let valid = || live() && Instant::now() < deadline && Instant::now() < self.until;
-        if !valid()
+        if !live()
             || !confirm(&format!(
                 "仅本次{verb} {}？\n{}\n原 SHA-256 {before}\n新 SHA-256 {after}\n新内容 {} 字节。旧文件保留为工作树外独立备份。",
                 path.display(),
@@ -502,7 +494,7 @@ impl TaskTree {
         {
             return Err("not approved".into());
         }
-        self.check(&valid)?;
+        self.check(&live)?;
         allowed(state, &grant, &path)?;
         let mut stage = if action != "remove" {
             let mut f = tempfile::NamedTempFile::new_in(parent)?;
@@ -525,7 +517,7 @@ impl TaskTree {
             action,
             serde_json::json!([path, backup, before, after, self.head]),
         )?;
-        self.check(&valid)?;
+        self.check(&live)?;
         let mut previous = None;
         if let Some((id, sha)) = old {
             let mut file = File::options()
@@ -542,7 +534,7 @@ impl TaskTree {
                         | FILE_ATTRIBUTE_SYSTEM)
                     != 0
                 || digest(&read(&mut file)?) != sha
-                || !valid()
+                || !live()
             {
                 return Err("stale".into());
             }
@@ -550,7 +542,7 @@ impl TaskTree {
             previous = Some(file);
         }
         let mut commit = || -> Result<()> {
-            if !valid() {
+            if !live() {
                 return Err("revoked".into());
             }
             if let Some(f) = stage.take() {
@@ -571,7 +563,7 @@ impl TaskTree {
         } else if read(&mut pinned(&path, false)?)? != next {
             return Err("verification failed".into());
         }
-        self.check(&valid)?;
+        self.check(&live)?;
         verified(audit)?;
         Ok(if previous.is_some() {
             format!("已{verb} {name}，备份 {}", backup.display())
@@ -612,7 +604,7 @@ fn task_tree_roundtrip() -> Result<()> {
     assert_eq!(git(&repo, &["branch", "--list", "codex/task-*"])?, "");
     assert!(TaskTree::prepare(&state, &repo, &parent, |_| true, || false).is_err());
     assert_eq!(fs::read_dir(&parent)?.count(), 0);
-    let mut t = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
+    let t = TaskTree::prepare(&state, &repo, &parent, |_| true, || true)?;
     let path = t.root.join("src/demo.rs");
     let audit_count = || -> Result<i64> {
         control(&state)?
@@ -811,9 +803,8 @@ fn task_tree_roundtrip() -> Result<()> {
         println!("{result}");
         assert!(result.ends_with("退出码 0"));
     }
-    t.until = Instant::now();
     assert!(
-        t.edit(&state, "src/demo.rs", "remove", "", |_| panic!(), || true)
+        t.edit(&state, "src/demo.rs", "remove", "", |_| panic!(), || false)
             .is_err()
     );
     Ok(())

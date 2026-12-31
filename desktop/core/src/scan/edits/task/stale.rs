@@ -166,7 +166,6 @@ pub fn review(
         if !eligible(&plan) || !live() {
             continue;
         }
-        let start = Instant::now();
         if !confirm(&format!(
             "仅移出这一条 Git 登记？\n{}\n分支 {}\n登记 {} 已超过七天，目录缺失。保留分支及登记备份。",
             row.root.display(),
@@ -175,11 +174,7 @@ pub fn review(
         )) {
             continue;
         }
-        if !live()
-            || start.elapsed() > Duration::from_secs(120)
-            || dry()? != plan
-            || inspect(repo, &slot)? != row
-        {
+        if !live() || dry()? != plan || inspect(repo, &slot)? != row {
             return Err("changed".into());
         }
         retire(state, repo, &slot, &row, None, &live)?;
@@ -331,12 +326,11 @@ pub fn selected(
         }
         prompt.push_str(&line);
     }
-    let start = Instant::now();
     if !live() || !confirm(&prompt) {
         return Ok(None);
     }
     let facts = crate::worktrees::branch_facts(repo);
-    if !live() || start.elapsed() > Duration::from_secs(120) || choose(&facts)? != before {
+    if !live() || choose(&facts)? != before {
         return Err("changed".into());
     }
     let mut done = vec![];

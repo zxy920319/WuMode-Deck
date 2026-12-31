@@ -1449,6 +1449,6 @@
   "尚未确认创建。请检查仓库是否有提交、存放目录权限和 Git 登记，再重试。": "Creation unconfirmed. Verify repository commits, folder permissions and Git entries before retrying.",
   "工作副本已创建，但未能保存任务。请核对工作树，勿重复创建。": "Working copy created but task not saved. Check existing worktrees before creating another.",
   "任务已变化，请刷新后重试。": "Task changed. Refresh and retry.",
-  "本次授权已失效或无法核验登录，可改为手动编辑。": "Authorization expired or login could not be verified. You can switch to manual editing.",
+  "请先打开桌面窗口": "Open the desktop window first",
   "未确认执行完成。请检查工作副本，未自动重试。": "Execution unconfirmed. Check the working copy. No automatic retry."
 }

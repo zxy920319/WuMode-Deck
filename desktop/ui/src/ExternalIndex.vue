@@ -19,11 +19,7 @@ const source = ref("Codex"),
   rows = ref<Link[]>([]),
   note = ref(""),
   active = ref(false);
-let timer: number | undefined,
-  deadline = 0;
 function revoke(message = "已清除本次索引。") {
-  clearTimeout(timer);
-  deadline = 0;
   active.value = false;
   project.value = "";
   raw.value = "";
@@ -31,7 +27,7 @@ function revoke(message = "已清除本次索引。") {
   note.value = message;
 }
 function visible() {
-  if (document.hidden || (deadline && performance.now() >= deadline)) revoke();
+  if (document.hidden) revoke();
 }
 document.addEventListener("visibilitychange", visible);
 window.addEventListener("pagehide", visibleExit);
@@ -54,17 +50,11 @@ function grant() {
     return;
   active.value = true;
   note.value = "";
-  deadline = performance.now() + 120000;
-  timer = window.setTimeout(
-    () => revoke("两分钟授权已到期，索引已清除。"),
-    120000,
-  );
 }
 function preview() {
   if (
     !active.value ||
     document.hidden ||
-    performance.now() >= deadline ||
     rows.value.length
   )
     return revoke();
@@ -115,7 +105,7 @@ function preview() {
     <p>{{ language()==="en-US"
       ? "The session summary covers the project ID, update time and links to worktrees and tasks. No message content is imported."
       : "会话摘要仅含项目代号、更新时间、工作树与任务的关联，不导入对话正文。" }}</p>
-    <p>{{ tr(' 只核对你提供的脱敏清单。不会查找会话、读取正文、上传或接管任务。切走页面、收起或到期会清除本次数据。 ') }}</p>
+    <p>{{ tr(' 只核对你提供的脱敏清单。不会查找会话、读取正文、上传或接管任务。切走页面或收起时清除本次数据。 ') }}</p>
     <label
       >{{ tr('来源 ') }}<select v-model="source" :disabled="active">
         <option>Codex</option>
@@ -135,7 +125,7 @@ function preview() {
     <p>{{ language() === 'en-US' ? 'Redacted example · up to 100 rows, no future dates' : '脱敏示例 · 最多 100 行，时间不能晚于当前时间' }}
       <code>{{ [source, alias.test(project) ? project : 11, 31, 41, 101, 1700000000].join(',') }}</code>
     </p>
-    <button v-if="!active" :disabled="!alias.test(project)" @click="grant">{{ tr(' 仅授权本窗口核对两分钟 ') }}</button>
+    <button v-if="!active" :disabled="!alias.test(project)" @click="grant">{{ tr(' 仅允许在本窗口核对 ') }}</button>
     <template v-else>
       <button @click="revoke()">{{ tr('撤销并清除') }}</button>
       <template v-if="!rows.length">

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -190,7 +190,7 @@ pub struct Desktop {
 pub struct Permit {
     grant: Grant,
     alive: Arc<AtomicBool>,
-    deadline: Instant,
+    deadline: Arc<Mutex<(Instant, i64)>>,
 }
 impl Permit {
     /// Validate a fresh poll on the authenticated Client channel. Only the
@@ -217,10 +217,45 @@ impl Permit {
     /// Safe to poll on every read/launch callback without opening SQLite.
     pub fn valid(&self) -> bool {
         let t = now();
-        if t < self.grant.issued || t >= self.grant.expires || Instant::now() >= self.deadline {
+        if t < self.grant.issued
+            || !self
+                .deadline
+                .lock()
+                .is_ok_and(|d| t < d.1 && Instant::now() < d.0)
+        {
             self.invalidate()
         }
         self.alive.load(Ordering::Acquire)
+    }
+    pub(crate) fn live_until(&self) -> i64 {
+        if !self.valid() {
+            return 0;
+        }
+        self.deadline.lock().map_or(0, |d| d.1)
+    }
+    // Called only for a matching authenticated poll. Hub rolls the transport
+    // lease at 60s remaining. Use a smaller local window from send time,
+    // never extending a shortened grant or changing the original request.
+    pub(crate) fn heartbeat(&self, sent: Instant) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        if self.grant.expires - self.grant.issued == 120 {
+            let Ok(mut d) = self.deadline.lock() else {
+                return false;
+            };
+            let t = now();
+            let next = sent + Duration::from_secs(30);
+            let remaining = next.saturating_duration_since(Instant::now()).as_secs() as i64;
+            if Instant::now() >= d.0 || t >= d.1 || remaining == 0 {
+                self.invalidate();
+                return false;
+            }
+            if next > d.0 {
+                *d = (next, t + remaining);
+            }
+        }
+        self.valid()
     }
     pub fn matches(&self, r: &Request) -> bool {
         self.grant == r.grant && self.valid()
@@ -335,7 +370,7 @@ impl Desktop {
         let permit = Permit {
             grant: g,
             alive: Arc::new(AtomicBool::new(true)),
-            deadline,
+            deadline: Arc::new(Mutex::new((deadline, g.expires))),
         };
         self.current = Some(permit.clone());
         Ok(permit)
@@ -374,6 +409,10 @@ impl Desktop {
         let intent = r.intent()?;
         let live = || p.matches(r) && approved(r) && p.valid();
         let frame = serde_json::to_vec(r)?;
+        if !p.matches(r) {
+            return Err("unbound permit".into());
+        }
+        ledger.bind_permit(intent, p.clone());
         let state = ledger.admit_bound(&intent, ready, live, Some(&frame))?;
         Ok(match state {
             Admission::New => Accepted::New {

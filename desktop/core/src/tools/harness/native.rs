@@ -412,7 +412,7 @@ pub fn verify(
             .duration_since(UNIX_EPOCH)
             .map_or(i64::MAX, |v| v.as_secs() as i64)
     };
-    if expires <= now() || expires > now().saturating_add(900) {
+    if expires <= now() {
         return Err("outside approval window".into());
     }
     b.reconcile()?;
