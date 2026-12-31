@@ -12,12 +12,14 @@ if ($version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
 $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Programs/WuMode $version"
 $client = Join-Path $base 'cli/wumode.exe'
 $rpc = Join-Path $base 'wumode-client.exe'
-foreach ($file in @((Join-Path $base 'WuMode.exe'), $client, $rpc)) { Assert-WuModeFile $file }
+Assert-DeckHost (Join-Path $base 'WuMode.exe') $version
+foreach ($file in @($client, $rpc)) { Assert-WuModeFile $file }
 $policy = Get-Content "$PSScriptRoot/../desktop/installer/client-policy.json" -Raw | ConvertFrom-Json
 $pin = $policy.approved[-1].sha256
 if ((Get-FileHash $client).Hash -ne $pin -or (Get-FileHash $rpc).Hash -ne $pin) { throw 'Unexpected CLI digest' }
 $status = & $client deck status | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $status.installation -ne 'registered' -or
+    $status.verified -isnot [bool] -or !$status.verified -or
     $status.registered_version -ne $version -or $status.process -ne $ExpectedProcess) {
     throw 'CLI did not detect the expected MSI and host state'
 }

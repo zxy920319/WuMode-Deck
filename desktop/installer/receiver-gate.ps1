@@ -12,6 +12,15 @@ function Get-PreviewCertificateHash([string]$Thumbprint) {
     return '60B07EA8756FDB0A7C787FB4E2C8FA73F84DC3DE06535C38238B31342C90C6B4'
 }
 
+# The standalone Client checks these signed version resources in addition
+# to the Windows trust chain and the SHA-256 publisher certificate pin.
+function Assert-DeckProduct($Info, [string]$Version) {
+    if ($Version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}\z' -or
+        $Info.CompanyName -cne 'wumode' -or $Info.ProductName -cne 'WuMode' -or
+        $Info.FileDescription -cne 'WuMode' -or $Info.ProductVersion -cne $Version -or
+        $Info.FileVersion -cne $Version) { throw 'DECK_IDENTITY_INVALID' }
+}
+
 function Assert-ClientPolicy($Policy, [string]$Digest, [string]$Publisher) {
     if ($Policy.schema -isnot [long] -or $Policy.schema -ne 1 -or
         $Policy.protocol -isnot [long] -or $Policy.protocol -ne 1 -or

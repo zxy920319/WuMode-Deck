@@ -23,6 +23,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath "$stage/wix"
 foreach($file in 'WuMode.exe','WuMode-File-Worker.exe','wumode-client.exe'){
     Assert-WuModeFile "$src/$file"
 }
+if ($Worktree042) { Assert-DeckHost "$src/WuMode.exe" $Version.ToString() }
 $report=& "$src/WuMode.exe" doctor | Out-String
 if($LASTEXITCODE -ne 0 -or $report -notmatch 'WebView2=true Worker=true signedPolicy=true' -or
    (!($Worktree042 -and $StageOnly) -and $report -notmatch 'Client=true')){throw "Self check failed $report"}
