@@ -459,3 +459,54 @@ fn preview_rejects_replaced_parent_even_if_target_is_the_same_file() -> Result<(
     assert!(records(dir)?.holds.is_empty());
     Ok(())
 }
+
+#[test]
+fn coverage_traces_scope_busy_and_limit_without_deleting() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let state = tempfile::tempdir()?;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = state.path();
+    let nested = root.join("sample");
+    fs::create_dir(&nested)?;
+    for i in 0..203 {
+        sample(&nested.join(format!("{i:03}.tmp")), 31)?;
+    }
+    sample(&root.join("source.rs"), 31)?;
+    sample(&root.join("private.db"), 31)?;
+    sample(&root.join("review.log"), 1)?;
+    sample(&root.join("busy.tmp"), 31)?;
+    let run = scan(
+        dir,
+        &image(),
+        &Grant::local(root, &[dir.into()], true)?,
+        |_| {},
+    )?;
+    add(dir, root, "allow")?;
+    let _locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("busy.tmp"))?;
+    let preview = Preview::inspect(dir, root, run.id)?;
+    let cov = preview.coverage;
+    println!("full coverage {cov:?} total {:?}", cov.total());
+    assert_eq!(cov.total().bytes, run.bytes);
+    assert_eq!(cov.total().files, run.files);
+    assert_eq!(cov.protected.files, 1);
+    assert_eq!(cov.busy.files, 1);
+    assert_eq!(cov.review.files, 1);
+    assert_eq!(
+        cov.candidate.files + cov.review.files,
+        preview.rows.len() as u64
+    );
+    assert_eq!(cov.beyond_limit.files, 5);
+    let nested = Preview::inspect_scope(dir, root, run.id, Some(("sample", true)))?;
+    assert_eq!(nested.coverage.total().files, 203);
+    assert_eq!(nested.rows.len(), 200);
+    assert_eq!(nested.coverage.beyond_limit.files, 3);
+    assert_eq!(fs::read(root.join("sample/202.tmp"))?, b"fixture");
+    let map = wumode_core::discovery::inventory_map(dir, run.id, "all", None, 0)?;
+    assert_eq!(map["coverage"]["total"]["bytes"], run.bytes);
+    assert_eq!(map["coverage"]["snapshot"]["protected"]["files"], 1);
+    Ok(())
+}
