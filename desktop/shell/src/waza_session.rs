@@ -466,8 +466,14 @@ pub fn supervise(app: &AppHandle) {
         let state = a.state::<Session>();
         loop {
             let prefs = waza_library::prefs(&a);
-            let reg = waza_hook::active(&d.dir).filter(|_| prefs.enabled && prefs.codex);
             let running = state.0.lock().unwrap().pipe.clone();
+            let reg = if !prefs.enabled || !prefs.codex {
+                None
+            } else if running.is_empty() {
+                waza_hook::resume(&d.dir)
+            } else {
+                waza_hook::active(&d.dir)
+            };
             if !running.is_empty() && reg.as_ref().is_none_or(|r| r.pipe != running) {
                 shutdown(&a);
                 waza::stop(&a);
@@ -475,7 +481,6 @@ pub fn supervise(app: &AppHandle) {
             if running.is_empty()
                 && let Some(reg) = reg
                 && let Some(runtime) = waza_library::runtime()
-                && waza_catalog::hook_image().is_ok_and(|image| image == reg.image)
                 && waza_hook::active(&d.dir).is_some_and(|r| r.pipe == reg.pipe)
             {
                 let launch = Launch {

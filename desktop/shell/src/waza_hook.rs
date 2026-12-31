@@ -1,4 +1,4 @@
-//! Only the visible opt-in command may edit the current user's hook list.
+//! Only opt-in creates a hook. Upgrades may move an exact, existing registration.
 //! Never change Codex trust or restore a manually removed hook.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -87,6 +87,75 @@ fn edit(path: &Path, reg: &Registration, enabled: bool) -> Result<()> {
 fn record(dir: &Path) -> PathBuf {
     dir.join("waza-hook.json")
 }
+fn version(base: &Path, image: &Path) -> Option<[u32; 3]> {
+    let install = image.parent()?.parent()?;
+    if install.parent()? != base || image != install.join("cli/wumode.exe") {
+        return None;
+    }
+    let parts = install.file_name()?.to_str()?.strip_prefix("WuMode ")?;
+    parts
+        .split('.')
+        .map(|s| s.parse().ok())
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()
+}
+fn upgrade(dir: &Path, path: &Path, base: &Path, image: PathBuf) -> Result<()> {
+    let file = record(dir);
+    let before = bytes(&file)?;
+    let old: Registration = serde_json::from_slice(&before).map_err(|_| "hooks")?;
+    if old.image == image {
+        return Ok(());
+    }
+    if version(base, &old.image).ok_or("changed")? >= version(base, &image).ok_or("changed")?
+        || uuid::Uuid::parse_str(&old.pipe).is_err()
+        || image
+            .to_str()
+            .is_none_or(|s| s.contains(['%', '"', '\r', '\n']))
+    {
+        return Err("changed");
+    }
+    let new = Registration {
+        pipe: old.pipe.clone(),
+        image,
+    };
+    let raw = bytes(path)?;
+    let mut doc = document(&raw)?;
+    let rules = doc
+        .pointer_mut("/hooks/UserPromptSubmit")
+        .and_then(Value::as_array_mut)
+        .ok_or("changed")?;
+    let old_rule = old.rule();
+    let new_rule = new.rule();
+    let mut matches = rules
+        .iter_mut()
+        .filter(|v| **v == old_rule || **v == new_rule);
+    let rule = matches.next().ok_or("changed")?;
+    if matches.next().is_some() {
+        return Err("changed");
+    }
+    if *rule == old_rule {
+        *rule = new_rule;
+        save(path, &raw, &doc)?;
+    }
+    // A restart between the two writes only needs to finish the record.
+    save(&file, &before, &new)
+}
+pub fn resume(dir: &Path) -> Option<Registration> {
+    if !record(dir).is_file() {
+        return None;
+    }
+    let image = waza_catalog::hook_image().ok()?;
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let _ = upgrade(
+            dir,
+            &hooks().ok()?,
+            &PathBuf::from(base).join("Programs"),
+            image.clone(),
+        );
+    }
+    active(dir).filter(|r| r.image == image)
+}
 pub fn active(dir: &Path) -> Option<Registration> {
     let reg: Registration = serde_json::from_slice(&fs::read(record(dir)).ok()?).ok()?;
     let doc = document(&bytes(&hooks().ok()?).ok()?).ok()?;
@@ -102,6 +171,14 @@ pub fn enable(dir: &Path) -> Result<()> {
         .is_none_or(|s| s.contains(['%', '"', '\r', '\n']))
     {
         return Err("client");
+    }
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let _ = upgrade(
+            dir,
+            &hooks()?,
+            &PathBuf::from(base).join("Programs"),
+            image.clone(),
+        );
     }
     let old = bytes(&record(dir))?;
     let reg = if old.is_empty() {
@@ -134,6 +211,48 @@ pub fn disable(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moves_only_exact_opt_in_and_finishes_interrupted_upgrade() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path();
+        let path = base.join("hooks.json");
+        let reg = Registration {
+            pipe: uuid::Uuid::new_v4().to_string(),
+            image: base.join("WuMode 0.1.9/cli/wumode.exe"),
+        };
+        let image = base.join("WuMode 0.1.10/cli/wumode.exe");
+        let migrate = || upgrade(base, &path, base, image.clone());
+        let custom = json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"custom"}]}]}});
+        fs::write(&path, custom.to_string()).unwrap();
+        let reset = || fs::write(record(base), serde_json::to_vec(&reg).unwrap()).unwrap();
+        reset();
+        assert!(migrate().is_err());
+        edit(&path, &reg, true).unwrap();
+        assert!(
+            upgrade(
+                base,
+                &path,
+                base,
+                base.join("other/WuMode 0.1.10/cli/wumode.exe")
+            )
+            .is_err()
+        );
+        migrate().unwrap();
+        reset();
+        migrate().unwrap();
+        let next: Registration = serde_json::from_slice(&bytes(&record(base)).unwrap()).unwrap();
+        assert_eq!(next.pipe, reg.pipe);
+        assert_eq!(next.image, image);
+        edit(&path, &next, false).unwrap();
+        assert_eq!(document(&bytes(&path).unwrap()).unwrap(), custom);
+        reset();
+        let mut modified = reg.rule();
+        modified["hooks"][0]["timeout"] = json!(9);
+        let doc = json!({"hooks":{"UserPromptSubmit":[modified]}});
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(migrate().is_err());
+        assert_eq!(document(&bytes(&path).unwrap()).unwrap(), doc);
+    }
     #[test]
     fn waza_hook_idempotent_and_reversible() {
         let d = tempfile::tempdir().unwrap();
