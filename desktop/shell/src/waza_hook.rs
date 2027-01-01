@@ -7,22 +7,66 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use wumode_core::tools::onboarding::{Result, waza_catalog};
+use wumode_core::tools::{
+    bridge::CLIENT_SHA256,
+    onboarding::{Result, waza_catalog},
+};
 
 #[derive(Serialize, Deserialize)]
 pub struct Registration {
     pub pipe: String,
     pub image: PathBuf,
+    #[serde(default)]
+    client_sha256: Option<String>,
 }
 impl Registration {
-    fn rule(&self) -> Value {
-        let command = format!(
-            "\"{}\" prompt-submit hook {}",
-            self.image.display(),
-            self.pipe
-        );
-        json!({"hooks":[{"type":"command","command":command,"async":true,"timeout":3}]})
+    fn current(pipe: String, image: PathBuf) -> Self {
+        Self {
+            pipe,
+            image,
+            client_sha256: Some(CLIENT_SHA256.to_owned()),
+        }
     }
+
+    fn rule(&self) -> Value {
+        // Only used to recognize the exact old opt-in during migration.
+        let Some(pin) = &self.client_sha256 else {
+            return handler(format!(
+                "\"{}\" prompt-submit hook {}",
+                self.image.display(),
+                self.pipe
+            ));
+        };
+        let Some(base) = self.image.ancestors().nth(3).and_then(Path::to_str) else {
+            return Value::Null;
+        };
+        if pin.len() != 64
+            || !pin.bytes().all(|b| b.is_ascii_hexdigit())
+            || !uuid::Uuid::parse_str(&self.pipe).is_ok_and(|v| v.to_string() == self.pipe)
+        {
+            return Value::Null;
+        }
+        // Codex Desktop uses PowerShell. A quoted path alone is a string expression.
+        // Only the numeric MSI version varies. Keep the approved binary locked from
+        // hashing through exit, and give the child the original stdin unmodified.
+        let base = base.replace('\'', "''");
+        let pipe = &self.pipe;
+        handler(format!(
+            concat!(
+                "$ErrorActionPreference='Stop'; ",
+                r"$v=[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\WuMode\WuMode042','Version',''); ",
+                r"if($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$'){{exit 1}}; ",
+                r"$p='{}\WuMode '+$v+'\cli\wumode.exe'; ",
+                "$f=[IO.File]::OpenRead($p); try {{ ",
+                "if([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($f)) -ne '{}'){{exit 1}}; ",
+                "& $p prompt-submit hook {} }} finally {{ $f.Dispose() }}"
+            ),
+            base, pin, pipe
+        ))
+    }
+}
+fn handler(command: String) -> Value {
+    json!({"hooks":[{"type":"command","command":command,"async":true,"timeout":3}]})
 }
 fn hooks() -> Result<PathBuf> {
     let dir = std::env::var_os("CODEX_HOME")
@@ -60,6 +104,9 @@ fn edit(path: &Path, reg: &Registration, enabled: bool) -> Result<()> {
     let old = bytes(path)?;
     let mut doc = document(&old)?;
     let rule = reg.rule();
+    if rule.is_null() || reg.client_sha256.as_deref() != Some(CLIENT_SHA256) {
+        return Err("changed");
+    }
     if !enabled && doc.pointer("/hooks/UserPromptSubmit").is_none() {
         return Ok(());
     }
@@ -104,10 +151,10 @@ fn upgrade(dir: &Path, path: &Path, base: &Path, image: PathBuf) -> Result<()> {
     let file = record(dir);
     let before = bytes(&file)?;
     let old: Registration = serde_json::from_slice(&before).map_err(|_| "hooks")?;
-    if old.image == image {
+    if old.image == image && old.client_sha256.as_deref() == Some(CLIENT_SHA256) {
         return Ok(());
     }
-    if version(base, &old.image).ok_or("changed")? >= version(base, &image).ok_or("changed")?
+    if version(base, &old.image).ok_or("changed")? > version(base, &image).ok_or("changed")?
         || uuid::Uuid::parse_str(&old.pipe).is_err()
         || image
             .to_str()
@@ -115,10 +162,7 @@ fn upgrade(dir: &Path, path: &Path, base: &Path, image: PathBuf) -> Result<()> {
     {
         return Err("changed");
     }
-    let new = Registration {
-        pipe: old.pipe.clone(),
-        image,
-    };
+    let new = Registration::current(old.pipe.clone(), image);
     let raw = bytes(path)?;
     let mut doc = document(&raw)?;
     let rules = doc
@@ -127,6 +171,9 @@ fn upgrade(dir: &Path, path: &Path, base: &Path, image: PathBuf) -> Result<()> {
         .ok_or("changed")?;
     let old_rule = old.rule();
     let new_rule = new.rule();
+    if old_rule.is_null() || new_rule.is_null() {
+        return Err("changed");
+    }
     let mut matches = rules
         .iter_mut()
         .filter(|v| **v == old_rule || **v == new_rule);
@@ -134,7 +181,7 @@ fn upgrade(dir: &Path, path: &Path, base: &Path, image: PathBuf) -> Result<()> {
     if matches.next().is_some() {
         return Err("changed");
     }
-    if *rule == old_rule {
+    if *rule != new_rule {
         *rule = new_rule;
         save(path, &raw, &doc)?;
     }
@@ -158,10 +205,14 @@ pub fn resume(dir: &Path) -> Option<Registration> {
 }
 pub fn active(dir: &Path) -> Option<Registration> {
     let reg: Registration = serde_json::from_slice(&fs::read(record(dir)).ok()?).ok()?;
+    let rule = reg.rule();
+    if rule.is_null() || reg.client_sha256.as_deref() != Some(CLIENT_SHA256) {
+        return None;
+    }
     let doc = document(&bytes(&hooks().ok()?).ok()?).ok()?;
     doc.pointer("/hooks/UserPromptSubmit")?
         .as_array()?
-        .contains(&reg.rule())
+        .contains(&rule)
         .then_some(reg)
 }
 pub fn enable(dir: &Path) -> Result<()> {
@@ -182,15 +233,15 @@ pub fn enable(dir: &Path) -> Result<()> {
     }
     let old = bytes(&record(dir))?;
     let reg = if old.is_empty() {
-        let reg = Registration {
-            pipe: uuid::Uuid::new_v4().to_string(),
-            image,
-        };
+        let reg = Registration::current(uuid::Uuid::new_v4().to_string(), image);
         save(&record(dir), &old, &reg)?;
         reg
     } else {
         let reg: Registration = serde_json::from_slice(&old).map_err(|_| "hooks")?;
-        if reg.image != image || uuid::Uuid::parse_str(&reg.pipe).is_err() {
+        if reg.image != image
+            || uuid::Uuid::parse_str(&reg.pipe).is_err()
+            || reg.client_sha256.as_deref() != Some(CLIENT_SHA256)
+        {
             return Err("changed");
         }
         reg
@@ -212,11 +263,40 @@ pub fn disable(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn powershell_command_survives_deck_update() {
+        let mut reg = Registration {
+            client_sha256: Some(CLIENT_SHA256.to_owned()),
+            pipe: uuid::Uuid::new_v4().to_string(),
+            image: PathBuf::from(r"C:\Users\O'Brien\Programs\WuMode 0.1.82\cli\wumode.exe"),
+        };
+        let first = reg.rule();
+        let command = first["hooks"][0]["command"].as_str().unwrap();
+        assert!(command.contains("& $p prompt-submit hook "));
+        assert!(command.contains("O''Brien"));
+        assert!(command.contains(wumode_core::tools::bridge::CLIENT_SHA256));
+        reg.image = PathBuf::from(r"C:\Users\O'Brien\Programs\WuMode 0.1.83\cli\wumode.exe");
+        assert_eq!(reg.rule(), first);
+        let parsed = std::process::Command::new("pwsh.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$null=[scriptblock]::Create($env:WAZA_RULE); if(!$?){exit 1}",
+            ])
+            .env("WAZA_RULE", command)
+            .status()
+            .unwrap();
+        assert!(parsed.success());
+        reg.pipe.push_str(";exit");
+        assert!(reg.rule().is_null());
+    }
+    #[test]
     fn moves_only_exact_opt_in_and_finishes_interrupted_upgrade() {
         let d = tempfile::tempdir().unwrap();
         let base = d.path();
         let path = base.join("hooks.json");
         let reg = Registration {
+            client_sha256: None,
             pipe: uuid::Uuid::new_v4().to_string(),
             image: base.join("WuMode 0.1.9/cli/wumode.exe"),
         };
@@ -227,7 +307,12 @@ mod tests {
         let reset = || fs::write(record(base), serde_json::to_vec(&reg).unwrap()).unwrap();
         reset();
         assert!(migrate().is_err());
-        edit(&path, &reg, true).unwrap();
+        let mut existing = custom.clone();
+        existing["hooks"]["UserPromptSubmit"]
+            .as_array_mut()
+            .unwrap()
+            .push(reg.rule());
+        fs::write(&path, existing.to_string()).unwrap();
         assert!(
             upgrade(
                 base,
@@ -243,6 +328,10 @@ mod tests {
         let next: Registration = serde_json::from_slice(&bytes(&record(base)).unwrap()).unwrap();
         assert_eq!(next.pipe, reg.pipe);
         assert_eq!(next.image, image);
+        assert_eq!(next.client_sha256.as_deref(), Some(CLIENT_SHA256));
+        let after = bytes(&path).unwrap();
+        upgrade(base, &path, base, base.join("WuMode 0.1.11/cli/wumode.exe")).unwrap();
+        assert_eq!(bytes(&path).unwrap(), after);
         edit(&path, &next, false).unwrap();
         assert_eq!(document(&bytes(&path).unwrap()).unwrap(), custom);
         reset();
@@ -260,8 +349,9 @@ mod tests {
         let custom = json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"user"}]}],"Stop":[]},"custom":true});
         fs::write(&p, custom.to_string()).unwrap();
         let reg = Registration {
+            client_sha256: Some(CLIENT_SHA256.to_owned()),
             pipe: uuid::Uuid::new_v4().to_string(),
-            image: "C:/test only/cli.exe".into(),
+            image: "C:/Programs/WuMode 0.1.83/cli/wumode.exe".into(),
         };
         edit(&p, &reg, true).unwrap();
         edit(&p, &reg, true).unwrap();
