@@ -6,6 +6,21 @@ accepts trust for the user. It merges one rule into the user hooks file and
 removes only its own rule on disable. A deleted rule is not recreated by the
 background worker. Pausing, muting, disabling and quitting remain independent.
 
+Codex Desktop launches the hook with PowerShell 7. The command uses the
+call operator and passes stdin unchanged. It reads only the numeric version
+from the per-user MSI registration, opens the bundled CLI under the fixed
+Programs directory, and checks its SHA-256 while holding the file open.
+Deck-only upgrades with the same Client and pipe keep the command identical.
+The corrected command and any later change of Client digest need review in
+`/hooks`. The previous quoted command is matched only to migrate an exact
+registration. Never copy or edit Codex trust records.
+
+To diagnose playback, distinguish a successful local preview from a real
+desktop submission. Verify that Codex lists the user hook as enabled and
+trusted. Submit a matching prompt with the desktop in the foreground and
+check the Autoplay panel for a received submission. A running receiver by
+itself does not confirm that the shell executed the command.
+
 ## Native boundary
 
 A verified Windows Client advertising native_turn_v1 is required. Build Deck
