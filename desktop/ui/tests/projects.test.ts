@@ -165,3 +165,40 @@ it("registers without an inventory and explains duplicate selections",async()=>{
   expect(call.mock.calls.at(-1)?.[1]).toMatchObject({action:{name:"Studio",root:[2]}});
   v.unmount();
 });
+
+import { evidence, folderProjects } from "../src/folderProjects";
+it("keeps drive, nested repo and worktree identities and uses the closest confirmed root",async()=>{
+  const owners=[{id:[1],label:"C:\\Dev"},{id:[2],label:"D:\\Dev"},{id:[3],label:"D:\\Dev\\Kit"}];
+  const groups=["C:\\Dev\\Kit","D:\\Dev\\Kit","D:\\Dev\\Kit\\Child","D:\\Dev\\Second","D:\\Developer\\Other","D:\\Dev\\KIT","C:\\Dev\\trees\\Kit"].map((path,index)=>({
+    path,index,kind:"projects",bytes:1,marker:index===6?"Git 工作树或子模块":index===5?"项目标记":"Git 仓库"
+  }));
+  const hits=folderProjects(owners,groups,8);
+  expect(hits.map(h=>h.owner.id[0])).toEqual([1,3,3,2,1]);
+  expect(hits[1].index).toBe(1);
+  expect(hits.at(-1)?.marker).toContain("工作树");
+  expect(folderProjects(owners.slice(0,1),groups,8)).toHaveLength(2);
+  const base={items:[{id:[9],version:4,name:"My Kit",location:hits[0].path,root:[7]}],choices:owners};
+  const call=vi.mocked(invoke).mockReset().mockResolvedValue(base);
+  const v=mount(Projects,{props:{scan:8,hits}});
+  await v.get("button").trigger("click"); await flushPromises();
+  expect(v.findAll(".discovered-row")).toHaveLength(5);
+  expect(v.findAll("[data-register-hit]")).toHaveLength(4);
+  expect(call).toHaveBeenCalledTimes(1);
+  v.vm.showIndex("3"); await flushPromises();
+  expect(v.findAll(".discovered-row")).toHaveLength(2);
+  await v.get("[data-register-hit]").trigger("click"); await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("project_index",{action:{kind:"discovered",position:1,scan:8,owner:[3],name:"Kit"}});
+  await v.setProps({stale:true});
+  expect(v.get("[data-register-hit]").attributes("disabled")).toBeDefined();
+  await v.setProps({hits:[]});
+  expect(v.findAll(".discovered-row")).toHaveLength(0);
+  expect(v.text()).toContain("My Kit");
+  v.unmount();
+});
+it("never assigns drive growth to a child or claims absence from partial or offline data",()=>{
+  const scan={id:2,ranges:["D:\\"],status:"complete",available:true,change:{delta:20}} as any;
+  expect(evidence("D:\\Projects",[scan],2)).toMatchObject({complete:true,delta:undefined});
+  expect(evidence("D:\\Projects",[{...scan,status:"partial"}],2).complete).toBe(false);
+  expect(evidence("D:\\Projects",[{...scan,available:false}],2).offline).toBe(true);
+  expect(evidence("D:\\Projects",[{...scan,ranges:["D:\\Projects"]}],2).delta).toBe(20);
+});

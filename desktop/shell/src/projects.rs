@@ -9,6 +9,12 @@ pub enum Action {
     List,
     Home,
     Browse,
+    Discovered {
+        owner: [u8; 16],
+        scan: i64,
+        position: usize,
+        name: Option<String>,
+    },
     Register {
         name: String,
         root: [u8; 16],
@@ -36,15 +42,17 @@ pub struct View {
 #[tauri::command]
 pub async fn project_index(
     state: State<'_, Arc<Desktop>>,
+    index: State<'_, Arc<choices::Index>>,
     window: tauri::WebviewWindow,
     action: Action,
 ) -> Result<View, String> {
     let d = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || run(&window, &d, action))
+    let cache = index.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || run(&window, &d, &cache, action))
         .await
         .map_err(|_| "操作中断")?
 }
-fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, String> {
+fn run(w: &tauri::WebviewWindow, d: &Desktop, cache: &choices::Index, action: Action) -> Result<View, String> {
     let _guard = d.candidates.try_lock().map_err(|_| "请稍后重试")?;
     let visible =
         || crate::product_enabled() && w.label() == "main" && w.is_visible().unwrap_or(false);
@@ -68,6 +76,39 @@ fn run(w: &tauri::WebviewWindow, d: &Desktop, action: Action) -> Result<View, St
                 wumode_core::edits::task::book::list(dir)
                     .map_err(|_| "无法读取本机任务，请重试。")?,
             );
+        }
+        Action::Discovered { owner, scan, position, name } => {
+            // Resolve the original index, never a path supplied by the WebView.
+            let snapshot = cache.lock().map_err(|_| "请刷新分类")?
+                .as_ref().filter(|(id, _)| *id == scan)
+                .ok_or("请刷新扫描结果")?.1.clone();
+            let group = snapshot.groups.get(position)
+                .filter(|g| g.kind == "projects" && !g.marker.contains("受保护"))
+                .ok_or("项目候选不可用")?;
+            let path = std::path::Path::new(&group.path);
+            let mut parent = std::path::PathBuf::new();
+            let _pin = saved::authorize(dir, owner, false, |p| {
+                parent = p.into();
+                path.starts_with(&parent) && visible()
+            }).map_err(|_| "所属目录已移除、离线或发生变化，请刷新常用目录")?;
+            if let Some(name) = name {
+                let entry = projects::inspect(dir, path).map_err(|_| directory_error(path))?;
+                let item = projects::register(dir, &entry, &name, |n, p| {
+                    ask("仅登记项目位置？不会扫描、创建工作区或绑定 Hub。", n, p)
+                        && saved::authorize(dir, owner, false, |current| std::path::Path::new(current) == parent).is_ok()
+                }).map_err(|e| match e.to_string().as_str() {
+                    "declined" => "未登记项目。",
+                    "path conflict" => "此目录已经登记，请刷新列表。",
+                    "name conflict" => "项目名称已存在，请更换名称。",
+                    _ => "请核对项目名称、位置与访问权限。",
+                })?;
+                picked = Some(item.root);
+            } else {
+                wumode_core::discovery::open_local_folder(path, |folder| {
+                    if !visible() { return Err("hidden".into()); }
+                    crate::vault::open_directory(folder)
+                }).map_err(|_| "无法定位项目目录")?;
+            }
         }
         Action::Browse => {
             let path = rfd::FileDialog::new()

@@ -25,7 +25,7 @@ const props = defineProps<{
   stale?: boolean;
   paused?: boolean;
 }>();
-const emit = defineEmits<{ refresh: []; manage: []; observe: [] }>();
+const emit = defineEmits<{ cleanupState: [boolean | undefined]; refresh: []; manage: []; observe: [] }>();
 type Row = {
   period: string;
   days: number;
@@ -101,6 +101,8 @@ function syncPolicy() {
 onMounted(() => window.addEventListener("wumode-policy-changed",syncPolicy));
 onUnmounted(() => window.removeEventListener("wumode-policy-changed",syncPolicy));
 const trees = ref<TreeState>();
+watch(()=>props.stale ? undefined : !running.value ? false : trees.value?.enabled,
+  state=>emit("cleanupState",state),{immediate:true});
 const checking = ref(false);
 const treeError = ref("");
 async function openTrees() {

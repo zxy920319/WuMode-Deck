@@ -201,6 +201,17 @@ function switchRail(){
   try { localStorage.setItem("wumode.deck.grouped", grouped.value?"1":"0") } catch { /* use this session */ }
   nextTick(()=> (onBase.value?opener:altOpener).value?.focus());
 }
+const folderCleanup = ref<boolean>();
+async function fromFolder(id:string) {
+  pane.value="projects";
+  await nextTick();
+  projectPanel.value?.showIndex(id);
+}
+async function fromProject(id:string) {
+  pane.value="scope";
+  await nextTick();
+  savedPanel.value?.revealFolder(id);
+}
 async function openProjectIndex(){
   await go({page:"files"});
   if (store.archived) await store.reopen(null);
@@ -1427,7 +1438,7 @@ onUnmounted(() => {
       <ChevronLeft />{{ tr('返回本机监控 ') }}</button>
     <header>
       <div>
-        <h1>{{ historyView ? tr('扫描历史') : info('files').title }}</h1>
+        <h1>{{ historyView ? tr('扫描历史') : pane==='projects' ? (en ? 'Local projects' : '项目列表') : activePane==='scope' ? tr('常用目录') : info('files').title }}</h1>
         <span :title="!historyView && shownScan ? date(shownScan.started) : undefined">{{ displayMessage(scanCaption) }}</span>
       </div>
       <CancelScan v-if="store.state.busy" />
@@ -1447,7 +1458,7 @@ onUnmounted(() => {
           <Brush />{{ tr('清理与恢复 ') }}</button>
       </div>
     </header>
-    <div v-if="historyView || activePane === 'scope'" class="once-scope">
+    <div v-if="historyView || (activePane === 'scope' && pane!=='projects')" class="once-scope">
     <label class="once-option">
       <input type="checkbox" v-model="excludePrivate" :disabled="store.busy" data-exclude-private />{{ tr(' 单次扫描时排除子目录 ') }}<span>{{ excludePrivate ? tr('先选扫描目录，再选要跳过的子目录，核对后开始。') : tr('不影响常用目录或磁盘扫描。') }}</span>
     </label>
@@ -1511,7 +1522,8 @@ onUnmounted(() => {
       >
         {{ specialPreset || tr('选择磁盘') }}
       </button>
-      <button data-folder-scope :aria-pressed="activePane === 'scope'" @click="scopePanel">{{ tr(' 常用目录 ') }}</button>
+      <button :aria-pressed="pane==='projects'" @click="openProjectIndex">{{ en ? "Local projects" : "项目列表" }}</button>
+      <button data-folder-scope :aria-pressed="activePane === 'scope' && pane!=='projects'" @click="scopePanel">{{ tr(' 常用目录 ') }}</button>
       <button
         v-if="store.last"
         :aria-pressed="activePane === 'disk'"
@@ -1520,7 +1532,7 @@ onUnmounted(() => {
         {{ specialPreset || tr('磁盘扫描') }}
       </button>
     </nav>
-    <p v-if="historyView || activePane === 'scope'" class="scope-disclosure">
+    <p v-if="historyView || (activePane === 'scope' && pane!=='projects')" class="scope-disclosure">
       {{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}
       <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
     </p>
@@ -1533,7 +1545,7 @@ onUnmounted(() => {
       <p>{{ tr(' 另按可见的名称归纳模型、工作流、Skills、MCP 和插件，不读取会话正文与凭据。 ') }}</p>
       <button class="primary" autofocus @click="rules?.close()">{{ tr('知道了') }}</button>
     </dialog>
-    <div v-show="activePane !== 'results'">
+    <div v-show="activePane !== 'results' && pane!=='projects'">
       <DiskScan
         :inactive="section!=='files'"
         v-show="activePane === 'disk'"
@@ -1588,6 +1600,8 @@ onUnmounted(() => {
         @started="pane='results';category='map';windowToTop()"
         :catalog="catalogPanel"
         :scan-id="catalogId"
+        :cleanup-enabled="folderCleanup"
+        @projects="fromFolder"
         :count-candidates="activePane==='results' && !store.archived"
         @changed="diskPanel?.reconcileChoices($event);projectPanel?.updateChoices($event)"
         :hash="hash"
@@ -1597,6 +1611,7 @@ onUnmounted(() => {
           <Report
             v-if="activePane === 'scope'"
             :folders="folders"
+            @cleanup-state="folderCleanup=$event"
             :pending="pending"
             compact
             :size="size"
@@ -1622,6 +1637,9 @@ onUnmounted(() => {
       v-show="activePane === 'scope'"
       v-if="!historyView && !store.archived"
       ref="projectPanel"
+      :hits="savedPanel?.projectHits"
+      :stale="store.stale"
+      @folder="fromProject"
       :scanning="store.busy"
       @added="savedPanel?.show()"
       :partial="store.latest?.status==='partial'"

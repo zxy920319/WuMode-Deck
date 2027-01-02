@@ -176,6 +176,8 @@ defineExpose({
           ...r,
           title: r.kind === "skill_roots" ? "Skills 目录" : r.kind === "projects" ? r.marker : labels[r.kind as keyof typeof labels],
         })),
+  projectGroups: () => store.archived ? [] : all.value.filter(g=>g.kind==="projects"),
+  incomplete: () => !catalog.value || !!catalog.value.omitted || !!catalog.value.problems?.length,
   folderBytes: (path:string) => all.value.find(r=> r.path.toLowerCase()===path.toLowerCase())?.bytes,
   loadingSuggestions: () => loading.value || busy.value,
   message: () => catalogFailure.value || msg.value,
