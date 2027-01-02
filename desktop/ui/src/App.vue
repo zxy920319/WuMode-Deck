@@ -517,10 +517,13 @@ function updateStop(status: string, retry: boolean) {
 }
 const monitor = ref<InstanceType<typeof LocalMonitor>>();
 const historyPoint = ref<{ id: number; top: number }>();
-function showInventory(id: number) {
-  void go({page:"files",id:String(id)}).then(ok=>{
-    if(ok && section.value==="files") openResult(id);
-  });
+async function showInventory(id: number) {
+  // Retain the single-folder dialog in the back stack (change folder / batch cleanup).
+  if (!store.history.some(row => row.id === id && row.available !== false)) return;
+  if (!await go({page:"files"}) || section.value!=="files") return;
+  if (store.last?.id !== id) await store.reopen(id);
+  pane.value="results";
+  windowToTop();
 }
 function openResult(id: number) {
   if (store.last?.id !== id) {
@@ -792,7 +795,11 @@ watch(savedPanel, (panel) => {
   if (panel && activePane.value === "scope") panel.show();
 });
 function windowToTop(){
-  nextTick(()=>document.querySelector(".inventory-view:not(.clean-view)")?.scrollTo?.({top:0}));
+  nextTick(()=>{
+    if (section.value !== "files") return;
+    if (window.scrollY) window.scrollTo(0,0);
+    document.querySelector(".inventory-view:not(.clean-view)")?.scrollTo?.({top:0});
+  });
 
 }
 async function scopePanel() {
@@ -807,6 +814,7 @@ watch(
     if (id && prev !== id && !store.state.busy) {
       pane.value = "results";
       category.value = "map";
+      if (section.value === "files") windowToTop();
     }
   },
 );
@@ -1637,15 +1645,21 @@ onUnmounted(() => {
         <span>{{ tr('完成或取消一次扫描后，记录会显示在这里。') }}</span>
       </section>
     </template>
-    <div v-if="store.last" v-show="!historyView && activePane === 'results'">
+    <div v-if="store.last" v-show="!historyView && activePane === 'results'" data-scan-results>
+      <div v-if="trail.at(-1)?.dest.page==='scan'" class="folder-return">
+        <button class="inv-link" @click="goBack"><ArrowLeft />{{en ? "Change folder or review batch cleanup" : "换一个目录或查看批量清理"}}</button>
+      </div>
       <div class="result-summary">
-        <div class="drive-history" v-if="drives.length" role="group" :aria-label="tr('磁盘')">
+        <div class="drive-history" v-if="drives.length && !store.archived" role="group" :aria-label="tr('磁盘')">
           <button :aria-pressed="store.last.id < 0 && !currentDrive" @click="store.reopen(null)">{{ tr('全部') }}</button>
           <button v-for="d in drives" :key="d.range" :aria-pressed="currentDrive?.range===d.range"
             :title="d.name + ' · ' + date(d.scan.started) + ' · ' + displayMessage(labels[d.scan.status]) + (d.stale ? tr(' · 已超过一周，建议重新扫描') : '')"
             @click="browseDrive(d.range)">{{ displayMessage(d.caption) }}<i v-if="d.stale" :aria-label="tr('已超过一周')"></i></button>
         </div>
-        <span v-if="!currentDrive">{{ store.last.id<0 ? tr('{0} 个磁盘', drives.length) : displayMessage(rangeSummary(store.last.ranges)) }} · {{size(store.last.bytes)}}</span>
+        <span v-if="!currentDrive" data-scan-totals>
+          {{ store.last.id<0 ? tr('{0} 个磁盘', drives.length) : displayMessage(rangeSummary(store.last.ranges)) }}
+          · {{ tr("{0} 个文件 · {1}",store.last.files.toLocaleString(language()),size(store.last.bytes)) }}
+        </span>
         <span v-if="shownScan" :title="currentDrive ? tr('状态按来源扫描统计') : undefined">{{ displayMessage(labels[shownScan.status]) }}</span>
         <button class="inv-link" @click="rangeSearch='';rangeDialog?.showModal()">{{ tr('本次范围') }}</button>
         <button v-if="store.archived" class="outline" @click="historyPoint=undefined;store.reopen(null)">{{ tr('返回最新结果') }}</button>
@@ -1677,33 +1691,36 @@ onUnmounted(() => {
         <p v-if="store.last.quick">{{ tr('未读取文件内容，未核实分配空间。') }}</p>
         <button class="primary" @click="rangeDialog?.close()">{{ tr('知道了') }}</button>
       </dialog>
-      <ScanCatalog
-        ref="catalogPanel"
-        @model-folders="chooseModelFolders"
-        :issue="resultIssue"
-        :key="catalogId"
-        :id="catalogId ?? store.last.id"
-        :size="size"
-        @settings="
-          modelSettings = true;
-          settings = true;
-        "
-        @tab="category = $event"
-        @quick="openScopedCleanup"
-        @models="modelFiles"
-        @scope="scopePanel"
-        @saved="scopePanel"
-      />
-      <div v-show="category === 'map'">
-        <section class="inventory-results">
+      <div>
+        <section class="inventory-results" :aria-label="tr('空间地图')">
           <p v-if="store.modelsOnly" class="meta">{{ tr(' 按相对路径、扩展名和大小筛选，包含下载片段、停用文件和缓存候选。精度来自文件名，未解析模型张量。模型驻留和推理活动未知。 ') }}</p>
           <ScanTreemap
             :key="store.last.id"
             :id="store.last.id"
             :size="size"
             v-model:ranking="ranking"
+            :hide-list="category !== 'map'"
             @select="selection = $event"
           >
+            <template #categories>
+              <ScanCatalog
+                ref="catalogPanel"
+                @model-folders="chooseModelFolders"
+                :issue="resultIssue"
+                :key="catalogId"
+                :id="catalogId ?? store.last.id"
+                :size="size"
+                @settings="
+                  modelSettings = true;
+                  settings = true;
+                "
+                @tab="category = $event"
+                @quick="openScopedCleanup"
+                @models="modelFiles"
+                @scope="scopePanel"
+                @saved="scopePanel"
+              />
+            </template>
             <template #review>
               <details data-scan-review class="scan-extra" v-if="shownScan">
                 <summary>
@@ -1794,7 +1811,7 @@ onUnmounted(() => {
               settings = true;
             "
           />
-          <div class="space-files" v-show="!ranking">
+          <div class="space-files" v-show="!ranking && category === 'map'">
             <ModelReview
               v-if="store.modelsOnly && !store.archived"
               :key="
