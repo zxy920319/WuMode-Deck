@@ -486,3 +486,35 @@ it("removes only missing favorites, retaining offline records and the remaining 
   expect(call).toHaveBeenLastCalledWith("scan_choice", expect.objectContaining({id: rows[0].id, additional: []}));
   v.unmount();
 });
+
+it("reviews map and category choices together, reconciles a timeout before retrying only missing paths",async()=>{
+  const path="D:\\Code", other="D:\\Media";
+  const catalog={recommendations:()=>[],loadingSuggestions:()=>false};
+  const v=mount(ScanChoices,{props:{hash:false,reconcile:false,catalog:catalog as never,scanId:8}});
+  call.mockResolvedValueOnce([]);
+  const map={path,kind:"folders",source:"map",relative:"Code",bytes:3,index:-1,marker:"地图"};
+  const category={path:other,kind:"models",source:"category",bytes:4,index:2,marker:"Models"};
+  await v.vm.review([map,map,category]);
+  await new Promise(resolve=>setTimeout(resolve,15));
+  await flushPromises();
+  expect(v.findAll(".recommend-list input:checked")).toHaveLength(2);
+  expect(v.get("[data-scan-selected]").attributes("disabled")).toBeDefined();
+  call.mockRejectedValueOnce("timeout");
+  await v.get("[data-save-selected]").trigger("click");
+  await flushPromises();
+  expect(call).toHaveBeenLastCalledWith("use_groups",{id:8,indices:[2],mapPaths:["Code"],save:true});
+  expect(v.get("[data-save-selected]").attributes("disabled")).toBeDefined();
+  const saved={label:path,id:[2]};
+  call.mockResolvedValueOnce([saved]);
+  await v.get("[data-refresh-saved]").trigger("click");
+  await flushPromises();
+  expect(v.get(".failed-paths").text()).toContain(other);
+  call.mockResolvedValueOnce(undefined).mockResolvedValueOnce([saved,{id:[3],label:other}]);
+  await v.get("[data-save-selected]").trigger("click");
+  await flushPromises();
+  expect(call.mock.calls.filter(([op])=>op==="use_groups").map(([,args])=>args)).toEqual([
+    {id:8,indices:[2],mapPaths:["Code"],save:true},{id:8,indices:[2],save:true}
+  ]);
+  expect(v.find("[data-save-selected]").exists()).toBe(false);
+  v.unmount();
+});

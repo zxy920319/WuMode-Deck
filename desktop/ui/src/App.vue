@@ -602,7 +602,17 @@ const activePane = computed(
   () => pane.value === "projects" ? "scope" : pane.value ?? (store.last ? "results" : "disk"),
 );
 // Keep drive discoveries available after a narrow folder scan.
+import type { Candidate } from "./suggestions";
+const reviewId = ref<number>();
+watch(()=>store.last?.id,()=>{reviewId.value=undefined});
+async function reviewFolders(items: Candidate[] = []) {
+  reviewId.value=store.last?.id;
+  pane.value="scope";
+  await nextTick();
+  savedPanel.value?.review(items);
+}
 const catalogId = computed(() => {
+  if (reviewId.value != null && reviewId.value === store.last?.id) return reviewId.value;
   if (activePane.value !== "scope" || store.archived || store.combined)
     return store.last?.id;
   const drives = new Map<string, number>();
@@ -1578,6 +1588,7 @@ onUnmounted(() => {
         @started="pane='results';category='map';windowToTop()"
         :catalog="catalogPanel"
         :scan-id="catalogId"
+        :count-candidates="activePane==='results' && !store.archived"
         @changed="diskPanel?.reconcileChoices($event);projectPanel?.updateChoices($event)"
         :hash="hash"
         :reconcile="reconcile"
@@ -1663,6 +1674,9 @@ onUnmounted(() => {
         <span v-if="shownScan" :title="currentDrive ? tr('状态按来源扫描统计') : undefined">{{ displayMessage(labels[shownScan.status]) }}</span>
         <button class="inv-link" @click="rangeSearch='';rangeDialog?.showModal()">{{ tr('本次范围') }}</button>
         <button v-if="store.archived" class="outline" @click="historyPoint=undefined;store.reopen(null)">{{ tr('返回最新结果') }}</button>
+        <button class="primary" data-review-folders v-if="!store.archived" @click="reviewFolders()">
+          {{ en ? "Choose frequent folders" : "选择常用目录" }} · {{ savedPanel?.candidateCount ?? "…" }}
+        </button>
         <details class="result-more">
           <summary :aria-label="tr('更多扫描选项')">{{ tr('更多') }}</summary>
           <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
@@ -1702,7 +1716,7 @@ onUnmounted(() => {
             :hide-list="category !== 'map'"
             @select="selection = $event"
           >
-            <template #categories>
+            <template #categories="{ bytes, ready }">
               <ScanCatalog
                 ref="catalogPanel"
                 @model-folders="chooseModelFolders"
@@ -1718,7 +1732,8 @@ onUnmounted(() => {
                 @quick="openScopedCleanup"
                 @models="modelFiles"
                 @scope="scopePanel"
-                @saved="scopePanel"
+                @review="reviewFolders"
+                :map-bytes="ready ? bytes : undefined"
               />
             </template>
             <template #review>

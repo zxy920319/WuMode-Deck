@@ -55,10 +55,11 @@ const analysis = ref<{
 function analyze(path: string, label: string) {
   analysis.value = { path, label, folder: true, bytes: 0 };
 }
-const props = defineProps<{ issue?:string; id: number; size: (n: number | null) => string }>();
+import type { Candidate } from "./suggestions";
+const props = defineProps<{ mapBytes?:number; issue?:string; id: number; size: (n: number | null) => string }>();
 const emit = defineEmits<{
   settings: [];
-  saved: [];
+  review: [Candidate[]];
   modelFolders: [];
   scope: [];
   tab: [string];
@@ -392,18 +393,23 @@ const metrics = computed(() => {
       return { 工具目录: rows.length, 目录名称: names, ...common };
   }
 });
-async function use(indices: number[], save: boolean) {
+function stage() {
+  const items = picked.value.map(i=>all.value[i]).filter(Boolean);
+  if (items.length) emit("review", items.map(r=>({...r, source:"category"})));
+  picked.value = [];
+}
+function stageFolder() {
+  if (!focusPath.value || props.mapBytes == null) return;
+  emit("review", [{ kind:"folders", index:-1, path:focusPath.value, bytes:props.mapBytes,
+    relative:store.mapDirs.join("\\"), marker:language()==="en-US"?"Space map":"空间地图", source:"map" }]);
+}
+async function locate(indices: number[]) {
   if (busy.value) return;
   const n = seq;
   busy.value = true;
   msg.value = "";
   try {
-    await invoke("use_groups", { id: props.id, indices, save });
-    if (n === seq && save) {
-      picked.value = [];
-      msg.value = "已保存到常用扫描范围。";
-      emit("saved");
-    }
+    await invoke("use_groups", { id: props.id, indices, save:false });
   } catch (e) {
     if (n === seq)
       msg.value = typeof e === "string" ? e : "操作未完成，请重新核对目录。";
@@ -476,6 +482,10 @@ async function use(indices: number[], save: boolean) {
     </div>
     <button class="outline" v-if="!store.archived" @click="emit('scope')">{{ tr(' 选择需要重新扫描的文件夹 ') }}</button>
   </details>
+  <button class="inv-link" data-stage-folder v-if="!store.archived && mapBytes != null && /^[a-z]:\\[^\\]/i.test(focusPath)"
+    :disabled="busy || loading" :title="focusPath" @click="stageFolder">
+    {{ language()==="en-US" ? "Add current folder to selection" : "将当前目录加入待选" }}
+  </button>
   <div class="inv-bar" v-if="focusPath && (tab!=='map' || store.mapDirs.length>1)">
     <b style="overflow-wrap: anywhere"
       >{{ tab === "docker" ? tr('Docker 为本机实时数据，已保留目录') : tr('当前范围') }}
@@ -529,7 +539,7 @@ async function use(indices: number[], save: boolean) {
       @analyze="analyze"
       :rows="shown"
       :size="size"
-      @locate="use([$event], false)"
+      @locate="locate([$event])"
     />
   </KeepAlive>
   <template v-if="tab === 'docker' && !store.archived"></template>
@@ -609,8 +619,8 @@ async function use(indices: number[], save: boolean) {
         v-if="!store.archived"
         class="primary"
         :disabled="!picked.length || busy"
-        @click="use(picked, true)"
-      >{{ tr(' 加入常用范围（{0}） ', picked.length) }}</button>
+        @click="stage()"
+      >{{ language()==="en-US" ? "Review folders" : "选择常用目录" }} · {{ picked.length }}</button>
     </div>
     <details v-if="picked.length" class="picked">
       <summary>{{ tr('已选 {0} 个目录（包含其他分类）', picked.length) }}</summary>
@@ -709,7 +719,7 @@ async function use(indices: number[], save: boolean) {
             :disabled="busy"
             :title="tr('打开文件夹')"
             :aria-label="tr('打开文件夹')"
-            @click="use([r.index], false)"
+            @click="locate([r.index])"
           >
             <FolderOpen />
           </button>

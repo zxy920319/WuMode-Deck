@@ -1,4 +1,6 @@
-type Candidate = {
+export type Candidate = {
+  relative?: string;
+  source?: string;
   kind: string;
   marker: string;
   path: string;

@@ -17,7 +17,8 @@ import {
   Brain,
   Image as ImageIcon,
 } from "@lucide/vue";
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import type { Candidate } from "./suggestions";
+import { computed, ref, watch, onBeforeUnmount, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useInventory } from "./inventory";
 const inventory = useInventory();
@@ -28,6 +29,7 @@ const props = defineProps<{
   reconcile: boolean;
   catalog?: InstanceType<typeof ScanCatalog>;
   scanId?: number;
+  countCandidates?: boolean;
   size?: (n: number) => string;
 }>();
 type Choice = { id: number[]; label: string | null; category?: string | null };
@@ -42,11 +44,22 @@ function protection() {
 const ignored = ref<string[]>([]);
 const drive = ref("");
 const classifications = ref<Record<string,string>>({});
-const allSuggestions = computed(() =>
-  [
-    ...(props.catalog?.recommendations(rows.value.map((r) => r.label)) ?? []),
-  ].sort((a, b) => b.bytes - a.bytes),
-);
+const pathKey = (path: string) =>
+  path.replace(/[\\/]+$/, "").toLowerCase() + "\\";
+const staged = ref<Candidate[]>([]);
+const covered = (path:string) => rows.value.some(r=>r.label && pathKey(path).startsWith(pathKey(r.label)));
+const allSuggestions = computed(() => {
+  const items = new Map<string, Candidate & {title:string}>();
+  for (const r of props.catalog?.recommendations(rows.value.map(r=>r.label)) ?? [])
+    items.set(pathKey(r.path),r);
+  for (const r of staged.value) {
+    if (covered(r.path)) continue;
+    const k=pathKey(r.path);
+    const known=items.get(k);
+    items.set(k,known ? {...known,source:r.source} : {...r,title:r.marker});
+  }
+  return [...items.values()].sort((a,b)=>b.bytes-a.bytes);
+});
 const suggested = computed(() => allSuggestions.value.filter(r => !ignored.value.includes(r.path)));
 const drives = computed(() => [...new Set(suggested.value.map(r=>r.path.slice(0,2).toUpperCase()))].sort());
 type Recommendation = (typeof suggested.value)[number];
@@ -185,7 +198,9 @@ const chosenRoots = computed(() => {
     (i !== j && pathKey(r.path).startsWith(pathKey(other.path))) &&
     (pathKey(r.path) !== pathKey(other.path) || j < i)));
 });
-const accepted = computed(() => chosenRoots.value.map(r=>r.index));
+const accepted = computed(() => [...chosenRoots.value].sort((a,b)=>Number(a.index<0)-Number(b.index<0)));
+const mapPaths = computed(()=>accepted.value.filter(r=>r.index<0).map(r=>r.relative!));
+const pendingReceipt = ref<string[]>([]);
 const includesSavedChild = computed(()=>chosenRoots.value.some(r =>
   rows.value.some(saved=>saved.label && pathKey(saved.label).startsWith(pathKey(r.path)))));
 const savedPendingRefresh = ref(false);
@@ -197,6 +212,7 @@ watch(
   () => props.scanId,
   () => {
     drive.value = "";
+    staged.value = [];
     ignored.value = [];
     classifications.value = {};
     chosen.value = [];
@@ -205,8 +221,6 @@ watch(
     failed.value = [];
   },
 );
-const pathKey = (path: string) =>
-  path.replace(/[\\/]+$/, "").toLowerCase() + "\\";
 function basename(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 }
@@ -398,11 +412,13 @@ async function run(
     } else {
       const before = new Set(rows.value.map((r) => r.id.join()));
       if (kind === "save") {
+        pendingReceipt.value = accepted.value.map(r=>r.path);
         await invoke("use_groups", {
           id: props.scanId,
-          indices: accepted.value,
+          indices: accepted.value.filter(r=>r.index>=0).map(r=>r.index),
+          ...(mapPaths.value.length ? {mapPaths:mapPaths.value} : {}),
           ...(Object.keys(classifications.value).length ? {
-            classifications: chosenRoots.value.map(r=>classifications.value[r.path] || "")
+            classifications: accepted.value.map(r=>classifications.value[r.path] || "")
           } : {}),
           save: true,
         });
@@ -423,14 +439,20 @@ async function run(
           return row ? [row.id] : [];
         });
         if (savedPendingRefresh.value) {
-          const savedPaths = new Set(chosenRoots.value.map(r=>pathKey(r.path)));
+          const savedPaths = new Set(pendingReceipt.value.map(pathKey));
+          const confirmed = new Set([...current.values()].map(r=>pathKey(r.label!)));
+          const absent = pendingReceipt.value.filter(path=>!confirmed.has(pathKey(path)));
           const added = [...current.values()].filter(r=>!before.has(r.id.join()) && savedPaths.has(pathKey(r.label!)));
           selected.value = [...selected.value, ...added.map(r=>r.id)];
-          chosen.value = [];
+          chosen.value = absent;
+          failed.value = absent;
+          if (absent.length) error.value = reviewText("以下目录未回读到，请核对后仅重试缺项。","Not found after saving. Check and retry only missing folders.");
+          staged.value = staged.value.filter(r=>!confirmed.has(pathKey(r.path)));
           savedPendingRefresh.value = false;
+          const existing=savedPaths.size-absent.length-added.length;
           message.value = reviewText(
-            "新增登记 " + added.length + " 个。已有同范围完整记录可作基线，无需重新扫描。",
-            "Saved " + added.length + ". A complete scan of the same scope can serve as the baseline.");
+            "新增登记 " + added.length + " 个，已有 " + existing + " 个。已有同范围完整记录可作基线，无需重新扫描。",
+            "Saved " + added.length + ". Already saved: " + existing + ". A complete scan of the same scope can serve as the baseline.");
         }
         if (preview.value && !current.has(preview.value.root.id.join(",")))
           preview.value = undefined;
@@ -465,7 +487,8 @@ async function run(
     if (seq === version) {
       error.value =
         typeof e === "string" ? e : "操作未完成，请重新打开扫描设置。";
-      if (savedPendingRefresh.value) error.value = reviewText("已保存，清单未读出。请刷新清单。","Saved. Refresh the list to see the changes.");
+      if (kind==="save" && /timeout|timed out|超时/i.test(String(e))) savedPendingRefresh.value=true;
+      if (savedPendingRefresh.value) error.value = reviewText("保存结果待核对，请刷新清单。","Refresh the list to verify the save.");
       if (error.value.startsWith("unavailable:")) {
         canSkip.value = kind === "start";
         const info = JSON.parse(error.value.slice("unavailable:".length));
@@ -497,7 +520,28 @@ function importFolders() {
   panel.value.open = true;
   void run("import");
 }
-defineExpose({ show, importFolders });
+const candidateCount = computed(()=>loaded.value && !props.catalog?.loadingSuggestions?.() ? suggested.value.length : undefined);
+watch(()=>props.countCandidates && props.scanId, id=>{
+  if (id && !document.hidden) void run("list");
+},{immediate:true});
+async function review(items:Candidate[]) {
+  if (!panel.value) return;
+  panel.value.open=true;
+  if (items.length) {
+    query.value=category.value=drive.value="";
+    const incoming=new Map(items.map(r=>[pathKey(r.path),r]));
+    staged.value=[...staged.value.filter(r=>!incoming.has(pathKey(r.path))), ...incoming.values()];
+    ignored.value=ignored.value.filter(p=>!incoming.has(pathKey(p)));
+    const paths=suggested.value.filter(r=>incoming.has(pathKey(r.path))).map(r=>r.path);
+    chosen.value=[...new Set([...chosen.value,...paths])];
+    page.value=Math.max(0,Math.floor(matched.value.findIndex(r=>paths.includes(r.path))/pageSize));
+  }
+  await nextTick();
+  const target=panel.value?.querySelector<HTMLElement>(".recommended, [data-no-saved]") ?? panel.value;
+  target?.focus({preventScroll:true});
+  target?.scrollIntoView?.({block:"start"});
+}
+defineExpose({ show, importFolders, candidateCount, review });
 const savedGroups = computed(() => {
   const map = new Map<string, Choice[]>();
   for (const r of rows.value) {
@@ -588,7 +632,7 @@ function hide() {
     loaded.value = false;
     message.value = error.value = "";
     failed.value = [];
-  } else if (document.querySelector("details[data-scan-choices][open]"))
+  } else if (props.countCandidates || document.querySelector("details[data-scan-choices][open]"))
     void run("list");
 }
 document.addEventListener("visibilitychange", hide);
@@ -735,7 +779,8 @@ onBeforeUnmount(() => {
         </div>
       </details>
     </section>
-    <section v-if="suggested.length" class="recommended">
+    <p v-if="staged.some(r=>covered(r.path))">{{ reviewText("已登记或已包含在常用目录中","Already saved or covered") }} · {{ staged.filter(r=>covered(r.path)).map(r=>r.path).join(" · ") }}</p>
+    <section v-if="suggested.length" class="recommended" tabindex="-1">
       <div class="inv-bar">
         <h3>{{ tr(' 为你推荐 ') }}<span class="folder-count">{{ suggested.length }}</span>
         </h3>
@@ -770,7 +815,7 @@ onBeforeUnmount(() => {
         <summary>{{ reviewText("查看推荐依据、用途和分类","Review reasons, use and categories") }}</summary>
         <div v-for="r in visibleItems" :key="r.path">
           <bdi>{{ r.path }}</bdi>
-          <small>{{ displayMessage(r.marker || r.title) }} · {{ size?.(r.bytes) }} ·
+          <small>{{ r.source==="map" ? reviewText("地图","Map") : r.source==="category" ? reviewText("分类","Category") : reviewText("推荐","Suggested") }} · {{ displayMessage(r.marker || r.title) }} · {{ size?.(r.bytes) }} ·
             {{ r.kind==="cache" ? reviewText("可能仍在使用，先查占用","Cache may be in use") : reviewText("可能包含作品或共享文件，建议保留","May contain original or shared files. Keep them.") }}</small>
           <select v-model="classifications[r.path]" :aria-label="r.path">
             <option :value="undefined">{{ displayMessage(r.title) }}</option>
@@ -912,6 +957,7 @@ onBeforeUnmount(() => {
         <small v-else-if="scanCount < total"
           >{{ tr('子目录随上层一起扫描，共 {0} 个位置', scanCount) }}</small
         >
+        <small v-if="mapPaths.length">{{ reviewText("先保存地图目录，再按常用目录扫描","Save map folders before scanning them") }}</small>
         <small v-if="inventory.withDocker">{{ tr('包含 Docker') }}</small>
       </div>
       <div class="inv-buttons">
@@ -931,6 +977,7 @@ onBeforeUnmount(() => {
           class="primary"
           :disabled="
             busy ||
+            !!mapPaths.length ||
             !scanCount ||
             scanCount > 512 ||
             inventory.stale ||
