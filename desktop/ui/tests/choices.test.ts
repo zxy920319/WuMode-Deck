@@ -368,7 +368,7 @@ it("keeps the saved category and scans a selected ancestor only once", async () 
   await v.get(".choice input").setValue(true);
   await v.get(".recommend-list input").setValue(true);
   expect(v.get("[data-child-impact]").text()).toContain("停止其单独巡检");
-  expect(v.get("[data-scope-counts]").text()).toContain("新增清理授权 0");
+  expect(v.get("[data-scope-counts]").text()).toContain("全局自动清理覆盖 —");
   await v.get("[data-scan-selected]").trigger("click");
   await flushPromises();
   expect(call).toHaveBeenCalledWith(

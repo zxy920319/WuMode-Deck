@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from "vue";
+import { folderKey } from "./folderProjects";
 import { History, ChevronRight, ShieldCheck } from "@lucide/vue";
 import { invoke } from "@tauri-apps/api/core";
 import { displayMessage, language, tr } from "./messages";
@@ -14,6 +15,7 @@ import {
 const text = (zh:string,en:string) => language()==="en-US" ? en : zh;
 const props = defineProps<{
   policies: boolean;
+  folder?: string;
   size: (n: number | null) => string;
 }>();
 const emit = defineEmits<{ navigate: [id: string]; ready: [] }>();
@@ -59,6 +61,10 @@ const paths = computed(() =>
     ? review.value.roots
     : undefined,
 );
+const all = ref(false);
+function matches(path?: string) {
+  return !props.folder || all.value || (!!path && folderKey(path).startsWith(folderKey(props.folder)));
+}
 const links = computed(() => [
   ...(Array.isArray(review.value?.projects) ? review.value.projects : []).map(
     (row) => ({ row, budget: false }),
@@ -66,7 +72,7 @@ const links = computed(() => [
   ...(Array.isArray(review.value?.budgets) ? review.value.budgets : []).map(
     (row) => ({ row, budget: true }),
   ),
-]);
+].filter(({row})=>matches(row?.repo)));
 function reason(row: GrantCheck, budget: boolean) {
   if (!knownProject(row, budget)) return tr("未核对");
   if (row.status === "unapproved") return tr("未授权 · 不执行");
@@ -158,7 +164,7 @@ const records = computed(() => {
             ? tr("缓存已清除 · 可重建")
             : tr("永久移除 · 无法恢复"),
     })) ?? [];
-  return [...held, ...workspace, ...removed, ...downloads].sort(
+  return [...held, ...workspace, ...removed, ...downloads].filter(r=>matches(r.path)).sort(
     (a, b) => b.time - a.time,
   );
 });
@@ -207,6 +213,13 @@ async function read() {
 onMounted(read);
 </script>
 <template>
+  <div v-if="folder" data-review-folder>
+    <strong>{{ folder }}</strong>
+    <p>{{ policies ? text("全局开关适用于全部常用目录，包括以后添加的目录。下方按路径筛选独立项目规则。","Global cleanup includes future saved folders. Project rules are filtered by path.") :
+      text("按完整路径筛选。只有相对路径的记录请查看全部。记录大小不等于实际释放量。","Only full paths can be matched. Show all for relative paths. Sizes are not freed space.") }}</p>
+    <button class="link" data-all-records @click="all=!all">{{ all ? text("仅此目录","This folder only") : text("查看全部","Show all") }}</button>
+    · {{ policies ? links.length : records.length }} {{ text("条","entries") }}
+  </div>
   <div class="review-heading">
     <strong><ShieldCheck />{{ tr("只读核对") }}</strong>
     <button class="link" data-recheck :disabled="loading" @click="read">

@@ -36,6 +36,15 @@ while time.time()<end:
   if name(h)!='#32770':continue
   t=title(h)
   children=wins(h)
+  if action=='patrol' and t=='开启自动巡检？':
+   content=' '.join(text(x) for x in children if name(x)=='Static')
+   if [line.strip() for line in content.splitlines() if ':\\' in line]!=[os.path.join(root,'Projects','Orchid')]:
+    raise RuntimeError('unexpected patrol scope')
+   button(h,6);sys.exit(0)
+  if action in ('cleanup','decline-cleanup') and t=='开启工作区自动清理？':
+   content=' '.join(text(x) for x in children if name(x)=='Static')
+   if '全部常用目录（包括新增目录）' not in content:raise RuntimeError('unexpected policy')
+   button(h,6 if action=='cleanup' else 7);sys.exit(0)
   if action=='scan' and t=='确认磁盘扫描':
    content=' '.join(text(x) for x in children if name(x)=='Static')
    print('confirmed Alpha only')

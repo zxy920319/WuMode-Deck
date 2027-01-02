@@ -314,6 +314,9 @@ const pairingLabel = computed(() => ({
     : (en.value ? "Receiver offline" : "任务接收离线"),
   unpaired: en.value ? "Local mode" : "独立运行",
 })[pairing.value.status]);
+function maintenanceFolder(){
+  return trail.at(-1)?.origin?.closest<HTMLElement>("[data-maintenance]")?.dataset.maintenance;
+}
 const trail:{dest:Destination;scroll:number;origin:HTMLElement|null}[]=[];
 let currentDestination:Destination={page:section.value as Destination["page"]};
 const go=useNavigation(false, navigate, ()=>workspaceError.value=true, d=>{
@@ -1307,7 +1310,7 @@ onUnmounted(() => {
       <div class="top">
        <div class="inline"><button class="icon" ref="opener" aria-controls="deck-navigation" :aria-label="en?'Toggle navigation':'切换导航'" :title="en?'Toggle navigation':'切换导航'" @click="toggleMenu"><PanelLeft class="wide"/><Menu class="narrow"/></button>
        <h1 tabindex="-1">{{ info(base).title }}</h1></div>
-       <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
+      <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
       </div>
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
@@ -1320,6 +1323,7 @@ onUnmounted(() => {
     <div class="subnav" v-if="!onBase" :inert="navOpen">
       <button ref="altOpener" aria-controls="deck-navigation" class="icon" @click="toggleMenu" :aria-label="en?'Toggle navigation':'切换导航'"><Menu/></button>
       <button class="text" @click="goBack"><ArrowLeft/>{{en?'Back':'返回'}}</button>
+       <small v-if="maintenanceFolder()" class="maintenance-source" :title="maintenanceFolder()">{{ maintenanceFolder() }}</small>
       <button class="icon" :aria-label="ui.actions" :aria-expanded="more" @click="more=!more"><MoreHorizontal/></button>
       <button class="text" @click="finder?.open()"><Search/>{{en?'Search':'搜索'}}<kbd>Ctrl K</kbd></button>
     </div>
@@ -1424,7 +1428,7 @@ onUnmounted(() => {
       @open="saved?.select($event)"
     />
   </KeepAlive>
-  <StorageCenter @drives="openHomeFolders('drives')" @inventory="showInventory" :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
+  <StorageCenter :folder="maintenanceFolder()" @drives="openHomeFolders('drives')" @inventory="showInventory" :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
   <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>
     <button v-if="historyPoint && !historyView" data-back-history @click="backToHistory">
@@ -1992,6 +1996,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.maintenance-source { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 [data-import-list]:focus, :deep(.disk-scan select:focus) {
   outline: 2px solid var(--wu-accent);
   outline-offset: 3px;

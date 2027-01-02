@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, displayMessage, language } from "./messages";
+import FolderMaintenance from "./FolderMaintenance.vue";
 import ScanScope from "./ScanScope.vue";
 import Feedback from "./Feedback.vue";
 import {
@@ -25,7 +26,7 @@ import { useInventory } from "./inventory";
 const inventory = useInventory();
 import FolderFilters from "./FolderFilters.vue";
 import type ScanCatalog from "./ScanCatalog.vue";
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   hash: boolean;
   reconcile: boolean;
   catalog?: InstanceType<typeof ScanCatalog>;
@@ -33,7 +34,7 @@ const props = defineProps<{
   countCandidates?: boolean;
   cleanupEnabled?: boolean;
   size?: (n: number) => string;
-}>();
+}>(), {cleanupEnabled:undefined});
 type Choice = { id: number[]; label: string | null; category?: string | null };
 const rows = ref<Choice[]>([]),
   busy = ref(false),
@@ -544,6 +545,18 @@ async function review(items:Candidate[]) {
   target?.scrollIntoView?.({block:"start"});
 }
 const projectHits = computed(()=>folderProjects(rows.value,props.catalog?.projectGroups?.() ?? [],props.scanId));
+const maintenance = ref("");
+async function locateControl(kind:"patrol"|"cleanup") {
+  await nextTick();
+  const selector = kind==="patrol" ? '[aria-describedby="patrol-hint"],[data-open-observation]' : '[aria-describedby="tree-hint"]';
+  const button = panel.value?.querySelector<HTMLButtonElement>(selector);
+  if (!button) return;
+  const target = button.disabled ? button.closest<HTMLElement>(".patrol-row") : button;
+  if (!target) return;
+  if (button.disabled) target.tabIndex=-1;
+  target.focus();
+  target.scrollIntoView?.({block:"center"});
+}
 const projectSummary = computed(()=>{
   const counts=new Map<string,number>();
   for (const hit of projectHits.value) {
@@ -561,8 +574,8 @@ const projectSummary = computed(()=>{
     const detail=[
       reviewText("上次扫描 ","Last scan ")+(last ? new Date(last.started*1000).toLocaleDateString(language()) : "—"),
       reviewText("增长 ","Change ")+growth,
-      reviewText("巡检 ","Patrol ")+status(inventory.state.patrol_enabled),
-      reviewText("自动清理 ","Auto-clean ")+status(props.cleanupEnabled),
+      inventory.state.patrol_observing ? reviewText("只读计划 · 查看范围","Read-only plan · See scope") : reviewText("工作区巡检 ","Workspace patrol ")+status(row.label ? inventory.state.patrol_enabled : undefined),
+      reviewText("自动清理 ","Auto-clean ")+status(row.label ? props.cleanupEnabled : undefined),
     ].join(" · ");
     return [id,{title,detail}];
   }));
@@ -816,6 +829,11 @@ onBeforeUnmount(() => {
           </details>
           <button type="button" class="inv-link" :data-folder-projects="row.id.join()" :disabled="!row.label"
             @click="emit('projects',row.id.join())">{{ projectSummary.get(row.id.join())?.title }}</button>
+          <button type="button" class="inv-link" :data-maintain-folder="row.id.join()" :disabled="!row.label"
+            :aria-expanded="maintenance===row.id.join()" @click="maintenance=maintenance===row.id.join()?'':row.id.join()">
+            {{ reviewText("巡检与清理","Maintenance") }}</button>
+          <FolderMaintenance v-if="row.label && maintenance===row.id.join()" :folder="row.label" :id-key="maintenance"
+            @locate="locateControl" />
         </div>
       </details>
     </section>
@@ -968,7 +986,7 @@ onBeforeUnmount(() => {
       <small data-scope-counts v-if="rows.length || accepted.length">
         {{ reviewText("已登记","Saved") }} {{ rows.length }} ·
         {{ reviewText("定时盘点","Scheduled") }} {{ inventory.stale ? "—" : inventory.state.patrol_roots ?? "—" }} ·
-        {{ reviewText("新增清理授权","New cleanup permissions") }} 0
+        {{ reviewText("全局自动清理覆盖","Global cleanup scope") }} {{ inventory.stale || cleanupEnabled == null ? "—" : cleanupEnabled ? rows.filter(r=>r.label).length : 0 }}
       </small>
       <small v-if="includesSavedChild" data-child-impact>
         {{ reviewText("本次按父目录计一次。已登记子目录保留，移除子目录登记才会停止其单独巡检。","Count the parent once. Saved children keep their own checks until removed.") }}

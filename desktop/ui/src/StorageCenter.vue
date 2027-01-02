@@ -27,6 +27,7 @@ import DeletionReview from "./DeletionReview.vue";
 const props = defineProps<{
   page: string;
   returnPage?: string;
+  folder?: string;
   size: (n: number | null) => string;
 }>();
 const emit = defineEmits<{ navigate: [id: string]; back: []; drives: []; inventory: [id: number] }>();
@@ -641,6 +642,7 @@ watch(indexes, (rows) => {
         <DeletionReview
           v-else-if="page === 'policies' || page === 'restore'"
           :key="page"
+          :folder="folder"
           :policies="page === 'policies'"
           :size="size"
           @navigate="visit"
