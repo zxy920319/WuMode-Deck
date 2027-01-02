@@ -18,7 +18,7 @@ const kinds = [
 const labels = [
   "项目与工作树",
   "模型与绘画",
-  "AI 工具目录占用",
+  "Agents",
   "Skills",
   "MCP",
   "插件",
@@ -191,7 +191,7 @@ it("keeps Agent statistics and cache checks only on their own tabs",async()=>{
   try{
     await open("Skills");
     expect(v.find(".live-agent").exists()).toBe(false);
-    await open("AI 工具目录占用");
+    await open("Agents");
     call.mockResolvedValueOnce([{name:"agent-only",files:1,sessions:1,skills:0,plugins:0,configs:0,bytes:13}]);
     await v.get(".live-agent button").trigger("click");
     await flushPromises();
@@ -207,7 +207,7 @@ it("keeps Agent statistics and cache checks only on their own tabs",async()=>{
       expect(v.find(".tools-list").exists()).toBe(false);
       expect(v.text()).not.toContain("agent-only");
     }
-    await open("AI 工具目录占用");
+    await open("Agents");
     expect(v.text()).toContain("agent-only");
     await open("开发工具缓存");
     expect(v.text()).toContain("37 个文件");
@@ -228,11 +228,44 @@ it("retries classification alone, preserves the folder and opens authorized sess
   expect(v.find(".category-warning").exists()).toBe(false);
   const event = vi.fn();
   window.addEventListener("deck-go",event,{once:true});
-  await v.get(".categories summary").trigger("click");
-  await v.findAll(".categories button").find(b=>b.text()==="AI 工具目录占用")!.trigger("click");
-  expect(v.get(".categories").attributes("open")).toBeUndefined();
+  expect(v.find(".catalog details").exists()).toBe(false);
+  await v.findAll(".catalog button").find(b=>b.text()==="Agents")!.trigger("click");
+  expect(v.get("[data-category=agents]").attributes("aria-pressed")).toBe("true");
   await v.get(".live-agent .inv-link").trigger("click");
   expect(event.mock.calls[0][0].detail).toBe("sessions");
   expect(useInventory().mapDirs).toEqual(["Models"]);
   v.unmount();
+});
+
+it("keeps per-tab filters and separates same-name folders on two drives", async () => {
+  const { useInventory } = await import("../src/inventory");
+  const store = useInventory();
+  store.history = [{id:15, status:"complete", ranges:["C盘 · C:\\", "D盘 · D:\\"]} as any];
+  const groups = ["C","D"].map(drive=>({
+    kind:"skills", marker:"Skill", path:drive+":\\Tools\\"+drive+"-skill",
+    bytes:20, files:1, small:1, models:0, flows:0
+  }));
+  call.mockResolvedValueOnce({groups,omitted:0,problems:[["C:\\Tools\\restricted","拒绝访问"]]});
+  const v=mount(Catalog,{props:{id:15,size:String}});
+  try {
+    await flushPromises();
+    expect(v.findAll(".catalog button")).toHaveLength(10);
+    store.mapDirs=["C盘","Tools"];
+    await v.get("[data-category=skills]").trigger("click");
+    expect(v.text()).toContain("C-skill");
+    expect(v.text()).not.toContain("D-skill");
+    expect(v.text()).toContain("拒绝访问");
+    await v.get('.tools input[type=search]').setValue("C-skill");
+    await v.get("[data-category=mcp]").trigger("click");
+    expect(v.text()).toContain("另有位置未能检查");
+    store.mapDirs=["D盘","Tools"];
+    await v.get("[data-category=skills]").trigger("click");
+    expect(v.get<HTMLInputElement>('.tools input[type=search]').element.value).toBe("C-skill");
+    expect(v.text()).toContain("当前范围没有匹配项");
+    await v.get('.tools input[type=search]').setValue("");
+    expect(v.text()).toContain("D-skill");
+    expect(v.text()).not.toContain("C-skill");
+    expect(call.mock.calls.filter(([op])=>op==="discover")).toHaveLength(1);
+    expect(call.mock.calls.some(([op])=>["scan_disks","agent_usage","scan_suggestions"].includes(op))).toBe(false);
+  } finally {v.unmount()}
 });

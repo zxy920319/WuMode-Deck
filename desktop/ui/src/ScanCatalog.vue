@@ -133,13 +133,21 @@ const labels = {
   cache: "开发工具缓存",
 };
 type Category = keyof typeof labels;
-const primary: Category[] = ["map", "projects", "models"];
-const extraTabs = (Object.keys(labels) as Category[]).filter(key => !primary.includes(key));
-const extraMenu = ref<HTMLDetailsElement>();
-function closeMenu() {
-  if (!extraMenu.value) return;
-  extraMenu.value.open = false;
-  extraMenu.value.querySelector("summary")?.focus();
+const categories: Category[] = [
+  "map", "projects", "agents", "skills", "mcp", "plugins", "models", "docker", "folders", "cache",
+];
+function categoryKey(e: KeyboardEvent) {
+  const buttons = Array.from((e.currentTarget as HTMLElement).querySelectorAll("button"));
+  const at = buttons.indexOf(e.target as HTMLButtonElement);
+  if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+  const target: Record<string,number> = {
+    ArrowRight:(at+1)%buttons.length, ArrowLeft:(at+buttons.length-1)%buttons.length,
+    Home:0, End:buttons.length-1,
+  };
+  if (!Object.hasOwn(target,e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  buttons[target[e.key]].focus();
 }
 function sessions() {
   window.dispatchEvent(new CustomEvent("deck-go", { detail: "sessions" }));
@@ -474,16 +482,12 @@ async function use(indices: number[], save: boolean) {
       · {{ focusPath }}</b
     ><button class="inv-link" @click="store.mapDirs = []">{{ tr('清除目录筛选') }}</button>
   </div>
-  <nav class="catalog" :aria-label="tr('扫描结果分类')">
-    <button v-for="key in primary" :key="key" :aria-pressed="tab === key" @click="tab = key; if (extraMenu) extraMenu.open = false">
-      {{ displayMessage(labels[key]) }}
+  <nav class="catalog" :aria-label="tr('扫描结果分类')" @keydown="categoryKey">
+    <button v-for="key in categories" :key="key" :data-category="key"
+      :aria-pressed="tab === key" @click="tab = key"
+      :title="key === 'agents' ? displayMessage(labels.agents) : undefined">
+      {{ key === 'agents' ? 'Agents' : displayMessage(labels[key]) }}
     </button>
-    <details ref="extraMenu" class="categories" @keydown.esc.stop.prevent="closeMenu">
-      <summary>{{ tr('全部分类') }}<span v-if="extraTabs.includes(tab)"> · {{ displayMessage(labels[tab]) }}</span></summary>
-      <div>
-        <button v-for="key in extraTabs" :key="key" :aria-pressed="tab === key" @click="tab = key; closeMenu()">{{ displayMessage(labels[key]) }}</button>
-      </div>
-    </details>
   </nav>
   <div v-if="catalogFailure" role="status" class="category-warning">
     <strong>{{ tr('目录分类未读出，已保留盘点结果。') }}</strong>
@@ -536,7 +540,7 @@ async function use(indices: number[], save: boolean) {
       v-if="!store.archived && tab === 'agents'"
     >
       <div class="inv-bar">
-        <b>{{ tr('本机 AI 工具 · 用户目录') }}</b>
+        <b>{{ displayMessage(labels.agents) }} · {{ tr('本机 AI 工具 · 用户目录') }}</b>
         <p>{{ language() === "en-US" ? "Folder discovery only. Check loading and use in the original tool." : "这里只识别目录。Skills 是否加载、调用，请到对应工具的会话记录核对。" }}</p>
         <button class="outline" :disabled="busy" @click="measure">
           {{ usage ? tr('刷新统计') : tr('只读统计使用量') }}
@@ -633,7 +637,10 @@ async function use(indices: number[], save: boolean) {
         ><strong>{{ value }}</strong>
       </div>
     </section>
-    <p v-if="catalog && !shown.length">{{ tr(' 当前范围没有匹配项。请核对搜索词或扫描范围。 ') }}</p>
+    <p v-if="catalog && !shown.length && problems.length" role="status">
+      {{ language()==="en-US" ? "No matches in readable locations. Some locations could not be checked." : "已读取的位置没有匹配项，另有位置未能检查。" }}
+    </p>
+    <p v-else-if="catalog && !shown.length">{{ tr(' 当前范围没有匹配项。请核对搜索词或扫描范围。 ') }}</p>
     <section v-if="shown.length" class="catalog-list">
       <div
         class="group"
@@ -731,9 +738,16 @@ async function use(indices: number[], save: boolean) {
   margin: 12px 0;
 }
 .catalog-result { margin-block: 12px; }
-.categories summary {cursor:pointer; padding:6px 10px; color:var(--wu-accent)}
-.categories[open] {flex-basis:100%}
-.categories div,.category-warning {display:flex; align-items:center; flex-wrap:wrap; gap:4px}
+.catalog {
+  gap: 4px;
+  padding: 6px 0;
+  border-block: 1px solid var(--wu-divider);
+}
+.catalog button { white-space: nowrap; flex: none; }
+@container results (max-width: 720px) {
+  .catalog { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding: 6px; }
+}
+.category-warning {display:flex; align-items:center; flex-wrap:wrap; gap:4px}
 .category-warning {color:#744817; background:#fff7e9; padding:4px 8px; border-radius:8px; font-size:14px; overflow-wrap:anywhere}
 .category-warning strong {font-size:14px; line-height:1.3; font-weight:600}
 .category-warning button {color:var(--wu-accent); min-height:28px}
