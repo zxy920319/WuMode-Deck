@@ -69,12 +69,19 @@ const assert = require("node:assert/strict");
         assert.match(await tile.getAttribute("aria-label"), /%/);
         assert((await page.locator(".measures").boundingBox()).y >= bounds.y + bounds.height);
         if (visible < 85) failures.push([lang,width,height,zoom,visible]);
-        const menu = page.locator(".categories summary");
-        await menu.press("Enter");
-        await page.locator(".categories[open]").waitFor();
-        await page.keyboard.press("Tab");
-        await page.keyboard.press("Escape");
-        assert(await menu.evaluate(el => el === document.activeElement && !el.parentElement.open));
+        const tabs = page.locator(".catalog [data-category]");
+        assert.equal(await tabs.count(),10);
+        assert.equal(await page.locator(".catalog details").count(),0);
+        const box = await tabs.first().boundingBox();
+        assert(box.y >= bounds.y + bounds.height);
+        await tabs.first().press("ArrowRight");
+        assert(await tabs.nth(1).evaluate(el=>el===document.activeElement));
+        for (const index of [1,2,3,4,5,6,8,9,0]) {
+          await tabs.nth(index).press("Enter");
+          assert.equal(await tabs.nth(index).getAttribute("aria-pressed"),"true");
+          assert(await tile.isVisible());
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+        }
         await retry.press("Enter");
         await retry.waitFor({state:"detached"});
         await tile.waitFor();

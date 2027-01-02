@@ -294,9 +294,7 @@
   .inventory-view .inv-tabs button { padding: 4px 2px; min-height: 30px; }
   .inventory-view .result-summary button { min-height: 28px; }
   .inventory-view .category-warning { margin: 3px 0; gap: 4px; padding: 3px 8px; }
-  .inventory-view .category-warning details, .inventory-view .categories { margin: 0; padding: 0; }
-  .inventory-view .catalog:not(:has(details[open])) { flex-wrap:nowrap; overflow-x:auto; }
-  .inventory-view .catalog:not(:has(details[open])) > * { white-space:nowrap; flex-shrink:0; }
+  .inventory-view .category-warning details { margin: 0; padding: 0; }
   .inventory-view .category-warning button { padding: 4px 8px; min-height: 28px; }
   .inventory-results > div:has(> .chart):has([data-up]:disabled):not(:has(> .meta, [data-check-files][aria-expanded=true])) {
     display: flex;
