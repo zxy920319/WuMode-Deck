@@ -104,8 +104,8 @@ const aliases={
    const rail=p.locator(".desk > nav"), toggle=p.locator(".top .inline button");
    const focused=target=>target.evaluate(el=>document.activeElement===el);
    assert.equal(await p.locator(".discovery-main > .wrap").evaluate(el=>el.offsetWidth),1180);
-   assert.deepEqual(await rail.locator(".rail-pages button").evaluateAll(nodes=>nodes.map(n=>n.title)),
-     ["工作台","磁盘扫描与空间地图","常用目录","项目列表","扫描历史","全部功能","项目与工作区","会话与任务","工具与模型","AI 用量与费用","系统监控","存储与清理"]);
+   assert.deepEqual(await rail.locator("[data-home],[data-all],.rail-pages button").evaluateAll(nodes=>nodes.map(n=>n.title)),
+     ["工作台","全部功能","磁盘扫描","常用目录","项目列表","扫描历史","存储与清理","系统监控","工具与模型","项目与工作区","会话与任务","AI 用量与费用"]);
    assert.deepEqual(await rail.locator("button:has(.window-icon)").evaluateAll(ns=>ns.map(n=>n.title)),["项目与工作区","AI 用量与费用"]);
    assert.match(await p.locator(".find-start").innerText(),/显存不足.*重复文件.*PR/s);
    for(const width of [1140,1061,1060,840,761]){

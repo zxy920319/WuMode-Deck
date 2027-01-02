@@ -300,7 +300,7 @@ const items: Entry[] = [
     "文件盘点、查重、自动删除与恢复",
     "磁盘空间|释放空间|storage",
   ],
-  ["files", 6, "磁盘扫描与空间地图", HardDrive, "选盘、查看空间分布和分类清单", "全盘扫描|磁盘扫描|空间地图|文件盘点|Skills|Agents|MCP|treemap|File inventory"],
+  ["files", 6, "磁盘扫描", HardDrive, "选盘、查看空间分布和分类清单", "全盘扫描|磁盘扫描|空间地图|文件盘点|Skills|Agents|MCP|treemap|Space map|File inventory"],
   ["savedFolders", 6, "常用目录", FolderSearch, "从扫描结果选择、添加或导入目录", "目录推荐|关注目录|saved folders"],
   [
     "scan",
@@ -546,7 +546,7 @@ const english:Record<string,string[]> = {
     "Storage & cleanup",
     "Scan, find duplicates and recover"
   ],
-  "files": ["Disk scan & space map", "Select drives and browse space usage by category"],
+  "files": ["Disk scan", "Select drives and browse space usage by category"],
   "savedFolders": ["Saved folders", "Choose folders from a scan, add or import"],
   "scan": [
     "Scan a folder",
@@ -641,10 +641,9 @@ export function useFeatureAccess(){
   return {allowed, visible, grants,online:computed(()=>grants.value.hub),setRepository(name:string){repository.value=name||""}};
 }
 export const railKeys = [
-  "home", "inbox", "files", "savedFolders", "projects", "scanHistory",
-  "trees", "tasks", "sessions", "usage", "overview",
-  "monitor", "processes", "cleanup", "protection", "report",
-  "tools", "library", "device",
+  "home", "all", "files", "savedFolders", "projects", "scanHistory",
+  "cleanup", "protection", "report", "monitor", "processes", "tools", "library",
+  "inbox", "trees", "tasks", "sessions", "usage", "overview", "device",
 ];
 export const pinned = [
   "monitor",

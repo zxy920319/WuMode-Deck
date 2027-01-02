@@ -493,7 +493,7 @@ const { pathToFileURL } = require("node:url");
       await p.locator(".desk nav .device").focus();
       await visible(".desk nav .device");
       assert(await p.locator(".desk nav").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-      assert.equal(await p.locator("[aria-current=page]").innerText(), "磁盘扫描与空间地图");
+      assert.equal(await p.locator("[aria-current=page]").innerText(), "磁盘扫描");
       await p.locator(".disk-grid input").last().focus();
       for (const selector of [".inv-docker input", "[data-settings]", "[data-settings] + button"]) {
         await p.keyboard.press("Tab");

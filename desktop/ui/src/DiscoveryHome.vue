@@ -40,15 +40,18 @@ import type { FollowUp } from "./followUps";
 import Actions from "./DiscoveryTaskActions.vue";
 import type { provideHub } from "./hubPresence";
 import type LocalMonitor from "./LocalMonitor.vue";
+import { displayMessage } from "./messages";
 import { useInventory } from "./inventory";
-defineProps<{
+const props = defineProps<{
+  active?: boolean;
+  size?: (n:number|null)=>string;
   online: boolean;
   stale?: boolean;
   pairing?: ReturnType<typeof provideHub>["pairing"]["value"];
   resources?: InstanceType<typeof LocalMonitor>["overview"];
 }>();
 const inventory = useInventory();
-const emit = defineEmits<{ go: [id: string]; follow:[item:FollowUp]; folders: [target?: "drives" | "import"] }>();
+const emit = defineEmits<{ localProjects: []; go: [id: string]; follow:[item:FollowUp]; folders: [target?: "drives" | "import"] }>();
 const configured = inject<Ref<boolean>>("hubConfigured", ref(false));
 const {
   state: s,
@@ -119,6 +122,15 @@ async function skip() {
   await nextTick();
   root.value?.querySelector<HTMLButtonElement>("[data-home-folders]")?.focus();
 }
+watch(()=>props.active, active=>{ if(active) void load(); });
+const scan = computed(()=>inventory.latest);
+const patrol = computed(()=>{
+  const state = inventory.state;
+  if(inventory.stale || state.sequence < 0) return "—";
+  if(state.paused) return t("已暂停","Paused");
+  if(state.patrol_observing) return t("只读","Read-only");
+  return state.patrol_enabled ? t("已开启","On") : t("未开启","Off");
+});
 const growth = computed(() => inventory.stale ? [] : inventory.state.patrol_growth ?? []);
 const percent = (n: number | null) => n == null ? "—" : Math.round(n) + "%";
 const gib = (n: number | null) =>
@@ -183,6 +195,32 @@ watch(
       {{ t("Deck 已暂停接收新任务", "Deck is not taking new tasks") }}
       <button class="text" @click="emit('go', 'device')">{{ t("查看设置", "View settings") }}</button>
     </div>
+    <section v-if="!guide" class="local-progress" data-local-progress :aria-label="t('本机管理','This PC')">
+      <div class="home-links">
+        <button class="text" data-home-drives @click="emit('folders','drives')">
+          <HardDrive />{{ t("磁盘扫描","Disk scan") }}
+        </button>
+        <button class="text" data-home-folders @click="emit('folders')">
+          <FolderSearch />{{ scan && !s.choices.length && !s.readError ? t("继续选择常用目录","Continue choosing folders") : t("常用目录","Folders") }}
+          <span v-if="s.ready && !s.readError && s.choices.length">{{ s.choices.length }}</span>
+        </button>
+        <button class="text" data-home-projects @click="emit('localProjects')">
+          <FolderGit2 />{{t("项目列表","Project list")}}
+        </button>
+        <button class="text" data-home-patrol @click="emit('go','report')">
+          <Activity />{{ t("巡检","Patrol") }} · {{patrol}}
+          <span v-if="growth.length">{{ t("增长提醒", "Growth alerts") }} · {{ growth.length }}</span>
+        </button>
+      </div>
+      <button v-if="scan" data-home-result class="text" @click="emit('go','files')">
+        {{t("最近扫描","Latest scan")}} #{{scan.id}} · {{size?.(scan.bytes) ?? gib(scan.bytes)}}
+        <template v-if="scan.status==='partial'"> · {{ t("部分完成","Partial") }}</template>
+        <template v-else-if="scan.change"> · {{t("变化","Change")}} {{scan.change.delta>0?"+":scan.change.delta<0?"−":""}}{{size?.(Math.abs(scan.change.delta)) ?? gib(Math.abs(scan.change.delta))}}</template>
+        <ChevronRight />
+      </button>
+      <button class="text" data-home-notice v-if="!inventory.stale && (inventory.state.capacity_notice || inventory.state.patrol_message)"
+        @click="emit('go','report')">{{ displayMessage(inventory.state.capacity_notice || inventory.state.patrol_message || "") }}</button>
+    </section>
     <DiscoveryQueue :online="online" :stale="stale" @pending="queue = $event" />
     <p v-if="s.readError" role="alert">
       {{ s.readError }}
@@ -214,7 +252,7 @@ watch(
           "See how much space models, artwork and caches use. Compare changes after your next scan.") }}</p>
         <div class="flow">
           <Btn kind="primary" data-find-folders @click="emit('folders', 'drives')">
-            <FolderSearch />{{ t("帮我找常用目录", "Find my folders") }}
+            <FolderSearch />{{ t("磁盘扫描", "Disk scan") }}
           </Btn>
         </div>
        </div>
@@ -230,10 +268,6 @@ watch(
       </div>
     </section>
     <div v-if="s.ready && !queue" class="home-links">
-      <button v-if="!guide" data-home-folders class="text" @click="emit('folders')">
-        <HardDrive />{{ t("常用目录", "Folders") }}
-        <span v-if="growth.length">{{ t("增长提醒", "Growth alerts") }} · {{ growth.length }}</span>
-      </button>
       <button class="text" data-home-activity @click="emit('go', 'sessions')">
         <MessagesSquare />{{ t("AI 活动", "AI activity") }}
       </button>
@@ -516,6 +550,9 @@ watch(
 .opening.first-folders { background: transparent; padding-block: 6px 16px; }
 .first-folders .flow { margin-top: 12px; }
 .first-folders p { max-width: 32em; line-height: 1.6; }
+.local-progress { margin-bottom:12px; border-bottom:1px solid var(--wu-divider); padding-bottom:8px; }
+.local-progress .home-links { margin:0; }
+.local-progress > button { padding-left:0; color:var(--wu-muted); font-size:13px; white-space:normal; overflow-wrap:anywhere; text-align:left; }
 .home-links { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0 10px; }
 .home-links button:first-child { padding-left: 0; }
 .metrics {

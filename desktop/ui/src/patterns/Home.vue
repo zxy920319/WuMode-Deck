@@ -35,19 +35,19 @@ function resume() {
   <template v-if="props.mode === 0">
     <DeckEmpty
       class="paper"
-      title="从一个本机项目开始"
-      detail="选择已有的项目目录，就能在这台电脑上查看文件和创建任务。无需连接 Hub。"
+      title="从常用目录开始"
+      detail="先选磁盘，查看空间分布，再把常用目录留在本机。"
     >
       <template #icon><FolderPlus /></template>
-      <Btn kind="primary" @click="emit('setup')"
-        ><FolderPlus />登记本机项目</Btn
-      >
-      <Btn kind="quiet" @click="emit('go', 'files')"
-        ><FolderSearch />先浏览本机文件</Btn
-      >
+      <Btn kind="primary" @click="emit('go', 'files')"><FolderSearch />磁盘扫描</Btn>
+      <Btn kind="quiet" @click="emit('setup')"><FolderPlus />登记本机项目</Btn>
     </DeckEmpty>
   </template>
   <template v-else>
+    <div class="flow">
+      <Btn kind="quiet" @click="emit('go','files')"><FolderSearch />磁盘扫描</Btn>
+      <Btn kind="quiet" @click="emit('go','files')"><FolderOpen />常用目录</Btn>
+    </div>
     <div class="paper overview">
       <section class="focus-block">
         <div class="eyebrow">

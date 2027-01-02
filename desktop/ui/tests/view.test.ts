@@ -178,12 +178,13 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
     expect(view.get(".directory").findAll("section")).toHaveLength(7);
     await view.get("[data-grouped-nav]").trigger("click");
     const pages = rail.get(".rail-pages");
-    expect(pages.findAll("p").map(el => el.text())).toEqual(["本机管理", "开发", "电脑", "AI 环境"]);
-    const destinations = pages.findAll("button");
+    expect(rail.find("[data-all] + [data-rail-divider] + .rail-pages [data-files]").exists()).toBe(true);
+    expect(pages.findAll("p").map(el => el.text())).toEqual(["自动维护", "系统与 AI", "开发与协作"]);
+    const destinations = rail.findAll("[data-home],[data-all],.rail-pages button");
     expect(destinations.map(el => el.text())).toEqual([
-      "首页", "待处理", "磁盘扫描与空间地图", "常用目录", "项目列表", "扫描历史",  "工作树", "任务", "AI 会话", "用量与费用", "工作区总览",
-      "系统监控", "本机进程", "清理与恢复", "保护清单", "巡检与报告",
-      "工具与模型", "模型库",
+      "工作台", "全部功能", "磁盘扫描", "常用目录", "项目列表", "扫描历史",
+      "清理与恢复", "保护清单", "巡检与报告", "系统监控", "本机进程", "工具与模型", "模型库",
+      "待处理", "工作树", "任务", "AI 会话", "用量与费用", "工作区总览",
     ]);
     expect(destinations.every(el => el.isVisible())).toBe(true);
     await view.get("[data-grouped-nav]").trigger("click");

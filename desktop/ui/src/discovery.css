@@ -700,22 +700,6 @@ footer {
   .wrap {
     padding-top: 16px;
   }
-  .desk > nav {
-    padding-top: 16px;
-    gap: 2px;
-  }
-  .brand {
-    margin-bottom: 12px;
-  }
-  .desk > nav button {
-    min-height: 36px;
-  }
-  .desk > nav .search {
-    margin-bottom: 8px;
-  }
-  .desk > nav .device {
-    min-height: 48px;
-  }
   .subhead {
     margin: 14px 0 10px;
   }
@@ -1447,21 +1431,27 @@ html:has(.discovery-skin .desk.navOpen){overflow:hidden}
  .discovery-skin .finder::backdrop,.discovery-skin .dk-dialog::backdrop{background:Canvas;opacity:.82}
 }
 
-/* Keep the grouped shortcuts available without crowding the default rail. */
-.discovery-skin .desk > nav:has(.rail-pages){padding:12px 10px 8px;gap:2px;overflow:hidden}
-.discovery-skin .desk > nav:has(.rail-pages) .brand{margin-bottom:6px}
-.discovery-skin .desk > nav .rail-pages{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
-.discovery-skin .desk > nav .rail-pages p{font-size:12px;color:#c5bcd9;margin:6px 9px 2px}
-.discovery-skin .desk > nav:has(.rail-pages) button{width:100%;min-height:30px;padding:4px 7px;gap:6px;line-height:1.26;font-size:14px;overflow-wrap:anywhere}
-/* Fit all 18 grouped destinations at the standard desktop height. */
-@media (min-height: 740px) and (max-height: 850px) {
-  .discovery-skin .desk > nav:has(#rail-local) .rail-pages button {min-height:27px;padding-block:3px}
-  .discovery-skin .desk > nav:has(#rail-local) .rail-pages p {margin-block:3px 1px}
+/* Preserve the fixed controls and the original row dimensions at every height. */
+.discovery-skin .desk > nav { overflow: hidden; }
+.discovery-skin .desk > nav .rail-pages {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
-.discovery-skin .desk > nav .rail-pages button svg{width:17px;height:17px;flex-shrink:0}
-.discovery-skin .desk > nav .rail-pages .workspace-link svg:last-child{margin-left:auto;width:13px}
-.discovery-skin .desk > nav .rail-pages button[aria-current]{background:var(--deck-selected-rail,#453260)}
-.discovery-skin .desk > nav .rail-pages button:hover{background:#ffffff1a}
+.discovery-skin .rail-pages::-webkit-scrollbar { display: none; }
+.discovery-skin .rail-pages,
+.discovery-skin .rail-pages [role="group"] {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.discovery-skin .rail-pages > *,
+.discovery-skin .rail-pages button { flex: none; }
+.discovery-skin .rail-pages button:focus-visible { outline-offset: -3px; }
+.discovery-skin .rail-pages p { font-size:12px; color:var(--deck-rail-muted); margin:6px 12px 2px; }
+.discovery-skin .rail-pages .workspace-link svg:last-child { margin-left:auto; width:14px; height:14px; }
 .discovery-skin .desk > nav .rail-pages .rail-count{margin-left:auto;font-variant-numeric:tabular-nums}
 .discovery-skin .extras{max-height:calc(100dvh - 84px);overflow:auto;max-width:calc(100vw - 42px)}
 .discovery-skin .extras button[data-grouped-nav]{display:flex;align-items:center;gap:6px}

@@ -57,13 +57,21 @@ const assert=require("node:assert/strict");
     }),lang+" rail must stack without horizontal scrolling at "+width);
   };
   await checkRail();
-  assert(await rail.locator("[data-processes]").evaluate(b=>
-    b.getBoundingClientRect().bottom<=b.closest("nav").getBoundingClientRect().bottom+1));
+  const position=()=>main.locator("#deck-navigation > :is(.brand,button,.sep)").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().top));
+  const top=await position();
+  assert(await rail.evaluate(el=>el.scrollHeight>el.clientHeight && getComputedStyle(el).scrollbarWidth==="none"));
   if(process.env.DECK_CAPTURE)await main.screenshot({path:join(process.env.DECK_CAPTURE,lang+width+".png")});
-  if(height>=760){
-    const overflow=await rail.evaluate(el=>el.scrollHeight-el.clientHeight);
-    assert(overflow<=1,lang+" rail overflows by "+overflow+"px at "+width);
-  }
+  await rail.hover();
+  await main.mouse.wheel(0,1200);
+  await main.waitForFunction(()=>document.querySelector(".rail-pages").scrollTop>0);
+  assert.deepEqual(await position(),top);
+  await rail.locator("button").last().focus();
+  assert(await rail.locator("button").last().evaluate(b=>b.getBoundingClientRect().bottom<=b.closest(".rail-pages").getBoundingClientRect().bottom+1));
+  assert.deepEqual(await position(),top);
+  await main.locator("#deck-navigation [data-all]").focus();
+  await main.keyboard.press("Tab");
+  assert(await rail.locator("[data-files]:focus").count());
+  assert.deepEqual(await position(),top);
   assert.equal(await main.locator("body").evaluate(b=>b.scrollWidth>innerWidth),false);
   await main.locator("[data-home]").focus();
   await main.keyboard.press("Control+k");
@@ -76,8 +84,8 @@ const assert=require("node:assert/strict");
    await input.fill(lang==="zh-CN"?zh:en);
    await main.waitForSelector("[data-result="+key+"][aria-selected=true]");
   }
-  const labels=await rail.locator("button").allTextContents();
-  const targets=["home","inbox","files","savedFolders","projects","scanHistory","trees","tasks","sessions","usage","overview","monitor","processes","cleanup","protection","report","tools","library"];
+  const labels=await main.locator("#deck-navigation :is([data-home],[data-all],.rail-pages button)").allTextContents();
+  const targets=["home","all","files","savedFolders","projects","scanHistory","cleanup","protection","report","monitor","processes","tools","library","inbox","trees","tasks","sessions","usage","overview"];
   assert.equal(labels.length,targets.length);
   for(const [i,label] of labels.entries()){
     await input.fill(label.trim());

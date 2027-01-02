@@ -343,6 +343,7 @@ onMounted(read);
   </template>
 </template>
 <style scoped>
+[data-review-folder] strong { font-size: 14px; overflow-wrap: anywhere; }
 .review-heading,
 .review-heading strong,
 .rule {
