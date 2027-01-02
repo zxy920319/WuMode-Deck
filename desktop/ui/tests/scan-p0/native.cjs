@@ -78,6 +78,19 @@ async function test(phase) {
       await click("#deck-navigation [data-" + id + "]");
     };
 
+      const dialog = (action) =>
+        cp.execFileSync(
+          "python",
+          [
+            "-X",
+            "utf8",
+            path.join(__dirname, "dialogs.py"),
+            "" + proc.pid,
+            action,
+            root,
+          ],
+          { windowsHide: true, encoding: "utf8" },
+        );
     console.log("state", phase);
     if (phase === "hub") {
       await q('[data-discovery-home]:has-text("TEST-1")').waitFor();
@@ -142,19 +155,6 @@ async function test(phase) {
       assert(await q("[data-start-disks]").isDisabled());
       await drives.nth(0).check();
       assert(!(await q("[data-start-disks]").isDisabled()));
-      const dialog = (action) =>
-        cp.execFileSync(
-          "python",
-          [
-            "-X",
-            "utf8",
-            path.join(__dirname, "dialogs.py"),
-            "" + proc.pid,
-            action,
-            root,
-          ],
-          { windowsHide: true, encoding: "utf8" },
-        );
       if (!(await q(".disk-scan").isVisible()))
         await click(".inv-tabs button:last-child");
       await click("[data-start-disks]");
@@ -256,6 +256,50 @@ async function test(phase) {
         (el) => document.activeElement === el,
       ),
     );
+    await click("[data-maintain-folder]");
+    await q('[data-maintenance] strong:has-text("巡检未启用")').waitFor();
+    await snap("maintenance");
+    await click('[data-maintain-patrol]');
+    await q('[aria-describedby="patrol-hint"]:focus').waitFor();
+    for (const page of ["policies","restore","report","protection","cleanup"]) {
+      const link = '[data-maintain-page="'+page+'"]';
+      await click(link);
+      if (page==="policies" || page==="restore") {
+        await q('[data-review-folder]:has-text("Orchid")').waitFor();
+        await q('[data-recheck]:enabled').waitFor();
+        if (page==="policies") await snap(page);
+        await click("[data-storage-back]");
+      } else {
+        await q('.maintenance-source:has-text("Orchid")').waitFor();
+        await click(".subnav button.text");
+      }
+      await q(link+":focus").waitFor();
+    }
+    if (phase==="hub") {
+      const patrol = '[aria-describedby="patrol-hint"]';
+      const cleanup = '[aria-describedby="tree-hint"]';
+      await click("[data-maintain-patrol]");
+      await click(patrol);
+      dialog("patrol");
+      await q(patrol+'[aria-checked=true]').waitFor();
+      await click("[data-maintain-cleanup]");
+      await q(cleanup+':focus').waitFor();
+      assert.equal(await q(cleanup).getAttribute("aria-checked"), "false");
+      await click(cleanup);
+      dialog("decline-cleanup");
+      await q(cleanup+":enabled").waitFor();
+      assert.equal(await q(cleanup).getAttribute("aria-checked"), "false");
+      await click(cleanup);
+      dialog("cleanup");
+      await q(cleanup+'[aria-checked=true]').waitFor();
+      await q('[data-scope-counts]:has-text("全局自动清理覆盖 1")').waitFor();
+      await snap("active");
+      await click(cleanup);
+      await q(cleanup+'[aria-checked=false]').waitFor();
+      await click(patrol);
+      await q(patrol+'[aria-checked=false]').waitFor();
+      console.log("Patrol, cancellation, global cleanup, revoke OK");
+    }
     await rail("files");
     if (!(await q("[data-scan-results]").isVisible()))
       await click(".inv-tabs button:first-child");

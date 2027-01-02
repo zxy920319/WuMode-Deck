@@ -240,6 +240,22 @@ it("separates global deletion from patrol, project grants, unknown and recovery"
   w.unmount();
 });
 
+it("filters independent rules by directory boundary without changing global grants", async () => {
+  invoke.mockResolvedValueOnce({
+    global: true, scheduled: true, hour: 1, paused: false, running: false,
+    roots: ["D:/Saved"], budgets: [],
+    projects: ["D:/Saved/repo", "D:/Saved-other/repo"].map(repo=>({repo,status:"unapproved",grant:null})),
+  });
+  const w = mount(DeletionReview, {props:{policies:true,size:String,folder:"d:\\saved"}});
+  await flushPromises();
+  expect(w.text()).toContain("D:/Saved/repo");
+  expect(w.text()).not.toContain("Saved-other");
+  await w.get("[data-all-records]").trigger("click");
+  expect(w.text()).toContain("Saved-other");
+  expect(invoke.mock.calls).toEqual([["deletion_summary"]]);
+  w.unmount();
+});
+
 it("blocks stale history after a failed refresh and retries without switching scopes", async () => {
   const store = useInventory();
   store.history = [sample];
