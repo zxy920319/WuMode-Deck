@@ -300,13 +300,15 @@ const items: Entry[] = [
     "文件盘点、查重、自动删除与恢复",
     "磁盘空间|释放空间|storage",
   ],
+  ["files", 6, "磁盘扫描与空间地图", HardDrive, "选盘、查看空间分布和分类清单", "全盘扫描|磁盘扫描|空间地图|文件盘点|Skills|Agents|MCP|treemap|File inventory"],
+  ["savedFolders", 6, "常用目录", FolderSearch, "从扫描结果选择、添加或导入目录", "目录推荐|关注目录|saved folders"],
   [
     "scan",
     6,
     "扫描文件夹",
     FolderSearch,
     "文件盘点 · 手动开始，只读扫描",
-    "文件盘点|扫描一个文件夹|扫描目录|只扫一次|常用目录|磁盘扫描|scan folder|File inventory",
+    "扫描一个文件夹|扫描目录|只扫一次|scan folder",
   ],
   [
     "dupes",
@@ -544,6 +546,8 @@ const english:Record<string,string[]> = {
     "Storage & cleanup",
     "Scan, find duplicates and recover"
   ],
+  "files": ["Disk scan & space map", "Select drives and browse space usage by category"],
+  "savedFolders": ["Saved folders", "Choose folders from a scan, add or import"],
   "scan": [
     "Scan a folder",
     "Start a read-only scan manually"
@@ -738,7 +742,7 @@ export const related: Record<string, string[]> = {
   monitor: ["processes", "docker", "resident"],
   processes: ["docker", "resident"],
   storage: [
-    "scan",
+    "files", "savedFolders", "scan",
     "dupes",
     "scanHistory",
     "policies",

@@ -29,7 +29,7 @@ const props = defineProps<{
   returnPage?: string;
   size: (n: number | null) => string;
 }>();
-const emit = defineEmits<{ navigate: [id: string]; back: [] }>();
+const emit = defineEmits<{ navigate: [id: string]; back: []; drives: []; inventory: [id: number] }>();
 type Disk = { letter: string; free: number; total: number };
 type Choice = { label: string; id?: number[]; receipt?: number };
 type Selected = {
@@ -422,6 +422,9 @@ watch(indexes, (rows) => {
         </div>
         <template v-else-if="hasMap">
           <template v-if="result">
+            <button class="link" data-full-results @click="emit('inventory',result.id)">
+              {{language()==="en-US" ? "Full map and categories" : "查看完整空间地图与分类"}}
+            </button>
             <BatchCleanup v-if="result.id > 0 && result.ranges?.length === 1" :key="'batch'+result.id" :id="result.id" :size="size" />
             <InventoryMap
               :key="result.id"
@@ -495,6 +498,7 @@ watch(indexes, (rows) => {
                 )
               }}
             </p>
+            <button class="link" data-drive-picker @click="emit('drives')">{{language()==="en-US"?"Select drives":"选择磁盘扫描"}}</button>
             <div class="modes">
               <label
                 ><input

@@ -2,7 +2,7 @@ import { nextTick, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
 export const workspacePages = ["overview","trees","sessions","pulls","usage","budget","repeat","workspaces","cache","appdata","automation"] as const;
-export const mainPages = ["home","all","register","layout","model","check","update","waza","docker","storage","scan","dupes","scanHistory","projects","new-task","tasks","tools","library","workflow","terminal","quota","monitor","processes","resident","files","cleanup","history","report","policies","protection","restore","ticket-review","external-index","device","settings","inbox","hub"] as const;
+export const mainPages = ["home","all","register","layout","model","check","update","waza","docker","storage","scan","dupes","scanHistory","projects","new-task","tasks","tools","library","workflow","terminal","quota","monitor","processes","resident","savedFolders","files","cleanup","history","report","policies","protection","restore","ticket-review","external-index","device","settings","inbox","hub"] as const;
 export type Page = typeof workspacePages[number] | typeof mainPages[number];
 const destinations:Record<string,Page>={newTask:"new-task",external:"external-index",reviewTicket:"ticket-review"};
 export function featurePage(id:string):Page {return Object.hasOwn(destinations,id)?destinations[id]:id as Page}
