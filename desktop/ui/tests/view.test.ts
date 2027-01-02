@@ -849,6 +849,8 @@ it("uses one map and combines file filters", async () => {
   const view = mount(App);
   await flushPromises();
   expect(view.find('[data-space]').exists()).toBe(false)
+  expect(view.get('[data-scan-totals]').text()).toContain("个文件")
+  expect(view.get(".inventory-results").attributes("aria-label")).toBe("空间地图")
   expect(view.get('[data-folders]').text()).toBe('本层排名')
   await view.get('nav[aria-label="盘点视图"] button').trigger("click");
   mock.mockResolvedValue([]);

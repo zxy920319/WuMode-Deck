@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr } from "./messages";
+import { tr, language } from "./messages";
 import Feedback from "./Feedback.vue";
 import AskIcon from "./AskIcon.vue";
 
@@ -17,7 +17,7 @@ import {
 import { useInventory } from "./inventory";
 import type { SpaceEntry as Entry, SpaceSelection } from "./space";
 import SpaceRanking from "./SpaceRanking.vue";
-const props = defineProps<{ id: number; size: (n: number | null) => string }>();
+const props = defineProps<{ hideList?: boolean; id: number; size: (n: number | null) => string }>();
 const store = useInventory();
 const emit = defineEmits<{ select: [value: SpaceSelection] }>();
 const ranking = defineModel<boolean>("ranking", { required: true });
@@ -323,7 +323,8 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
     <p v-else-if="!data.length" role="status">
       {{ filtered ? tr('当前目录没有匹配文件。') : tr('本层没有已索引文件。') }}
     </p>
-    <section class="chart" v-if="data.length">
+    <section class="chart" v-if="data.length" :aria-label="tr('空间地图')">
+      <div v-if="!tiles.length" class="zero-layer">{{ language() === "en-US" ? "All indexed entries here are empty. Browse the ranking below." : "本层已索引项目均为零字节，可在下方查看排名。" }}</div>
       <div class="canvas" v-if="tiles.length" :aria-busy="loading">
         <div
           class="tile"
@@ -373,6 +374,8 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
         "
       />
     </section>
+    <slot name="categories" />
+    <template v-if="!hideList">
     <template v-if="!loading && !error && data.length">
       <section class="measures">
         <div>
@@ -416,6 +419,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
         open($event, '[data-index=&quot;' + rows.indexOf($event) + '&quot;]')
       "
     />
+    </template>
   </div>
 </template>
 <style scoped>

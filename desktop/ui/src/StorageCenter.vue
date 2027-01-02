@@ -291,7 +291,10 @@ watch(
     }
     scanned.value = { ...identity(row), remembered: run.remembered };
     scope.value = scanned.value;
-    if (props.page === "scan") void restorePosition("scan");
+    if (props.page === "scan") {
+      if (fromDupes) void restorePosition("scan");
+      else emit("inventory", row.id);
+    }
   },
 );
 watch(
