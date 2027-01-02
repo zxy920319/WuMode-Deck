@@ -17,6 +17,7 @@ import {
   Brain,
   Image as ImageIcon,
 } from "@lucide/vue";
+import { evidence, folderProjects } from "./folderProjects";
 import type { Candidate } from "./suggestions";
 import { computed, ref, watch, onBeforeUnmount, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +31,7 @@ const props = defineProps<{
   catalog?: InstanceType<typeof ScanCatalog>;
   scanId?: number;
   countCandidates?: boolean;
+  cleanupEnabled?: boolean;
   size?: (n: number) => string;
 }>();
 type Choice = { id: number[]; label: string | null; category?: string | null };
@@ -302,7 +304,7 @@ const outerRows = computed(() =>
 const scanCount = computed(
   () => outerRows.value.length + scanRecommendations.value.length,
 );
-const emit = defineEmits<{ changed: [Choice[]]; started: [] }>();
+const emit = defineEmits<{ projects:[string]; changed: [Choice[]]; started: [] }>();
 watch(
   [selected, chosen],
   () => {
@@ -541,7 +543,42 @@ async function review(items:Candidate[]) {
   target?.focus({preventScroll:true});
   target?.scrollIntoView?.({block:"start"});
 }
-defineExpose({ show, importFolders, candidateCount, review });
+const projectHits = computed(()=>folderProjects(rows.value,props.catalog?.projectGroups?.() ?? [],props.scanId));
+const projectSummary = computed(()=>{
+  const counts=new Map<string,number>();
+  for (const hit of projectHits.value) {
+    const id=hit.owner.id.join();
+    counts.set(id,(counts.get(id) ?? 0)+1);
+  }
+  const status=(v?:boolean)=>inventory.stale || v==null ? "—" : v ? (inventory.state.paused ? reviewText("暂停","Paused") : reviewText("开","On")) : reviewText("关","Off");
+  return new Map(rows.value.map(row=>{
+    const id=row.id.join(), n=counts.get(id) ?? 0;
+    const {last,delta,offline,complete}=evidence(row.label,inventory.history,props.scanId);
+    const growth=delta==null ? "—" : (delta>0?"+":delta<0?"−":"")+(props.size?.(Math.abs(delta)) ?? "");
+    const title=offline ? reviewText("离线或不可用","Offline or unavailable") :
+      n ? reviewText("项目 "+n,"Projects "+n) : complete && !props.catalog?.incomplete?.() ?
+      reviewText("未发现项目","No projects found") : reviewText("项目待检查","Check projects");
+    const detail=[
+      reviewText("上次扫描 ","Last scan ")+(last ? new Date(last.started*1000).toLocaleDateString(language()) : "—"),
+      reviewText("增长 ","Change ")+growth,
+      reviewText("巡检 ","Patrol ")+status(inventory.state.patrol_enabled),
+      reviewText("自动清理 ","Auto-clean ")+status(props.cleanupEnabled),
+    ].join(" · ");
+    return [id,{title,detail}];
+  }));
+});
+async function revealFolder(id:string) {
+  if (!panel.value) return;
+  panel.value.open=true;
+  savedQuery.value=savedCategory.value="";
+  savedPage.value=Math.max(0,Math.floor(filteredSaved.value.findIndex(r=>r.id.join()===id)/pageSize));
+  await nextTick();
+  const el=panel.value?.querySelector<HTMLButtonElement>('[data-folder-projects="'+id+'"]');
+  el?.closest("details")?.setAttribute("open","");
+  el?.focus();
+  el?.scrollIntoView?.({block:"center"});
+}
+defineExpose({ show, importFolders, candidateCount, review, projectHits, revealFolder });
 const savedGroups = computed(() => {
   const map = new Map<string, Choice[]>();
   for (const r of rows.value) {
@@ -740,7 +777,8 @@ onBeforeUnmount(() => {
               :disabled="busy || !row.label || inventory.busy"
             /><span
               ><b>{{ row.label ? row.category === "Skills 目录" ? row.label.split("\\").slice(-2).join("\\") : basename(row.label) : tr('目录不可用') }}</b
-              ><small>{{ row.label }}</small></span
+              ><small>{{ row.label }}</small>
+              <small>{{ projectSummary.get(row.id.join())?.detail }}</small></span
             ></label
           >
           <small>{{ displayMessage(occupied(row.label)) }}</small>
@@ -776,6 +814,8 @@ onBeforeUnmount(() => {
               >{{ tr(' 本批模型 ') }}</button>
             </div>
           </details>
+          <button type="button" class="inv-link" :data-folder-projects="row.id.join()" :disabled="!row.label"
+            @click="emit('projects',row.id.join())">{{ projectSummary.get(row.id.join())?.title }}</button>
         </div>
       </details>
     </section>

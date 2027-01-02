@@ -3,15 +3,18 @@ import { tr, displayMessage, language } from "./messages";
 import { computed, nextTick, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import DuplicateCheck from "./DuplicateCheck.vue";
+import { folderKey, type ProjectHit } from "./folderProjects";
 import { useDiscovery } from "./discoveryState";
 const home=useDiscovery();
 const props = defineProps<{
   scan: number | null;
+  hits?: ProjectHit[];
+  stale?: boolean;
   partial?: boolean;
   content?: boolean;
   scanning?: boolean;
 }>();
-const emit = defineEmits<{ refresh: []; added: [] }>();
+const emit = defineEmits<{ folder:[string]; refresh: []; added: [] }>();
 const hasRoot = computed(
   () =>
     !!data.value?.choices.some(
@@ -66,11 +69,48 @@ async function registerProject() {
   await nextTick();
   (pick.value ?? section.value.querySelector("summary"))?.focus();
 }
+const owner = ref("");
+const names = ref<Record<string,string>>({});
+const maxShown = ref(20);
+const en = computed(()=>language()==="en-US");
+const candidates = computed(()=>{
+  const known = new Map<string,Project>();
+  const choices = new Map(data.value?.choices.map(c=>[c.id.join(),c.label]));
+  for (const p of data.value?.items ?? []) {
+    const path = p.location ?? choices.get(p.root.join());
+    if (!p.archived && path) known.set(folderKey(path),p);
+  }
+  return (props.hits ?? []).filter(h=>!owner.value || owner.value===h.owner.id.join())
+    .map(hit=>({hit,registered:known.get(folderKey(hit.path))}));
+});
+async function discovered(hit:ProjectHit, register:boolean) {
+  if (busy.value || props.stale || !props.hits?.includes(hit)) return;
+  const seq=++generation;
+  busy.value=true;
+  notice.value=error.value="";
+  try {
+    const result=await invoke<View>("project_index",{action:{kind:"discovered",
+      scan:hit.scan,position:hit.index,owner:hit.owner.id,
+      ...(register ? {name:(names.value[hit.path] ?? hit.path.split("\\").at(-1))?.trim()} : {})}});
+    if (seq!==generation) return;
+    data.value=result;
+    if (register) {
+      home.state.items=result.items;
+      home.state.choices=result.choices;
+      notice.value="已保存为本机项目。未启动扫描或绑定 Hub。";
+    }
+  } catch(e) {
+    if(seq===generation) error.value=String(e);
+  } finally {busy.value=false;}
+}
 defineExpose({
   // The navigation shortcut must not reset an existing selection or draft.
-  showIndex() {
+  showIndex(id="") {
+    owner.value=id;
+    maxShown.value=20;
     if (!section.value) return;
     section.value.open = true;
+    if (!data.value && !busy.value) void run("list");
     const heading = section.value.querySelector("summary");
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView?.({ block: "start" });
@@ -93,6 +133,7 @@ watch(
 );
 function clear() {
   generation++;
+  names.value={};
   data.value = undefined;
   error.value = "";
   select();
@@ -199,6 +240,7 @@ function toggle(e: Event) {
 }
 function hide() {
   if (document.hidden) clear();
+  else if (section.value?.open && !busy.value) void run("list");
 }
 document.addEventListener("visibilitychange", hide);
 onBeforeUnmount(() => {
@@ -213,6 +255,31 @@ onBeforeUnmount(() => {
     <p role="status" v-if="notice">{{ displayMessage(notice) }}</p>
     <button :disabled="busy" @click="run('list')">{{ tr('刷新登记') }}</button>
     <p v-if="error" role="alert">{{ displayMessage(error) }}</p>
+    <section v-if="data && (hits?.length || owner)" data-discovered>
+      <div class="inv-bar">
+        <h3>{{ en ? "From frequent folders" : "常用目录中的项目" }} · {{ candidates.length }}</h3>
+        <button v-if="owner" class="inv-link" @click="emit('folder',owner)">{{ en ? "Back to folder" : "返回常用目录" }}</button>
+        <button v-if="owner" class="inv-link" @click="owner=''">{{ en ? "All folders" : "全部目录" }}</button>
+      </div>
+      <p v-if="!candidates.length">{{ en ? "No candidates in this result. Check the folder or scan it separately." : "当前结果中没有候选，可返回核对目录或单独补扫。" }}</p>
+      <p v-else>{{ en ? "Local scan results. Registration only saves a location." : "来自本机扫描。登记只保存项目名称和位置。" }}</p>
+      <div v-for="{hit,registered} in candidates.slice(0,maxShown)" :key="hit.path" class="discovered-row">
+        <bdi>{{ hit.path }}</bdi>
+        <small>{{ displayMessage(hit.marker) }} · {{ en ? "Scan" : "扫描" }} #{{ hit.scan }} ·
+          <button class="inv-link" @click="emit('folder',hit.owner.id.join())">{{ hit.owner.label }}</button>
+        </small>
+        <div class="inv-buttons">
+          <button class="outline" :disabled="busy || stale" @click="discovered(hit,false)">{{ en ? "Locate" : "定位" }}</button>
+          <button v-if="registered" class="inv-link" @click="select(registered)">{{ en ? "Registered" : "已登记" }} · {{ registered.name }}</button>
+          <template v-else>
+            <input :aria-label="(en?'Project name ':'项目名称 ')+hit.path" maxlength="60"
+              :value="names[hit.path] ?? hit.path.split('\\').at(-1)" @input="names[hit.path]=($event.target as HTMLInputElement).value" />
+            <button class="outline" data-register-hit :disabled="busy || stale" @click="discovered(hit,true)">{{ en ? "Register location" : "仅登记位置" }}</button>
+          </template>
+        </div>
+      </div>
+      <button v-if="candidates.length>maxShown" class="inv-link" @click="maxShown+=20">{{ en ? "More" : "显示更多" }}</button>
+    </section>
     <fieldset v-if="data" :disabled="busy">
       <div class="tools">
         <button @click="select()">{{ tr('新建') }}</button>
@@ -322,6 +389,11 @@ onBeforeUnmount(() => {
   </details>
 </template>
 <style scoped>
+.discovered-row {display:grid; gap:4px; padding:10px 0; border-top:1px solid var(--dk-border,#e7e3ed); overflow-wrap:anywhere}
+.discovered-row small {display:flex; align-items:center; flex-wrap:wrap; gap:6px}
+.discovered-row .inv-link {white-space:normal; overflow-wrap:anywhere; text-align:left}
+.discovered-row .inv-buttons {flex-wrap:wrap}
+.discovered-row input {max-width:100%}
 details {
   font-size: 14px;
   padding: 8px 0;
