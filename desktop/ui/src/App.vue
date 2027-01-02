@@ -186,7 +186,8 @@ async function inspectDevice(page: "hub" | "device") {
 import { useNavigation, reveal, type Destination } from "./deckNavigation";
 import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
 const en = computed(()=>language()==="en-US");
-const railKeys = ["home","all","overview","tasks","tools","usage","monitor","storage"];
+const localKeys = ["files","savedFolders","projects","history"] as const;
+const railKeys = ["home",...localKeys,"all","overview","tasks","tools","usage","monitor","storage"];
 const grouped = ref(false);
 try { grouped.value = localStorage.getItem("wumode.deck.grouped") === "1" } catch { /* optional preference */ }
 function revealShortcut(event: FocusEvent) {
@@ -209,9 +210,21 @@ async function openProjectIndex(){
   savedPanel.value?.show();
   projectPanel.value?.showIndex();
 }
-function openGroupedFiles(){
-  if (pane.value === "projects") pane.value = undefined;
-  goFeature("files");
+function localPage() {
+  if (settings.value) return;
+  if (historyView.value) return "history";
+  if (section.value !== "files") return;
+  if (pane.value === "projects") return "projects";
+  return activePane.value === "scope" ? "savedFolders" : "files";
+}
+function railInfo(id:string) {
+  if (id==="projects") return {title:en.value?"Project list":"项目列表",icon:FolderGit2,workspace:false};
+  if (id==="history") return {title:ui.value.history,icon:History,workspace:false};
+  return info(id);
+}
+function visitRail(id:string) {
+  if (id==="projects") return openProjectIndex();
+  goFeature(id);
 }
 async function chooseModelFolders() {
   if (section.value!=="files" && !await go({page:"files"})) return;
@@ -225,11 +238,16 @@ async function chooseModelFolders() {
 }
 async function openHomeFolders(target?: "drives" | "import") {
   if (!await go({page: "files"}) || section.value !== "files") return;
+  if (store.archived) await store.reopen(null);
   if (target) {
     pane.value = "disk";
     await nextTick();
     if (section.value !== "files" || activePane.value !== "disk") return;
-    if (target === "drives") return diskPanel.value?.focusScope();
+    if (target === "drives" && diskPanel.value) {
+      diskPanel.value.mode = "files";
+      windowToTop();
+      return diskPanel.value.focusScope();
+    }
     const button = document.querySelector<HTMLButtonElement>("[data-import-list]");
     if (button) return button.focus();
   }
@@ -359,6 +377,7 @@ watch(grants,()=>{
 });
 let navigationVersion=0;
 function activeRail(){
+ if(localPage())return localPage();
  if(onBase.value)return base.value;
  if(settings.value && !["check","model","tools","quota"].includes(currentPage.value))return "settings";
  return (["home","overview","tasks","tools","usage","monitor","storage","settings"])[info(currentPage.value)?.g??6];
@@ -379,6 +398,7 @@ async function navigate(d:Destination,back=false) {
    return;
  }
  deviceDrawer.value=false;
+ if(page==="savedFolders")return openHomeFolders();
  if(page==="inbox")return panel.value?.open("inbox");
  if(page==="projects"||page==="register"||page==="layout"||page==="new-task"){
    discoveryPanels.value?.open(page==="new-task"?"newTask":page,d.projectRoot);
@@ -419,7 +439,14 @@ async function navigate(d:Destination,back=false) {
        if(d.request)return historyPanel.value?.locate(d.request);
        break;
      case "waza":section.value="waza";break;
-     case "files":section.value="files";break;
+     case "files":
+       section.value="files";
+       if(!back) {
+         if(store.archived) await store.reopen(null);
+         pane.value=undefined;
+         windowToTop();
+       }
+       break;
      case "library":case "workflow":
        section.value="library";
        await nextTick();
@@ -490,6 +517,11 @@ function updateStop(status: string, retry: boolean) {
 }
 const monitor = ref<InstanceType<typeof LocalMonitor>>();
 const historyPoint = ref<{ id: number; top: number }>();
+function showInventory(id: number) {
+  void go({page:"files",id:String(id)}).then(ok=>{
+    if(ok && section.value==="files") openResult(id);
+  });
+}
 function openResult(id: number) {
   if (store.last?.id !== id) {
     if (!store.history.some((r) => r.id === id && r.available)) return;
@@ -1151,11 +1183,17 @@ onUnmounted(() => {
         <Inbox />{{ en ? "Inbox" : "待处理" }}
       </button>
 
+      <div role="group" aria-labelledby="rail-local">
+        <p id="rail-local">{{ en ? "This PC" : "本机管理" }}</p>
+        <button v-for="id in localKeys" :key="id" :aria-current="id===localPage()?'page':undefined"
+          :data-files="id==='files'||undefined" :data-history="id==='history'||undefined"
+          :data-saved-folders="id==='savedFolders'||undefined" :data-local-projects="id==='projects'||undefined"
+          @click="visitRail(id)">
+          <component :is="railInfo(id).icon"/>{{ railInfo(id).title }}
+        </button>
+      </div>
       <div role="group" aria-labelledby="rail-development">
         <p id="rail-development">{{ en ? "Development" : "开发" }}</p>
-        <button data-local-projects :aria-current="current('projects')" @click="openProjectIndex()">
-          <FolderGit2 />{{ en ? "Projects" : "项目" }}
-        </button>
         <button data-workspace class="workspace-link" :title="newWindow" @click="goFeature('trees')">
           <GitBranch />{{ en ? "Worktrees" : "工作树" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
@@ -1187,12 +1225,6 @@ onUnmounted(() => {
           <Square />{{ retryStop ? ui.retryStop : stopStatus || ui.stop }}
         </button>
         <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
-        <button data-files :aria-current="current('files')" @click="openGroupedFiles()">
-          <HardDrive />{{ ui.files }}
-        </button>
-        <button data-history :aria-current="current('history')" @click="goFeature('history')">
-          <History />{{ ui.history }}
-        </button>
         <button data-cleanup :aria-current="current('cleanup')" @click="goFeature('cleanup')">
           <Brush />{{ ui.cleanup }}
         </button>
@@ -1219,19 +1251,21 @@ onUnmounted(() => {
     <button data-access :aria-current="current('settings')" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
      </template>
      <template v-else>
-     <button v-for="(id,i) in railKeys" :key="id" :title="info(id).title" :aria-label="info(id).title"
+     <div class="rail-pages" @focusin="revealShortcut">
+     <button v-for="id in railKeys" :data-files="id==='files'||undefined" :data-history="id==='history'||undefined"
+       :data-saved-folders="id==='savedFolders'||undefined" :data-local-projects="id==='projects'||undefined" :key="id" :title="railInfo(id).title" :aria-label="railInfo(id).title"
        :data-all="id==='all'||undefined" :data-home="id==='home'||undefined" :data-tasks="id==='tasks'||undefined" :data-monitor="id==='monitor'||undefined"
        :data-workspace="id==='overview'||undefined" :data-tools="id==='tools'||undefined" :data-usage="id==='usage'||undefined" :data-storage="id==='storage'||undefined"
        :aria-current="id===activeRail()?'page':undefined"
-       :class="{boundary:i===2||i===6}" @click="goFeature(id)">
-       <component :is="info(id).icon"/><span>{{info(id).title}}</span><span v-if="id==='storage'&&patrolAlert" class="patrol-badge">{{ui.alert}}</span>
-       <ExternalLink v-if="info(id).workspace" class="window-icon" :aria-label="en?'In workspace':'在工作区窗口打开'"/>
+       :class="{boundary:id==='all'||id==='monitor'}" @click="visitRail(id)">
+       <component :is="railInfo(id).icon"/><span>{{railInfo(id).title}}</span><span v-if="id==='storage'&&patrolAlert" class="patrol-badge">{{ui.alert}}</span>
+       <ExternalLink v-if="railInfo(id).workspace" class="window-icon" :aria-label="en?'In workspace':'在工作区窗口打开'"/>
      </button>
      <button v-if="monitorActive && !monitoring" data-stop-monitor :disabled="!!stopStatus && !retryStop" :aria-label="retryStop ? ui.retryStop : stopStatus || ui.stop" @click="monitor?.stop()">
        <Square/><span>{{retryStop ? ui.retryStop : stopStatus || ui.stop}}</span>
      </button>
      <small v-if="stopStatus && !monitoring" role="alert">{{stopStatus}}</small>
-     <div class="spacer"></div>
+     </div>
      <button data-access :title="ui.settings" :aria-label="ui.settings" :aria-current="activeRail()==='settings'?'page':undefined" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
      <div class="sep"></div>
      <button class="device" data-access :title="en?'This computer':'这台电脑'" :aria-label="en?'This computer':'这台电脑'" @click="goFeature('device')">
@@ -1264,8 +1298,7 @@ onUnmounted(() => {
       <button data-grouped-nav :aria-pressed="grouped" @click="switchRail"><PanelLeft/>{{ grouped ? (en?'Compact navigation':'精简导航') : (en?'Grouped navigation':'分组导航') }}</button>
       <button data-inbox @click="more=false;panel?.open('inbox')"><Inbox/>{{ui.inbox}}</button>
       <button aria-keyshortcuts="F1" :aria-label="ui.keys" @click="more=false;panel?.open('help')"><Keyboard/>{{ui.keys}} · F1</button>
-      <button data-files @click="goFeature('files')"><HardDrive/>{{en?'Advanced inventory':'高级盘点'}}</button>
-      <button data-history @click="goFeature('history')"><History/>{{en?'Detailed scan history':'详细扫描历史'}}</button>
+
       <ProjectStar/>
       <button @click="invoke('quit_desktop')"><Power/>{{ui.quit}}</button>
     </div>
@@ -1362,7 +1395,7 @@ onUnmounted(() => {
       @open="saved?.select($event)"
     />
   </KeepAlive>
-  <StorageCenter :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
+  <StorageCenter @drives="openHomeFolders('drives')" @inventory="showInventory" :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
   <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>
     <button v-if="historyPoint && !historyView" data-back-history @click="backToHistory">
@@ -1376,7 +1409,7 @@ onUnmounted(() => {
       <ChevronLeft />{{ tr('返回本机监控 ') }}</button>
     <header>
       <div>
-        <h1>{{ historyView ? tr('扫描历史') : tr('文件盘点') }}</h1>
+        <h1>{{ historyView ? tr('扫描历史') : info('files').title }}</h1>
         <span :title="!historyView && shownScan ? date(shownScan.started) : undefined">{{ displayMessage(scanCaption) }}</span>
       </div>
       <CancelScan v-if="store.state.busy" />
@@ -1469,12 +1502,36 @@ onUnmounted(() => {
         {{ specialPreset || tr('磁盘扫描') }}
       </button>
     </nav>
+    <p v-if="historyView || activePane === 'scope'" class="scope-disclosure">
+      {{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}
+      <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
+    </p>
+    <dialog class="inv-dialog scope-info" ref="rules" aria-labelledby="ai-scope-title">
+      <h2 id="ai-scope-title">{{ tr('AI 目录发现范围') }}</h2>
+      <p>{{ tr(' 只在本次选择的磁盘和文件夹内识别。发现以下工具目录时，仅记录目录存在，不进入私密目录。 ') }}</p>
+      <p class="tool-names">
+        Codex、DSH、Claude、Gemini、OpenCode、Antigravity、Hermes、Cursor、Windsurf、Cline、Roo、Aider、Continue、Kiro、Qwen、Trae、Kilo、Copilot、OpenClaw
+      </p>
+      <p>{{ tr(' 另按可见的名称归纳模型、工作流、Skills、MCP 和插件，不读取会话正文与凭据。 ') }}</p>
+      <button class="primary" autofocus @click="rules?.close()">{{ tr('知道了') }}</button>
+    </dialog>
+    <div v-show="activePane !== 'results'">
+      <DiskScan
+        :inactive="section!=='files'"
+        v-show="activePane === 'disk'"
+        ref="diskPanel"
+        @rules="rules?.showModal()"
+        v-if="!historyView"
+        :hash="hash"
+        :reconcile="reconcile"
+        :size="size"
+      />
     <div
       class="inv-hero"
       v-if="section==='files' && !store.state.busy && activePane === 'disk' && !specialPreset"
     >
       <div>
-        <h2>{{ store.last ? tr('重新发现磁盘上的内容') : tr('选择从哪里开始') }}</h2>
+        <h2>{{ en ? 'Other ways to scan' : '其他扫描方式' }}</h2>
         <label class="once-option">
           <input type="checkbox" v-model="excludePrivate" :disabled="store.busy" data-exclude-private />{{ tr(' 单次扫描时排除子目录 ') }}<span>{{ excludePrivate ? tr('先选扫描目录，再选排除项，核对后开始。') : tr('不影响下方磁盘扫描。') }}</span>
         </label>
@@ -1505,30 +1562,6 @@ onUnmounted(() => {
       </div>
       <img src="./scan-folder.svg" alt="" width="210" height="140" />
     </div>
-    <p v-if="historyView || activePane === 'scope'" class="scope-disclosure">
-      {{ tr('AI 工具目录按名称识别，不读对话或密钥。') }}
-      <button class="inv-link" @click="rules?.showModal()">{{ tr('AI 目录发现范围') }}</button>
-    </p>
-    <dialog class="inv-dialog scope-info" ref="rules" aria-labelledby="ai-scope-title">
-      <h2 id="ai-scope-title">{{ tr('AI 目录发现范围') }}</h2>
-      <p>{{ tr(' 只在本次选择的磁盘和文件夹内识别。发现以下工具目录时，仅记录目录存在，不进入私密目录。 ') }}</p>
-      <p class="tool-names">
-        Codex、DSH、Claude、Gemini、OpenCode、Antigravity、Hermes、Cursor、Windsurf、Cline、Roo、Aider、Continue、Kiro、Qwen、Trae、Kilo、Copilot、OpenClaw
-      </p>
-      <p>{{ tr(' 另按可见的名称归纳模型、工作流、Skills、MCP 和插件，不读取会话正文与凭据。 ') }}</p>
-      <button class="primary" autofocus @click="rules?.close()">{{ tr('知道了') }}</button>
-    </dialog>
-    <div v-show="activePane !== 'results'">
-      <DiskScan
-        :inactive="section!=='files'"
-        v-show="activePane === 'disk'"
-        ref="diskPanel"
-        @rules="rules?.showModal()"
-        v-if="!historyView"
-        :hash="hash"
-        :reconcile="reconcile"
-        :size="size"
-      />
       <ScanChoices
         v-if="!historyView"
         v-show="activePane === 'scope'"

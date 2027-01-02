@@ -5,8 +5,24 @@ use wumode_core::saved::{self, Choice};
 pub struct DriveChoice {
     #[serde(flatten)]
     disk: saved::disks::Disk,
+    label: Option<String>,
     removable: bool,
     mft: bool,
+}
+// Display only. The scan always verifies the opaque drive token again.
+fn volume_label(letter: char) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    let root = [letter as u16, 58, 92, 0];
+    let mut name = [0u16; 261];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(), name.as_mut_ptr(), name.len() as u32,
+            std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
+            std::ptr::null_mut(), 0,
+        )
+    };
+    let len = name.iter().position(|&x| x == 0)?;
+    (ok != 0 && len > 0).then(|| String::from_utf16_lossy(&name[..len]))
 }
 #[tauri::command]
 pub async fn list_disks(
@@ -24,7 +40,12 @@ pub async fn list_disks(
                 .is_ok_and(|exe| exe.with_file_name("WuMode-MFT.exe").is_file());
         saved::disks::choices(&d.dir)
             .into_iter()
-            .map(|(disk, removable)| DriveChoice { disk, removable, mft: mft && !removable })
+            .map(|(disk, removable)| DriveChoice {
+                label: volume_label(disk.letter),
+                disk,
+                removable,
+                mft: mft && !removable,
+            })
             .collect()
     })
     .await

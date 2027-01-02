@@ -178,17 +178,25 @@ it("keeps sidebar navigation flat without the removed tool pages or the last res
     expect(view.get(".directory").findAll("section")).toHaveLength(7);
     await view.get("[data-grouped-nav]").trigger("click");
     const pages = rail.get(".rail-pages");
-    expect(pages.findAll("p").map(el => el.text())).toEqual(["开发", "电脑", "AI 环境"]);
+    expect(pages.findAll("p").map(el => el.text())).toEqual(["本机管理", "开发", "电脑", "AI 环境"]);
     const destinations = pages.findAll("button");
     expect(destinations.map(el => el.text())).toEqual([
-      "首页", "待处理", "项目", "工作树", "任务", "AI 会话", "用量与费用", "工作区总览",
-      "系统监控", "本机进程", "文件盘点", "扫描历史", "清理与恢复", "保护清单", "巡检与报告",
+      "首页", "待处理", "磁盘扫描与空间地图", "常用目录", "项目列表", "扫描历史",  "工作树", "任务", "AI 会话", "用量与费用", "工作区总览",
+      "系统监控", "本机进程", "清理与恢复", "保护清单", "巡检与报告",
       "工具与模型", "模型库",
     ]);
     expect(destinations.every(el => el.isVisible())).toBe(true);
     await view.get("[data-grouped-nav]").trigger("click");
     expect(rail.get("button[data-access]").text()).toBe("设置");
-    expect(rail.find("[data-saved]").exists()).toBe(false);
+    for (const id of ["files","saved-folders","local-projects","history"])
+      expect(rail.get("[data-"+id+"]").text()).toBeTruthy();
+    await rail.get("[data-saved-folders]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-folder-scope]").attributes("aria-pressed")).toBe("true");
+    await rail.get("[data-files]").trigger("click");
+    await flushPromises();
+    expect(view.get(".disk-scan").isVisible()).toBe(true);
+    expect(mock.mock.calls.some(([op])=>op==="scan_disks")).toBe(false);
     expect(rail.text()).not.toContain("上次文本结果");
   } finally {
     view.unmount();
@@ -2314,7 +2322,7 @@ it("keeps detailed history accessible and folds earlier and unsuccessful scans b
   const view=mount(App);
   await flushPromises();
   expect(view.findAll("[data-history]")).toHaveLength(1);
-  expect(view.get(".extras [data-history]").text()).toContain("详细扫描历史");
+  expect(view.get("#deck-navigation [data-history]").text()).toContain("扫描历史");
   expect(view.get(".scan-change").text()).toContain("暂无对比");
   await view.get("[data-history]").trigger("click");
   expect(view.findAll(".history-list article>div .history-line")).toHaveLength(2);

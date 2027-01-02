@@ -21,6 +21,7 @@ type Disk = {
   mft?: boolean;
   removable?: boolean;
   letter: string;
+  label?: string;
   token: string;
   total: number;
   free: number;
@@ -296,6 +297,7 @@ onBeforeUnmount(() => {
             :value="disk.letter + disk.token"
           />
         </div>
+        <strong v-if="disk.label" class="volume-label" :title="disk.label">{{disk.label}}</strong>
         <progress
           :value="disk.total - disk.free"
           :max="disk.total"
@@ -412,6 +414,7 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.volume-label {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px}
 .disk-scan {
   overflow: visible;
   border: none;
