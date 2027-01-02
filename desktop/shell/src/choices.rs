@@ -598,14 +598,14 @@ pub async fn use_groups(
     indices: Vec<usize>,
     save: bool,
     classifications: Option<Vec<String>>,
+    map_paths: Option<Vec<String>>,
 ) -> Result<(), String> {
     let d = state.inner().clone();
     let cache = index.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if !visible(&window)
-            || indices.is_empty()
-            || indices.len() > saved::MAX_CHOICES
-            || (!save && indices.len() != 1)
+            || !(1..=saved::MAX_CHOICES).contains(&(indices.len() + map_paths.as_ref().map_or(0, Vec::len)))
+            || (!save && (indices.len() != 1 || map_paths.is_some()))
         {
             return Err("选择无效".to_string());
         }
@@ -621,7 +621,7 @@ pub async fn use_groups(
             .ok_or("请重新读取扫描结果")?
             .1
             .clone();
-        let paths = indices
+        let mut paths = indices
             .iter()
             .map(|&i| {
                 snapshot
@@ -631,6 +631,13 @@ pub async fn use_groups(
                     .ok_or("目录已失效")
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for path in map_paths.unwrap_or_default() {
+            let label = wumode_core::discovery::with_folder(&d.dir, id, &path, true, |p| {
+                Ok(p.to_string_lossy().into_owned())
+            }).map_err(|_| "地图目录已变化、受保护或不可访问")?;
+            if label.len() <= 3 { return Err("请选择磁盘下的目录".into()); }
+            paths.push(label);
+        }
         let data =
             serde_json::to_vec(&FolderBackup { version: 1, paths }).map_err(|_| "路径无效")?;
         let labels = parse_backup(&data)?;
@@ -676,6 +683,7 @@ pub async fn use_groups(
                     _ => "",
                 })
                 .collect();
+            categories.resize(paths.len(), "");
             if let Some(labels) = classifications.as_ref() {
                 if labels.len() != categories.len() { return Err("分类与目录数量不符".into()); }
                 for (category, label) in categories.iter_mut().zip(labels) {

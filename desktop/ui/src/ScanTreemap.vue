@@ -374,7 +374,7 @@ const display = (s: string) => s.replace(/^([A-Z])盘-\d+$/, (_, letter) => tr('
         "
       />
     </section>
-    <slot name="categories" />
+    <slot name="categories" :bytes="total" :ready="!loading && !error && !!data.length" />
     <template v-if="!hideList">
     <template v-if="!loading && !error && data.length">
       <section class="measures">
