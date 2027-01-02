@@ -17,7 +17,7 @@ use wumode_core::monitor::supervisor::Writer as SyncWriter;
 use wumode_core::monitor::{Local, Reading};
 use wumode_core::tools::bridge::Observation;
 use wumode_core::{
-    Grant, Image, InventoryCleanup, Item, Summary, history, recover_for_startup, scan,
+    Grant, Image, InventoryCleanup, Item, Summary, history, recover_for_startup,
 };
 include!(concat!(env!("OUT_DIR"), "/worker.rs"));
 fn worker_image() -> wumode_core::Result<Image> {
@@ -113,6 +113,7 @@ fn desktop_commands_accept_existing_flat_arguments() {
 #[derive(Default)]
 struct Job {
     inventory_maintenance: Option<Maintenance>,
+    next_cleanup: Option<InventoryCleanup>,
     maintenance_batches: u64,
     duplicate: Option<duplicates::Run>,
     client_revoked: bool,
@@ -213,7 +214,18 @@ impl Desktop {
         if !cleanup.pending() {
             return;
         }
-        self.job.lock().unwrap().maintenance(Maintenance::Waiting);
+        {
+            let mut job = self.job.lock().unwrap();
+            if matches!(job.inventory_maintenance, Some(Maintenance::Waiting | Maintenance::Running)) {
+                // A fresh run list includes all still-uncollected rows. One
+                // worker is enough even during a large saved-folder batch.
+                let previous = job.next_cleanup.replace(cleanup);
+                drop(job);
+                drop(previous);
+                return;
+            }
+            job.maintenance(Maintenance::Waiting);
+        }
         let state = Arc::downgrade(self);
         let worker = std::thread::Builder::new()
             .name("inventory-maintenance".into())
@@ -245,24 +257,25 @@ impl Desktop {
                     match step {
                         Ok(true) => std::thread::sleep(std::time::Duration::from_millis(2)),
                         result => {
-                            desktop.finish_maintenance(result.is_err());
+                            let mut job = desktop.job.lock().unwrap();
+                            if let Some(next) = job.next_cleanup.take() {
+                                drop(job);
+                                cleanup = next;
+                                continue;
+                            }
+                            job.maintenance(if result.is_err() {
+                                Maintenance::Deferred
+                            } else {
+                                Maintenance::Complete
+                            });
                             break;
                         }
                     }
                 }
             });
         if worker.is_err() {
-            self.finish_maintenance(true);
+            self.job.lock().unwrap().maintenance(Maintenance::Deferred);
         }
-    }
-
-    fn finish_maintenance(&self, deferred: bool) {
-        let mut job = self.job.lock().unwrap();
-        job.maintenance(if deferred {
-            Maintenance::Deferred
-        } else {
-            Maintenance::Complete
-        });
     }
 
     fn local(dir: PathBuf) -> Self {
@@ -1610,11 +1623,19 @@ fn run_selected(
                     observed(s);
                 }
             };
-            let res = if reconcile {
-                wumode_core::scan_reconciled(&desktop.dir, &image, &grant, progress)
-            } else {
-                scan(&desktop.dir, &image, &grant, progress)
-            };
+            let res = wumode_core::scan_for_desktop(&desktop.dir, &image, &grant, reconcile, progress)
+                .map(|(summary, cleanup)| {
+                    match cleanup {
+                        Ok(work) => desktop.maintain_inventory(work),
+                        Err(_) => {
+                            let mut job = desktop.job.lock().unwrap();
+                            if !matches!(job.inventory_maintenance, Some(Maintenance::Running | Maintenance::Waiting)) {
+                                job.maintenance(Maintenance::Deferred);
+                            }
+                        }
+                    }
+                    summary
+                });
             // Query outside the job lock. Recheck authorization before publishing.
             let rule = {
                 let j = desktop.job.lock().unwrap();

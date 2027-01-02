@@ -1,5 +1,6 @@
 //! Opt-in desktop smoke binary. Only synthetic directories, with a bounded lifetime.
 use super::*;
+use wumode_core::scan;
 use std::{
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -1096,30 +1097,65 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
             j.patrol.config = plan::restore(&d.dir)?.ok_or("restore")?;
             j.sequence += 1;
         }
-        for n in 1..=2 {
-            reports::tick(d.inner());
-            if !until(|| d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len() != n {
-                return Ok(165 + n as i32);
+        let latest = |id| -> wumode_core::Result<bool> {
+            let rows = history(&d.dir)?;
+            Ok(rows.len() == 1 && rows[0].id == id && rows[0].available)
+        };
+        // Exercise both saved grants without relying on the machine being
+        // idle while a user is working. Then verify neither is due again.
+        let inspect = |index: usize, run| -> wumode_core::Result<bool> {
+            {
+                let mut j = d.job.lock().unwrap();
+                j.patrol.config.roots.sort_by_key(|r| r.id != ids[index]);
+                j.patrol.fixture(ids[index]);
             }
+            reports::tick(d.inner());
+            Ok(until(|| d.job.lock().unwrap().grant.is_none()) && latest(run)?)
+        };
+        if !inspect(0, 1)? || !inspect(1, 2)? {
+            return Ok(166);
         }
         reports::tick(d.inner());
-        if d.job.lock().unwrap().grant.is_some() || history(&d.dir)?.len() != 2 {
+        if d.job.lock().unwrap().grant.is_some() || !latest(2)? {
             return Ok(168);
         }
         thread::sleep(Duration::from_secs(1));
-        std::fs::File::create(roots[0].join("growth.bin"))?.set_len(1 << 30)?;
-        d.job.lock().unwrap().patrol.fixture(ids[0]);
-        reports::tick(d.inner());
-        if !until(|| d.job.lock().unwrap().grant.is_none()) || history(&d.dir)?.len() != 3 {
+        std::fs::File::create(roots[0].join("first-growth.bin"))?.set_len(1 << 30)?;
+        if !inspect(0, 3)? || wumode_core::reports::growth_with_threshold(&d.dir, 3, 1)?.is_none() {
             return Ok(169);
         }
+        // Only consecutive scans have a comparable file list.
+        thread::sleep(Duration::from_secs(1));
+        std::fs::File::create(roots[0].join("growth.bin"))?.set_len(1 << 30)?;
+        if !inspect(0, 4)? || wumode_core::growing_files(&d.dir, 4)? != [("growth.bin".into(), 1 << 30)] {
+            return Ok(172);
+        }
         if !until(|| {
-            let _=w.eval(r#"if((!location.hash || location.hash==='#folders') && !document.querySelector('.patrol-panel') && document.querySelector('[data-folder-scope]')){document.querySelector('[data-folder-scope]').click();location.hash='folders'}else if(location.hash==='#folders' && document.querySelector('.patrol-growth') && document.querySelector('[role=switch][aria-checked=true]')){document.querySelector('.patrol-growth .actions button').click();location.hash='files'}else if(location.hash==='#files' && document.querySelector('.patrol-growth .file')?.textContent.includes('growth.bin')){document.querySelector('[role=switch][aria-checked=true]').click();location.hash='stop'}else if(location.hash==='#stop' && document.querySelector('[role=switch][aria-checked=false]'))location.hash='verified'"#);
+            let _ = w.eval(r##"(()=>{
+                const get = s => document.querySelector(s);
+                if ((!location.hash || location.hash==='#folders' || location.hash==='#files') &&
+                    get('[data-saved-folders]') && !get('.patrol-panel') && !get('[data-saved-folders][aria-current=page]')) {
+                    get('[data-saved-folders]').click(); location.hash='folders';
+                } else if (location.hash==='#folders' && get('.patrol-growth p')?.textContent.includes('#4') && get('.patrol-panel [role=switch][aria-checked=true]')) {
+                    if(get('.patrol-growth > .actions button')?.disabled) return;
+                    get('.patrol-growth > .actions button').click(); location.hash='files';
+                } else if (location.hash==='#files' && get('.patrol-growth p[role=alert]')) {
+                    const err=get('.patrol-growth p[role=alert]').textContent;
+                    location.hash=err.includes('窗口')?'hidden':err.includes('过期')?'expired':err.includes('失效')?'stale':'failed';
+                } else if (location.hash==='#files' && get('.patrol-growth .file')?.textContent.includes('growth.bin')) {
+                    if(get('.patrol-panel [role=switch]')?.disabled) return;
+                    get('.patrol-panel [role=switch][aria-checked=true]').click(); location.hash='stop';
+                } else if (location.hash==='#stop' && get('.patrol-panel [role=switch]')?.getAttribute('aria-checked')==='false') {
+                    location.hash='verified';
+                }
+            })()"##);
             w.url().is_ok_and(|s| s.fragment() == Some("verified"))
         }) {
-            return Ok(170);
+            return Ok(match w.url().ok().as_ref().and_then(|u|u.fragment()) {
+                Some("folders") => 173, Some("files") => 174, Some("stop") => 175, Some("hidden")=>176,Some("expired")=>177,Some("stale")=>178,Some("failed")=>179,_ => 170,
+            });
         }
-        if plan::restore(&d.dir)?.is_some() || history(&d.dir)?.len() != 3 {
+        if plan::restore(&d.dir)?.is_some() || !latest(4)? {
             return Ok(171);
         }
         return Ok(0);
@@ -1160,7 +1196,9 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         desktop.job.lock().unwrap().sequence += 1;
         let script = r#"(()=>{
         const get=s=>document.querySelector(s),row=()=>get('.space [data-index]');
-        if(!location.hash&&get('.measures')?.innerText.includes('60.0%')&&row()?.textContent.trim()==='A'){
+        if(!location.hash && get('[data-files]')){
+          get('[data-files]').click();location.hash='map'
+        }else if(location.hash==='#map'&&get('.measures')?.innerText.includes('60.0%')&&row()?.textContent.trim()==='A'){
           location.hash='enter';row().click()
         }else if(location.hash==='#enter'&&row()?.textContent.trim()==='big.bin'){
           location.hash='check';get('[data-check-files]').click()
@@ -1189,7 +1227,10 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
             duplicate_prompt(&w, phase);
             phase == Some("returned")
         }) {
-            return Ok(151);
+            return Ok(match w.url().ok().as_ref().and_then(|u|u.fragment()) {
+                Some("map")=>152, Some("enter")=>153, Some("check")=>154, Some("deny")=>155,
+                Some("verify")=>156, Some("close")=>157, Some("selected")=>158, Some("detail")=>159, Some("up")=>160, _=>151,
+            });
         }
         // Preserve the regular scan location-stamp regression after quick inventory.
         let grant = Grant::local(&root, std::slice::from_ref(&desktop.dir), false)?;
@@ -1718,16 +1759,16 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         return Ok(110);
     }
     let trial = wumode_core::saved::remember(&state.dir, &root)?;
-    let count = history(&state.dir)?.len();
+    let previous = history(&state.dir)?[0].id;
     state.job.lock().unwrap().patrol.fixture(trial);
     reports::tick(state.inner());
     if !until(|| state.job.lock().unwrap().grant.is_none())
-        || history(&state.dir)?.len() != count + 1
+        || history(&state.dir)?[0].id != previous + 1
     {
         return Ok(115);
     }
     reports::tick(state.inner());
-    if state.job.lock().unwrap().grant.is_some() || history(&state.dir)?.len() != count + 1 {
+    if state.job.lock().unwrap().grant.is_some() || history(&state.dir)?[0].id != previous + 1 {
         return Ok(116);
     }
     state.job.lock().unwrap().patrol = Default::default();
@@ -1760,7 +1801,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         wumode_core::saved::remember(&state.dir, &long)?,
     ];
     let mut grants = wumode_core::saved::batch(&state.dir, &ids, false, |_| true)?;
-    let total = history(&state.dir)?.len();
+    let previous = history(&state.dir)?[0].id;
     begin_selected(
         state.inner().clone(),
         worker_image()?,
@@ -1770,7 +1811,7 @@ fn exercise(app: &AppHandle, tmp: &tempfile::TempDir) -> wumode_core::Result<i32
         vec![(ids[1], grants.remove(0))],
     )?;
     if !until(|| state.job.lock().unwrap().grant.is_none())
-        || history(&state.dir)?.len() != total + 2
+        || history(&state.dir)?[0].id != previous + 2
         || history(&state.dir)?[0].files != 256
     {
         return Ok(127);

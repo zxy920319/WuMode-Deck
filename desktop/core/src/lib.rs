@@ -30,7 +30,7 @@ pub mod update;
 pub mod waza;
 pub mod worktrees;
 pub use scan::skill_roots;
-pub use scan::{Grant, Image, agent_usage, scan, scan_measured, scan_reconciled};
+pub use scan::{Grant, Image, agent_usage, scan, scan_for_desktop, scan_measured, scan_reconciled};
 pub use scan::{cache, cleanup, duplicates, edits, mft, observer, projects, saved};
 pub use store::{
     Folder, InventoryCleanup, Item, SpaceEntry, Summary, combined, directory_changes, folders,
