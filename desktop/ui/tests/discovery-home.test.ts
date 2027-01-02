@@ -203,6 +203,31 @@ it("exposes offline starters and their restrictions without starting work", asyn
   home.unmount();
 });
 
+it("keeps local scan results and maintenance reachable when revisiting home", async () => {
+  const store=useInventory();
+  store.history=[{id:7,started:1,status:"complete",files:2,bytes:1024,allocated:null,links:0,excluded:0,offline:0,errors:0}];
+  Object.assign(store.state,{sequence:3,patrol_enabled:true,capacity_notice:"剩余空间不足"});
+  call.mockResolvedValue({items:[],tasks:[],choices:[]});
+  const home=mount(DiscoveryHome,{props:{online:false,active:true}});
+  await flushPromises();
+  expect(home.get("[data-home-folders]").text()).toContain("继续选择");
+  expect(home.get("[data-home-result]").text()).toContain("#7");
+  await home.get("[data-home-drives]").trigger("click");
+  await home.get("[data-home-folders]").trigger("click");
+  await home.get("[data-home-projects]").trigger("click");
+  await home.get("[data-home-notice]").trigger("click");
+  expect(home.emitted("folders")).toEqual([["drives"],[]]);
+  expect(home.emitted("localProjects")).toHaveLength(1);
+  expect(home.emitted("go")).toEqual([["report"]]);
+  await home.setProps({active:false});
+  call.mockResolvedValue({items:[],tasks:[],choices:[{id:[1],label:"D:/Demo"}]});
+  await home.setProps({active:true});
+  await flushPromises();
+  expect(home.get("[data-home-folders]").text()).toContain("1");
+  expect(call.mock.calls.map(([op])=>op)).toEqual(["project_index","project_index"]);
+  home.unmount();
+});
+
 it("offers three folder routes with no automatic scan, import or save", async () => {
   call.mockResolvedValue({ items: [], choices: [], tasks: [] });
   const home = mount(DiscoveryHome, {props: {online: false}});

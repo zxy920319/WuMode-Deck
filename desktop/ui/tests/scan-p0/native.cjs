@@ -91,7 +91,30 @@ async function test(phase) {
           ],
           { windowsHide: true, encoding: "utf8" },
         );
+    const nav = p.locator("#deck-navigation button");
+    assert.deepEqual((await nav.allTextContents()).slice(0,3).map(s=>s.trim()), ["工作台","全部功能","磁盘扫描"]);
+    await q('[data-all] + [data-rail-divider] + .rail-pages [data-files]').waitFor();
+    const middle = q("#deck-navigation .rail-pages");
+    const fixed = () => p.locator("#deck-navigation > :is(.brand,button,.sep)").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().top));
+    const top = await fixed();
+    const dims=await nav.nth(2).evaluate(b=>[b.offsetHeight,getComputedStyle(b).fontSize,getComputedStyle(b.parentElement).rowGap]);
+    assert.deepEqual(dims,[42,"14px","4px"]);
+    assert.equal(await middle.evaluate(el=>getComputedStyle(el).scrollbarWidth),"none");
+    await snap("workbench");
+    await middle.hover();
+    await p.mouse.wheel(0,1250);
+    await p.waitForFunction(()=>document.querySelector("#deck-navigation .rail-pages").scrollTop>0);
+    assert.deepEqual(await fixed(),top);
+    await snap("scrolled");
+    await nav.nth(1).focus();
+    await p.keyboard.press("Tab");
+    await q("#deck-navigation [data-files]:focus").waitFor();
+    assert.deepEqual(await fixed(),top);
     console.log("state", phase);
+    if(phase!=="fresh"){
+      await q('[data-home-result]:has-text("#1")').waitFor();
+      await q('[data-home-folders]:has-text("1")').waitFor();
+    }
     if (phase === "hub") {
       await q('[data-discovery-home]:has-text("TEST-1")').waitFor();
       await q(

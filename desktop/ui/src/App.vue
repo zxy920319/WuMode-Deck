@@ -187,7 +187,7 @@ import { useNavigation, reveal, type Destination } from "./deckNavigation";
 import { Boxes, ChartPie, BookOpen } from "@lucide/vue";
 const en = computed(()=>language()==="en-US");
 const localKeys = ["files","savedFolders","projects","history"] as const;
-const railKeys = ["home",...localKeys,"all","overview","tasks","tools","usage","monitor","storage"];
+const railKeys = [...localKeys,"storage","monitor","tools","overview","tasks","usage"];
 const grouped = ref(false);
 try { grouped.value = localStorage.getItem("wumode.deck.grouped") === "1" } catch { /* optional preference */ }
 function revealShortcut(event: FocusEvent) {
@@ -289,7 +289,7 @@ const base=ref<"home"|"all">("home");
 const onBase=computed(()=>!settings.value && (["home","all",...overlays].includes(section.value)));
 const currentPage=ref<string>(section.value);
 watch(currentPage, () => {
-  navigation.value?.querySelector<HTMLElement>(".rail-pages [aria-current=page]")?.scrollIntoView?.({block:"center", behavior:"instant"});
+  navigation.value?.querySelector<HTMLElement>(".rail-pages [aria-current=page]")?.scrollIntoView?.({block:"nearest", behavior:"instant"});
 }, {flush:"post"});
 const localNotice=ref<"terminal" | "permission" | false>(false);
 function dismissRouteAlert() {
@@ -1205,18 +1205,14 @@ onUnmounted(() => {
      <div class="brand"><img :src="logo" alt="WuMode"/><span>WuMode <b>Deck</b></span>
        <button v-if="navOpen" :aria-label="en?'Close navigation':'关闭导航'" @click="hideNav"><X/></button>
      </div>
+     <button v-for="id in ['home','all']" :key="id" :data-home="id==='home'||undefined" :data-all="id==='all'||undefined"
+       :title="info(id).title" :aria-label="info(id).title" :aria-current="id===activeRail()?'page':undefined" @click="goFeature(id)">
+       <component :is="info(id).icon"/><span>{{info(id).title}}</span>
+     </button>
+     <div class="sep" data-rail-divider></div>
      <template v-if="grouped && !mini">
     <div class="rail-pages" :aria-label="ui.nav" @focusin="revealShortcut">
-      <button data-home :aria-current="current('home')" @click="goFeature('home')">
-        <House />{{ en ? "Home" : "首页" }}
-      </button>
-      <button class="panel-link" data-inbox :title="ui.inbox + ' (Alt + Home)'"
-        aria-keyshortcuts="Alt+Home" @click="panel?.open('inbox')">
-        <Inbox />{{ en ? "Inbox" : "待处理" }}
-      </button>
-
-      <div role="group" aria-labelledby="rail-local">
-        <p id="rail-local">{{ en ? "This PC" : "本机管理" }}</p>
+      <div role="group" id="rail-local" :aria-label="en ? 'This PC' : '本机管理'">
         <button v-for="id in localKeys" :key="id" :aria-current="id===localPage()?'page':undefined"
           :data-files="id==='files'||undefined" :data-history="id==='history'||undefined"
           :data-saved-folders="id==='savedFolders'||undefined" :data-local-projects="id==='projects'||undefined"
@@ -1224,8 +1220,44 @@ onUnmounted(() => {
           <component :is="railInfo(id).icon"/>{{ railInfo(id).title }}
         </button>
       </div>
+      <div role="group" aria-labelledby="rail-maintenance">
+        <p id="rail-maintenance">{{ en ? "Maintenance" : "自动维护" }}</p>
+        <button data-cleanup :aria-current="current('cleanup')" @click="goFeature('cleanup')">
+          <Brush />{{ ui.cleanup }}
+        </button>
+        <button class="inv-protection" :aria-current="current('protection')" @click="goFeature('protection')">
+          <ShieldCheck />{{ ui.protection }}
+        </button>
+        <button data-report :aria-current="current('report')" @click="goFeature('report')">
+          <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
+        </button>
+      </div>
+      <div role="group" aria-labelledby="rail-computer">
+        <p id="rail-computer">{{ en ? "System & AI" : "系统与 AI" }}</p>
+        <button data-monitor :aria-current="current('monitor')" @click="goFeature('monitor')">
+          <Activity />{{ en ? "System monitor" : "系统监控" }}
+        </button>
+        <button data-processes :aria-current="current('processes')" @click="goFeature('processes')">
+          <Cpu />{{ ui.processes }}
+        </button>
+        <button v-if="monitorActive && !monitoring" data-stop-monitor
+          :disabled="!!stopStatus && !retryStop" @click="monitor?.stop()">
+          <Square />{{ retryStop ? ui.retryStop : stopStatus || ui.stop }}
+        </button>
+        <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
+        <button data-tools :aria-current="current('tools')" @click="goFeature('tools')">
+          <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
+        </button>
+        <button data-library :aria-current="current('library')" @click="goFeature('library')">
+          <BookOpen />{{ en ? "Model library" : "模型库" }}
+        </button>
+      </div>
       <div role="group" aria-labelledby="rail-development">
-        <p id="rail-development">{{ en ? "Development" : "开发" }}</p>
+        <p id="rail-development">{{ en ? "Development & collaboration" : "开发与协作" }}</p>
+      <button class="panel-link" data-inbox :title="ui.inbox + ' (Alt + Home)'"
+        aria-keyshortcuts="Alt+Home" @click="panel?.open('inbox')">
+        <Inbox />{{ en ? "Inbox" : "待处理" }}
+      </button>
         <button data-workspace class="workspace-link" :title="newWindow" @click="goFeature('trees')">
           <GitBranch />{{ en ? "Worktrees" : "工作树" }}<ExternalLink :aria-label="newWindow" role="img" />
         </button>
@@ -1244,52 +1276,21 @@ onUnmounted(() => {
 
       </div>
 
-      <div role="group" aria-labelledby="rail-computer">
-        <p id="rail-computer">{{ en ? "Computer" : "电脑" }}</p>
-        <button data-monitor :aria-current="current('monitor')" @click="goFeature('monitor')">
-          <Activity />{{ en ? "System monitor" : "系统监控" }}
-        </button>
-        <button data-processes :aria-current="current('processes')" @click="goFeature('processes')">
-          <Cpu />{{ ui.processes }}
-        </button>
-        <button v-if="monitorActive && !monitoring" data-stop-monitor
-          :disabled="!!stopStatus && !retryStop" @click="monitor?.stop()">
-          <Square />{{ retryStop ? ui.retryStop : stopStatus || ui.stop }}
-        </button>
-        <small v-if="stopStatus && !monitoring" role="alert">{{ stopStatus }}</small>
-        <button data-cleanup :aria-current="current('cleanup')" @click="goFeature('cleanup')">
-          <Brush />{{ ui.cleanup }}
-        </button>
-        <button class="inv-protection" :aria-current="current('protection')" @click="goFeature('protection')">
-          <ShieldCheck />{{ ui.protection }}
-        </button>
-        <button data-report :aria-current="current('report')" @click="goFeature('report')">
-          <Clock3 />{{ ui.reports }}<span v-if="patrolAlert" class="patrol-badge">{{ ui.alert }}</span>
-        </button>
-      </div>
-
-      <div role="group" aria-labelledby="rail-ai">
-        <p id="rail-ai">{{ en ? "AI environment" : "AI 环境" }}</p>
-        <button data-tools :aria-current="current('tools')" @click="goFeature('tools')">
-          <Boxes />{{ en ? "Tools & models" : "工具与模型" }}
-        </button>
-        <button data-library :aria-current="current('library')" @click="goFeature('library')">
-          <BookOpen />{{ en ? "Model library" : "模型库" }}
-        </button>
-      </div>
     </div>
-    <button data-all :aria-current="current('all')" @click="goFeature('all')"><PanelsTopLeft/><span>{{info('all').title}}</span></button>
-    <button data-device :aria-current="current('device')" @click="go({page:'device',id:'details'})"><Monitor/><span>{{ui.computer}}</span></button>
     <button data-access :aria-current="current('settings')" @click="goFeature('settings')"><Settings/><span>{{ui.settings}}</span></button>
+    <div class="sep"></div>
+    <button class="device" data-device :aria-current="current('device')" @click="go({page:'device',id:'details'})">
+      <Monitor/><span>{{ui.computer}}<small><i :class="{orange:paired&&!online}"></i>{{pairingLabel}}</small></span><ChevronRight class="tail"/>
+    </button>
      </template>
      <template v-else>
      <div class="rail-pages" @focusin="revealShortcut">
      <button v-for="id in railKeys" :data-files="id==='files'||undefined" :data-history="id==='history'||undefined"
        :data-saved-folders="id==='savedFolders'||undefined" :data-local-projects="id==='projects'||undefined" :key="id" :title="railInfo(id).title" :aria-label="railInfo(id).title"
-       :data-all="id==='all'||undefined" :data-home="id==='home'||undefined" :data-tasks="id==='tasks'||undefined" :data-monitor="id==='monitor'||undefined"
+       :data-tasks="id==='tasks'||undefined" :data-monitor="id==='monitor'||undefined"
        :data-workspace="id==='overview'||undefined" :data-tools="id==='tools'||undefined" :data-usage="id==='usage'||undefined" :data-storage="id==='storage'||undefined"
        :aria-current="id===activeRail()?'page':undefined"
-       :class="{boundary:id==='all'||id==='monitor'}" @click="visitRail(id)">
+       :class="{boundary:id==='overview'}" @click="visitRail(id)">
        <component :is="railInfo(id).icon"/><span>{{railInfo(id).title}}</span><span v-if="id==='storage'&&patrolAlert" class="patrol-badge">{{ui.alert}}</span>
        <ExternalLink v-if="railInfo(id).workspace" class="window-icon" :aria-label="en?'In workspace':'在工作区窗口打开'"/>
      </button>
@@ -1315,7 +1316,7 @@ onUnmounted(() => {
       <FunctionSearch ref="finder" active full @opening="hideNav"/>
       <FeatureDirectory ref="directoryPanel" v-show="base==='all'" @go="goFeature"/>
       <div v-show="base==='home'" class="home-host">
-        <DiscoveryHome v-if="homeVisited" :stale="masked" :online="online" :pairing="pairing" @follow="followNotice"
+        <DiscoveryHome v-if="homeVisited" :size="size" :active="onBase && base==='home'" @local-projects="openProjectIndex" :stale="masked" :online="online" :pairing="pairing" @follow="followNotice"
           :resources="monitorActive ? monitor?.overview : undefined" @folders="openHomeFolders" @go="goFeature"/>
       </div>
      </div>
@@ -1428,7 +1429,7 @@ onUnmounted(() => {
       @open="saved?.select($event)"
     />
   </KeepAlive>
-  <StorageCenter :folder="maintenanceFolder()" @drives="openHomeFolders('drives')" @inventory="showInventory" :page="section" :return-page="trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
+  <StorageCenter :folder="maintenanceFolder()" @drives="openHomeFolders('drives')" @inventory="showInventory" :page="section" :return-page="maintenanceFolder() ? 'savedFolders' : trail.at(-1)?.dest.page" :size="size" @navigate="goFeature" @back="goBack" />
   <main v-show="section==='files' || historyView" class="inventory-view">
     <button v-if="cleanupOrigin" data-back-cleanup @click="backToCleanup"><ChevronLeft />{{ tr('返回清理与恢复') }}</button>
     <button v-if="historyPoint && !historyView" data-back-history @click="backToHistory">
