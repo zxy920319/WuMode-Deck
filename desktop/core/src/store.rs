@@ -1,5 +1,8 @@
 mod changes;
+mod retention;
+pub(crate) use retention::retire_inventory;
 use crate::Result;
+pub(crate) use changes::save_changes;
 pub use changes::{directory_changes, growing_files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -168,6 +171,10 @@ pub(crate) fn inventory(dir: &Path) -> Result<Connection> {
  CREATE INDEX IF NOT EXISTS by_digest ON entries(run,digest);
  CREATE TABLE IF NOT EXISTS quick_journal(run INTEGER PRIMARY KEY,data BLOB NOT NULL,digest BLOB NOT NULL,listed INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS checkpoint(run INTEGER PRIMARY KEY,files INTEGER,bytes INTEGER);
+ CREATE TABLE IF NOT EXISTS change_pages(run INTEGER,base INTEGER,root TEXT,files_only INTEGER,page TEXT NOT NULL,PRIMARY KEY(run,root,files_only));
+ CREATE TRIGGER IF NOT EXISTS forget_change_pages AFTER DELETE ON checkpoint BEGIN DELETE FROM change_pages WHERE run=OLD.run; END;
+ CREATE TABLE IF NOT EXISTS pending_slice(run INTEGER PRIMARY KEY,original BLOB NOT NULL,remaining BLOB NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS forget_slice AFTER DELETE ON checkpoint BEGIN DELETE FROM pending_slice WHERE run=OLD.run; END;
  CREATE TABLE IF NOT EXISTS space_layers(run INTEGER,prefix TEXT,page TEXT,PRIMARY KEY(run,prefix));
  CREATE TRIGGER IF NOT EXISTS forget_layers AFTER DELETE ON checkpoint BEGIN DELETE FROM space_layers WHERE run=OLD.run; END;
 
@@ -195,7 +202,7 @@ pub(crate) fn range_key(id: i64) -> [u8; 32] {
 }
 pub(crate) fn remember_drives(c: &Connection, id: i64, ranges: &[String]) -> Result<()> {
     for label in ranges {
-        let path = label.split_once(" · ").map_or(label.as_str(), |(_, p)| p);
+        let (_,path) = drives::split_range(label);
         if path.len() == 3 && path.ends_with(":\\") && path.as_bytes()[0].is_ascii_alphabetic() {
             c.execute("INSERT INTO drive_heads VALUES(?,?) ON CONFLICT(drive) DO UPDATE SET id=excluded.id WHERE excluded.id>drive_heads.id",params![path.to_ascii_uppercase(),id])?;
         }
@@ -208,10 +215,13 @@ pub(crate) use drives::{browse, original, ranges};
 pub fn history(dir: &Path) -> Result<Vec<Summary>> {
     let c = control(dir)?;
     let idx = inventory(dir)?;
+    let published = idx.prepare("SELECT run FROM checkpoint")?
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut stmt=c.prepare("SELECT id,status,files,bytes,allocated,excluded,links,offline,errors,started,added,removed,resized,delta,changed,unverified,coalesce(checked,0),coalesce(reused,0),sealed,coalesce(policy=4,0),enabled
-        FROM scans LEFT JOIN scan_content_check USING(id) LEFT JOIN scan_policy USING(id) LEFT JOIN scan_ranges USING(id) LEFT JOIN scan_reuse USING(id) LEFT JOIN baselines USING(id) LEFT JOIN same_size_deltas USING(id) WHERE id IN (SELECT id FROM scans ORDER BY id DESC LIMIT 50) OR id IN (SELECT id FROM drive_heads) ORDER BY id DESC")?;
-    Ok(stmt
-        .query_map([], |r| {
+        FROM scans LEFT JOIN scan_content_check USING(id) LEFT JOIN scan_policy USING(id) LEFT JOIN scan_ranges USING(id) LEFT JOIN scan_reuse USING(id) LEFT JOIN baselines USING(id) LEFT JOIN same_size_deltas USING(id) WHERE id IN (SELECT value FROM json_each(?1)) OR id=(SELECT max(id) FROM scans) ORDER BY id DESC")?;
+    let mut rows = stmt
+        .query_map([serde_json::to_string(&published)?], |r| {
             Ok(Summary {
                 mft_directories: idx
                     .query_row(
@@ -269,7 +279,12 @@ pub fn history(dir: &Path) -> Result<Vec<Summary>> {
                 reused: r.get(17)?,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Keep an active/failure status for the current attempt, never present
+    // old statistical samples as browsable scan results.
+    let latest = rows.first().map(|s| s.id);
+    rows.retain(|s| s.available || Some(s.id) == latest);
+    Ok(rows)
 }
 /// Run once, after acquiring the single-instance lock. Never relaunch old work.
 pub fn recover(dir: &Path) -> Result<()> {
@@ -288,49 +303,13 @@ pub fn recover_for_startup(dir: &Path) -> Result<InventoryCleanup> {
         [],
     )?;
     // Older builds labelled access failures as complete. Correct that
-    // classification before choosing the two inventories to retain.
+    // classification before choosing which maps to retain.
     c.execute(
         "UPDATE scans SET status='partial' WHERE status='complete' AND (errors>0 OR offline>0)",
         [],
     )?;
-    let last = c
-        .query_row(
-            "SELECT max(id) FROM scans WHERE status='complete'",
-            [],
-            |r| r.get::<_, Option<i64>>(0),
-        )?
-        .unwrap_or(-1);
-    let partial: i64 = c.query_row(
-        "SELECT coalesce(max(id),-1) FROM scans WHERE status='partial' AND id>?",
-        [last],
-        |r| r.get(0),
-    )?;
-    let rows = history(dir)?;
-    for row in rows
-        .iter()
-        .filter(|s| s.available && matches!(s.status.as_str(), "complete" | "partial"))
-    {
-        remember_drives(&c, row.id, &row.ranges)?;
-    }
-    let retained = drives::retained(&rows);
-    let mut idx = inventory(dir)?;
-    let tx = idx.transaction()?;
-    tx.execute_batch("CREATE TEMP TABLE keep(id INTEGER PRIMARY KEY)")?;
-    for id in c.prepare("SELECT id FROM scans JOIN scan_ranges USING(id) WHERE status IN ('complete','partial') ORDER BY id DESC LIMIT 10")?.query_map([],|r|r.get::<_,i64>(0))?{
-      tx.execute("INSERT INTO keep VALUES(?)",[id?])?;
-    }
-    tx.execute("INSERT OR IGNORE INTO keep VALUES(?),(?)", [last, partial])?;
-    for id in retained {
-        tx.execute("INSERT OR IGNORE INTO keep VALUES(?)", [id])?;
-    }
-    let runs = retire_runs(&tx)?;
-    tx.commit()?;
-    if !runs.is_empty() {
-        // Keep the random index pages hot across batches. Limit this extra
-        // cache and the less frequent WAL checkpoints to the cleanup connection.
-        idx.execute_batch("PRAGMA cache_size=-32768; PRAGMA wal_autocheckpoint=8192;")?;
-    }
-    Ok(InventoryCleanup { db: idx, runs })
+    crate::saved::list(dir)?;
+    retire_inventory(dir)
 }
 // A NOT IN on entries visits every file on the UI thread, even on a clean
 // restart. Seek directly to each next run using the (run, path) index.
@@ -412,7 +391,8 @@ fn startup_cleanup_yields_to_new_scans_and_resumes_after_interruption() -> Resul
     let rows = history(dir)?;
     assert_eq!(rows[0].status, "interrupted");
     assert!(rows[1].available);
-    assert!(!rows[2].available);
+    assert_eq!(rows.len(), 2);
+    assert!(!rows.iter().any(|s| s.id == 1));
     let remaining = |db: &Connection| {
         db.query_row("SELECT count(*) FROM entries WHERE run=1", [], |r| {
             r.get::<_, i64>(0)
@@ -440,7 +420,7 @@ fn startup_cleanup_yields_to_new_scans_and_resumes_after_interruption() -> Resul
         0
     );
     let rows = history(dir)?;
-    assert!(rows.iter().filter(|s| s.available).map(|s| s.id).eq([4, 2]));
+    assert!(rows.iter().filter(|s| s.available).map(|s| s.id).eq([4]));
     assert!(!recover_for_startup(dir)?.pending());
     Ok(())
 }

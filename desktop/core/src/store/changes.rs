@@ -29,6 +29,16 @@ fn compare(dir: &Path, id: i64, root: &str, files_only: bool) -> Result<Vec<(Str
         format!("{root}\\")
     };
     snapshot(dir, id, true, |tx| {
+        if let Some(page) = tx
+            .query_row(
+                "SELECT page FROM change_pages WHERE run=? AND base=? AND root=? AND files_only=?",
+                params![id, old, root, files_only],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(serde_json::from_str(&page)?);
+        }
         // Check both sets even for a single drive within a multi-drive scan.
         let intact:bool=tx.query_row(
             "SELECT count(*)=2 FROM checkpoint c WHERE
@@ -39,27 +49,89 @@ fn compare(dir: &Path, id: i64, root: &str, files_only: bool) -> Result<Vec<(Str
         if !intact {
             return Err("baseline unavailable".into());
         }
-        if files_only {
-            let mut query = tx.prepare(
-                "SELECT path,sum(CASE run WHEN ?1 THEN -bytes ELSE bytes END) AS net FROM entries
-                WHERE run IN (?1,?2) GROUP BY path HAVING net>0 ORDER BY net DESC,path LIMIT 50",
-            )?;
-            return Ok(query
-                .query_map(params![old, id], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?);
+        details(tx, old, id, &key, files_only)
+    })
+}
+
+// Materialize the bounded report shown by the UI before the old index goes
+// away. It belongs to the new checkpoint, never to a future comparison.
+pub(crate) fn save_changes(
+    tx: &rusqlite::Transaction<'_>,
+    old: i64,
+    summary: &Summary,
+    ranges: &[String],
+) -> Result<()> {
+    let Some(change) = &summary.change else {
+        return Ok(());
+    };
+    let save = |root: &str, files_only: bool| -> Result<()> {
+        let key = if root.is_empty() {
+            String::new()
+        } else {
+            format!("{root}\\")
+        };
+        let rows = if change.added == 0 && change.removed == 0 && change.resized == 0 {
+            vec![]
+        } else {
+            details(tx, old, summary.id, &key, files_only)?
+        };
+        tx.execute(
+            "INSERT INTO change_pages VALUES(?,?,?,?,?)",
+            params![
+                summary.id,
+                old,
+                root,
+                files_only,
+                serde_json::to_string(&rows)?
+            ],
+        )?;
+        Ok(())
+    };
+    save("", false)?;
+    if !summary.quick {
+        save("", true)?;
+    }
+    if ranges.len() > 1 {
+        for label in ranges {
+            let (key, _) = drives::split_range(label);
+            if !key.is_empty() {
+                save(key, false)?;
+            }
         }
-        let mut stmt=tx.prepare(
+    }
+    Ok(())
+}
+
+fn details(
+    tx: &rusqlite::Transaction<'_>,
+    old: i64,
+    id: i64,
+    key: &str,
+    files_only: bool,
+) -> Result<Vec<(String, i64)>> {
+    if files_only {
+        let mut query = tx.prepare(
+            "SELECT path,sum(CASE run WHEN ?1 THEN -bytes ELSE bytes END) AS net FROM entries
+                WHERE run IN (?1,?2) GROUP BY path HAVING net>0 ORDER BY net DESC,path LIMIT 50",
+        )?;
+        return Ok(query
+            .query_map(params![old, id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?);
+    }
+    let mut stmt=tx.prepare(
             r"WITH paths AS (
                SELECT substr(path,length(?3)+1) AS tail, CASE run WHEN ?1 THEN -bytes ELSE bytes END AS amount
-               FROM entries WHERE run IN (?1,?2) AND instr(path,?3)=1
+               FROM entries WHERE run IN (?1,?2) AND path>=?3 AND (?3='' OR path<?4)
              )
              SELECT CASE WHEN instr(tail,'\')=0 THEN '' ELSE substr(tail,1,instr(tail,'\')-1) END AS folder,
                     sum(amount) AS net FROM paths GROUP BY folder HAVING net<>0
              ORDER BY abs(net) DESC,folder LIMIT 32")?;
-        Ok(stmt
-            .query_map(params![old, id, key], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
-    })
+    Ok(stmt
+        .query_map(
+            params![old, id, key, format!("{}]", key.trim_end_matches('\\'))],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 #[test]

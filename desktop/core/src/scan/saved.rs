@@ -1,6 +1,7 @@
 //! Remember a selection, never an authorization. No path is touched on list.
 use super::*;
 pub mod disks;
+mod migration;
 
 /// Bound local storage and native confirmations independently of worker batches.
 pub const MAX_CHOICES: usize = 512;
@@ -20,15 +21,19 @@ struct Record {
     #[serde(default)]
     category: Option<String>,
 }
-fn db(dir: &Path) -> Result<Connection> {
-    let c = control(dir)?;
+pub(super) fn db(dir: &Path) -> Result<Connection> {
+    let mut c = control(dir)?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS scan_choices(
         id BLOB PRIMARY KEY NOT NULL CHECK(length(id)=16),
         sealed BLOB NOT NULL CHECK(length(sealed) BETWEEN 1 AND 131072))",
     )?;
+    if !c.table_exists(None, "choice_encoding_v2")? {
+        migration::migrate_choices(&mut c)?;
+    }
     Ok(c)
 }
+
 fn entropy(id: [u8; 16]) -> [u8; 32] {
     Sha256::new()
         .chain_update(b"wumode-scan-choice-v1")
@@ -375,11 +380,10 @@ fn check_batch(
 #[derive(Clone)]
 pub struct ModelList {
     run: i64,
-    files: u64,
-    bytes: u64,
     scope: Vec<u8>,
+    models: Arc<[ModelRow]>,
 }
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct ModelRow {
     pub path: String,
     pub bytes: u64,
@@ -392,38 +396,34 @@ impl ModelList {
         if !control(dir)?.query_row("SELECT EXISTS(SELECT 1 FROM scans JOIN baselines USING(id) JOIN scan_policy USING(id) WHERE id=? AND scope=? AND policy=3 AND status IN ('complete','partial') AND files=? AND bytes=?)",params![summary.id,scope,summary.files,summary.bytes],|r|r.get::<_,bool>(0))?{
            return Err("unavailable inventory".into())
         }
-        Ok(Self {
-            run: summary.id,
-            files: summary.files,
-            bytes: summary.bytes,
-            scope,
-        })
+        // A later folder in this batch replaces the on-disk snapshot. Keep
+        // only the read-only model rows for the lifetime of the batch.
+        let models = crate::store::snapshot(dir, summary.id, true, |tx| {
+            let mut query=tx.prepare("SELECT path,bytes,category FROM entries WHERE run=? AND category IN ('model','model_partial','model_disabled','model_blob') ORDER BY bytes DESC,path")?;
+            Ok(query
+                .query_map([summary.id], |r| {
+                    let path: String = r.get(0)?;
+                    Ok(ModelRow {
+                        precision: crate::models::precision(&path, &r.get::<_, String>(2)?),
+                        path,
+                        bytes: r.get(1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        grant.check_root()?;
+        Ok(Self { run: summary.id, scope, models: models.into() })
     }
+
     pub fn page(&self, dir: &Path, offset: u32) -> Result<Vec<ModelRow>> {
-        let mut db = inventory(dir)?;
-        let tx = db.transaction()?;
         if !control(dir)?.query_row(
             "SELECT EXISTS(SELECT 1 FROM baselines WHERE id=? AND scope=?)",
             params![self.run, self.scope],
             |r| r.get::<_, bool>(0),
-        )? || !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM checkpoint WHERE run=? AND files=? AND bytes=?)",
-            params![self.run, self.files, self.bytes],
-            |r| r.get::<_, bool>(0),
         )? {
             return Err("expired inventory".into());
         }
-        let mut query=tx.prepare("SELECT path,bytes,category FROM entries WHERE run=? AND category IN ('model','model_partial','model_disabled','model_blob') ORDER BY bytes DESC,path LIMIT 51 OFFSET ?")?;
-        Ok(query
-            .query_map(params![self.run, offset], |r| {
-                let path: String = r.get(0)?;
-                Ok(ModelRow {
-                    precision: crate::models::precision(&path, &r.get::<_, String>(2)?),
-                    path,
-                    bytes: r.get(1)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        Ok(self.models.iter().skip(offset as usize).take(51).cloned().collect())
     }
 }
 

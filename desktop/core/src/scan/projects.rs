@@ -35,7 +35,7 @@ pub struct Revision {
     pub version: u32,
 }
 fn db(dir: &Path) -> Result<Connection> {
-    let mut c = control(dir)?;
+    let mut c = saved::db(dir)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS project_book(id BLOB PRIMARY KEY,version INTEGER NOT NULL,sealed BLOB NOT NULL CHECK(length(sealed)<=8192));")?;
     // Migrate the sealed book atomically. Use the original stored scope,
     // never the identity of a possibly replaced directory on disk.

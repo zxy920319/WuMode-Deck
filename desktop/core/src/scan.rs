@@ -1134,13 +1134,36 @@ impl Walker<'_> {
         Ok(())
     }
 }
+// A durable publication is successful even if cleanup has to be retried
+// at startup. The desktop runs the row batches on its maintenance worker.
+pub fn scan_for_desktop(
+    dir: &Path,
+    image: &Image,
+    grant: &Grant,
+    reconcile: bool,
+    mut progress: impl FnMut(&Summary),
+) -> Result<(Summary, Result<crate::InventoryCleanup>)> {
+    let summary = if reconcile {
+        reconcile_scan(dir, image, grant, progress)?
+    } else {
+        run_scan(dir, image, grant, None, |s, _| progress(s))?
+    };
+    Ok((summary, crate::store::retire_inventory(dir)))
+}
+
+fn finish_scan((summary, cleanup): (Summary, Result<crate::InventoryCleanup>)) -> Result<Summary> {
+    let mut cleanup = cleanup?;
+    while cleanup.step()? {}
+    Ok(summary)
+}
+
 pub fn scan(
     dir: &Path,
     image: &Image,
     grant: &Grant,
-    mut progress: impl FnMut(&Summary),
+    progress: impl FnMut(&Summary),
 ) -> Result<Summary> {
-    run_scan(dir, image, grant, None, |s, _| progress(s))
+    finish_scan(scan_for_desktop(dir, image, grant, false, progress)?)
 }
 pub fn scan_measured(
     dir: &Path,
@@ -1148,13 +1171,23 @@ pub fn scan_measured(
     grant: &Grant,
     mut sample: impl FnMut(&Summary, Option<(usize, usize)>),
 ) -> Result<Summary> {
-    run_scan(dir, image, grant, None, |s, w| {
+    let summary = run_scan(dir, image, grant, None, |s, w| {
         sample(s, w.and_then(|worker| worker.working_sets().ok()))
-    })
+    })?;
+    finish_scan((summary, crate::store::retire_inventory(dir)))
 }
 /// Repeat the authorized enumeration once to catch changes during hashing.
 /// Only reuse within this call and with an intact first checkpoint.
 pub fn scan_reconciled(
+    dir: &Path,
+    image: &Image,
+    grant: &Grant,
+    progress: impl FnMut(&Summary),
+) -> Result<Summary> {
+    finish_scan(scan_for_desktop(dir, image, grant, true, progress)?)
+}
+
+fn reconcile_scan(
     dir: &Path,
     image: &Image,
     grant: &Grant,
@@ -1165,17 +1198,25 @@ pub fn scan_reconciled(
     }
     let mut cache = Refresh::new();
     let first = run_scan(dir, image, grant, Some(&mut cache), |s, _| progress(s))?;
-    grant.check()?;
-    let valid = first.errors + first.links + first.offline == 0
-        && inventory(dir)?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM checkpoint WHERE run=? AND files=? AND bytes=?)",
-            params![first.id, first.files, first.bytes],
-            |r| r.get::<_, bool>(0),
-        )?;
-    cache.review();
-    run_scan(dir, image, grant, valid.then_some(&mut cache), |s, _| {
-        progress(s)
-    })
+    let second = (|| {
+        grant.check()?;
+        let valid = first.errors + first.links + first.offline == 0
+            && inventory(dir)?.query_row(
+                "SELECT EXISTS(SELECT 1 FROM checkpoint WHERE run=? AND files=? AND bytes=?)",
+                params![first.id, first.files, first.bytes],
+                |r| r.get::<_, bool>(0),
+            )?;
+        cache.review();
+        run_scan(dir, image, grant, valid.then_some(&mut cache), |s, _| {
+            progress(s)
+        })
+    })();
+    if second.is_err() {
+        // The intermediate pass is not the user's last successful result.
+        control(dir)?.execute("UPDATE scans SET status='cancelled' WHERE id=?", [first.id])?;
+        inventory(dir)?.execute("DELETE FROM checkpoint WHERE run=?", [first.id])?;
+    }
+    second
 }
 fn run_scan(
     dir: &Path,
@@ -1296,7 +1337,7 @@ fn run_scan(
             g.check_root()?;
         }
         // An online root with unavailable entries still has a useful
-        // partial listing. It cannot supersede a complete comparison base.
+        // partial listing. Never use it as a complete comparison base.
         summary.status = if summary.offline > 0 || summary.errors > 0 {
             "partial"
         } else {
@@ -1317,6 +1358,9 @@ fn run_scan(
             && summary.change.is_none()
         {
             summary.change = crate::store::difference(&tx, previous, id)?;
+        }
+        if let Some((old, _, _)) = previous {
+            crate::store::save_changes(&tx, old, &summary, &grant.ranges())?;
         }
         summary.skill_totals = skill_roots::totals(&c, &tx, grant, &summary)?;
         grant.check()?;
@@ -1339,6 +1383,17 @@ fn run_scan(
         duplicates::remember(&publication, id, grant)?;
         skill_roots::publish(&publication, grant, &summary)?;
         let ch = summary.change.as_ref();
+        // Another folder may have replaced the last detail index. A clean
+        // aggregate still supports patrol thresholds, never a file diff.
+        let mut delta = ch.map(|v| v.delta);
+        if delta.is_none()
+            && summary.status == "complete"
+            && summary.links == 0
+            && let Some((old, _, bytes)) = previous
+            && !publication.prepare("SELECT 1 FROM scan_ranges WHERE id=?")?.exists([old])?
+        {
+            delta = Some(i64::try_from(summary.bytes)? - i64::try_from(bytes)?);
+        }
         publication.execute(
             "INSERT INTO baselines VALUES(?,?,?,?,?,?)",
             params![
@@ -1347,7 +1402,7 @@ fn run_scan(
                 ch.map(|v| v.added),
                 ch.map(|v| v.removed),
                 ch.map(|v| v.resized),
-                ch.map(|v| v.delta)
+                delta
             ],
         )?;
         if let Some(content) = ch.and_then(|c| c.same_size.as_ref()) {
@@ -1457,11 +1512,11 @@ fn vault_cross_drive_reopen() -> Result<()> {
     assert_eq!(dup(second.id)?.len(), 6);
     crate::recover(dir)?;
     let history = crate::history(dir)?;
-    assert_eq!(history.len(), 2);
-    assert!(history[1].available);
-    assert!(history[1].content_check);
-    assert_eq!(history[1].ranges.len(), 2);
-    assert_eq!(dup(first.id)?.len(), 2);
+    assert_eq!(history.len(), 1);
+    assert!(history[0].available);
+    assert!(history[0].content_check);
+    assert_eq!(history[0].ranges.len(), 2);
+    assert!(dup(first.id).is_err());
     assert!(crate::store::published(dir, first.id, |_| Ok(())).is_err());
     for minimum in [4, 16, 64, 100, 512] {
         let next = scan(dir, &image, &Grant::combine(roots()?, minimum)?, |_| {})?;

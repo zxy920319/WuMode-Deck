@@ -212,7 +212,8 @@ fn av03_av40_snapshot() -> Result<()> {
     assert!(!bytes.windows(13).any(|s| s == b"unique-marker"));
     fs::remove_file(dir.join("inventory.db"))?;
     recover(dir)?;
-    assert_eq!(history(dir)?.len(), 3);
+    assert_eq!(history(dir)?.len(), 1);
+    assert!(!history(dir)?[0].available);
     assert!(page(dir, second.id, "", 0).is_err());
     let rebuilt = scan(dir, &image, &grant()?, |_| {})?;
     assert_eq!(rebuilt.files, 59);
@@ -265,10 +266,17 @@ fn reconcile_changes_only_inside_the_grant() -> Result<()> {
         .is_err()
     );
     assert_eq!(history(state.path())?[0].status, "cancelled");
+    recover(state.path())?;
+    let available: Vec<_> = history(state.path())?
+        .into_iter()
+        .filter(|r| r.available)
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(available, [end.id]);
     Ok(())
 }
 #[test]
-fn offline_entry_does_not_replace_checkpoint() -> Result<()> {
+fn offline_entry_publishes_only_a_partial_map_without_a_false_delta() -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::*;
     let state = tempfile::tempdir()?;
@@ -300,7 +308,9 @@ fn offline_entry_does_not_replace_checkpoint() -> Result<()> {
     assert_eq!((partial.files, partial.offline), (1, 1));
     recover(state.path())?;
     let h = history(state.path())?;
-    assert_eq!((&*h[0].status, h[1].id), ("partial", baseline.id));
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0].status, "partial");
+    assert!(wumode_core::history_page(state.path(), baseline.id, "", 0, false, None).is_err());
     assert_eq!(page(state.path(), partial.id, "", 0)?[0].path, "online");
     let map = wumode_core::discovery::inventory_map(state.path(), partial.id, "all", None, 0)?;
     assert_eq!(map["coverage"]["limits"]["status"], "partial");
@@ -313,6 +323,7 @@ fn offline_entry_does_not_replace_checkpoint() -> Result<()> {
         (1, "online", partial.bytes)
     );
     assert!(wumode_core::space_page(state.path(), baseline.id, "", "", false, 0).is_err());
+    assert!(run()?.change.is_none());
     let delta = run()?.change.unwrap();
     assert_eq!((delta.added, delta.removed), (0, 0));
     Ok(())
@@ -336,7 +347,9 @@ fn reconciliation_dispatches_only_for_misses() -> Result<()> {
     };
     assert!(pid(end.id - 1)?.is_some() && pid(end.id)?.is_none());
     let first = history(dir)?;
-    assert_eq!(first[0].allocated, first[1].allocated);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].allocated, end.allocated);
+    assert_eq!(first[0].id, end.id);
     let mut dirty = false;
     let miss = wumode_core::scan_reconciled(dir, &image(), &grant, |s| {
         if s.id == end.id + 2 && !dirty {
@@ -646,15 +659,7 @@ fn recorded_folder_checks_and_map_never_cross_scopes() -> Result<()> {
         |_| {},
     )?;
     assert!(saved::list(dir)?.is_empty());
-    let saved_id = saved::remember(dir, b.path())?;
-    let second = scan(
-        dir,
-        &image,
-        &saved::authorize(dir, saved_id, false, |_| true)?.quick()?,
-        |_| {},
-    )?;
-    assert_eq!(saved::list(dir)?.len(), 1);
-    for (s, key) in [(first, "alpha"), (second, "beta")] {
+    let verify = |s: &wumode_core::Summary, key: &str| -> Result<()> {
         let q = Filter {
             id: s.id,
             models: false,
@@ -689,8 +694,114 @@ fn recorded_folder_checks_and_map_never_cross_scopes() -> Result<()> {
                 .len(),
             1
         );
-    }
+        Ok(())
+    };
+    verify(&first, "alpha")?;
+    let saved_id = saved::remember(dir, b.path())?;
+    let second = scan(
+        dir,
+        &image,
+        &saved::authorize(dir, saved_id, false, |_| true)?.quick()?,
+        |_| {},
+    )?;
+    assert_eq!(saved::list(dir)?.len(), 1);
+    verify(&second, "beta")?;
+    assert!(inventory_map(dir, first.id, "all", None, 0).is_err());
+    assert_eq!(history(dir)?.len(), 1);
     assert_eq!(wumode_core::projects::list(dir)?.len(), 1);
     assert_eq!(before, (snapshot(a.path())?, snapshot(b.path())?));
+    Ok(())
+}
+
+#[test]
+fn patrol_replaces_one_folder_globally_without_losing_schedules_or_model_batch() -> Result<()> {
+    use wumode_core::{reports::plan, saved};
+    let d = tempfile::tempdir()?;
+    let dir = d.path();
+    let a = tempfile::tempdir()?;
+    let b = tempfile::tempdir()?;
+    let roots = [a.path().to_owned(), b.path().to_owned()];
+    let ids = saved::remember_all(dir, &roots)?;
+    let worker = image();
+    for root in &roots {
+        fs::write(root.join("test.gguf"), b"1")?;
+    }
+    let patrol = |n: usize| -> Result<_> {
+        let grant = saved::authorize(dir, ids[n], false, |_| true)?.background();
+        let summary = scan(dir, &worker, &grant, |_| {})?;
+        let models = saved::ModelList::capture(dir, &grant, &summary)?;
+        Ok((summary, models))
+    };
+    let (one, models) = patrol(0)?;
+    let (two, _) = patrol(1)?;
+    assert_eq!(history(dir)?.len(), 1);
+    assert_eq!(models.page(dir, 0)?[0].path, "test.gguf");
+    assert_eq!(
+        plan::last_inventory(dir, ids[0], i64::MAX)?,
+        Some(one.started)
+    );
+    assert_eq!(
+        plan::last_inventory(dir, ids[1], i64::MAX)?,
+        Some(two.started)
+    );
+    let idx = rusqlite::Connection::open(dir.join("inventory.db"))?;
+    let assert_only = |id: i64| -> Result<()> {
+        for table in [
+            "entries",
+            "locations",
+            "checkpoint",
+            "space_layers",
+            "quick_journal",
+            "discovery_markers",
+            "change_pages",
+        ] {
+            assert_eq!(
+                idx.query_row(
+                    &format!("SELECT count(*) FROM {table} WHERE run<>?"),
+                    [id],
+                    |r| r.get::<_, usize>(0)
+                )?,
+                0,
+                "{table}"
+            );
+        }
+        let rows = history(dir)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].available);
+        assert_eq!(rows[0].id, id);
+        Ok(())
+    };
+    assert_only(two.id)?;
+    fs::create_dir(a.path().join("nested"))?;
+    fs::write(a.path().join("nested/new.txt"), b"1234")?;
+    let (three, _) = patrol(0)?;
+    assert_only(three.id)?;
+    let c = rusqlite::Connection::open(dir.join("wumode.db"))?;
+    assert_eq!(
+        c.query_row("SELECT delta FROM baselines WHERE id=?", [three.id], |r| {
+            r.get::<_, i64>(0)
+        })?,
+        4
+    );
+    assert!(three.change.is_none());
+    fs::write(a.path().join("nested/new.txt"), b"1234567")?;
+    let (four, _) = patrol(0)?;
+    assert_only(four.id)?;
+    recover(dir)?;
+    assert_only(four.id)?;
+    assert_eq!(
+        wumode_core::directory_changes(dir, four.id, "")?,
+        vec![("nested".into(), 3)]
+    );
+    assert_eq!(
+        wumode_core::growing_files(dir, four.id)?,
+        vec![(r"nested\new.txt".into(), 3)]
+    );
+    assert_eq!(saved::list(dir)?.len(), 2);
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM scan_ranges", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
     Ok(())
 }

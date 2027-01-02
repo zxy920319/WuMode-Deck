@@ -7,39 +7,44 @@ struct Part<'a> {
     scan: &'a Summary,
     prefix: String,
 }
+// Multi-root paths keep their original prefix even if earlier roots have
+// since been replaced. Accept only the scanner's generated drive keys.
+pub(super) fn split_range(item: &str) -> (&str, &str) {
+    if let Some((key, path)) = item.split_once(" · ")
+        && let Some((letter, n)) = key.split_once("盘-")
+        && letter.len() == 1
+        && letter.as_bytes()[0].is_ascii_uppercase()
+        && path.starts_with(letter)
+        && path.as_bytes().get(1) == Some(&b':')
+        && n.parse::<usize>().is_ok_and(|v| v > 0 && v.to_string() == n)
+    {
+        return (key, path);
+    }
+    ("", item)
+}
+
+pub(super) fn drive(item: &str) -> Option<char> {
+    let (_, root) = split_range(item);
+    (root.len() == 3 && root.ends_with(":\\") && root.as_bytes()[0].is_ascii_alphabetic())
+        .then(|| (root.as_bytes()[0] as char).to_ascii_uppercase())
+}
+
 fn parts(rows: &[Summary]) -> BTreeMap<char, Part<'_>> {
     let mut out = BTreeMap::new();
-    for scan in rows
-        .iter()
-        .filter(|s| s.available && matches!(s.status.as_str(), "complete" | "partial"))
-    {
-        for (n, item) in scan.ranges.iter().enumerate() {
-            let (key, root) = if scan.ranges.len() == 1 {
-                ("", item.as_str())
-            } else {
-                item.split_once(" · ").unwrap_or(("", item))
-            };
-            if root.len() != 3
-                || !root.ends_with(":\\")
-                || !root.as_bytes()[0].is_ascii_alphabetic()
-            {
-                continue;
-            }
-            let letter = (root.as_bytes()[0] as char).to_ascii_uppercase();
-            let prefix = if scan.ranges.len() == 1 && key.is_empty() {
+    for scan in rows.iter().filter(|s| s.available && matches!(s.status.as_str(), "complete" | "partial")) {
+        for item in &scan.ranges {
+            let Some(letter) = drive(item) else { continue };
+            let (key, _) = split_range(item);
+            let prefix = if key.is_empty() {
+                if scan.ranges.len() != 1 { continue; }
                 String::new()
-            } else if key == format!("{letter}盘-{}", n + 1) {
-                format!("{key}\\")
             } else {
-                continue;
+                format!("{key}\\")
             };
             out.entry(letter).or_insert(Part { scan, prefix });
         }
     }
     out
-}
-pub(super) fn retained(rows: &[Summary]) -> Vec<i64> {
-    parts(rows).values().map(|p| p.scan.id).collect()
 }
 
 // Recommendations still need drive results after a folder-only scan.
