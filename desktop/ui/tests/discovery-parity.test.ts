@@ -63,7 +63,7 @@ for (const lang of ["zh-CN", "en-US"] as const)
         grants.value = full ? all : { ...all, hub: false };
         await nextTick();
         const allowed = list.filter((f) => full || accessible(f, independent));
-        expect(allowed.length).toBe(full ? 43 : 40);
+        expect(allowed.length).toBe(full ? 45 : 42);
         expect(d.findAll(".catalog-list button")).toHaveLength(allowed.length);
         expect(d.findAll("section")).toHaveLength(7);
         for (const f of allowed) {
@@ -102,11 +102,11 @@ for (const lang of ["zh-CN", "en-US"] as const)
         await nextTick();
         expect(s.find('[data-id="' + id + '"]').exists()).toBe(false);
         expect(d.find('[data-id="' + id + '"]').exists()).toBe(false);
-        expect(d.findAll(".catalog-list button")).toHaveLength(42);
+        expect(d.findAll(".catalog-list button")).toHaveLength(44);
       }
       grants.value = { ...all, hub: false };
       await nextTick();
-      expect(d.findAll(".catalog-list button")).toHaveLength(40);
+      expect(d.findAll(".catalog-list button")).toHaveLength(42);
       s.unmount();
       d.unmount();
     },

@@ -11,7 +11,7 @@ const aliases={
       "配置 AI 工具": "tools",
       查看资源: "monitor",
       查看电脑资源: "monitor",
-      文件盘点: "scan",
+      文件盘点: "files",
       用量与预算: "usage",
       设备连接: "device",
       空间管理: "trees",
@@ -104,8 +104,8 @@ const aliases={
    const rail=p.locator(".desk > nav"), toggle=p.locator(".top .inline button");
    const focused=target=>target.evaluate(el=>document.activeElement===el);
    assert.equal(await p.locator(".discovery-main > .wrap").evaluate(el=>el.offsetWidth),1180);
-   assert.deepEqual(await rail.locator(":scope > button").evaluateAll(nodes=>nodes.slice(0,8).map(n=>n.title)),
-     ["工作台","全部功能","项目与工作区","会话与任务","工具与模型","AI 用量与费用","系统监控","存储与清理"]);
+   assert.deepEqual(await rail.locator(".rail-pages button").evaluateAll(nodes=>nodes.map(n=>n.title)),
+     ["工作台","磁盘扫描与空间地图","常用目录","项目列表","扫描历史","全部功能","项目与工作区","会话与任务","工具与模型","AI 用量与费用","系统监控","存储与清理"]);
    assert.deepEqual(await rail.locator("button:has(.window-icon)").evaluateAll(ns=>ns.map(n=>n.title)),["项目与工作区","AI 用量与费用"]);
    assert.match(await p.locator(".find-start").innerText(),/显存不足.*重复文件.*PR/s);
    for(const width of [1140,1061,1060,840,761]){
@@ -142,7 +142,7 @@ const aliases={
      await p.locator(".discovery-main").evaluate(el=>el.scrollTop=500);
      assert(await focused(rail.locator("[data-all]")));
      await rail.locator("[data-all]").click();
-     assert.equal(await p.locator(".catalog-list button").count(),40);
+     assert.equal(await p.locator(".catalog-list button").count(),42);
      assert.equal(await p.locator(".discovery-main").evaluate(el=>el.scrollTop),0);
      await toggle.click();
      await p.setViewportSize({width:840,height:570});
@@ -191,7 +191,7 @@ const aliases={
      await p.locator("nav [data-all]").click();
      const ids=()=>p.locator(".catalog-list button").evaluateAll(nodes=>nodes.map(el=>el.dataset.id));
      await p.waitForSelector('[data-id="budget"]');
-     assert.equal((await ids()).length,42);
+     assert.equal((await ids()).length,44);
      const denyRemoteTerminal = async () => {
        assert(!(await ids()).includes("terminal"));
        await open(p);
@@ -233,7 +233,7 @@ const aliases={
      await ctx.setOffline(true);
      await p.locator('.finder [data-id="budget"]').waitFor({state:"detached"});
      await key(p,"Escape");
-     assert.equal((await ids()).length,40);
+     assert.equal((await ids()).length,42);
      await denyRemoteTerminal();
      await ctx.setOffline(false);
      await p.waitForSelector('.catalog-list [data-id="budget"]');
@@ -269,7 +269,7 @@ const aliases={
      await open(p);await fill(p,"执行预算");
      assert.equal(await p.locator('.finder [data-id="budget"]').count(),0);
      await key(p,"Escape");
-     console.log("Partial access: 41 entries, no budget in directory or search");
+     console.log("Partial access: 43 entries, no budget in directory or search");
      console.log("All seven filters, keyboard, Hub + budget navigation, revocation focus and reconnection OK");
     }
     if(scene==="首次使用"){
@@ -348,7 +348,7 @@ const aliases={
        await opener.click();
      }
      await p.locator("nav [data-all]").click();await p.waitForSelector(".directory");
-     assert.equal(await p.locator(".catalog-list button").count(),40);
+     assert.equal(await p.locator(".catalog-list button").count(),42);
      if(width===840) {
        const ax=await p.context().newCDPSession(p);
        const tree=async()=> (await ax.send("Accessibility.getFullAXTree")).nodes;
@@ -366,12 +366,12 @@ const aliases={
      }
      await shot(p,"功能"+width);await checkOverflow(p,"directory"+width);
      await p.locator(".directory .filters button").nth(6).click();
-     assert.equal(await p.locator(".catalog-list button").count(),9);
+     assert.equal(await p.locator(".catalog-list button").count(),11);
      const row=p.locator('.catalog-list button[data-id="policies"]');
      await row.focus();const pos=await p.locator(".discovery-main").evaluate(el=>el.scrollTop);
      await key(p,"Enter");await p.waitForSelector("[data-storage-center][open]");
      await key(p,"Escape");await p.waitForSelector('.catalog-list button[data-id="policies"]:focus');
-     assert.equal(await p.locator(".catalog-list button").count(),9);
+     assert.equal(await p.locator(".catalog-list button").count(),11);
      assert.equal(await p.locator(".discovery-main").evaluate(el=>el.scrollTop),pos);
      await p.locator(".directory .filters button").first().click();
      if(width===840){
@@ -395,7 +395,7 @@ const aliases={
  const {main,ws,ctx}=await make("首次使用",1140,760);page=main;
  await main.locator("nav [data-all]").click();
  const labels=await main.locator(".catalog-list button").evaluateAll(rows=>rows.map(el=>[el.dataset.id,el.querySelector("strong").innerText,!!el.querySelector(".lucide-external-link")]));
- assert.equal(labels.length,40);
+ assert.equal(labels.length,42);
  for(const [id,title,external] of labels){
    for(const via of ["directory","search"]){
     await main.evaluate(()=>{window.calls.length=0});

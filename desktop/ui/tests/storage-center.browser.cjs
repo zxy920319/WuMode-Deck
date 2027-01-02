@@ -250,6 +250,8 @@ const assert = require("node:assert/strict");
             .locator(".entry")
             .evaluateAll((els) => els.map((el) => el.dataset.storageLink)),
           [
+            "files",
+            "savedFolders",
             "scan",
             "dupes",
             "scanHistory",

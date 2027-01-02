@@ -493,7 +493,7 @@ const { pathToFileURL } = require("node:url");
       await p.locator(".desk nav .device").focus();
       await visible(".desk nav .device");
       assert(await p.locator(".desk nav").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-      assert.equal(await p.locator("[aria-current=page]").innerText(), "存储与清理");
+      assert.equal(await p.locator("[aria-current=page]").innerText(), "磁盘扫描与空间地图");
       await p.locator(".disk-grid input").last().focus();
       for (const selector of [".inv-docker input", "[data-settings]", "[data-settings] + button"]) {
         await p.keyboard.press("Tab");
@@ -539,9 +539,9 @@ const { pathToFileURL } = require("node:url");
       await visible(".cache-hint button");
       await click(".cache-hint button");
       await visible("[data-start-disks]");
-      const protection = p.locator(".desk nav [data-storage]");
-      await protection.hover();
-      assert.equal(await protection.getAttribute("aria-current"), "page");
+      const scanPage = p.locator(".desk nav [data-files]");
+      await scanPage.hover();
+      assert.equal(await scanPage.getAttribute("aria-current"), "page");
       await visit("protection");
       // Wait beyond QuickPlan's automatic preview delay before checking the actual destination.
       await p.waitForTimeout(400);
@@ -753,7 +753,9 @@ const { pathToFileURL } = require("node:url");
           events: [], cursor: [1], pending: 1, phase: "applied", started: 1,
           review: { category: "pending", epoch: 1, last_at: 1 },
         };
+        window.calls = [];
         api.invoke = async (op, args) => {
+          window.calls.push([op,args]);
           if (op === "recent_tasks") return [row, ...Array.from({ length: 10 }, (_, i) => ({
             ...row, request: "done-" + i, cursor: [i + 2], pending: 0,
             review: { category: "done", epoch: 1, last_at: 1 },
@@ -811,8 +813,9 @@ const { pathToFileURL } = require("node:url");
       await enter(play, stopPreview);
       await enter(stopPreview, play);
       await click(".settings-tabs button:nth-child(3)");
-      // Address changes are no longer offered here. Exercise the device-to-terminal shortcut instead.
-      assert.equal(await p.locator(".move").count(),0);
+      // Hub relocation is available, but navigating to the device page must leave it closed.
+      assert.equal(await p.locator(".move > button").getAttribute("aria-expanded"), "false");
+      assert(!await p.evaluate(()=>window.calls.some(([op])=>op==="hub_relocation")));
       await enter("[data-terminal-link]", "[data-ux=terminal] > summary");
       assert(await p.locator("[data-ux=terminal]").evaluate(el => el.open));
       await click("details:has([data-compare]) > summary");

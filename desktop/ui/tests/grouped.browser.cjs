@@ -46,7 +46,7 @@ const assert=require("node:assert/strict");
   await main.waitForSelector("[data-start=newTask]");
   const ready=await main.evaluate(()=>Math.round(performance.now()));
   assert.equal(await main.locator("[data-start]").count(),3);
-  for(const id of ["home","inbox","local-projects","workspace","tasks","sessions","usage","workspace-overview","monitor","processes","files","history","cleanup","report","tools","library","device"])
+  for(const id of ["home","inbox","saved-folders","local-projects","workspace","tasks","sessions","usage","workspace-overview","monitor","processes","files","history","cleanup","report","tools","library","device"])
    assert(await main.locator("[data-"+id+"]").first().isVisible(),id);
   const rail=main.locator(".rail-pages");
   const checkRail=async()=>{
@@ -77,7 +77,7 @@ const assert=require("node:assert/strict");
    await main.waitForSelector("[data-result="+key+"][aria-selected=true]");
   }
   const labels=await rail.locator("button").allTextContents();
-  const targets=["home","inbox","projects","trees","tasks","sessions","usage","overview","monitor","processes","scan","scanHistory","cleanup","protection","report","tools","library"];
+  const targets=["home","inbox","files","savedFolders","projects","scanHistory","trees","tasks","sessions","usage","overview","monitor","processes","cleanup","protection","report","tools","library"];
   assert.equal(labels.length,targets.length);
   for(const [i,label] of labels.entries()){
     await input.fill(label.trim());
