@@ -9,7 +9,7 @@ const examples = {
       "配置 AI 工具": "tools",
       查看资源: "monitor",
       查看电脑资源: "monitor",
-      文件盘点: "scan",
+      文件盘点: "files",
       用量与预算: "usage",
       设备连接: "device",
       空间管理: "trees",

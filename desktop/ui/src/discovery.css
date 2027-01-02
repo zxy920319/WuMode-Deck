@@ -1453,6 +1453,11 @@ html:has(.discovery-skin .desk.navOpen){overflow:hidden}
 .discovery-skin .desk > nav .rail-pages{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .discovery-skin .desk > nav .rail-pages p{font-size:12px;color:#c5bcd9;margin:6px 9px 2px}
 .discovery-skin .desk > nav:has(.rail-pages) button{width:100%;min-height:30px;padding:4px 7px;gap:6px;line-height:1.26;font-size:14px;overflow-wrap:anywhere}
+/* Fit all 18 grouped destinations at the standard desktop height. */
+@media (min-height: 740px) and (max-height: 850px) {
+  .discovery-skin .desk > nav:has(#rail-local) .rail-pages button {min-height:27px;padding-block:3px}
+  .discovery-skin .desk > nav:has(#rail-local) .rail-pages p {margin-block:3px 1px}
+}
 .discovery-skin .desk > nav .rail-pages button svg{width:17px;height:17px;flex-shrink:0}
 .discovery-skin .desk > nav .rail-pages .workspace-link svg:last-child{margin-left:auto;width:13px}
 .discovery-skin .desk > nav .rail-pages button[aria-current]{background:var(--deck-selected-rail,#453260)}

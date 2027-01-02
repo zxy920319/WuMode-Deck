@@ -864,6 +864,9 @@ onBeforeUnmount(() => {
           <button data-ignore-folder class="inv-link" :disabled="busy || inventory.busy" @click="ignoreFolder(r.path)">{{ reviewText("本次忽略","Ignore for now") }}</button>
         </div>
       </details>
+      <p v-if="suggested.some(r=>r.kind==='skill_roots')" class="meta">
+        {{ reviewText("另列本机已知的 Skills 目录，未扫描的位置不计入本次占用。","Known Skills folders are listed separately. Unscanned locations are excluded from the scan total.") }}
+      </p>
       <div class="recommend-list">
         <details
           v-for="(group, i) in visibleWorkspaces"

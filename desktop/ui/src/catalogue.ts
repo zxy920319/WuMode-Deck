@@ -96,7 +96,7 @@ const items: Entry[] = [
     "本机项目",
     FolderGit2,
     "查看已登记的目录与项目任务",
-    "项目|项目列表|我的项目|projects|项目详情",
+    "项目|项目列表|我的项目|projects|项目详情|Project list",
   ],
   [
     "trees",
@@ -641,9 +641,9 @@ export function useFeatureAccess(){
   return {allowed, visible, grants,online:computed(()=>grants.value.hub),setRepository(name:string){repository.value=name||""}};
 }
 export const railKeys = [
-  "home", "inbox",
-  "projects", "trees", "tasks", "sessions", "usage", "overview",
-  "monitor", "processes", "scan", "scanHistory", "cleanup", "protection", "report",
+  "home", "inbox", "files", "savedFolders", "projects", "scanHistory",
+  "trees", "tasks", "sessions", "usage", "overview",
+  "monitor", "processes", "cleanup", "protection", "report",
   "tools", "library", "device",
 ];
 export const pinned = [

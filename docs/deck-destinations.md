@@ -4,7 +4,7 @@
 
 配对、在线并有对应权限时才展示受限入口。完整样例额外展示配置、预算、远程终端三项。正式版本没有远程终端授权来源，保持隐藏。预算按已核验的项目范围展示。
 
-传入参数由 `destination()` 校验。`projectRoot` 是 16 字节本机项目标识，`project` 和 `path` 定位项目或工作树，`id` 和 `request` 定位条目或请求。参数不授予访问权。旧入口 `files`、`history`、`workspaces` 分别保留盘点、历史、工作树管理路径。未知 ID 不分发，失效的最近记录不展示。
+传入参数由 `destination()` 校验。`projectRoot` 是 16 字节本机项目标识，`project` 和 `path` 定位项目或工作树，`id` 和 `request` 定位条目或请求。参数不授予访问权。磁盘扫描与空间地图通过 files 打开，常用目录通过 savedFolders 打开。侧栏历史进入盘点历史，存储与清理的扫描历史提供按次查看。未知 ID 不分发，失效的最近记录不展示。
 
 | 组 | 标题 | ID | 路由 | 窗口 | 条件 | 提示 | 相关入口 |
 |---|---|---|---|---|---|---|---|
@@ -12,7 +12,7 @@
 | 导航 | 全部功能 | all | all | 主窗 | 本机 | 按用途浏览可用入口 | — |
 | 1 | 项目与工作区 | overview | overview | 工作区 | 本机 | 查看项目、工作树与协作动态 | projects、trees、pulls、sessions、usage |
 | 1 | 登记本机项目 | register | register | 主窗 | 本机 | 只保存目录位置，不扫描 | — |
-| 1 | 本机项目 | projects | projects | 主窗 | 本机 | 查看已登记的目录与项目任务 | register、trees |
+| 1 | 本机项目 | projects | projects | 主窗 | 本机 | 查看常用目录发现的项目、已有登记与任务 | register、trees |
 | 1 | 管理工作树与缓存 | trees | trees | 工作区 | 本机 | 查看工作副本、占用和回收规则 | cache、appdata、automation、policies |
 | 1 | 开放 PR | pulls | pulls | 工作区 | 本机 | 需主动读取 GitHub | — |
 | 1 | 缓存预算与试算 | cache | cache | 工作区 | 本机 | 按磁盘容量估算缓存占用 | trees、automation |
@@ -37,9 +37,9 @@
 | 5 | 本机进程 | processes | processes | 主窗 | 本机 | 按进程查看资源占用 | docker、resident |
 | 5 | Docker 资源 | docker | docker | 主窗 | 本机 | 查看容器、镜像和卷占用 | — |
 | 5 | Ollama 驻留模型 | resident | resident | 主窗 | 本机 | 查看当前载入的本机模型 | — |
-| 6 | 存储与清理 | storage | storage | 主窗 | 本机 | 文件盘点、查重、自动删除与恢复 | scan、dupes、scanHistory、policies、restore、cleanup、report、protection |
+| 6 | 存储与清理 | storage | storage | 主窗 | 本机 | 文件盘点、查重、自动删除与恢复 | files、savedFolders、scan、dupes、scanHistory、policies、restore、cleanup、report、protection |
 | 6 | 磁盘扫描与空间地图 | files | files | 主窗 | 本机 | 选盘、查看空间分布和分类清单 | 常用目录、历史 |
-| 6 | 常用目录 | savedFolders | files | 主窗 | 本机 | 从扫描结果选择、添加或导入目录 | 扫描 |
+| 6 | 常用目录 | savedFolders | savedFolders | 主窗 | 本机 | 从扫描结果选择、添加或导入目录 | 扫描 |
 | 6 | 扫描文件夹 | scan | scan | 主窗 | 本机 | 文件盘点 · 手动开始，只读扫描 | — |
 | 6 | 重复文件 | dupes | dupes | 主窗 | 本机 | 先选择已有索引或准备一次扫描 | — |
 | 6 | 扫描历史 | scanHistory | scanHistory | 主窗 | 本机 | 查看已完成的空间地图 | — |
@@ -57,3 +57,5 @@
 | 7 | Waza 桌面特效 | waza | waza | 主窗 | 本机 | 查看桌面效果与来源 | — |
 
 图标、中英文标题、旧名称和全部检索别名见 [目录定义](../desktop/ui/src/catalogue.ts)。路由映射见 [导航实现](../desktop/ui/src/deckNavigation.ts)。
+
+完整操作与验证记录见[选盘到项目回访](scan-p0-acceptance.md)。
